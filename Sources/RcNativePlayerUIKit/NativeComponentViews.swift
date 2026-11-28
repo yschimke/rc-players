@@ -602,11 +602,26 @@
     /// `RC_NATIVE_DUMP_TREE`, read once per process: `environment` rebuilds the whole dictionary on
     /// every access, and `layoutSubviews` runs every frame.
     private static let dumpTreePath = ProcessInfo.processInfo.environment["RC_NATIVE_DUMP_TREE"]
+    var contentSizing: RemoteComposeNativePlayerContentSizing {
+      didSet {
+        guard contentSizing != oldValue else { return }
+        setNeedsLayout()
+      }
+    }
+    var fontCompatibility: RemoteComposeAppleFontCompatibility {
+      didSet {
+        guard fontCompatibility != oldValue else { return }
+        componentView.fontCompatibility = fontCompatibility
+        setNeedsLayout()
+      }
+    }
 
     init(
       document: NativeDocument,
       resources: NativeResourceStore,
       customComponents: RemoteComposeNativeCustomComponentRegistry,
+      contentSizing: RemoteComposeNativePlayerContentSizing = .fitDocument,
+      fontCompatibility: RemoteComposeAppleFontCompatibility = .standard,
       onGesture: @escaping (Int, NativeSwiftGestureKind, NativeSwiftPointerSample?) -> Void,
       onClickArea: @escaping (Float, Float) -> Void,
       onCustomReturn: @escaping (Int, Int, NativeCustomReturnValue) -> Void
@@ -614,6 +629,8 @@
       self.document = document
       self.resources = resources
       self.customComponents = customComponents
+      self.contentSizing = contentSizing
+      self.fontCompatibility = fontCompatibility
       self.onClickArea = onClickArea
       customComponentsRevision = customComponents.revision
       let offscreenTargets = NativeOffscreenTargets()
@@ -626,6 +643,7 @@
         customComponents: customComponents,
         onGesture: onGesture,
         onCustomReturn: onCustomReturn)
+      componentView.fontCompatibility = fontCompatibility
       super.init(frame: .zero)
       isOpaque = false
       backgroundColor = .clear
@@ -727,6 +745,31 @@
       }
     }
 
+    func measuredSize(fitting size: CGSize) -> CGSize {
+      guard document.size.width > 0, document.size.height > 0 else { return .zero }
+      let targetWidth = (size.width.isFinite && size.width > 0) ? size.width : document.size.width
+      let scale = targetWidth / document.size.width
+      switch contentSizing {
+      case .fitDocument:
+        let height = ceil(document.size.height * scale)
+        if size.height.isFinite, size.height > 0, height > size.height {
+          let fitScale = size.height / document.size.height
+          return CGSize(width: ceil(document.size.width * fitScale), height: size.height)
+        }
+        return CGSize(width: targetWidth, height: height)
+      case .fitWidth:
+        componentView.layoutDensityScale = NativeDensityPolicy.layoutDensityScale(
+          androidCompatibility: document.androidCompatibility,
+          playbackDensityScale: scale > 0 ? 1 / scale : 1)
+        componentView.documentScale = 1
+        componentView.layoutDirection =
+          effectiveUserInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+        let contentHeight = componentView.measuredContentHeight(in: document.size)
+        let resolvedHeight = contentHeight > 0 ? contentHeight : document.size.height
+        return CGSize(width: targetWidth, height: ceil(resolvedHeight * scale))
+      }
+    }
+
     override func layoutSubviews() {
       super.layoutSubviews()
       guard document.size.width > 0, document.size.height > 0 else {
@@ -734,12 +777,16 @@
         componentView.frame = bounds
         return
       }
+      let rootMode =
+        contentSizing == .fitWidth ? NativeRootTransform.fitWidthMode : document.rootMode
+      let rootAlignment =
+        contentSizing == .fitWidth ? NativeRootTransform.topCenterAlignment : document.rootAlignment
       let root = NativeRootTransform.resolve(
         document: document.size,
         viewport: bounds.size,
         sizing: document.rootSizing,
-        mode: document.rootMode,
-        alignment: document.rootAlignment)
+        mode: rootMode,
+        alignment: rootAlignment)
       componentView.transform = .identity
       componentView.layoutDensityScale = NativeDensityPolicy.layoutDensityScale(
         androidCompatibility: document.androidCompatibility,
@@ -863,6 +910,16 @@
         guard layoutDirection != oldValue else { return }
         invalidatePreferredSizes()
         componentChildren.forEach { $0.layoutDirection = layoutDirection }
+        setNeedsLayout()
+      }
+    }
+    var fontCompatibility: RemoteComposeAppleFontCompatibility = .standard {
+      didSet {
+        guard fontCompatibility != oldValue else { return }
+        invalidatePreferredSizes()
+        canvasView?.fontCompatibility = fontCompatibility
+        textLabels.forEach { $0.fontCompatibility = fontCompatibility }
+        componentChildren.forEach { $0.fontCompatibility = fontCompatibility }
         setNeedsLayout()
       }
     }
@@ -1522,6 +1579,26 @@
       }
     }
 
+    /// The vertical extent of visible laid-out content inside `documentSize`, in document space.
+    func measuredContentHeight(in documentSize: CGSize) -> CGFloat {
+      guard !isStructural else { return 0 }
+      switch node.kind {
+      case .text, .image, .custom:
+        return layoutContentSize(fitting: documentSize).height
+      default:
+        let arrangement = layoutEngine.arrange(
+          self, in: CGRect(origin: .zero, size: documentSize))
+        let hiddenIDs = Set(
+          arrangement.visibilityChanges.filter(\.isHidden).map { ObjectIdentifier($0.item) })
+        let maxY = arrangement.placements.reduce(CGFloat(0)) { current, placement in
+          guard !hiddenIDs.contains(ObjectIdentifier(placement.item)) else { return current }
+          return max(current, placement.frame.maxY)
+        }
+        guard maxY > 0 else { return 0 }
+        return maxY + node.layout.padding.bottom * layoutUnitScale
+      }
+    }
+
     /// The shared layout engine, at this view's scales and direction.
     private var layoutEngine: NativeLayoutEngine {
       NativeLayoutEngine(
@@ -1827,6 +1904,13 @@
     /// The owner's dp-typed geometry scale, which a dp-typed font size resolves with.
     private var layoutDensityScale: CGFloat = 1
     private var layoutDirection: NativeLayoutDirection = .leftToRight
+    var fontCompatibility: RemoteComposeAppleFontCompatibility = .standard {
+      didSet {
+        guard fontCompatibility != oldValue else { return }
+        configuredTextScales = nil
+        discardMeasurements()
+      }
+    }
     // Text labels are measured while determining their parent's natural size and again after row
     // and flow layouts assign their final width. Keep the TextKit result only for an identical
     // width and drop every entry whenever the attributed string or its line limits change, so the
@@ -1942,7 +2026,8 @@
       // Only the font size is dp-typed: line spacing keeps the document scale, as remote-core
       // scales nothing else of the text by the density.
       font = NativeTextAttributes.font(
-        for: command, scale: fontSizeScale, fontNames: fontNames, scalesForDynamicType: true)
+        for: command, scale: fontSizeScale, fontNames: fontNames, scalesForDynamicType: true,
+        fontCompatibility: fontCompatibility)
       attributedText = NativeTextAttributes.string(
         for: command, font: font, scale: documentScale,
         layoutDirection: interfaceDirection)
@@ -2029,7 +2114,8 @@
       for command: NativeDrawCommand,
       scale: CGFloat,
       fontNames: [Int: String] = [:],
-      scalesForDynamicType: Bool = false
+      scalesForDynamicType: Bool = false,
+      fontCompatibility: RemoteComposeAppleFontCompatibility = .standard
     ) -> UIFont {
       let weightValue = command.textWeight
       let normalizedWeight = min(max((weightValue - 400) / 500, -1), 1)
@@ -2042,6 +2128,8 @@
         descriptor = descriptor.withDesign(.serif) ?? descriptor
       case "monospace", "apple:monospaced", "apple:sf mono":
         descriptor = descriptor.withDesign(.monospaced) ?? descriptor
+      case "apple:rounded", "apple:sf pro rounded":
+        descriptor = descriptor.withDesign(.rounded) ?? descriptor
       case "sans-serif", "default", "apple:system", "apple:sf pro", "apple:sf pro text",
         "apple:sf pro display", nil:
         break
@@ -2052,6 +2140,15 @@
             familyName: String(familyName.dropFirst("apple:".count)), size: size)
         {
           descriptor = weightedDescriptor(local, weight: weightValue, size: size)
+        } else if let design = RemoteComposeAppleFontSubstitution.systemDesign(
+          for: familyName, compatibility: fontCompatibility)
+        {
+          switch design {
+          case .default: break
+          case .rounded: descriptor = descriptor.withDesign(.rounded) ?? descriptor
+          case .serif: descriptor = descriptor.withDesign(.serif) ?? descriptor
+          case .monospaced: descriptor = descriptor.withDesign(.monospaced) ?? descriptor
+          }
         }
       }
       if let postScriptName = fontNames[command.textStyle.fontFamilyID],
@@ -2276,6 +2373,9 @@
     private let offscreenTargets: NativeOffscreenTargets
     var documentScale: CGFloat = 1 {
       didSet { if documentScale != oldValue { setNeedsDisplay() } }
+    }
+    var fontCompatibility: RemoteComposeAppleFontCompatibility = .standard {
+      didSet { if fontCompatibility != oldValue { setNeedsDisplay() } }
     }
     /// The component this canvas draws for: the one a component offscreen target or `DrawContent`
     /// that names no component means, as the reference's `mLastComponent` is the component painting.
@@ -2631,7 +2731,8 @@
     private func drawText(_ command: NativeDrawCommand) {
       guard command.blendMode != NativeSwiftPaintBlendMode.destination else { return }
       guard command.text != nil, let context = UIGraphicsGetCurrentContext() else { return }
-      let font = NativeTextAttributes.font(for: command, scale: 1, fontNames: fontNames)
+      let font = NativeTextAttributes.font(
+        for: command, scale: 1, fontNames: fontNames, fontCompatibility: fontCompatibility)
       let attributed = NativeTextAttributes.string(
         for: command, font: font, scale: 1,
         layoutDirection: effectiveUserInterfaceLayoutDirection)
