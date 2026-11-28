@@ -122,10 +122,6 @@ enum NativeLinearLayout {
 }
 
 struct NativeRootTransform: Equatable {
-  static let scaleSizing = 2
-  static let fitWidthMode = 2
-  static let topCenterAlignment = 32
-
   let scaleX: CGFloat
   let scaleY: CGFloat
   let translateX: CGFloat

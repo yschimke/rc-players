@@ -748,25 +748,33 @@
     func measuredSize(fitting size: CGSize) -> CGSize {
       guard document.size.width > 0, document.size.height > 0 else { return .zero }
       let targetWidth = (size.width.isFinite && size.width > 0) ? size.width : document.size.width
-      let scale = targetWidth / document.size.width
       switch contentSizing {
       case .fitDocument:
+        let scale = targetWidth / document.size.width
         let height = ceil(document.size.height * scale)
         if size.height.isFinite, size.height > 0, height > size.height {
           let fitScale = size.height / document.size.height
           return CGSize(width: ceil(document.size.width * fitScale), height: size.height)
         }
         return CGSize(width: targetWidth, height: height)
-      case .fitWidth:
+      case .wrapContent:
+        let availableHeight: CGFloat
+        if size.height.isFinite, size.height > 0 {
+          availableHeight = size.height
+        } else {
+          availableHeight =
+            componentView.fillsParentHeight ? document.size.height : .greatestFiniteMagnitude
+        }
         componentView.layoutDensityScale = NativeDensityPolicy.layoutDensityScale(
           androidCompatibility: document.androidCompatibility,
-          playbackDensityScale: scale > 0 ? 1 / scale : 1)
+          playbackDensityScale: 1)
         componentView.documentScale = 1
         componentView.layoutDirection =
           effectiveUserInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
-        let contentHeight = componentView.measuredContentHeight(in: document.size)
+        let contentHeight = componentView.measuredContentHeight(
+          in: CGSize(width: targetWidth, height: availableHeight))
         let resolvedHeight = contentHeight > 0 ? contentHeight : document.size.height
-        return CGSize(width: targetWidth, height: ceil(resolvedHeight * scale))
+        return CGSize(width: targetWidth, height: ceil(resolvedHeight))
       }
     }
 
@@ -777,28 +785,35 @@
         componentView.frame = bounds
         return
       }
-      let rootMode =
-        contentSizing == .fitWidth ? NativeRootTransform.fitWidthMode : document.rootMode
-      let rootAlignment =
-        contentSizing == .fitWidth ? NativeRootTransform.topCenterAlignment : document.rootAlignment
-      let root = NativeRootTransform.resolve(
-        document: document.size,
-        viewport: bounds.size,
-        sizing: document.rootSizing,
-        mode: rootMode,
-        alignment: rootAlignment)
-      componentView.transform = .identity
-      componentView.layoutDensityScale = NativeDensityPolicy.layoutDensityScale(
-        androidCompatibility: document.androidCompatibility,
-        playbackDensityScale: root.scaleX > 0 ? 1 / root.scaleX : 1)
-      componentView.bounds = CGRect(origin: .zero, size: document.size)
-      componentView.center = CGPoint(
-        x: root.translateX + document.size.width * root.scaleX / 2,
-        y: root.translateY + document.size.height * root.scaleY / 2)
-      componentView.transform = CGAffineTransform(scaleX: root.scaleX, y: root.scaleY)
-      componentView.documentScale = 1
-      componentView.layoutDirection =
-        effectiveUserInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+      if contentSizing == .wrapContent {
+        componentView.transform = .identity
+        componentView.layoutDensityScale = NativeDensityPolicy.layoutDensityScale(
+          androidCompatibility: document.androidCompatibility,
+          playbackDensityScale: 1)
+        componentView.documentScale = 1
+        componentView.layoutDirection =
+          effectiveUserInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+        componentView.frame = bounds
+      } else {
+        let root = NativeRootTransform.resolve(
+          document: document.size,
+          viewport: bounds.size,
+          sizing: document.rootSizing,
+          mode: document.rootMode,
+          alignment: document.rootAlignment)
+        componentView.transform = .identity
+        componentView.layoutDensityScale = NativeDensityPolicy.layoutDensityScale(
+          androidCompatibility: document.androidCompatibility,
+          playbackDensityScale: root.scaleX > 0 ? 1 / root.scaleX : 1)
+        componentView.bounds = CGRect(origin: .zero, size: document.size)
+        componentView.center = CGPoint(
+          x: root.translateX + document.size.width * root.scaleX / 2,
+          y: root.translateY + document.size.height * root.scaleY / 2)
+        componentView.transform = CGAffineTransform(scaleX: root.scaleX, y: root.scaleY)
+        componentView.documentScale = 1
+        componentView.layoutDirection =
+          effectiveUserInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+      }
       refineBoundGeometry()
       if var path = Self.dumpTreePath {
         if !path.hasPrefix("/") {
@@ -1576,6 +1591,14 @@
         return customView?.sizeThatFits(available) ?? .zero
       default:
         return .zero
+      }
+    }
+
+    /// Whether any visible direct child asks to fill the available vertical space.
+    var fillsParentHeight: Bool {
+      componentChildren.contains { child in
+        child.node.visibility != NativeSwiftVisibility.gone
+          && NativeSwiftDimensionType.isFill(child.layoutNode.height.type)
       }
     }
 

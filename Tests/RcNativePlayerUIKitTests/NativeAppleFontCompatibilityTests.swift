@@ -1,9 +1,6 @@
-import CoreGraphics
 import Foundation
 import RcPlayerAppleFonts
 import Testing
-
-@testable import RcNativePlayerUIKit
 
 @Suite struct NativeAppleFontCompatibilityTests {
   @Test func standardModeDoesNotSubstituteAndroidOrGoogleFamilies() {
@@ -52,19 +49,5 @@ import Testing
     #expect(
       RemoteComposeAppleFontSubstitution.systemDesign(
         for: nil, compatibility: .appleSystemSubstitutions) == nil)
-  }
-
-  @Test func fitWidthRootTransformScalesByWidthAndPinsToTop() {
-    let transform = NativeRootTransform.resolve(
-      document: CGSize(width: 1080, height: 450),
-      viewport: CGSize(width: 360, height: 90),
-      sizing: NativeRootTransform.scaleSizing,
-      mode: NativeRootTransform.fitWidthMode,
-      alignment: NativeRootTransform.topCenterAlignment)
-
-    #expect(abs(transform.scaleX - (1.0 / 3.0)) < 0.0001)
-    #expect(abs(transform.scaleY - (1.0 / 3.0)) < 0.0001)
-    #expect(abs(transform.translateX) < 0.0001)
-    #expect(abs(transform.translateY) < 0.0001)
   }
 }

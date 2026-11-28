@@ -39,13 +39,14 @@
     }
   }
 
-  /// How ``RemoteComposeNativePlayerView`` fits a rendered document into its bounds.
+  /// How ``RemoteComposeNativePlayerView`` sizes and lays out a rendered document in its bounds.
   public enum RemoteComposeNativePlayerContentSizing: Hashable, Sendable {
-    /// Scales the document uniformly to fit inside the view's bounds (the default).
+    /// Scales the document uniformly to fit inside the view's bounds using the document's declared
+    /// size (the default).
     case fitDocument
-    /// Scales the document to match the view's width and pins it to the top edge so
-    /// `sizeThatFits(_:)` can wrap tightly around the laid-out content height.
-    case fitWidth
+    /// Lays the document out directly in the view's bounds at 1:1 points without root scaling, and
+    /// lets `sizeThatFits(_:)` wrap tightly around the laid-out content height.
+    case wrapContent
   }
 
   /// A UIKit-native Remote Compose player proof of concept.

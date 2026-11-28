@@ -87,10 +87,9 @@
       uiView: RemoteComposeNativePlayerView,
       context: Context
     ) -> CGSize? {
-      guard contentSizing == .fitWidth else { return nil }
-      let width = proposal.width ?? .greatestFiniteMagnitude
+      guard contentSizing == .wrapContent else { return nil }
       let measured = uiView.sizeThatFits(
-        CGSize(width: width, height: proposal.height ?? .greatestFiniteMagnitude))
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0))
       guard measured.width > 0, measured.height > 0 else { return nil }
       return measured
     }
