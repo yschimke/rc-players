@@ -1594,11 +1594,11 @@
       }
     }
 
-    /// Whether any visible direct child asks to fill the available vertical space.
+    /// Whether any visible laid-out child (looking through structural wrappers) asks to fill the
+    /// available vertical space.
     var fillsParentHeight: Bool {
-      componentChildren.contains { child in
-        child.node.visibility != NativeSwiftVisibility.gone
-          && NativeSwiftDimensionType.isFill(child.layoutNode.height.type)
+      NativeLayoutEngine.flattenedLayoutItems(of: self).contains { child in
+        NativeSwiftDimensionType.isFill(child.layoutNode.height.type)
       }
     }
 
