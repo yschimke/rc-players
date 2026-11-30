@@ -355,17 +355,25 @@ impl Element for RcCanvasElement {
                     let t = snap.float(*top);
                     let r = snap.float(*right);
                     let b = snap.float(*bottom);
-                    let radius =
-                        ((snap.coord(*rx) + snap.coord(*ry)) * 0.5).max(0.0) * matrix.avg_scale();
-                    let rect = bounds_from_corners(to_pt(matrix, l, t), to_pt(matrix, r, b));
-                    emit_quad_shape(
-                        &mut ops,
-                        rect,
-                        Corners::all(px(radius)),
-                        paint,
-                        snap,
-                        matrix,
-                    );
+                    let rx_v = snap.float(*rx).max(0.0);
+                    let ry_v = snap.float(*ry).max(0.0);
+                    if matrix.is_axis_aligned() {
+                        let radius = ((snap.coord(*rx) + snap.coord(*ry)) * 0.5).max(0.0)
+                            * matrix.avg_scale();
+                        let rect = bounds_from_corners(to_pt(matrix, l, t), to_pt(matrix, r, b));
+                        emit_quad_shape(
+                            &mut ops,
+                            rect,
+                            Corners::all(px(radius)),
+                            paint,
+                            snap,
+                            matrix,
+                        );
+                    } else {
+                        let pts =
+                            sample_round_rect(l, t, r, b, rx_v, ry_v, |x, y| to_pt(matrix, x, y));
+                        emit_polygon(&mut ops, &pts, true, paint, snap, matrix);
+                    }
                 }
 
                 RcDrawCommand::DrawCircle {
@@ -377,12 +385,23 @@ impl Element for RcCanvasElement {
                     let cx_v = snap.float(*cx_w);
                     let cy_v = snap.float(*cy_w);
                     let r_v = snap.float(*radius).max(0.0);
-                    let rect = bounds_from_corners(
-                        to_pt(matrix, cx_v - r_v, cy_v - r_v),
-                        to_pt(matrix, cx_v + r_v, cy_v + r_v),
-                    );
-                    let corner = px(f32::from(rect.size.width.min(rect.size.height)) * 0.5);
-                    emit_quad_shape(&mut ops, rect, Corners::all(corner), paint, snap, matrix);
+                    let uniform_axis_aligned =
+                        matrix.is_axis_aligned() && (matrix.a.abs() - matrix.d.abs()).abs() < 1e-4;
+                    if uniform_axis_aligned {
+                        let center = to_pt(matrix, cx_v, cy_v);
+                        let r_px = px(r_v * scale * matrix.a.abs());
+                        let rect = Bounds {
+                            origin: point(center.x - r_px, center.y - r_px),
+                            size: size(r_px * 2.0, r_px * 2.0),
+                        };
+                        emit_quad_shape(&mut ops, rect, Corners::all(r_px), paint, snap, matrix);
+                    } else {
+                        let pts =
+                            sample_ellipse_arc(cx_v, cy_v, r_v, r_v, 0.0, 360.0, 48, |x, y| {
+                                to_pt(matrix, x, y)
+                            });
+                        emit_polygon(&mut ops, &pts, true, paint, snap, matrix);
+                    }
                 }
 
                 RcDrawCommand::DrawOval {
@@ -1032,4 +1051,78 @@ where
         pts.push(to_pt(x, y));
     }
     pts
+}
+
+fn sample_round_rect<F>(
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    rx: f32,
+    ry: f32,
+    to_pt: F,
+) -> Vec<Point<Pixels>>
+where
+    F: Fn(f32, f32) -> Point<Pixels>,
+{
+    let l = left.min(right);
+    let r = left.max(right);
+    let t = top.min(bottom);
+    let b = top.max(bottom);
+    let rx = rx.min((r - l) * 0.5).max(0.0);
+    let ry = ry.min((b - t) * 0.5).max(0.0);
+    if rx < 1e-3 && ry < 1e-3 {
+        return vec![to_pt(l, t), to_pt(r, t), to_pt(r, b), to_pt(l, b)];
+    }
+    let mut pts = Vec::with_capacity(36);
+    let corners = [
+        (r - rx, t + ry, -90.0, 90.0),
+        (r - rx, b - ry, 0.0, 90.0),
+        (l + rx, b - ry, 90.0, 90.0),
+        (l + rx, t + ry, 180.0, 90.0),
+    ];
+    for (cx, cy, start, sweep) in corners {
+        pts.extend(sample_ellipse_arc(cx, cy, rx, ry, start, sweep, 8, &to_pt));
+    }
+    pts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotated_circle_at_45_degrees_retains_full_diameter() {
+        let m = Affine2D::IDENTITY.rotate_around(45.0, 50.0, 50.0);
+        let pts = sample_ellipse_arc(50.0, 50.0, 20.0, 20.0, 0.0, 360.0, 48, |x, y| {
+            let (tx, ty) = m.apply(x, y);
+            point(px(tx), px(ty))
+        });
+        let min_x = pts
+            .iter()
+            .map(|p| f32::from(p.x))
+            .fold(f32::INFINITY, f32::min);
+        let max_x = pts
+            .iter()
+            .map(|p| f32::from(p.x))
+            .fold(f32::NEG_INFINITY, f32::max);
+        let min_y = pts
+            .iter()
+            .map(|p| f32::from(p.y))
+            .fold(f32::INFINITY, f32::min);
+        let max_y = pts
+            .iter()
+            .map(|p| f32::from(p.y))
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (max_x - min_x - 40.0).abs() < 0.2,
+            "width={}",
+            max_x - min_x
+        );
+        assert!(
+            (max_y - min_y - 40.0).abs() < 0.2,
+            "height={}",
+            max_y - min_y
+        );
+    }
 }

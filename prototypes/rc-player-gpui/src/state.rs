@@ -268,21 +268,20 @@ impl RcDocumentState {
         }
     }
 
-    /// Executes a list of Remote Compose actions triggered by a GPUI click/touch listener.
-    pub fn dispatch_actions(&mut self, actions: &[RcAction], cx: &mut Context<Self>) {
+    /// Executes a list of Remote Compose actions sequentially against live state, refreshing the
+    /// evaluated snapshot after each mutation so subsequent actions observe earlier writes.
+    pub fn apply_actions(&mut self, actions: &[RcAction]) -> Vec<RcHostEvent> {
+        let mut emitted = Vec::new();
         if actions.is_empty() {
-            return;
+            return emitted;
         }
-        let snap = self.evaluate_snapshot();
+        let mut snap = self.evaluate_snapshot();
         for action in actions {
-            match action {
-                RcAction::HostAction { action_id } => {
-                    let event = RcHostEvent::HostAction {
-                        action_id: *action_id,
-                    };
-                    self.record_event(&event);
-                    cx.emit(event);
-                }
+            let mut mutated = false;
+            let event = match action {
+                RcAction::HostAction { action_id } => RcHostEvent::HostAction {
+                    action_id: *action_id,
+                },
                 RcAction::HostNamedAction {
                     name_text_id,
                     value_type,
@@ -298,29 +297,22 @@ impl RcDocumentState {
                         2 => Some(snap.text(*value_id).to_string()),
                         _ => None,
                     };
-                    let event = RcHostEvent::HostNamedAction { name, value };
-                    self.record_event(&event);
-                    cx.emit(event);
+                    RcHostEvent::HostNamedAction { name, value }
                 }
                 RcAction::HostMetadataAction {
                     action_id,
                     metadata_text_id,
-                } => {
-                    let event = RcHostEvent::HostMetadataAction {
-                        action_id: *action_id,
-                        metadata: snap.text(*metadata_text_id).to_string(),
-                    };
-                    self.record_event(&event);
-                    cx.emit(event);
-                }
+                } => RcHostEvent::HostMetadataAction {
+                    action_id: *action_id,
+                    metadata: snap.text(*metadata_text_id).to_string(),
+                },
                 RcAction::ValueIntChange { target_id, value } => {
                     self.integers.insert(*target_id, *value);
                     self.floats.insert(*target_id, *value as f32);
-                    let event = RcHostEvent::StateMutated {
+                    mutated = true;
+                    RcHostEvent::StateMutated {
                         summary: format!("int[{target_id}] = {value}"),
-                    };
-                    self.record_event(&event);
-                    cx.emit(event);
+                    }
                 }
                 RcAction::ValueIntExprChange { target_id, expr_id } => {
                     let v = if let Some(expr) = self
@@ -335,21 +327,19 @@ impl RcDocumentState {
                     };
                     self.integers.insert(*target_id, v);
                     self.floats.insert(*target_id, v as f32);
-                    let event = RcHostEvent::StateMutated {
+                    mutated = true;
+                    RcHostEvent::StateMutated {
                         summary: format!("int[{target_id}] = {v} (expr #{expr_id})"),
-                    };
-                    self.record_event(&event);
-                    cx.emit(event);
+                    }
                 }
                 RcAction::ValueFloatChange { target_id, value } => {
                     let v = snap.float(*value);
                     self.floats.insert(*target_id, v);
                     self.integers.insert(*target_id, v as i32);
-                    let event = RcHostEvent::StateMutated {
+                    mutated = true;
+                    RcHostEvent::StateMutated {
                         summary: format!("float[{target_id}] = {v:.2}"),
-                    };
-                    self.record_event(&event);
-                    cx.emit(event);
+                    }
                 }
                 RcAction::ValueFloatExprChange { target_id, expr_id } => {
                     let v = if let Some(expr) =
@@ -361,11 +351,10 @@ impl RcDocumentState {
                     };
                     self.floats.insert(*target_id, v);
                     self.integers.insert(*target_id, v as i32);
-                    let event = RcHostEvent::StateMutated {
+                    mutated = true;
+                    RcHostEvent::StateMutated {
                         summary: format!("float[{target_id}] = {v:.2} (expr #{expr_id})"),
-                    };
-                    self.record_event(&event);
-                    cx.emit(event);
+                    }
                 }
                 RcAction::ValueStringChange {
                     target_id,
@@ -373,13 +362,28 @@ impl RcDocumentState {
                 } => {
                     let s = snap.text(*value_id).to_string();
                     self.texts.insert(*target_id, s.clone());
-                    let event = RcHostEvent::StateMutated {
+                    mutated = true;
+                    RcHostEvent::StateMutated {
                         summary: format!("text[{target_id}] = {s:?}"),
-                    };
-                    self.record_event(&event);
-                    cx.emit(event);
+                    }
                 }
+            };
+            self.record_event(&event);
+            emitted.push(event);
+            if mutated {
+                snap = self.evaluate_snapshot();
             }
+        }
+        emitted
+    }
+
+    /// Executes a list of Remote Compose actions triggered by a GPUI click/touch listener.
+    pub fn dispatch_actions(&mut self, actions: &[RcAction], cx: &mut Context<Self>) {
+        if actions.is_empty() {
+            return;
+        }
+        for event in self.apply_actions(actions) {
+            cx.emit(event);
         }
         cx.notify();
     }

@@ -170,3 +170,86 @@ fn text_formatting_and_transforms() {
     assert_eq!(apply_text_transform("hello world", 0, -1, 4), "Hello World");
     assert_eq!(apply_text_subtext("remote compose", 7, 7), "compose");
 }
+
+#[test]
+fn sequential_actions_observe_earlier_mutations() {
+    use rc_player_gpui::model::{RcAction, RcDocument, RcHeader, RcIntExpr, RcNode};
+    use rc_player_gpui::state::RcHostEvent;
+
+    let mut texts = HashMap::new();
+    texts.insert(10, "count_changed".to_string());
+    let mut integers = HashMap::new();
+    integers.insert(50, 1);
+
+    // expr 60 = int[50] + 10
+    let int_expressions = vec![RcIntExpr {
+        out_id: 60,
+        mask: 0b101,
+        values: vec![50, 10, int_op::OFFSET + int_op::ADD],
+    }];
+
+    let doc = Arc::new(RcDocument {
+        header: RcHeader {
+            major: 1,
+            minor: 1,
+            patch: 0,
+            width: 100,
+            height: 100,
+            density_at_generation: 1.0,
+            density_behavior: 0,
+            modern: true,
+        },
+        root: RcNode::new(-1, RcNodeKind::Root),
+        texts,
+        floats: HashMap::new(),
+        integers,
+        booleans: HashMap::new(),
+        longs: HashMap::new(),
+        colors: HashMap::new(),
+        dark_colors: HashMap::new(),
+        named_variables: Vec::new(),
+        float_expressions: Vec::new(),
+        int_expressions,
+        color_expressions: Vec::new(),
+        color_attributes: Vec::new(),
+        text_ops: Vec::new(),
+        id_lists: HashMap::new(),
+        float_lists: HashMap::new(),
+        bitmaps: HashMap::new(),
+        paths: HashMap::new(),
+        click_areas: Vec::new(),
+        component_values: Vec::new(),
+        operation_count: 1,
+        unsupported_ops: Vec::new(),
+        uses_moving_system_vars: false,
+    });
+
+    let mut state = RcDocumentState::new(doc);
+    let events = state.apply_actions(&[
+        // 1) Set int[50] = 5
+        RcAction::ValueIntChange {
+            target_id: 50,
+            value: 5,
+        },
+        // 2) Evaluate expr[60] (= int[50] + 10 = 15) and write to int[50]
+        RcAction::ValueIntExprChange {
+            target_id: 50,
+            expr_id: 60,
+        },
+        // 3) Emit HostNamedAction reading int[50] -> must observe 15, not 1 or 5
+        RcAction::HostNamedAction {
+            name_text_id: 10,
+            value_type: 1,
+            value_id: 50,
+        },
+    ]);
+
+    assert_eq!(state.evaluate_snapshot().int_value(50), 15);
+    match events.last() {
+        Some(RcHostEvent::HostNamedAction { name, value }) => {
+            assert_eq!(name, "count_changed");
+            assert_eq!(value.as_deref(), Some("15"));
+        }
+        other => panic!("expected HostNamedAction with updated value 15, got {other:?}"),
+    }
+}
