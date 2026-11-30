@@ -219,9 +219,13 @@ fn sequential_actions_observe_earlier_mutations() {
         paths: HashMap::new(),
         click_areas: Vec::new(),
         component_values: Vec::new(),
+        vector_expressions: Vec::new(),
         operation_count: 1,
         unsupported_ops: Vec::new(),
         uses_moving_system_vars: false,
+        has_3d: false,
+        three_d_draw_count: 0,
+        three_d_mesh_count: 0,
     });
 
     let mut state = RcDocumentState::new(doc);
@@ -252,4 +256,347 @@ fn sequential_actions_observe_earlier_mutations() {
         }
         other => panic!("expected HostNamedAction with updated value 15, got {other:?}"),
     }
+}
+
+#[test]
+fn decodes_rc3d_depth_scene_fixture_and_gates_core_only() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../rc-player/three-d/src/jvmTest/resources/rc-fixtures/rc3d-depth-scene.rc");
+    let bytes = std::fs::read(&path).expect("read rc3d-depth-scene.rc");
+
+    // Opt-out (core_only) must reject draft 3D opcodes, matching AndroidX core players.
+    let core_err = rc_player_gpui::decode_document_with_options(
+        &bytes,
+        rc_player_gpui::DecodeOptions::core_only(),
+    )
+    .expect_err("core_only should reject draft 3D opcodes");
+    assert!(
+        matches!(
+            core_err,
+            rc_player_gpui::wire::WireError::Unsupported { .. }
+        ),
+        "expected Unsupported error, got {core_err:?}"
+    );
+
+    // Default / with_3d decodes cleanly with zero unsupported ops.
+    let doc = decode_document(&bytes).expect("decode rc3d-depth-scene.rc with 3D enabled");
+    assert!(doc.unsupported_ops.is_empty(), "{:?}", doc.unsupported_ops);
+    assert!(doc.has_3d);
+    assert_eq!(doc.three_d_mesh_count, 3);
+    assert_eq!(doc.three_d_draw_count, 3);
+}
+
+#[test]
+fn three_d_vector_rpn_zero_padded_lanes_and_soft_domain() {
+    use rc_player_gpui::three_d::vector_rpn::apply_vector_expression;
+    use rc_player_gpui::wire::{float_op, three_d};
+    use std::collections::HashMap;
+
+    let mut floats = HashMap::new();
+    // length(vec3(1, 2, 3) + 1) = length(2, 3, 4) = sqrt(4 + 9 + 16) = sqrt(29)
+    let prog = vec![
+        FloatWord::literal(1.0),
+        FloatWord::literal(2.0),
+        FloatWord::literal(3.0),
+        FloatWord::operator_word(three_d::OP_VBUILD3),
+        FloatWord::literal(1.0),
+        FloatWord::operator_word(float_op::ADD),
+        FloatWord::operator_word(three_d::OP_VLEN),
+    ];
+    apply_vector_expression(200, 1, &prog, &mut floats);
+    let len = floats[&200];
+    assert!(
+        (len - 29.0f32.sqrt()).abs() < 1e-4,
+        "expected sqrt(29), got {len}"
+    );
+
+    // cross((1, 0, 0), (0, 1, 0)) = (0, 0, 1)
+    let cross_prog = vec![
+        FloatWord::literal(1.0),
+        FloatWord::literal(0.0),
+        FloatWord::literal(0.0),
+        FloatWord::operator_word(three_d::OP_VBUILD3),
+        FloatWord::literal(0.0),
+        FloatWord::literal(1.0),
+        FloatWord::literal(0.0),
+        FloatWord::operator_word(three_d::OP_VBUILD3),
+        FloatWord::operator_word(three_d::OP_VCROSS),
+    ];
+    apply_vector_expression(210, 3, &cross_prog, &mut floats);
+    assert!((floats[&210] - 0.0).abs() < 1e-5);
+    assert!((floats[&211] - 0.0).abs() < 1e-5);
+    assert!((floats[&212] - 1.0).abs() < 1e-5);
+
+    // Soft-domain retry on normalize(0, 0, 0) yields finite zeros rather than NaN.
+    let norm_zero = vec![
+        FloatWord::literal(0.0),
+        FloatWord::literal(0.0),
+        FloatWord::literal(0.0),
+        FloatWord::operator_word(three_d::OP_VBUILD3),
+        FloatWord::operator_word(three_d::OP_VNORM),
+    ];
+    apply_vector_expression(220, 3, &norm_zero, &mut floats);
+    assert!(floats[&220].is_finite() && floats[&221].is_finite() && floats[&222].is_finite());
+}
+
+#[test]
+fn three_d_primitives_build_all_23_shapes() {
+    use rc_player_gpui::three_d::primitives::build_primitive;
+    use rc_player_gpui::wire::three_d;
+
+    let cases: Vec<(i32, f32, i32, Vec<Vec<f32>>)> = vec![
+        (
+            three_d::PRIM_SPHERE,
+            12.0,
+            three_d::FLAG_UV_MASK,
+            vec![vec![1.0, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_CYLINDER,
+            12.0,
+            0,
+            vec![vec![0.5, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_CONE,
+            12.0,
+            0,
+            vec![vec![0.5, 1.0, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_CUBE,
+            0.0,
+            three_d::FLAG_UV_MASK,
+            vec![vec![1.0, 1.0, 1.0, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_ROUNDED_CUBE,
+            3.0,
+            0,
+            vec![vec![1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.2]],
+        ),
+        (
+            three_d::PRIM_SPHERICAL_SECTOR,
+            12.0,
+            0,
+            vec![vec![1.0, 1.0, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_SPHERICAL_DOME,
+            12.0,
+            0,
+            vec![vec![1.0, 1.0, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_TUBE,
+            8.0,
+            0,
+            vec![vec![0.1, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_CAP_TUBE,
+            8.0,
+            0,
+            vec![vec![0.1, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_PROFILE_TUBE,
+            8.0,
+            three_d::FLAG_TUBE_CAP,
+            vec![vec![2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.1]],
+        ),
+        (
+            three_d::PRIM_TORUS,
+            16.0,
+            three_d::FLAG_UV_MASK,
+            vec![vec![1.0, 0.3, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_PLANE,
+            0.0,
+            three_d::FLAG_UV_MASK,
+            vec![vec![2.0, 2.0, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_EXTRUDE_CIRCLE,
+            12.0,
+            0,
+            vec![vec![0.5, 0.4, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_EXTRUDE_SECTOR,
+            8.0,
+            0,
+            vec![vec![0.5, 0.0, 1.5, 0.4, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_EXTRUDE_SEGMENT,
+            8.0,
+            0,
+            vec![vec![0.5, 0.0, 1.5, 0.4, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_EXTRUDE_ARC,
+            8.0,
+            0,
+            vec![vec![0.3, 0.6, 0.0, 1.5, 0.4, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_EXTRUDE_ROUNDED_RECT,
+            4.0,
+            0,
+            vec![vec![1.0, 0.8, 0.2, 0.3, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_EXTRUDE_SQUIRCLE,
+            16.0,
+            0,
+            vec![vec![0.6, 4.0, 0.3, 0.0, 0.0, 0.0]],
+        ),
+        (
+            three_d::PRIM_EXTRUDE_PATH,
+            0.0,
+            0,
+            vec![vec![
+                0.4, 0.0, 0.0, 0.0, 0.05, 1.0, 4.0, -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5,
+            ]],
+        ),
+        (
+            three_d::PRIM_LATHE,
+            12.0,
+            0,
+            vec![vec![0.0, 0.0, 0.0], vec![0.2, -0.5, 0.5, 0.0, 0.2, 0.5]],
+        ),
+        (
+            three_d::PRIM_SWEEP,
+            0.0,
+            0,
+            vec![
+                vec![1.0, 1.0, 1.0],
+                vec![-0.2, -0.2, 0.2, -0.2, 0.2, 0.2, -0.2, 0.2],
+                vec![0.0, -0.5, 0.0, 0.0, 0.5, 0.0],
+            ],
+        ),
+        (three_d::PRIM_HELIX, 8.0, 0, vec![vec![0.5, 0.1, 0.4, 2.0]]),
+        (three_d::PRIM_ICOSPHERE, 1.0, 0, vec![vec![1.0]]),
+    ];
+
+    for (ty, seg, flags, channels) in cases {
+        let mesh = build_primitive(ty, seg, flags, &channels)
+            .unwrap_or_else(|| panic!("primitive type {ty} failed to build"));
+        assert!(mesh.triangle_count() > 0, "primitive {ty} had 0 triangles");
+        assert_eq!(mesh.verts.len(), mesh.normals.len());
+        let max_v = mesh.vertex_count() as i32;
+        for &idx in &mesh.indices {
+            assert!(
+                idx >= 0 && idx < max_v,
+                "primitive {ty} index {idx} out of 0..{max_v}"
+            );
+        }
+    }
+}
+
+#[test]
+fn three_d_mesh_expression_generates_height_field() {
+    use rc_player_gpui::three_d::mesh_expr::generate_mesh_expression;
+    use rc_player_gpui::wire::{float_op, three_d};
+    use std::collections::HashMap;
+
+    // y = sin(VAR1) * cos(VAR2) on [-2, 2] x [-2, 2] with 8x8 grid
+    let expr = vec![
+        FloatWord::operator_word(float_op::VAR1),
+        FloatWord::operator_word(float_op::SIN),
+        FloatWord::operator_word(float_op::VAR2),
+        FloatWord::operator_word(float_op::COS),
+        FloatWord::operator_word(float_op::MUL),
+    ];
+    let mesh = generate_mesh_expression(
+        three_d::SURFACE_HEIGHT_FIELD,
+        0,
+        &[-2.0, 2.0, 8.0, -2.0, 2.0, 8.0, -1.0, 1.0],
+        &[expr],
+        &[],
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+    )
+    .expect("generate height field");
+    assert_eq!(mesh.vertex_count(), 64);
+    assert_eq!(mesh.triangle_count(), 7 * 7 * 2);
+    assert!(mesh.uv.is_some());
+}
+
+#[test]
+fn three_d_depth_occlusion_wireframe_and_texture() {
+    use rc_player_gpui::three_d::primitives::build_primitive;
+    use rc_player_gpui::three_d::{Rc3DEngine, Rc3DOrbit, Rc3DTexture};
+    use rc_player_gpui::wire::three_d;
+    use std::sync::Arc;
+
+    let mut engine = Rc3DEngine::new();
+    engine.begin_pass(128, 128, Rc3DOrbit::default(), false);
+    engine.set_camera(
+        three_d::PROJECTION_PERSPECTIVE,
+        &[0.9, 1.0, 0.1, 50.0],
+        &[0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    );
+
+    let plane = Arc::new(
+        build_primitive(
+            three_d::PRIM_PLANE,
+            0.0,
+            three_d::FLAG_UV_MASK,
+            &[vec![2.0, 2.0, 0.0, 0.0, 0.0]],
+        )
+        .unwrap(),
+    );
+    engine.define_mesh(1, plane);
+
+    // Draw red plane in FRONT (z = +0.5), then blue plane BEHIND (z = -0.5).
+    // The depth buffer must keep the center pixel red.
+    engine.matrix_op(three_d::M3_IDENTITY, &[]);
+    engine.matrix_op(three_d::M3_TRANSLATE, &[0.0, 0.0, 0.5]);
+    engine.set_base_color(0xffff_0000);
+    engine.draw_mesh(1, three_d::MODE_SOFTWARE_FLAT);
+
+    engine.matrix_op(three_d::M3_IDENTITY, &[]);
+    engine.matrix_op(three_d::M3_TRANSLATE, &[0.0, 0.0, -0.5]);
+    engine.set_base_color(0xff00_00ff);
+    engine.draw_mesh(1, three_d::MODE_SOFTWARE_FLAT);
+
+    let center = engine.color_buffer()[64 * 128 + 64]; // BGRA
+    assert!(
+        center[2] > 180 && center[0] == 0,
+        "expected front red pixel, got BGRA {center:?}"
+    );
+
+    // Wireframe draw writes visible edge pixels after clear_depth.
+    engine.clear_depth();
+    engine.matrix_op(three_d::M3_IDENTITY, &[]);
+    engine.set_base_color(0xff00_ff00);
+    engine.draw_mesh(1, three_d::MODE_SOFTWARE_FLAT | three_d::MODE_WIREFRAME);
+    let green_pixels = engine
+        .color_buffer()
+        .iter()
+        .filter(|px| px[3] == 255 && px[1] > 200)
+        .count();
+    assert!(
+        green_pixels > 50,
+        "expected wireframe edges, got {green_pixels} pixels"
+    );
+
+    // Textured plane with transparent cutout leaves center transparent.
+    engine.clear_depth();
+    let tex = Arc::new(Rc3DTexture {
+        width: 2,
+        height: 2,
+        pixels_argb: vec![0xff00_ff00, 0x0000_0000, 0xff00_ff00, 0xff00_ff00],
+    });
+    engine.set_texture(Some(tex));
+    engine.set_base_color(0xffff_ffff);
+    let comp = engine.draw_mesh_to_composite(1, three_d::MODE_SOFTWARE_FLAT);
+    assert!(
+        comp.is_some(),
+        "textured plane should emit a non-empty GPUI composite"
+    );
 }

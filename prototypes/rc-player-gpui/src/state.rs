@@ -18,6 +18,7 @@ use crate::expr::{
     eval_int_expr, format_text_from_float, resolve_float,
 };
 use crate::model::*;
+use crate::three_d::{Rc3DOrbit, Rc3DTexture};
 use crate::wire::{FloatWord, density_behavior, system_var};
 
 /// Light / Dark theme selection for `ColorTheme` and `Theme` sections.
@@ -80,11 +81,14 @@ pub struct RcFrameSnapshot {
     pub colors: HashMap<i32, u32>,
     pub float_arrays: HashMap<i32, Vec<f32>>,
     pub images: HashMap<i32, Arc<RenderImage>>,
+    pub textures_3d: HashMap<i32, Arc<Rc3DTexture>>,
     pub theme: RcThemeMode,
     /// Factor converting document wire coordinates into GPUI logical `Pixels`.
     pub unit_scale: f32,
     pub viewport_width: f32,
     pub viewport_height: f32,
+    pub orbit_3d: Rc3DOrbit,
+    pub wireframe_3d: bool,
 }
 
 impl RcFrameSnapshot {
@@ -154,11 +158,14 @@ pub struct RcDocumentState {
     texts: HashMap<i32, String>,
     colors: HashMap<i32, u32>,
     images: HashMap<i32, Arc<RenderImage>>,
+    textures_3d: HashMap<i32, Arc<Rc3DTexture>>,
     started_at: Instant,
     last_tick_at: Instant,
     viewport_width: f32,
     viewport_height: f32,
     host_density: f32,
+    orbit_3d: Rc3DOrbit,
+    wireframe_3d: bool,
     event_log: Vec<String>,
 }
 
@@ -166,7 +173,7 @@ impl EventEmitter<RcHostEvent> for RcDocumentState {}
 
 impl RcDocumentState {
     pub fn new(doc: Arc<RcDocument>) -> Self {
-        let images = decode_render_images(&doc);
+        let (images, textures_3d) = decode_document_bitmaps(&doc);
         let logical_scale = logical_unit_scale(&doc.header);
         let viewport_width = doc.header.width as f32 * logical_scale;
         let viewport_height = doc.header.height as f32 * logical_scale;
@@ -179,11 +186,14 @@ impl RcDocumentState {
             doc,
             theme: RcThemeMode::Light,
             images,
+            textures_3d,
             started_at: now,
             last_tick_at: now,
             viewport_width,
             viewport_height,
             host_density: 1.0,
+            orbit_3d: Rc3DOrbit::default(),
+            wireframe_3d: false,
             event_log: Vec::new(),
         };
         state.reset_variables();
@@ -235,8 +245,46 @@ impl RcDocumentState {
         self.reset_variables();
         self.started_at = Instant::now();
         self.last_tick_at = self.started_at;
+        self.orbit_3d = Rc3DOrbit::default();
         self.event_log.clear();
         cx.notify();
+    }
+
+    pub fn orbit_3d(&self) -> Rc3DOrbit {
+        self.orbit_3d
+    }
+
+    pub fn wireframe_3d(&self) -> bool {
+        self.wireframe_3d
+    }
+
+    pub fn set_wireframe_3d(&mut self, enabled: bool) {
+        self.wireframe_3d = enabled;
+    }
+
+    pub fn toggle_wireframe_3d(&mut self, cx: &mut Context<Self>) {
+        self.wireframe_3d = !self.wireframe_3d;
+        cx.notify();
+    }
+
+    pub fn orbit_by(&mut self, dyaw: f32, dpitch: f32, cx: &mut Context<Self>) {
+        self.orbit_3d.yaw_rad += dyaw;
+        self.orbit_3d.pitch_rad = (self.orbit_3d.pitch_rad + dpitch).clamp(-1.45, 1.45);
+        cx.notify();
+    }
+
+    pub fn zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
+        if factor.is_finite() && factor > 0.0 {
+            self.orbit_3d.zoom = (self.orbit_3d.zoom * factor).clamp(0.35, 3.5);
+            cx.notify();
+        }
+    }
+
+    pub fn reset_camera_3d(&mut self, cx: &mut Context<Self>) {
+        if !self.orbit_3d.is_identity() {
+            self.orbit_3d = Rc3DOrbit::default();
+            cx.notify();
+        }
     }
 
     pub fn tick_animation(&mut self, cx: &mut Context<Self>) {
@@ -460,7 +508,7 @@ impl RcDocumentState {
             float_arrays.insert(id, resolved);
         }
 
-        // Evaluate integer expressions & float expressions (2 passes for cross-dependencies).
+        // Evaluate integer, float, and top-level vector expressions (2 passes for dependencies).
         for _ in 0..2 {
             for expr in &self.doc.int_expressions {
                 let v = eval_int_expr(expr.mask, &expr.values, &integers);
@@ -475,6 +523,14 @@ impl RcDocumentState {
                         integers.insert(expr.id, v as i32);
                     }
                 }
+            }
+            for vexpr in &self.doc.vector_expressions {
+                crate::three_d::vector_rpn::apply_vector_expression(
+                    vexpr.id,
+                    vexpr.dimension,
+                    &vexpr.program,
+                    &mut floats,
+                );
             }
         }
 
@@ -582,10 +638,13 @@ impl RcDocumentState {
             colors,
             float_arrays,
             images: self.images.clone(),
+            textures_3d: self.textures_3d.clone(),
             theme: self.theme,
             unit_scale,
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
+            orbit_3d: self.orbit_3d,
+            wireframe_3d: self.wireframe_3d,
         }
     }
 
@@ -617,9 +676,16 @@ pub fn logical_unit_scale(header: &RcHeader) -> f32 {
     }
 }
 
-/// Decodes embedded `.rc` bitmaps once into GPUI's BGRA [`RenderImage`] format.
-fn decode_render_images(doc: &RcDocument) -> HashMap<i32, Arc<RenderImage>> {
-    let mut out = HashMap::new();
+/// Decodes embedded `.rc` bitmaps once into both GPUI's BGRA [`RenderImage`] format and
+/// unpremultiplied ARGB [`Rc3DTexture`] buffers for `SET_TEXTURE_3D`.
+fn decode_document_bitmaps(
+    doc: &RcDocument,
+) -> (
+    HashMap<i32, Arc<RenderImage>>,
+    HashMap<i32, Arc<Rc3DTexture>>,
+) {
+    let mut images = HashMap::new();
+    let mut textures_3d = HashMap::new();
     for (&id, bm) in &doc.bitmaps {
         if bm.encoding != 0 || bm.data.is_empty() {
             continue;
@@ -640,13 +706,32 @@ fn decode_render_images(doc: &RcDocument) -> HashMap<i32, Arc<RenderImage>> {
             _ => None,
         };
         if let Some(mut img) = rgba_img {
+            let (w, h) = (img.width() as usize, img.height() as usize);
+            if doc.has_3d && w > 0 && h > 0 {
+                let mut pixels_argb = Vec::with_capacity(w * h);
+                for px in img.as_chunks::<4>().0 {
+                    let argb = ((px[3] as u32) << 24)
+                        | ((px[0] as u32) << 16)
+                        | ((px[1] as u32) << 8)
+                        | (px[2] as u32);
+                    pixels_argb.push(argb);
+                }
+                textures_3d.insert(
+                    id,
+                    Arc::new(Rc3DTexture {
+                        width: w,
+                        height: h,
+                        pixels_argb,
+                    }),
+                );
+            }
             // GPUI's `RenderImage` expects BGRA channel order.
             for pixel in img.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             let frame = Frame::new(img);
-            out.insert(id, Arc::new(RenderImage::new(smallvec![frame])));
+            images.insert(id, Arc::new(RenderImage::new(smallvec![frame])));
         }
     }
-    out
+    (images, textures_3d)
 }

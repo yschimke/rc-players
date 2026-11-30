@@ -26,6 +26,8 @@ actions!(
         NextDocument,
         PrevDocument,
         ToggleInspector,
+        ToggleWireframe3D,
+        ResetCamera3D,
         Quit,
     ]
 );
@@ -39,6 +41,8 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("right", NextDocument, None),
         KeyBinding::new("left", PrevDocument, None),
         KeyBinding::new("i", ToggleInspector, None),
+        KeyBinding::new("w", ToggleWireframe3D, None),
+        KeyBinding::new("0", ResetCamera3D, None),
         KeyBinding::new("q", Quit, None),
         KeyBinding::new("escape", Quit, None),
     ]);
@@ -199,7 +203,8 @@ impl RcWorkbenchView {
             s.set_theme(initial_theme, cx);
             s
         });
-        let player = cx.new(|cx| RcPlayerView::new(doc_state.clone(), cx));
+        let player =
+            cx.new(|cx| RcPlayerView::new(doc_state.clone(), cx).with_interactive_3d(true));
         cx.set_global(WorkbenchPalette::for_theme(initial_theme));
 
         let mut view = Self {
@@ -214,6 +219,13 @@ impl RcWorkbenchView {
         };
         view.attach_subscriptions(cx);
         view
+    }
+
+    pub fn set_wireframe_3d(&self, enabled: bool, cx: &mut Context<Self>) {
+        self.doc_state.update(cx, |s, cx| {
+            s.set_wireframe_3d(enabled);
+            cx.notify();
+        });
     }
 
     fn attach_subscriptions(&mut self, cx: &mut Context<Self>) {
@@ -240,14 +252,17 @@ impl RcWorkbenchView {
             return;
         }
         let theme = self.doc_state.read(cx).theme();
+        let wireframe = self.doc_state.read(cx).wireframe_3d();
         self.active_index = index;
         let doc = self.docs[index].doc.clone();
         self.doc_state = cx.new(|cx| {
             let mut s = RcDocumentState::new(doc);
             s.set_theme(theme, cx);
+            s.set_wireframe_3d(wireframe);
             s
         });
-        self.player = cx.new(|cx| RcPlayerView::new(self.doc_state.clone(), cx));
+        self.player =
+            cx.new(|cx| RcPlayerView::new(self.doc_state.clone(), cx).with_interactive_3d(true));
         self.recent_events.clear();
         self.attach_subscriptions(cx);
         cx.notify();
@@ -291,6 +306,24 @@ impl RcWorkbenchView {
         cx.notify();
     }
 
+    fn on_toggle_wireframe(
+        &mut self,
+        _: &ToggleWireframe3D,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.doc_state.update(cx, |s, cx| s.toggle_wireframe_3d(cx));
+    }
+
+    fn on_reset_camera_3d(
+        &mut self,
+        _: &ResetCamera3D,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.doc_state.update(cx, |s, cx| s.reset_camera_3d(cx));
+    }
+
     fn on_quit(&mut self, _: &Quit, _window: &mut Window, cx: &mut Context<Self>) {
         cx.quit();
     }
@@ -309,55 +342,69 @@ impl Render for RcWorkbenchView {
         let doc = state_ref.document().clone();
         let theme = state_ref.theme();
         let (logical_w, logical_h) = state_ref.logical_size();
+        let orbit_3d = state_ref.orbit_3d();
+        let wireframe_3d = state_ref.wireframe_3d();
         let active_label = self.docs[self.active_index].label.clone();
 
         let state_for_theme = self.doc_state.clone();
         let state_for_reset = self.doc_state.clone();
+        let state_for_wireframe = self.doc_state.clone();
+        let state_for_cam_reset = self.doc_state.clone();
         let weak_self = cx.entity().downgrade();
+
+        let mut header_left = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(palette.text)
+                    .child(active_label),
+            )
+            .child(MetricChip {
+                label: "v".into(),
+                value: format!(
+                    "{}.{}.{}",
+                    doc.header.major, doc.header.minor, doc.header.patch
+                )
+                .into(),
+                palette,
+            })
+            .child(MetricChip {
+                label: "size".into(),
+                value: format!("{:.0}x{:.0}", logical_w, logical_h).into(),
+                palette,
+            })
+            .child(MetricChip {
+                label: "ops".into(),
+                value: format!("{}", doc.operation_count).into(),
+                palette,
+            });
+
+        if doc.has_3d {
+            header_left = header_left.child(MetricChip {
+                label: "3d".into(),
+                value: format!("{}m/{}d", doc.three_d_mesh_count, doc.three_d_draw_count).into(),
+                palette,
+            });
+        }
 
         let mut toolbar = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .justify_between()
+            .gap_2()
             .px_3()
             .py_2()
             .bg(palette.panel_bg)
             .border_b_1()
             .border_color(palette.border)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(palette.text)
-                            .child(active_label),
-                    )
-                    .child(MetricChip {
-                        label: "v".into(),
-                        value: format!(
-                            "{}.{}.{}",
-                            doc.header.major, doc.header.minor, doc.header.patch
-                        )
-                        .into(),
-                        palette,
-                    })
-                    .child(MetricChip {
-                        label: "size".into(),
-                        value: format!("{:.0}x{:.0}", logical_w, logical_h).into(),
-                        palette,
-                    })
-                    .child(MetricChip {
-                        label: "ops".into(),
-                        value: format!("{}", doc.operation_count).into(),
-                        palette,
-                    }),
-            );
+            .child(header_left);
 
         let mut controls = div().flex().flex_row().items_center().gap_1p5();
         if self.docs.len() > 1 {
@@ -384,6 +431,28 @@ impl Render for RcWorkbenchView {
                             w_next.update(cx, |this, cx| this.on_next_doc(&NextDocument, w, cx));
                     },
                 ));
+        }
+        if doc.has_3d {
+            controls = controls.child(PillButton::new(
+                "toggle-wireframe-3d",
+                "Wireframe",
+                wireframe_3d,
+                palette,
+                move |_w, cx| {
+                    state_for_wireframe.update(cx, |s, cx| s.toggle_wireframe_3d(cx));
+                },
+            ));
+            if !orbit_3d.is_identity() {
+                controls = controls.child(PillButton::new(
+                    "reset-camera-3d",
+                    "Reset 3D",
+                    false,
+                    palette,
+                    move |_w, cx| {
+                        state_for_cam_reset.update(cx, |s, cx| s.reset_camera_3d(cx));
+                    },
+                ));
+            }
         }
         let w_insp = weak_self.clone();
         controls = controls
@@ -505,6 +574,21 @@ impl Render for RcWorkbenchView {
                     doc.paths.len(),
                     doc.texts.len()
                 )));
+            if doc.has_3d {
+                diag = diag
+                    .child(div().text_color(palette.text).child(format!(
+                        "3D: {} meshes, {} draws{}",
+                        doc.three_d_mesh_count,
+                        doc.three_d_draw_count,
+                        if wireframe_3d { " (wireframe)" } else { "" }
+                    )))
+                    .child(div().text_color(palette.muted).child(format!(
+                        "Orbit: yaw={:.0}° pitch={:.0}° zoom={:.2}x (drag/scroll)",
+                        orbit_3d.yaw_rad.to_degrees(),
+                        orbit_3d.pitch_rad.to_degrees(),
+                        orbit_3d.zoom
+                    )));
+            }
             if !doc.unsupported_ops.is_empty() {
                 diag = diag.child(
                     div()
@@ -552,6 +636,8 @@ impl Render for RcWorkbenchView {
             .on_action(cx.listener(Self::on_next_doc))
             .on_action(cx.listener(Self::on_prev_doc))
             .on_action(cx.listener(Self::on_toggle_inspector))
+            .on_action(cx.listener(Self::on_toggle_wireframe))
+            .on_action(cx.listener(Self::on_reset_camera_3d))
             .on_action(cx.listener(Self::on_quit))
             .flex()
             .flex_col()

@@ -39,9 +39,21 @@ pub struct RcDocument {
     pub paths: HashMap<i32, RcPath>,
     pub click_areas: Vec<RcClickArea>,
     pub component_values: Vec<RcComponentValue>,
+    pub vector_expressions: Vec<RcVectorExpr>,
     pub operation_count: usize,
     pub unsupported_ops: Vec<RcUnsupportedOp>,
     pub uses_moving_system_vars: bool,
+    pub has_3d: bool,
+    pub three_d_draw_count: usize,
+    pub three_d_mesh_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct RcVectorExpr {
+    pub id: i32,
+    pub dimension: u8,
+    pub flags: u8,
+    pub program: Vec<FloatWord>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -591,4 +603,66 @@ pub enum RcDrawCommand {
         paint: RcPaint,
     },
     DrawContent,
+    ThreeD(Rc3DCommand),
+}
+
+/// Draft 3D extension commands (`androidx.remote.draft-3d`, opcodes 110–118 and 120),
+/// preserved in document order alongside 2D draw commands.
+#[derive(Debug, Clone)]
+pub enum Rc3DCommand {
+    DefineMesh {
+        id: i32,
+        indices: Vec<i32>,
+        verts: Vec<f32>,
+        normals: Vec<f32>,
+        uv: Vec<f32>,
+    },
+    SetCamera {
+        projection: i32,
+        proj_params: Vec<FloatWord>,
+        view_params: Vec<FloatWord>,
+    },
+    MatrixOp {
+        sub: i32,
+        args: Vec<FloatWord>,
+    },
+    DrawMesh {
+        mesh_id: i32,
+        mode: i32,
+        paint: RcPaint,
+    },
+    PaintState {
+        sub: i32,
+        params: Vec<FloatWord>,
+    },
+    SetLights {
+        types: Vec<i32>,
+        colors: Vec<u32>,
+        params: Vec<FloatWord>,
+    },
+    VectorExpression {
+        id: i32,
+        dimension: u8,
+        flags: u8,
+        program: Vec<FloatWord>,
+    },
+    MeshExpression {
+        id: i32,
+        surface_type: i32,
+        flags: i32,
+        params: Vec<FloatWord>,
+        position: Vec<Vec<FloatWord>>,
+        normal: Vec<Vec<FloatWord>>,
+        uv: Vec<Vec<FloatWord>>,
+    },
+    SetTexture {
+        bitmap_id: i32,
+    },
+    MeshPrimitive {
+        id: i32,
+        prim_type: i32,
+        segments: FloatWord,
+        flags: i32,
+        channels: Vec<Vec<FloatWord>>,
+    },
 }

@@ -186,9 +186,39 @@ impl FloatWord {
         }
     }
 
+    /// Returns the 3D vector-expression operator index (100..=107) if this word is a vector opcode.
+    pub fn vector_operator(self) -> Option<u32> {
+        if !self.is_nan_encoded() {
+            return None;
+        }
+        let payload = self.0 & Self::PAYLOAD_MASK;
+        if (Self::OPERATOR_OFFSET + three_d::OP_VBUILD2..=Self::OPERATOR_OFFSET + three_d::OP_VNORM)
+            .contains(&payload)
+        {
+            Some(payload - Self::OPERATOR_OFFSET)
+        } else {
+            None
+        }
+    }
+
+    /// Returns whether this word is either a scalar float RPN operator or a vector RPN operator.
+    pub fn is_any_operator(self) -> bool {
+        self.float_operator().is_some() || self.vector_operator().is_some()
+    }
+
+    /// Creates the NaN-boxed word for a scalar or vector RPN operator index (`1..=107`).
+    pub fn operator_word(op_index: u32) -> Self {
+        Self(0xff80_0000 | (Self::OPERATOR_OFFSET + op_index))
+    }
+
+    /// Creates a NaN-boxed variable reference word for `id`.
+    pub fn reference(id: i32) -> Self {
+        Self(0x7fc0_0000 | ((id as u32) & Self::REFERENCE_MASK))
+    }
+
     /// Returns the referenced variable ID if this word is a NaN-boxed reference (and not an operator).
     pub fn reference_id(self) -> Option<i32> {
-        if !self.is_nan_encoded() || self.float_operator().is_some() {
+        if !self.is_nan_encoded() || self.is_any_operator() {
             return None;
         }
         Some((self.0 & Self::REFERENCE_MASK) as i32)
@@ -418,6 +448,16 @@ pub mod opcode {
             MODIFIER_BORDER => "BorderModifier",
             MODIFIER_CLIP_RECT => "ClipRectModifier",
             MODIFIER_CLIP_PATH => "ClipPathModifier",
+            super::opcode3d::DEFINE_MESH_3D => "DefineMesh3D",
+            super::opcode3d::SET_CAMERA_3D => "SetCamera3D",
+            super::opcode3d::MATRIX_3D_OP => "Matrix3DOp",
+            super::opcode3d::DRAW_MESH_3D => "DrawMesh3D",
+            super::opcode3d::PAINT_3D_STATE => "Paint3DState",
+            super::opcode3d::SET_LIGHTS_3D => "SetLights3D",
+            super::opcode3d::VECTOR_EXPRESSION => "VectorExpression",
+            super::opcode3d::MESH_EXPRESSION_3D => "MeshExpression3D",
+            super::opcode3d::SET_TEXTURE_3D => "SetTexture3D",
+            super::opcode3d::MESH_PRIMITIVE_3D => "MeshPrimitive3D",
             DATA_PATH => "PathData",
             DRAW_PATH => "DrawPath",
             DRAW_TWEEN_PATH => "DrawTweenPath",
@@ -808,4 +848,113 @@ pub mod graphics_layer_attr {
     pub const SHAPE: u32 = 20;
     pub const SHAPE_RADIUS: u32 = 21;
     pub const COUNT: usize = 22;
+}
+
+/// Draft 3D extension opcodes (`androidx.remote.draft-3d`, AndroidX `ag/4108133`).
+/// Opcode 119 is unassigned in the draft.
+pub mod opcode3d {
+    pub const DEFINE_MESH_3D: u8 = 110;
+    pub const SET_CAMERA_3D: u8 = 111;
+    pub const MATRIX_3D_OP: u8 = 112;
+    pub const DRAW_MESH_3D: u8 = 113;
+    pub const PAINT_3D_STATE: u8 = 114;
+    pub const SET_LIGHTS_3D: u8 = 115;
+    pub const VECTOR_EXPRESSION: u8 = 116;
+    pub const MESH_EXPRESSION_3D: u8 = 117;
+    pub const SET_TEXTURE_3D: u8 = 118;
+    pub const MESH_PRIMITIVE_3D: u8 = 120;
+}
+
+/// Named payload constants for the draft 3D extension (`Rc3D`, `RcPrimitive3D`, `RcVectorRpn`).
+pub mod three_d {
+    // Camera projections
+    pub const PROJECTION_PERSPECTIVE: i32 = 0;
+    pub const PROJECTION_ORTHO: i32 = 1;
+
+    // Model matrix operations
+    pub const M3_IDENTITY: i32 = 0;
+    pub const M3_TRANSLATE: i32 = 1;
+    pub const M3_SCALE: i32 = 2;
+    pub const M3_ROTATE_AXIS: i32 = 3;
+    pub const M3_MULTIPLY: i32 = 4;
+
+    // Light types
+    pub const LIGHT_DIRECTIONAL: i32 = 0;
+    pub const LIGHT_POINT: i32 = 1;
+
+    // Paint 3D state sub-ops
+    pub const P3_CLEAR_DEPTH: i32 = 0;
+    pub const P3_MATERIAL: i32 = 1;
+    pub const P3_DEPTH_BIAS: i32 = 2;
+
+    // Render modes and wireframe flags
+    pub const MODE_SOFTWARE_FLAT: i32 = 0;
+    pub const MODE_SOFTWARE_SMOOTH: i32 = 1;
+    pub const MODE_CANVAS_FLAT: i32 = 2;
+    pub const MODE_CANVAS_SMOOTH: i32 = 3;
+    pub const MODE_DRAWMESH_FLAT: i32 = 4;
+    pub const MODE_DRAWMESH_SMOOTH: i32 = 5;
+    pub const MODE_GL_FLAT: i32 = 6;
+    pub const MODE_GL_SMOOTH: i32 = 7;
+    pub const MODE_DRAWMESH_ZBUF_FLAT: i32 = 8;
+    pub const MODE_DRAWMESH_ZBUF_SMOOTH: i32 = 9;
+    pub const MODE_CANVAS_ZBUF_FLAT: i32 = 10;
+    pub const MODE_CANVAS_ZBUF_SMOOTH: i32 = 11;
+
+    pub const MODE_SMOOTH_MASK: i32 = 0x1;
+    pub const MODE_WIREFRAME: i32 = 0x100;
+    pub const WIRE_EDGE0: i32 = 0x200;
+    pub const WIRE_EDGE1: i32 = 0x400;
+    pub const WIRE_EDGE2: i32 = 0x800;
+    pub const WIRE_EDGE_MASK: i32 = WIRE_EDGE0 | WIRE_EDGE1 | WIRE_EDGE2;
+
+    // Mesh expression surface families
+    pub const SURFACE_GENERAL: i32 = 0;
+    pub const SURFACE_HEIGHT_FIELD: i32 = 1;
+    pub const SURFACE_SPHERE: i32 = 2;
+    pub const SURFACE_CYLINDER: i32 = 3;
+    pub const SURFACE_FLAG_FLIP_WINDING: i32 = 0x1;
+
+    // Parametric primitive types (0..=22)
+    pub const PRIM_SPHERE: i32 = 0;
+    pub const PRIM_CYLINDER: i32 = 1;
+    pub const PRIM_CONE: i32 = 2;
+    pub const PRIM_CUBE: i32 = 3;
+    pub const PRIM_ROUNDED_CUBE: i32 = 4;
+    pub const PRIM_SPHERICAL_SECTOR: i32 = 5;
+    pub const PRIM_SPHERICAL_DOME: i32 = 6;
+    pub const PRIM_TUBE: i32 = 7;
+    pub const PRIM_CAP_TUBE: i32 = 8;
+    pub const PRIM_PROFILE_TUBE: i32 = 9;
+    pub const PRIM_TORUS: i32 = 10;
+    pub const PRIM_PLANE: i32 = 11;
+    pub const PRIM_EXTRUDE_CIRCLE: i32 = 12;
+    pub const PRIM_EXTRUDE_SECTOR: i32 = 13;
+    pub const PRIM_EXTRUDE_SEGMENT: i32 = 14;
+    pub const PRIM_EXTRUDE_ARC: i32 = 15;
+    pub const PRIM_EXTRUDE_ROUNDED_RECT: i32 = 16;
+    pub const PRIM_EXTRUDE_SQUIRCLE: i32 = 17;
+    pub const PRIM_EXTRUDE_PATH: i32 = 18;
+    pub const PRIM_LATHE: i32 = 19;
+    pub const PRIM_SWEEP: i32 = 20;
+    pub const PRIM_HELIX: i32 = 21;
+    pub const PRIM_ICOSPHERE: i32 = 22;
+
+    // Primitive flags
+    pub const FLAG_SPLINE: i32 = 0x1;
+    pub const FLAG_TUBE_LEGACY: i32 = 0x2;
+    pub const FLAG_TUBE_PATH_DENSITY: i32 = 0x4;
+    pub const FLAG_TUBE_CAP: i32 = 0x8;
+    pub const FLAG_UV_SHIFT: i32 = 4;
+    pub const FLAG_UV_MASK: i32 = 0x3 << 4;
+
+    // Vector RPN operator offsets (relative to FloatWord::OPERATOR_OFFSET)
+    pub const OP_VBUILD2: u32 = 100;
+    pub const OP_VBUILD3: u32 = 101;
+    pub const OP_VBUILD4: u32 = 102;
+    pub const OP_VDOT: u32 = 103;
+    pub const OP_VCROSS: u32 = 104;
+    pub const OP_VLEN: u32 = 105;
+    pub const OP_VLENSQ: u32 = 106;
+    pub const OP_VNORM: u32 = 107;
 }

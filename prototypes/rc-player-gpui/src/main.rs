@@ -5,8 +5,8 @@ use std::sync::Arc;
 use gpui::{App, Bounds, Focusable, WindowBounds, WindowOptions, prelude::*, px, size};
 
 use rc_player_gpui::{
-    LoadedRcDoc, RcDocumentState, RcPlayerView, RcThemeMode, RcWorkbenchView, bind_default_keys,
-    decode_document, dump_document,
+    DecodeOptions, LoadedRcDoc, RcDocumentState, RcPlayerView, RcThemeMode, RcWorkbenchView,
+    bind_default_keys, decode_document_with_options, dump_document,
 };
 
 struct CliArgs {
@@ -14,6 +14,8 @@ struct CliArgs {
     dump: bool,
     bare: bool,
     show_inspector: bool,
+    enable_3d: bool,
+    wireframe: bool,
     theme: RcThemeMode,
 }
 
@@ -23,6 +25,8 @@ fn parse_args() -> Result<CliArgs, String> {
     let mut dump = false;
     let mut bare = false;
     let mut show_inspector = true;
+    let mut enable_3d = true;
+    let mut wireframe = false;
     let mut theme = RcThemeMode::Light;
 
     while let Some(arg) = args.next() {
@@ -34,6 +38,8 @@ fn parse_args() -> Result<CliArgs, String> {
             "--dump" => dump = true,
             "--bare" => bare = true,
             "--no-inspector" => show_inspector = false,
+            "--no-3d" => enable_3d = false,
+            "--wireframe" => wireframe = true,
             "--theme" => {
                 let v = args
                     .next()
@@ -56,6 +62,8 @@ fn parse_args() -> Result<CliArgs, String> {
         dump,
         bare,
         show_inspector,
+        enable_3d,
+        wireframe,
         theme,
     })
 }
@@ -69,11 +77,15 @@ fn print_usage() {
            --dump            Decode and print structural tree to stdout, then exit\n\
            --bare            Render only the .rc document at its logical size (no viewer chrome)\n\
            --no-inspector    Start with the inspector sidebar collapsed\n\
+           --no-3d           Disable the draft 3D extension (reject opcodes 110–118, 120)\n\
+           --wireframe       Override 3D meshes to hidden-line wireframe mode\n\
            --theme <MODE>    Initial theme: light (default) or dark\n\
            -h, --help        Show this help message\n\n\
          KEYBINDINGS (workbench mode):\n\
            Cmd/Ctrl-D        Toggle Light/Dark theme\n\
-           R                 Reset document state\n\
+           R                 Reset document state & 3D camera\n\
+           W                 Toggle 3D wireframe overlay\n\
+           0                 Reset 3D camera orbit\n\
            Left / Right      Previous / next loaded .rc document\n\
            I                 Toggle inspector panel\n\
            Q / Esc           Quit"
@@ -140,6 +152,9 @@ fn main() -> ExitCode {
         }
     };
 
+    let decode_opts = DecodeOptions {
+        enable_3d: cli.enable_3d,
+    };
     let mut loaded: Vec<LoadedRcDoc> = Vec::new();
     for path in rc_files {
         let bytes = match std::fs::read(&path) {
@@ -149,7 +164,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let doc = match decode_document(&bytes) {
+        let doc = match decode_document_with_options(&bytes, decode_opts) {
             Ok(d) => Arc::new(d),
             Err(e) => {
                 eprintln!("error decoding {}: {e}", path.display());
@@ -174,6 +189,7 @@ fn main() -> ExitCode {
     let bare = cli.bare;
     let initial_theme = cli.theme;
     let show_inspector = cli.show_inspector;
+    let wireframe = cli.wireframe;
 
     gpui_platform::application().run(move |cx: &mut App| {
         bind_default_keys(cx);
@@ -183,6 +199,7 @@ fn main() -> ExitCode {
             let state = cx.new(|cx| {
                 let mut s = RcDocumentState::new(first);
                 s.set_theme(initial_theme, cx);
+                s.set_wireframe_3d(wireframe);
                 s
             });
             let (w, h) = state.read(cx).logical_size();
@@ -199,7 +216,7 @@ fn main() -> ExitCode {
         } else {
             let first_state = RcDocumentState::new(loaded[0].doc.clone());
             let (doc_w, doc_h) = first_state.logical_size();
-            let win_w = (doc_w + if show_inspector { 340.0 } else { 120.0 }).max(760.0);
+            let win_w = (doc_w + if show_inspector { 340.0 } else { 120.0 }).max(880.0);
             let win_h = (doc_h + 140.0).max(540.0);
             let bounds = Bounds::centered(None, size(px(win_w), px(win_h)), cx);
             let docs = loaded;
@@ -209,8 +226,13 @@ fn main() -> ExitCode {
                     ..Default::default()
                 },
                 move |window, cx| {
-                    let view =
-                        cx.new(|cx| RcWorkbenchView::new(docs, initial_theme, show_inspector, cx));
+                    let view = cx.new(|cx| {
+                        let v = RcWorkbenchView::new(docs, initial_theme, show_inspector, cx);
+                        if wireframe {
+                            v.set_wireframe_3d(true, cx);
+                        }
+                        v
+                    });
                     let focus_handle = view.read(cx).focus_handle(cx);
                     window.focus(&focus_handle, cx);
                     view

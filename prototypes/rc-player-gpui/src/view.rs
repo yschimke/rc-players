@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement, IntoElement, Length, ObjectFit, ParentElement, Position, Render,
-    StatefulInteractiveElement, Style, Styled, StyledImage, Subscription, Window, div, img, point,
-    px, relative,
+    InteractiveElement, IntoElement, Length, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, ParentElement, Pixels, Point, Position, Render, ScrollDelta,
+    ScrollEvent, StatefulInteractiveElement, Style, Styled, StyledImage, Subscription, Window, div,
+    img, point, px, relative,
 };
 
 use crate::canvas::RcCanvasElement;
@@ -23,6 +24,8 @@ use crate::wire::{dim_type, positioning, visibility};
 /// Stateful GPUI view observing an [`Entity<RcDocumentState>`] and rendering it into GPUI elements.
 pub struct RcPlayerView {
     state: Entity<RcDocumentState>,
+    interactive_3d: bool,
+    drag_anchor: Option<Point<Pixels>>,
     _subscription: Subscription,
 }
 
@@ -33,8 +36,16 @@ impl RcPlayerView {
         });
         Self {
             state,
+            interactive_3d: false,
+            drag_anchor: None,
             _subscription: subscription,
         }
+    }
+
+    /// Enables GPUI mouse-drag orbit and scroll-wheel zoom when the document contains 3D ops.
+    pub fn with_interactive_3d(mut self, enabled: bool) -> Self {
+        self.interactive_3d = enabled;
+        self
     }
 
     pub fn state(&self) -> &Entity<RcDocumentState> {
@@ -65,15 +76,52 @@ impl Render for RcPlayerView {
         );
 
         let (w, h) = self.state.read(cx).logical_size();
-        div()
+        let mut viewport = div()
             .id("rc-player-viewport")
             .relative()
             .overflow_hidden()
             .w(px(w))
             .h(px(h))
             .flex()
-            .flex_col()
-            .child(root_el)
+            .flex_col();
+
+        if self.interactive_3d && snap.doc.has_3d {
+            viewport = viewport
+                .cursor_grab()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
+                        this.drag_anchor = Some(ev.position);
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                    if let Some(prev) = this.drag_anchor {
+                        let dx = f32::from(ev.position.x - prev.x);
+                        let dy = f32::from(ev.position.y - prev.y);
+                        this.drag_anchor = Some(ev.position);
+                        this.state
+                            .update(cx, |s, cx| s.orbit_by(dx * 0.01, dy * 0.01, cx));
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev: &MouseUpEvent, _window, _cx| {
+                        this.drag_anchor = None;
+                    }),
+                )
+                .on_scroll(cx.listener(|this, ev: &ScrollEvent, _window, cx| {
+                    let delta_y = match ev.delta {
+                        ScrollDelta::Lines(p) => p.y * 16.0,
+                        ScrollDelta::Pixels(p) => f32::from(p.y),
+                    };
+                    if delta_y.abs() > 0.01 {
+                        let factor = (1.0 + delta_y * 0.0025).clamp(0.75, 1.35);
+                        this.state.update(cx, |s, cx| s.zoom_by(factor, cx));
+                    }
+                }));
+        }
+
+        viewport.child(root_el)
     }
 }
 

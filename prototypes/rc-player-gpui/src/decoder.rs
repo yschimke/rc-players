@@ -38,8 +38,41 @@ struct RawTextStyle {
     bools: HashMap<u8, bool>,
 }
 
-/// Decodes a Remote Compose `.rc` binary payload into an [`RcDocument`].
+/// Options controlling which optional wire extensions are accepted when decoding `.rc` streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeOptions {
+    /// Enable the draft 3D extension (`androidx.remote.draft-3d`, opcodes 110–118 and 120).
+    pub enable_3d: bool,
+}
+
+impl DecodeOptions {
+    /// Decode only core AndroidX operations; draft 3D opcodes fail with `WireError::Unsupported`.
+    pub const fn core_only() -> Self {
+        Self { enable_3d: false }
+    }
+
+    /// Decode core operations plus the draft 3D extension.
+    pub const fn with_3d() -> Self {
+        Self { enable_3d: true }
+    }
+}
+
+impl Default for DecodeOptions {
+    fn default() -> Self {
+        Self::with_3d()
+    }
+}
+
+/// Decodes a Remote Compose `.rc` binary payload into an [`RcDocument`] with default extensions.
 pub fn decode_document(bytes: &[u8]) -> Result<RcDocument, WireError> {
+    decode_document_with_options(bytes, DecodeOptions::default())
+}
+
+/// Decodes a Remote Compose `.rc` binary payload with explicit [`DecodeOptions`].
+pub fn decode_document_with_options(
+    bytes: &[u8],
+    options: DecodeOptions,
+) -> Result<RcDocument, WireError> {
     let mut r = WireReader::new(bytes);
 
     let first_op = r.read_u8("header opcode")?;
@@ -69,6 +102,7 @@ pub fn decode_document(bytes: &[u8]) -> Result<RcDocument, WireError> {
     let mut paths: HashMap<i32, RcPath> = HashMap::new();
     let mut click_areas: Vec<RcClickArea> = Vec::new();
     let mut component_values: Vec<RcComponentValue> = Vec::new();
+    let mut vector_expressions: Vec<RcVectorExpr> = Vec::new();
     let mut text_styles: HashMap<i32, RawTextStyle> = HashMap::new();
     let mut unsupported_ops: Vec<RcUnsupportedOp> = Vec::new();
 
@@ -79,6 +113,9 @@ pub fn decode_document(bytes: &[u8]) -> Result<RcDocument, WireError> {
     let mut implicit_canvas: Option<RcNode> = None;
     let mut operation_count: usize = 1;
     let mut uses_moving_system_vars = false;
+    let mut has_3d = false;
+    let mut three_d_draw_count: usize = 0;
+    let mut three_d_mesh_count: usize = 0;
 
     while !r.is_at_end() {
         if operation_count >= MAX_OPERATIONS {
@@ -2223,6 +2260,64 @@ pub fn decode_document(bytes: &[u8]) -> Result<RcDocument, WireError> {
                 let _h = r.read_float_word("comp_start.h")?;
             }
 
+            opcode3d::DEFINE_MESH_3D
+            | opcode3d::SET_CAMERA_3D
+            | opcode3d::MATRIX_3D_OP
+            | opcode3d::DRAW_MESH_3D
+            | opcode3d::PAINT_3D_STATE
+            | opcode3d::SET_LIGHTS_3D
+            | opcode3d::VECTOR_EXPRESSION
+            | opcode3d::MESH_EXPRESSION_3D
+            | opcode3d::SET_TEXTURE_3D
+            | opcode3d::MESH_PRIMITIVE_3D => {
+                if !options.enable_3d {
+                    return Err(WireError::Unsupported {
+                        opcode: op,
+                        name: opcode::name(op),
+                        offset: op_offset,
+                        reason: "draft 3D extension is disabled (DecodeOptions::enable_3d = false)"
+                            .into(),
+                    });
+                }
+                let cmd = decode_3d_command(op, &mut r, &paint, &mut uses_moving_system_vars)?;
+                if !in_ignored {
+                    has_3d = true;
+                    match &cmd {
+                        Rc3DCommand::DefineMesh { .. }
+                        | Rc3DCommand::MeshPrimitive { .. }
+                        | Rc3DCommand::MeshExpression { .. } => {
+                            three_d_mesh_count += 1;
+                        }
+                        Rc3DCommand::DrawMesh { .. } => {
+                            three_d_draw_count += 1;
+                        }
+                        Rc3DCommand::VectorExpression {
+                            id,
+                            dimension,
+                            flags,
+                            program,
+                        } => {
+                            // Also register top-level vector expressions so declarative layout
+                            // nodes can read their outputs during snapshot evaluation.
+                            if scopes.is_empty() {
+                                vector_expressions.push(RcVectorExpr {
+                                    id: *id,
+                                    dimension: *dimension,
+                                    flags: *flags,
+                                    program: program.clone(),
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                    push_draw(
+                        &mut scopes,
+                        &mut implicit_canvas,
+                        RcDrawCommand::ThreeD(cmd),
+                    );
+                }
+            }
+
             other => {
                 return Err(WireError::Unsupported {
                     opcode: other,
@@ -2281,10 +2376,274 @@ pub fn decode_document(bytes: &[u8]) -> Result<RcDocument, WireError> {
         paths,
         click_areas,
         component_values,
+        vector_expressions,
         operation_count,
         unsupported_ops,
         uses_moving_system_vars,
+        has_3d,
+        three_d_draw_count,
+        three_d_mesh_count,
     })
+}
+
+const MAX_3D_INDICES: usize = 600_000;
+const MAX_3D_VERT_FLOATS: usize = 3 * 200_000;
+const MAX_3D_LIGHTS: usize = 32;
+const MAX_3D_CHANNELS: usize = 8;
+const MAX_3D_EXPRESSION: usize = 4096;
+const MAX_3D_GROUP: usize = 8;
+const MAX_3D_VECTOR_PROGRAM: usize = 512;
+
+fn scan_moving_word(word: FloatWord, uses_moving: &mut bool) {
+    if let Some(ref_id) = word.reference_id()
+        && system_var::is_moving(ref_id)
+    {
+        *uses_moving = true;
+    }
+}
+
+fn read_3d_words(
+    r: &mut WireReader<'_>,
+    field: &str,
+    max: usize,
+    uses_moving: &mut bool,
+) -> Result<Vec<FloatWord>, WireError> {
+    let count = r.read_count(field, max)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let w = r.read_float_word(field)?;
+        scan_moving_word(w, uses_moving);
+        out.push(w);
+    }
+    Ok(out)
+}
+
+fn read_3d_literal_floats(
+    r: &mut WireReader<'_>,
+    field: &str,
+    count: usize,
+) -> Result<Vec<f32>, WireError> {
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(f32::from_bits(r.read_u32(field)?));
+    }
+    Ok(out)
+}
+
+fn read_3d_group(
+    r: &mut WireReader<'_>,
+    field: &str,
+    uses_moving: &mut bool,
+) -> Result<Vec<Vec<FloatWord>>, WireError> {
+    let count = r.read_count(field, MAX_3D_GROUP)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(read_3d_words(r, field, MAX_3D_EXPRESSION, uses_moving)?);
+    }
+    Ok(out)
+}
+
+fn decode_3d_command(
+    op: u8,
+    r: &mut WireReader<'_>,
+    paint: &RcPaint,
+    uses_moving: &mut bool,
+) -> Result<Rc3DCommand, WireError> {
+    match op {
+        opcode3d::DEFINE_MESH_3D => {
+            let id = r.read_i32("mesh3d.id")?;
+            let index_count = r.read_count("mesh3d.indices", MAX_3D_INDICES)?;
+            if !index_count.is_multiple_of(3) {
+                return Err(r.malformed(format!(
+                    "DefineMesh3D index count {index_count} is not a multiple of 3"
+                )));
+            }
+            let mut indices = Vec::with_capacity(index_count);
+            for _ in 0..index_count {
+                indices.push(r.read_i32("mesh3d.index")?);
+            }
+            let vert_count = r.read_count("mesh3d.verts", MAX_3D_VERT_FLOATS)?;
+            if !vert_count.is_multiple_of(3) {
+                return Err(r.malformed(format!(
+                    "DefineMesh3D vertex float count {vert_count} is not xyz triples"
+                )));
+            }
+            let verts = read_3d_literal_floats(r, "mesh3d.verts", vert_count)?;
+            let normal_count = r.read_count("mesh3d.normals", MAX_3D_VERT_FLOATS)?;
+            if normal_count != 0 && normal_count != vert_count {
+                return Err(r.malformed(format!(
+                    "DefineMesh3D normals ({normal_count}) do not match vertices ({vert_count})"
+                )));
+            }
+            let normals = read_3d_literal_floats(r, "mesh3d.normals", normal_count)?;
+            let uv_count = r.read_count("mesh3d.uv", MAX_3D_VERT_FLOATS)?;
+            let expected_uv = (vert_count / 3) * 2;
+            if uv_count != 0 && uv_count != expected_uv {
+                return Err(r.malformed(format!(
+                    "DefineMesh3D UV ({uv_count}) does not match {} vertices",
+                    vert_count / 3
+                )));
+            }
+            let uv = read_3d_literal_floats(r, "mesh3d.uv", uv_count)?;
+            let max_vertex = (vert_count / 3) as i32;
+            for &idx in &indices {
+                if idx < 0 || idx >= max_vertex {
+                    return Err(r.malformed(format!(
+                        "DefineMesh3D index {idx} out of range 0..{max_vertex}"
+                    )));
+                }
+            }
+            Ok(Rc3DCommand::DefineMesh {
+                id,
+                indices,
+                verts,
+                normals,
+                uv,
+            })
+        }
+        opcode3d::SET_CAMERA_3D => {
+            let projection = r.read_i32("cam3d.projection")?;
+            let proj_params = read_3d_words(r, "cam3d.proj_params", 16, uses_moving)?;
+            let view_params = read_3d_words(r, "cam3d.view_params", 16, uses_moving)?;
+            Ok(Rc3DCommand::SetCamera {
+                projection,
+                proj_params,
+                view_params,
+            })
+        }
+        opcode3d::MATRIX_3D_OP => {
+            let sub = r.read_i32("mat3d.sub")?;
+            let args = read_3d_words(r, "mat3d.args", 16, uses_moving)?;
+            Ok(Rc3DCommand::MatrixOp { sub, args })
+        }
+        opcode3d::DRAW_MESH_3D => {
+            let mesh_id = r.read_i32("draw3d.mesh_id")?;
+            let mode = r.read_i32("draw3d.mode")?;
+            Ok(Rc3DCommand::DrawMesh {
+                mesh_id,
+                mode,
+                paint: paint.clone(),
+            })
+        }
+        opcode3d::PAINT_3D_STATE => {
+            let sub = r.read_i32("paint3d.sub")?;
+            let params = read_3d_words(r, "paint3d.params", 8, uses_moving)?;
+            Ok(Rc3DCommand::PaintState { sub, params })
+        }
+        opcode3d::SET_LIGHTS_3D => {
+            let count = r.read_count("lights3d.count", MAX_3D_LIGHTS)?;
+            let mut types = Vec::with_capacity(count);
+            let mut colors = Vec::with_capacity(count);
+            for _ in 0..count {
+                types.push(r.read_i32("lights3d.type")?);
+                colors.push(r.read_u32("lights3d.color")?);
+            }
+            let params = read_3d_words(r, "lights3d.params", MAX_3D_LIGHTS * 4, uses_moving)?;
+            Ok(Rc3DCommand::SetLights {
+                types,
+                colors,
+                params,
+            })
+        }
+        opcode3d::VECTOR_EXPRESSION => {
+            let id = r.read_i32("vec_expr.id")?;
+            let dimension = r.read_u8("vec_expr.dimension")?;
+            if !(1..=4).contains(&dimension) {
+                return Err(r.malformed(format!(
+                    "VectorExpression dimension {dimension} is not in 1..=4"
+                )));
+            }
+            let flags = r.read_u8("vec_expr.flags")?;
+            let length = r.read_u16("vec_expr.length")? as usize;
+            if length > MAX_3D_VECTOR_PROGRAM {
+                return Err(r.malformed(format!(
+                    "VectorExpression program length {length} exceeds {MAX_3D_VECTOR_PROGRAM}"
+                )));
+            }
+            let mut program = Vec::with_capacity(length);
+            for _ in 0..length {
+                let w = r.read_float_word("vec_expr.word")?;
+                scan_moving_word(w, uses_moving);
+                program.push(w);
+            }
+            Ok(Rc3DCommand::VectorExpression {
+                id,
+                dimension,
+                flags,
+                program,
+            })
+        }
+        opcode3d::MESH_EXPRESSION_3D => {
+            let id = r.read_i32("mesh_expr.id")?;
+            let surface_type = r.read_i32("mesh_expr.type")?;
+            let flags = r.read_i32("mesh_expr.flags")?;
+            let params = read_3d_words(r, "mesh_expr.params", MAX_3D_EXPRESSION, uses_moving)?;
+            let position = read_3d_group(r, "mesh_expr.position", uses_moving)?;
+            let normal = read_3d_group(r, "mesh_expr.normal", uses_moving)?;
+            let uv = read_3d_group(r, "mesh_expr.uv", uses_moving)?;
+            let needed = match surface_type {
+                three_d::SURFACE_HEIGHT_FIELD => 8,
+                three_d::SURFACE_SPHERE => 3,
+                three_d::SURFACE_CYLINDER => 4,
+                _ => 6,
+            };
+            if params.len() < needed {
+                return Err(r.malformed(format!(
+                    "MeshExpression3D surface type {surface_type} needs {needed} params, got {}",
+                    params.len()
+                )));
+            }
+            let positions = if (1..=3).contains(&surface_type) {
+                1
+            } else {
+                3
+            };
+            if position.len() < positions {
+                return Err(r.malformed(format!(
+                    "MeshExpression3D surface type {surface_type} needs {positions} position expressions, got {}",
+                    position.len()
+                )));
+            }
+            Ok(Rc3DCommand::MeshExpression {
+                id,
+                surface_type,
+                flags,
+                params,
+                position,
+                normal,
+                uv,
+            })
+        }
+        opcode3d::SET_TEXTURE_3D => {
+            let bitmap_id = r.read_i32("tex3d.bitmap_id")?;
+            Ok(Rc3DCommand::SetTexture { bitmap_id })
+        }
+        opcode3d::MESH_PRIMITIVE_3D => {
+            let id = r.read_i32("prim3d.id")?;
+            let prim_type = r.read_i32("prim3d.type")?;
+            let segments = r.read_float_word("prim3d.segments")?;
+            scan_moving_word(segments, uses_moving);
+            let flags = r.read_i32("prim3d.flags")?;
+            let ch_count = r.read_count("prim3d.channels", MAX_3D_CHANNELS)?;
+            let mut channels = Vec::with_capacity(ch_count);
+            for _ in 0..ch_count {
+                channels.push(read_3d_words(
+                    r,
+                    "prim3d.channel",
+                    MAX_3D_VERT_FLOATS,
+                    uses_moving,
+                )?);
+            }
+            Ok(Rc3DCommand::MeshPrimitive {
+                id,
+                prim_type,
+                segments,
+                flags,
+                channels,
+            })
+        }
+        _ => unreachable!(),
+    }
 }
 
 fn decode_header(r: &mut WireReader<'_>) -> Result<RcHeader, WireError> {

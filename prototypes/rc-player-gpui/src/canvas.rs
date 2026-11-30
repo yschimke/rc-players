@@ -7,7 +7,10 @@
 //! - `paint`: submits quads, vector paths (`PathBuilder`), linear gradients, images, content masks,
 //!   and shaped text directly to GPUI's GPU scene.
 
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::f32::consts::PI;
+use std::hash::{Hash, Hasher};
 use std::panic::Location;
 use std::sync::Arc;
 
@@ -18,9 +21,10 @@ use gpui::{
     linear_color_stop, linear_gradient, outline, point, px, size,
 };
 
-use crate::model::{RcDrawCommand, RcGradient, RcPaint};
+use crate::model::{Rc3DCommand, RcDrawCommand, RcGradient, RcPaint};
 use crate::state::{RcFrameSnapshot, argb_to_hsla, argb_with_alpha};
-use crate::wire::path_cmd;
+use crate::three_d::{Rc3DComposite, Rc3DEngine, Rc3DMeshData};
+use crate::wire::{FloatWord, path_cmd, three_d};
 
 /// A 2D affine transform `[a, b, c, d, tx, ty]` mapping `(x, y)` to `(a*x + c*y + tx, b*x + d*y + ty)`.
 #[derive(Debug, Clone, Copy)]
@@ -113,6 +117,32 @@ impl Affine2D {
     }
 }
 
+/// Retained per-element 3D state stored inside GPUI's element state tree via
+/// [`Window::with_element_state`].
+///
+/// Reuses the depth/color buffers and cached meshes across frames, skips rasterization completely
+/// when a 3D scene's resolved inputs are unchanged, and evicts replaced [`RenderImage`] tiles via
+/// [`Window::drop_image`] so animated 3D scenes never leak GPU sprite-atlas memory.
+struct Canvas3DElementState {
+    doc_ptr: usize,
+    engine: Rc3DEngine,
+    mesh_cache: HashMap<usize, (Vec<u32>, Option<Arc<Rc3DMeshData>>)>,
+    last_fingerprint: Option<u64>,
+    cached_composites: Vec<Option<Rc3DComposite>>,
+}
+
+impl Canvas3DElementState {
+    fn new(doc_ptr: usize) -> Self {
+        Self {
+            doc_ptr,
+            engine: Rc3DEngine::new(),
+            mesh_cache: HashMap::new(),
+            last_fingerprint: None,
+            cached_composites: Vec::new(),
+        }
+    }
+}
+
 /// Custom GPUI [`Element`] that renders Remote Compose canvas draw commands natively on the GPU.
 pub struct RcCanvasElement {
     id: ElementId,
@@ -199,51 +229,133 @@ impl Element for RcCanvasElement {
 
     fn prepaint(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
-        // Bind Taffy's exact laid-out width/height into any `ComponentValue` slots owned by this
-        // canvas/container and re-evaluate dependent float/color expressions right here in prepaint.
-        let local_snap: Option<RcFrameSnapshot> = if self
+        let has_3d_cmds = self
+            .commands
+            .iter()
+            .any(|c| matches!(c, RcDrawCommand::ThreeD(_)));
+        let has_vec_expr = self.commands.iter().any(|c| {
+            matches!(
+                c,
+                RcDrawCommand::ThreeD(Rc3DCommand::VectorExpression { .. })
+            )
+        });
+        let has_comp_vals = self
             .snapshot
             .doc
             .component_values
             .iter()
-            .any(|cv| self.owner_ids.contains(&cv.component_id))
-        {
+            .any(|cv| self.owner_ids.contains(&cv.component_id));
+
+        // Bind Taffy's exact laid-out width/height into any `ComponentValue` slots owned by this
+        // canvas/container and re-evaluate dependent float/color expressions right here in prepaint.
+        let mut local_snap: Option<RcFrameSnapshot> = if has_comp_vals || has_vec_expr {
             let mut s = (*self.snapshot).clone();
-            let doc_w = f32::from(bounds.size.width) / s.unit_scale;
-            let doc_h = f32::from(bounds.size.height) / s.unit_scale;
-            for cv in &s.doc.component_values {
-                if self.owner_ids.contains(&cv.component_id) {
-                    let val = match cv.value_type {
-                        0 | 6 => doc_w, // WIDTH / CONTENT_WIDTH
-                        1 | 7 => doc_h, // HEIGHT / CONTENT_HEIGHT
-                        2 | 4 => f32::from(bounds.origin.x) / s.unit_scale,
-                        3 | 5 => f32::from(bounds.origin.y) / s.unit_scale,
-                        _ => continue,
-                    };
-                    s.floats.insert(cv.value_id, val);
+            if has_comp_vals {
+                let doc_w = f32::from(bounds.size.width) / s.unit_scale;
+                let doc_h = f32::from(bounds.size.height) / s.unit_scale;
+                for cv in &s.doc.component_values {
+                    if self.owner_ids.contains(&cv.component_id) {
+                        let val = match cv.value_type {
+                            0 | 6 => doc_w, // WIDTH / CONTENT_WIDTH
+                            1 | 7 => doc_h, // HEIGHT / CONTENT_HEIGHT
+                            2 | 4 => f32::from(bounds.origin.x) / s.unit_scale,
+                            3 | 5 => f32::from(bounds.origin.y) / s.unit_scale,
+                            _ => continue,
+                        };
+                        s.floats.insert(cv.value_id, val);
+                    }
                 }
-            }
-            for expr in &s.doc.float_expressions {
-                let v = crate::expr::eval_float_expr(&expr.words, &s.floats, &s.float_arrays, &[]);
-                if v.is_finite() {
-                    s.floats.insert(expr.id, v);
+                for expr in &s.doc.float_expressions {
+                    let v =
+                        crate::expr::eval_float_expr(&expr.words, &s.floats, &s.float_arrays, &[]);
+                    if v.is_finite() {
+                        s.floats.insert(expr.id, v);
+                    }
                 }
-            }
-            for expr in &s.doc.color_expressions {
-                let c = crate::expr::eval_color_expr(expr, &s.colors, &s.floats);
-                s.colors.insert(expr.out_id, c);
+                for expr in &s.doc.color_expressions {
+                    let c = crate::expr::eval_color_expr(expr, &s.colors, &s.floats);
+                    s.colors.insert(expr.out_id, c);
+                }
             }
             Some(s)
         } else {
             None
         };
+
+        // Pre-resolve and rasterize any 3D draws via GPUI's retained element state so we get:
+        // - physical HiDPI resolution (`window.scale_factor()`),
+        // - retained mesh caches and depth/color buffers across frames,
+        // - zero-work reuse on unchanged static frames, and
+        // - deterministic `window.drop_image` eviction on dynamic frames.
+        let mut composites_3d: Vec<Option<Rc3DComposite>> = if has_3d_cmds {
+            let scale_factor = window.scale_factor().max(1.0);
+            let buf_w = (f32::from(bounds.size.width) * scale_factor)
+                .round()
+                .clamp(1.0, 4096.0) as usize;
+            let buf_h = (f32::from(bounds.size.height) * scale_factor)
+                .round()
+                .clamp(1.0, 4096.0) as usize;
+
+            let (fingerprint, resolved_pass) = if let Some(ref mut s) = local_snap {
+                prepare_3d_pass_mut(&self.commands, s, buf_w, buf_h)
+            } else {
+                prepare_3d_pass_ref(&self.commands, &self.snapshot, buf_w, buf_h)
+            };
+
+            let snap_ref = local_snap.as_ref().unwrap_or(&self.snapshot);
+            let doc_ptr = Arc::as_ptr(&snap_ref.doc) as usize;
+            if let Some(gid) = global_id {
+                window.with_element_state::<Canvas3DElementState, _>(gid, |prev, window| {
+                    let mut st = prev.unwrap_or_else(|| Canvas3DElementState::new(doc_ptr));
+                    if st.doc_ptr != doc_ptr {
+                        for comp in st.cached_composites.drain(..).flatten() {
+                            let _ = window.drop_image(comp.image);
+                        }
+                        st.mesh_cache.clear();
+                        st.last_fingerprint = None;
+                        st.doc_ptr = doc_ptr;
+                    }
+                    if st.last_fingerprint != Some(fingerprint) {
+                        for comp in st.cached_composites.drain(..).flatten() {
+                            let _ = window.drop_image(comp.image);
+                        }
+                        st.cached_composites = execute_3d_pass(
+                            &mut st.engine,
+                            &mut st.mesh_cache,
+                            &resolved_pass,
+                            snap_ref,
+                            buf_w,
+                            buf_h,
+                        );
+                        st.last_fingerprint = Some(fingerprint);
+                    }
+                    let out = st.cached_composites.clone();
+                    (out, st)
+                })
+            } else {
+                let mut engine = Rc3DEngine::new();
+                let mut cache = HashMap::new();
+                execute_3d_pass(
+                    &mut engine,
+                    &mut cache,
+                    &resolved_pass,
+                    snap_ref,
+                    buf_w,
+                    buf_h,
+                )
+            }
+        } else {
+            Vec::new()
+        };
+        let mut draw3d_cursor = 0usize;
+
         let snap: &RcFrameSnapshot = local_snap.as_ref().unwrap_or(&self.snapshot);
         let ox = f32::from(bounds.origin.x);
         let oy = f32::from(bounds.origin.y);
@@ -671,6 +783,36 @@ impl Element for RcCanvasElement {
                 }
 
                 RcDrawCommand::DrawContent => {}
+
+                RcDrawCommand::ThreeD(cmd3d) => {
+                    if matches!(cmd3d, Rc3DCommand::DrawMesh { .. }) {
+                        if let Some(Some(composite)) =
+                            composites_3d.get_mut(draw3d_cursor).map(Option::take)
+                        {
+                            let (l, t, r, b) = composite.pixel_rect;
+                            let (bw, bh) = composite.buffer_size;
+                            if bw > 0 && bh > 0 && r > l && b > t {
+                                let sx = f32::from(bounds.size.width) / (bw as f32);
+                                let sy = f32::from(bounds.size.height) / (bh as f32);
+                                let dst = Bounds {
+                                    origin: point(
+                                        px(ox + (l as f32) * sx),
+                                        px(oy + (t as f32) * sy),
+                                    ),
+                                    size: size(
+                                        px(((r - l) as f32) * sx),
+                                        px(((b - t) as f32) * sy),
+                                    ),
+                                };
+                                ops.push(PreparedOp::Image {
+                                    bounds: dst,
+                                    image: composite.image,
+                                });
+                            }
+                        }
+                        draw3d_cursor += 1;
+                    }
+                }
             }
         }
 
@@ -780,6 +922,506 @@ fn resolve_paint_color(paint: &RcPaint, snap: &RcFrameSnapshot) -> Hsla {
     };
     let alpha = snap.float(paint.alpha);
     argb_with_alpha(argb, alpha)
+}
+
+fn resolve_paint_argb(paint: &RcPaint, snap: &RcFrameSnapshot) -> u32 {
+    let base = match paint.color_id {
+        Some(id) => snap.color_argb(id),
+        None => paint.color_argb,
+    };
+    let alpha = snap.float(paint.alpha);
+    if !alpha.is_finite() || (alpha - 1.0).abs() < 1e-4 {
+        return base;
+    }
+    let a = ((((base >> 24) & 0xff) as f32) * alpha.clamp(0.0, 1.0)).round() as u32;
+    (a.min(255) << 24) | (base & 0x00ff_ffff)
+}
+
+enum Resolved3DStep<'a> {
+    DefineMesh {
+        cmd_idx: usize,
+        id: i32,
+        indices: &'a [i32],
+        verts: &'a [f32],
+        normals: &'a [f32],
+        uv: &'a [f32],
+    },
+    SetCamera {
+        projection: i32,
+        proj: Vec<f32>,
+        view: Vec<f32>,
+    },
+    MatrixOp {
+        sub: i32,
+        args: Vec<f32>,
+    },
+    DrawMesh {
+        mesh_id: i32,
+        mode: i32,
+        color_argb: u32,
+    },
+    PaintState {
+        sub: i32,
+        params: Vec<f32>,
+    },
+    SetLights {
+        types: &'a [i32],
+        colors: &'a [u32],
+        params: Vec<f32>,
+    },
+    SetTexture {
+        bitmap_id: i32,
+    },
+    MeshPrimitive {
+        cmd_idx: usize,
+        id: i32,
+        prim_type: i32,
+        segments: f32,
+        flags: i32,
+        channels: Vec<Vec<f32>>,
+        cache_key: Vec<u32>,
+    },
+    MeshExpression {
+        cmd_idx: usize,
+        id: i32,
+        surface_type: i32,
+        flags: i32,
+        params: Vec<f32>,
+        position: &'a [Vec<FloatWord>],
+        normal: &'a [Vec<FloatWord>],
+        uv: &'a [Vec<FloatWord>],
+        cache_key: Vec<u32>,
+    },
+}
+
+fn hash_f32_slice(h: &mut DefaultHasher, values: &[f32]) {
+    values.len().hash(h);
+    for &v in values {
+        v.to_bits().hash(h);
+    }
+}
+
+fn prepare_3d_pass_ref<'a>(
+    commands: &'a [RcDrawCommand],
+    snap: &RcFrameSnapshot,
+    buf_w: usize,
+    buf_h: usize,
+) -> (u64, Vec<Resolved3DStep<'a>>) {
+    prepare_3d_pass_inner(commands, snap, None, buf_w, buf_h)
+}
+
+fn prepare_3d_pass_mut<'a>(
+    commands: &'a [RcDrawCommand],
+    snap: &mut RcFrameSnapshot,
+    buf_w: usize,
+    buf_h: usize,
+) -> (u64, Vec<Resolved3DStep<'a>>) {
+    let mut h = DefaultHasher::new();
+    (Arc::as_ptr(&snap.doc) as usize).hash(&mut h);
+    buf_w.hash(&mut h);
+    buf_h.hash(&mut h);
+    snap.orbit_3d.to_bits_key().hash(&mut h);
+    snap.wireframe_3d.hash(&mut h);
+
+    let mut steps = Vec::new();
+    for (cmd_idx, cmd) in commands.iter().enumerate() {
+        let RcDrawCommand::ThreeD(cmd3d) = cmd else {
+            continue;
+        };
+        if let Rc3DCommand::VectorExpression {
+            id,
+            dimension,
+            program,
+            ..
+        } = cmd3d
+        {
+            crate::three_d::vector_rpn::apply_vector_expression(
+                *id,
+                *dimension,
+                program,
+                &mut snap.floats,
+            );
+            continue;
+        }
+        resolve_one_3d_cmd(cmd_idx, cmd3d, snap, &mut h, &mut steps);
+    }
+    (h.finish(), steps)
+}
+
+fn prepare_3d_pass_inner<'a>(
+    commands: &'a [RcDrawCommand],
+    snap: &RcFrameSnapshot,
+    _unused: Option<()>,
+    buf_w: usize,
+    buf_h: usize,
+) -> (u64, Vec<Resolved3DStep<'a>>) {
+    let mut h = DefaultHasher::new();
+    (Arc::as_ptr(&snap.doc) as usize).hash(&mut h);
+    buf_w.hash(&mut h);
+    buf_h.hash(&mut h);
+    snap.orbit_3d.to_bits_key().hash(&mut h);
+    snap.wireframe_3d.hash(&mut h);
+
+    let mut steps = Vec::new();
+    for (cmd_idx, cmd) in commands.iter().enumerate() {
+        let RcDrawCommand::ThreeD(cmd3d) = cmd else {
+            continue;
+        };
+        resolve_one_3d_cmd(cmd_idx, cmd3d, snap, &mut h, &mut steps);
+    }
+    (h.finish(), steps)
+}
+
+fn resolve_one_3d_cmd<'a>(
+    cmd_idx: usize,
+    cmd3d: &'a Rc3DCommand,
+    snap: &RcFrameSnapshot,
+    h: &mut DefaultHasher,
+    steps: &mut Vec<Resolved3DStep<'a>>,
+) {
+    match cmd3d {
+        Rc3DCommand::DefineMesh {
+            id,
+            indices,
+            verts,
+            normals,
+            uv,
+        } => {
+            0u8.hash(h);
+            id.hash(h);
+            cmd_idx.hash(h);
+            steps.push(Resolved3DStep::DefineMesh {
+                cmd_idx,
+                id: *id,
+                indices,
+                verts,
+                normals,
+                uv,
+            });
+        }
+        Rc3DCommand::SetCamera {
+            projection,
+            proj_params,
+            view_params,
+        } => {
+            let proj: Vec<f32> = proj_params.iter().map(|&w| snap.float(w)).collect();
+            let view: Vec<f32> = view_params.iter().map(|&w| snap.float(w)).collect();
+            1u8.hash(h);
+            projection.hash(h);
+            hash_f32_slice(h, &proj);
+            hash_f32_slice(h, &view);
+            steps.push(Resolved3DStep::SetCamera {
+                projection: *projection,
+                proj,
+                view,
+            });
+        }
+        Rc3DCommand::MatrixOp { sub, args } => {
+            let resolved: Vec<f32> = args.iter().map(|&w| snap.float(w)).collect();
+            2u8.hash(h);
+            sub.hash(h);
+            hash_f32_slice(h, &resolved);
+            steps.push(Resolved3DStep::MatrixOp {
+                sub: *sub,
+                args: resolved,
+            });
+        }
+        Rc3DCommand::DrawMesh {
+            mesh_id,
+            mode,
+            paint,
+        } => {
+            let color_argb = resolve_paint_argb(paint, snap);
+            3u8.hash(h);
+            mesh_id.hash(h);
+            mode.hash(h);
+            color_argb.hash(h);
+            steps.push(Resolved3DStep::DrawMesh {
+                mesh_id: *mesh_id,
+                mode: *mode,
+                color_argb,
+            });
+        }
+        Rc3DCommand::PaintState { sub, params } => {
+            let resolved: Vec<f32> = params.iter().map(|&w| snap.float(w)).collect();
+            4u8.hash(h);
+            sub.hash(h);
+            hash_f32_slice(h, &resolved);
+            steps.push(Resolved3DStep::PaintState {
+                sub: *sub,
+                params: resolved,
+            });
+        }
+        Rc3DCommand::SetLights {
+            types,
+            colors,
+            params,
+        } => {
+            let resolved: Vec<f32> = params.iter().map(|&w| snap.float(w)).collect();
+            5u8.hash(h);
+            types.hash(h);
+            colors.hash(h);
+            hash_f32_slice(h, &resolved);
+            steps.push(Resolved3DStep::SetLights {
+                types,
+                colors,
+                params: resolved,
+            });
+        }
+        Rc3DCommand::VectorExpression { .. } => {}
+        Rc3DCommand::SetTexture { bitmap_id } => {
+            6u8.hash(h);
+            bitmap_id.hash(h);
+            steps.push(Resolved3DStep::SetTexture {
+                bitmap_id: *bitmap_id,
+            });
+        }
+        Rc3DCommand::MeshPrimitive {
+            id,
+            prim_type,
+            segments,
+            flags,
+            channels,
+        } => {
+            let seg = snap.float(*segments);
+            let resolved_channels: Vec<Vec<f32>> = channels
+                .iter()
+                .map(|ch| ch.iter().map(|&w| snap.float(w)).collect())
+                .collect();
+            let mut cache_key = Vec::new();
+            cache_key.push(seg.to_bits());
+            for ch in &resolved_channels {
+                cache_key.push(ch.len() as u32);
+                for &v in ch {
+                    cache_key.push(v.to_bits());
+                }
+            }
+            7u8.hash(h);
+            id.hash(h);
+            prim_type.hash(h);
+            flags.hash(h);
+            cache_key.hash(h);
+            steps.push(Resolved3DStep::MeshPrimitive {
+                cmd_idx,
+                id: *id,
+                prim_type: *prim_type,
+                segments: seg,
+                flags: *flags,
+                channels: resolved_channels,
+                cache_key,
+            });
+        }
+        Rc3DCommand::MeshExpression {
+            id,
+            surface_type,
+            flags,
+            params,
+            position,
+            normal,
+            uv,
+        } => {
+            let resolved_params: Vec<f32> = params.iter().map(|&w| snap.float(w)).collect();
+            let mut cache_key = Vec::new();
+            for &v in &resolved_params {
+                cache_key.push(v.to_bits());
+            }
+            // Capture every referenced float variable and float array into the cache key so
+            // time-varying surfaces rebuild while static surfaces stay cached.
+            for group in [position, normal, uv] {
+                for expr in group {
+                    for &word in expr {
+                        if word.is_array_reference() {
+                            if let Some(arr_id) = word.reference_id() {
+                                if let Some(arr) = snap.float_arrays.get(&arr_id) {
+                                    cache_key.push(arr.len() as u32);
+                                    for &v in arr {
+                                        cache_key.push(v.to_bits());
+                                    }
+                                } else {
+                                    cache_key.push(u32::MAX);
+                                }
+                            }
+                        } else if crate::three_d::vector_rpn::is_resolvable_token(word) {
+                            cache_key.push(snap.float(word).to_bits());
+                        }
+                    }
+                }
+            }
+            8u8.hash(h);
+            id.hash(h);
+            surface_type.hash(h);
+            flags.hash(h);
+            cache_key.hash(h);
+            steps.push(Resolved3DStep::MeshExpression {
+                cmd_idx,
+                id: *id,
+                surface_type: *surface_type,
+                flags: *flags,
+                params: resolved_params,
+                position,
+                normal,
+                uv,
+                cache_key,
+            });
+        }
+    }
+}
+
+fn execute_3d_pass(
+    engine: &mut Rc3DEngine,
+    mesh_cache: &mut HashMap<usize, (Vec<u32>, Option<Arc<Rc3DMeshData>>)>,
+    steps: &[Resolved3DStep<'_>],
+    snap: &RcFrameSnapshot,
+    buf_w: usize,
+    buf_h: usize,
+) -> Vec<Option<Rc3DComposite>> {
+    engine.begin_pass(buf_w, buf_h, snap.orbit_3d, snap.wireframe_3d);
+    let mut composites = Vec::new();
+
+    for step in steps {
+        match step {
+            Resolved3DStep::DefineMesh {
+                cmd_idx,
+                id,
+                indices,
+                verts,
+                normals,
+                uv,
+            } => {
+                let mesh = mesh_cache
+                    .entry(*cmd_idx)
+                    .or_insert_with(|| {
+                        (
+                            Vec::new(),
+                            Some(Arc::new(Rc3DMeshData {
+                                verts: verts.to_vec(),
+                                normals: normals.to_vec(),
+                                indices: indices.to_vec(),
+                                uv: if uv.is_empty() {
+                                    None
+                                } else {
+                                    Some(uv.to_vec())
+                                },
+                            })),
+                        )
+                    })
+                    .1
+                    .clone();
+                if let Some(m) = mesh {
+                    engine.define_mesh(*id, m);
+                }
+            }
+            Resolved3DStep::SetCamera {
+                projection,
+                proj,
+                view,
+            } => {
+                engine.set_camera(*projection, proj, view);
+            }
+            Resolved3DStep::MatrixOp { sub, args } => {
+                engine.matrix_op(*sub, args);
+            }
+            Resolved3DStep::PaintState { sub, params } => match *sub {
+                three_d::P3_CLEAR_DEPTH => engine.clear_depth(),
+                three_d::P3_MATERIAL if params.len() >= 2 => {
+                    engine.set_material(params[0], params[1]);
+                }
+                three_d::P3_DEPTH_BIAS if params.len() >= 2 => {
+                    engine.set_depth_bias(params[0], params[1]);
+                }
+                _ => {}
+            },
+            Resolved3DStep::SetLights {
+                types,
+                colors,
+                params,
+            } => {
+                engine.set_lights(types, colors, params);
+            }
+            Resolved3DStep::SetTexture { bitmap_id } => {
+                let resolved_id = if *bitmap_id == 0 {
+                    0
+                } else if (*bitmap_id & 0x4000_0000) != 0 {
+                    snap.int_value(*bitmap_id & 0xffff)
+                } else {
+                    *bitmap_id & 0xffff
+                };
+                let tex = if resolved_id == 0 {
+                    None
+                } else {
+                    snap.textures_3d.get(&resolved_id).cloned()
+                };
+                engine.set_texture(tex);
+            }
+            Resolved3DStep::MeshPrimitive {
+                cmd_idx,
+                id,
+                prim_type,
+                segments,
+                flags,
+                channels,
+                cache_key,
+            } => {
+                let mesh = match mesh_cache.get(cmd_idx) {
+                    Some((k, m)) if k == cache_key => m.clone(),
+                    _ => {
+                        let built = crate::three_d::primitives::build_primitive(
+                            *prim_type, *segments, *flags, channels,
+                        )
+                        .map(Arc::new);
+                        mesh_cache.insert(*cmd_idx, (cache_key.clone(), built.clone()));
+                        built
+                    }
+                };
+                if let Some(m) = mesh {
+                    engine.define_mesh(*id, m);
+                }
+            }
+            Resolved3DStep::MeshExpression {
+                cmd_idx,
+                id,
+                surface_type,
+                flags,
+                params,
+                position,
+                normal,
+                uv,
+                cache_key,
+            } => {
+                let mesh = match mesh_cache.get(cmd_idx) {
+                    Some((k, m)) if k == cache_key => m.clone(),
+                    _ => {
+                        let built = crate::three_d::mesh_expr::generate_mesh_expression(
+                            *surface_type,
+                            *flags,
+                            params,
+                            position,
+                            normal,
+                            uv,
+                            &snap.floats,
+                            &snap.float_arrays,
+                        )
+                        .map(Arc::new);
+                        mesh_cache.insert(*cmd_idx, (cache_key.clone(), built.clone()));
+                        built
+                    }
+                };
+                if let Some(m) = mesh {
+                    engine.define_mesh(*id, m);
+                }
+            }
+            Resolved3DStep::DrawMesh {
+                mesh_id,
+                mode,
+                color_argb,
+            } => {
+                engine.set_base_color(*color_argb);
+                composites.push(engine.draw_mesh_to_composite(*mesh_id, *mode));
+            }
+        }
+    }
+
+    composites
 }
 
 fn resolve_paint_background(

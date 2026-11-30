@@ -36,6 +36,13 @@ pub fn dump_document(doc: &RcDocument) -> String {
             );
         }
     }
+    if doc.has_3d {
+        let _ = writeln!(
+            out,
+            "Extension3D: meshes={} draws={}",
+            doc.three_d_mesh_count, doc.three_d_draw_count
+        );
+    }
     if !doc.unsupported_ops.is_empty() {
         let _ = writeln!(out, "UnsupportedOps ({}):", doc.unsupported_ops.len());
         for u in &doc.unsupported_ops {
@@ -120,6 +127,47 @@ fn dump_node(node: &RcNode, doc: &RcDocument, depth: usize, out: &mut String) {
     );
     for m in &node.modifiers {
         let _ = writeln!(out, "{indent}  mod: {m:?}");
+    }
+    for cmd in &node.draw_commands {
+        if let RcDrawCommand::ThreeD(c3) = cmd {
+            let summary = match c3 {
+                Rc3DCommand::DefineMesh {
+                    id, indices, verts, ..
+                } => format!(
+                    "DefineMesh3D(id={id}, tris={}, verts={})",
+                    indices.len() / 3,
+                    verts.len() / 3
+                ),
+                Rc3DCommand::SetCamera { projection, .. } => {
+                    format!("SetCamera3D(proj={projection})")
+                }
+                Rc3DCommand::MatrixOp { sub, args } => {
+                    format!("Matrix3DOp(sub={sub}, args={})", args.len())
+                }
+                Rc3DCommand::DrawMesh { mesh_id, mode, .. } => {
+                    format!("DrawMesh3D(mesh={mesh_id}, mode=0x{mode:x})")
+                }
+                Rc3DCommand::PaintState { sub, .. } => format!("Paint3DState(sub={sub})"),
+                Rc3DCommand::SetLights { types, .. } => {
+                    format!("SetLights3D(count={})", types.len())
+                }
+                Rc3DCommand::VectorExpression { id, dimension, .. } => {
+                    format!("VectorExpression(id={id}, dim={dimension})")
+                }
+                Rc3DCommand::MeshExpression {
+                    id, surface_type, ..
+                } => {
+                    format!("MeshExpression3D(id={id}, type={surface_type})")
+                }
+                Rc3DCommand::SetTexture { bitmap_id } => {
+                    format!("SetTexture3D(bitmap={bitmap_id})")
+                }
+                Rc3DCommand::MeshPrimitive { id, prim_type, .. } => {
+                    format!("MeshPrimitive3D(id={id}, type={prim_type})")
+                }
+            };
+            let _ = writeln!(out, "{indent}  3d: {summary}");
+        }
     }
     for child in &node.children {
         dump_node(child, doc, depth + 1, out);
