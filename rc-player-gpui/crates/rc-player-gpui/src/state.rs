@@ -1701,7 +1701,12 @@ impl RcDocumentState {
 
     /// Publishes pointer position and dispatches `TouchExpression` down.
     pub fn dispatch_touch_down(&mut self, x: f32, y: f32) -> bool {
+        self.dispatch_touch_down_with_events(x, y).0
+    }
+
+    fn dispatch_touch_down_with_events(&mut self, x: f32, y: f32) -> (bool, Vec<RcHostEvent>) {
         let mut handled = false;
+        let mut events = Vec::new();
         {
             let mut rt = self.runtime.borrow_mut();
             rt.touch_pos = Some((x, y));
@@ -1776,10 +1781,10 @@ impl RcDocumentState {
                 .unwrap_or_default()
         };
         if !actions.is_empty() {
-            self.apply_actions(&actions);
+            events.extend(self.apply_actions(&actions));
             handled = true;
         }
-        handled
+        (handled, events)
     }
 
     /// Publishes pointer drag position and evaluates `TouchExpression` drag and scroll drag.
@@ -1839,7 +1844,18 @@ impl RcDocumentState {
 
     /// Publishes pointer release, resolves `TouchExpression` stop targets, starts scroll flings, and fires `TouchUp`.
     pub fn dispatch_touch_up(&mut self, x: f32, y: f32, vx: f32, vy: f32) -> bool {
+        self.dispatch_touch_up_with_events(x, y, vx, vy).0
+    }
+
+    fn dispatch_touch_up_with_events(
+        &mut self,
+        x: f32,
+        y: f32,
+        vx: f32,
+        vy: f32,
+    ) -> (bool, Vec<RcHostEvent>) {
         let mut handled = false;
+        let mut events = Vec::new();
         {
             let mut rt = self.runtime.borrow_mut();
             rt.touch_pos = Some((x, y));
@@ -1904,10 +1920,68 @@ impl RcDocumentState {
                 .unwrap_or_default()
         };
         if !actions.is_empty() {
-            self.apply_actions(&actions);
+            events.extend(self.apply_actions(&actions));
             handled = true;
         }
-        handled
+        (handled, events)
+    }
+
+    /// Converts a GPUI window-space pointer position (in logical pixels) into document coordinates.
+    pub fn window_point_to_doc(&self, win_x: f32, win_y: f32) -> (f32, f32) {
+        let unit_scale = logical_unit_scale(&self.doc.header).max(1e-6);
+        let (ox, oy) = self
+            .layout_tracker
+            .borrow()
+            .root_origin
+            .unwrap_or((0.0, 0.0));
+        (win_x / unit_scale - ox, win_y / unit_scale - oy)
+    }
+
+    /// Native GPUI pointer-down entry point: updates `TOUCH_POS_X/Y`, drives `TouchExpression`
+    /// and scroll drags, fires matching `TouchDown` modifiers, and notifies observers.
+    pub fn handle_native_touch_down(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let (handled, events) = self.dispatch_touch_down_with_events(x, y);
+        for ev in events {
+            cx.emit(ev);
+        }
+        if handled || !self.doc.touch_expressions.is_empty() {
+            cx.notify();
+        }
+    }
+
+    /// Native GPUI pointer-move entry point while pressed: updates `TOUCH_POS_X/Y`, velocity,
+    /// `TouchExpression` drag state, and active scroll drags, notifying observers.
+    pub fn handle_native_touch_drag(
+        &mut self,
+        x: f32,
+        y: f32,
+        vx: f32,
+        vy: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let handled = self.dispatch_touch_drag(x, y, vx, vy);
+        if handled || !self.doc.touch_expressions.is_empty() {
+            cx.notify();
+        }
+    }
+
+    /// Native GPUI pointer-up entry point: releases active `TouchExpression` / scroll drags,
+    /// fires matching `TouchUp` modifiers, and notifies observers.
+    pub fn handle_native_touch_up(
+        &mut self,
+        x: f32,
+        y: f32,
+        vx: f32,
+        vy: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let (handled, events) = self.dispatch_touch_up_with_events(x, y, vx, vy);
+        for ev in events {
+            cx.emit(ev);
+        }
+        if handled || !self.doc.touch_expressions.is_empty() {
+            cx.notify();
+        }
     }
 
     /// Dispatches a click, long-press, or double-click at document coordinates `(x, y)`.

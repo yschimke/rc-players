@@ -11,15 +11,16 @@ use std::collections::HashMap;
 use std::panic::Location;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, BoxShadow, Context, Div, Element, ElementId, Entity,
-    Font, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, InteractiveElement,
-    IntoElement, LayoutId, Length, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, ParentElement, Pixels, Point, Position, Render, ScrollDelta, ScrollEvent,
-    ScrollHandle, ShapedLine, SharedString, Size, StatefulInteractiveElement, StrikethroughStyle,
-    Style, Styled, StyledImage, Subscription, TextRun, UnderlineStyle, Window, div, img, point, px,
-    relative, size,
+    AnyElement, App, AvailableSpace, Bounds, BoxShadow, ClickEvent, Context, Div, Element,
+    ElementId, Entity, Font, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId,
+    InteractiveElement, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, ParentElement, Pixels, Point, Position, Render, ScrollDelta,
+    ScrollEvent, ScrollHandle, ShapedLine, SharedString, Size, StatefulInteractiveElement,
+    StrikethroughStyle, Style, Styled, StyledImage, Subscription, TextRun, UnderlineStyle, Window,
+    div, img, point, px, relative, size,
 };
 
 use crate::canvas::RcCanvasElement;
@@ -38,6 +39,8 @@ pub struct RcPlayerView {
     state: Entity<RcDocumentState>,
     interactive_3d: bool,
     drag_anchor: Option<Point<Pixels>>,
+    /// Active native pointer press `(doc_x, doc_y, timestamp)` for touch expressions and drags.
+    pointer_touch: Option<(f32, f32, Instant)>,
     scroll_handles: HashMap<i32, ScrollHandle>,
     conformance_mode: bool,
     _subscription: Subscription,
@@ -52,6 +55,7 @@ impl RcPlayerView {
             state,
             interactive_3d: false,
             drag_anchor: None,
+            pointer_touch: None,
             scroll_handles: HashMap::new(),
             conformance_mode: false,
             _subscription: subscription,
@@ -157,6 +161,58 @@ impl Render for RcPlayerView {
                         this.state.update(cx, |s, cx| s.zoom_by(factor, cx));
                     }
                 }));
+        } else {
+            viewport = viewport
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                        let (dx, dy) = this.state.read(cx).window_point_to_doc(
+                            f32::from(ev.position.x),
+                            f32::from(ev.position.y),
+                        );
+                        this.pointer_touch = Some((dx, dy, Instant::now()));
+                        this.state
+                            .update(cx, |s, cx| s.handle_native_touch_down(dx, dy, cx));
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                    if let Some((prev_x, prev_y, prev_t)) = this.pointer_touch {
+                        let (dx, dy) = this.state.read(cx).window_point_to_doc(
+                            f32::from(ev.position.x),
+                            f32::from(ev.position.y),
+                        );
+                        let now = Instant::now();
+                        let dt = now.duration_since(prev_t).as_secs_f32().max(1e-3);
+                        let vx = (dx - prev_x) / dt;
+                        let vy = (dy - prev_y) / dt;
+                        this.pointer_touch = Some((dx, dy, now));
+                        this.state.update(cx, |s, cx| {
+                            s.handle_native_touch_drag(dx, dy, vx, vy, cx);
+                        });
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseUpEvent, _window, cx| {
+                        let (dx, dy) = this.state.read(cx).window_point_to_doc(
+                            f32::from(ev.position.x),
+                            f32::from(ev.position.y),
+                        );
+                        let (vx, vy) =
+                            if let Some((prev_x, prev_y, prev_t)) = this.pointer_touch.take() {
+                                let dt = Instant::now()
+                                    .duration_since(prev_t)
+                                    .as_secs_f32()
+                                    .max(1e-3);
+                                ((dx - prev_x) / dt, (dy - prev_y) / dt)
+                            } else {
+                                (0.0, 0.0)
+                            };
+                        this.state.update(cx, |s, cx| {
+                            s.handle_native_touch_up(dx, dy, vx, vy, cx);
+                        });
+                    }),
+                );
         }
 
         viewport.child(root_el)
@@ -3018,8 +3074,9 @@ fn apply_modifier_chain(
         let mut border_overlays: Vec<Div> = Vec::new();
 
         let mut click_actions: Vec<RcAction> = Vec::new();
-        let mut touch_down_actions: Vec<RcAction> = Vec::new();
-        let mut touch_up_actions: Vec<RcAction> = Vec::new();
+        let mut long_click_actions: Vec<RcAction> = Vec::new();
+        let mut double_click_actions: Vec<RcAction> = Vec::new();
+        let mut has_touch_actions = false;
         let mut scroll_spec: Option<(i32, f32, Option<i32>)> = None;
 
         for m in mods {
@@ -3284,9 +3341,11 @@ fn apply_modifier_chain(
                     actions,
                 } => match *ctype {
                     click_type::LONG_PRESS => {
+                        long_click_actions.extend(actions.iter().cloned());
                         summary.long_click_actions.extend(actions.iter().cloned());
                     }
                     click_type::DOUBLE_CLICK => {
+                        double_click_actions.extend(actions.iter().cloned());
                         summary.double_click_actions.extend(actions.iter().cloned());
                     }
                     _ => {
@@ -3295,11 +3354,11 @@ fn apply_modifier_chain(
                     }
                 },
                 RcModifier::TouchDown { actions } => {
-                    touch_down_actions.extend(actions.iter().cloned());
+                    has_touch_actions = true;
                     summary.touch_down_actions.extend(actions.iter().cloned());
                 }
                 RcModifier::TouchUp { actions } => {
-                    touch_up_actions.extend(actions.iter().cloned());
+                    has_touch_actions = true;
                     summary.touch_up_actions.extend(actions.iter().cloned());
                 }
                 RcModifier::TouchCancel { actions } => {
@@ -3333,10 +3392,10 @@ fn apply_modifier_chain(
             layer_div = layer_div.relative();
         }
 
-        let needs_stateful = scroll_spec.is_some()
-            || !click_actions.is_empty()
-            || !touch_down_actions.is_empty()
-            || !touch_up_actions.is_empty();
+        let has_click_like = !click_actions.is_empty()
+            || !double_click_actions.is_empty()
+            || !long_click_actions.is_empty();
+        let needs_stateful = scroll_spec.is_some() || has_click_like || has_touch_actions;
 
         if needs_stateful {
             let el_id = next_id("rc-mod", node.component_id, counter);
@@ -3381,34 +3440,68 @@ fn apply_modifier_chain(
                 });
             }
 
-            if !click_actions.is_empty() {
+            if has_click_like || has_touch_actions {
+                stateful = stateful.cursor_pointer();
+            }
+
+            #[derive(Default)]
+            struct LongPressTracker {
+                pressed_at: Option<Instant>,
+                triggered: bool,
+            }
+            let long_press_state: Option<Rc<RefCell<LongPressTracker>>> = if !long_click_actions
+                .is_empty()
+            {
+                let tracker = Rc::new(RefCell::new(LongPressTracker::default()));
+                let down_tracker = tracker.clone();
+                stateful = stateful.on_mouse_down(
+                    MouseButton::Left,
+                    move |_ev, _window, _cx: &mut App| {
+                        let mut slot = down_tracker.borrow_mut();
+                        slot.pressed_at = Some(Instant::now());
+                        slot.triggered = false;
+                    },
+                );
+                let up_tracker = tracker.clone();
                 let st = state.clone();
                 stateful =
-                    stateful
-                        .cursor_pointer()
-                        .on_click(move |_event, _window, cx: &mut App| {
-                            st.update(cx, |s, cx| s.dispatch_actions(&click_actions, cx));
-                        });
-            }
+                    stateful.on_mouse_up(MouseButton::Left, move |_ev, _window, cx: &mut App| {
+                        let triggered = {
+                            let mut slot = up_tracker.borrow_mut();
+                            if let Some(started) = slot.pressed_at.take()
+                                && started.elapsed().as_millis() >= 400
+                            {
+                                slot.triggered = true;
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if triggered {
+                            st.update(cx, |s, cx| s.dispatch_actions(&long_click_actions, cx));
+                        }
+                    });
+                Some(tracker)
+            } else {
+                None
+            };
 
-            if !touch_down_actions.is_empty() {
+            if !click_actions.is_empty() || !double_click_actions.is_empty() {
                 let st = state.clone();
-                stateful = stateful.on_mouse_down(
-                    gpui::MouseButton::Left,
-                    move |_event, _window, cx: &mut App| {
-                        st.update(cx, |s, cx| s.dispatch_actions(&touch_down_actions, cx));
-                    },
-                );
-            }
-
-            if !touch_up_actions.is_empty() {
-                let st = state.clone();
-                stateful = stateful.on_mouse_up(
-                    gpui::MouseButton::Left,
-                    move |_event, _window, cx: &mut App| {
-                        st.update(cx, |s, cx| s.dispatch_actions(&touch_up_actions, cx));
-                    },
-                );
+                stateful = stateful.on_click(move |event: &ClickEvent, _window, cx: &mut App| {
+                    if let Some(ref lp) = long_press_state {
+                        let mut slot = lp.borrow_mut();
+                        if slot.triggered {
+                            slot.triggered = false;
+                            return;
+                        }
+                    }
+                    if event.click_count() >= 2 && !double_click_actions.is_empty() {
+                        st.update(cx, |s, cx| s.dispatch_actions(&double_click_actions, cx));
+                    } else if !click_actions.is_empty() {
+                        st.update(cx, |s, cx| s.dispatch_actions(&click_actions, cx));
+                    }
+                });
             }
 
             stateful = stateful.child(current);

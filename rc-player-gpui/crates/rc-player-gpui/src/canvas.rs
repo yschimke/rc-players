@@ -29,8 +29,27 @@ use crate::runtime::{
     tween_paths,
 };
 use crate::state::{RcFrameSnapshot, RcTextRunRecord, argb_to_hsla, argb_with_alpha};
-use crate::three_d::{Rc3DComposite, Rc3DEngine, Rc3DMeshData};
+use crate::three_d::{Rc3DBgraComposite, Rc3DEngine, Rc3DMeshData};
 use crate::wire::{FloatWord, bitmap_scale, path_cmd, three_d};
+
+/// Tight cropped BGRA GPU image composite produced from a core [`Rc3DBgraComposite`].
+#[derive(Clone)]
+struct Rc3DComposite {
+    pixel_rect: (usize, usize, usize, usize),
+    buffer_size: (usize, usize),
+    image: Arc<RenderImage>,
+}
+
+impl Rc3DComposite {
+    fn from_bgra(bgra: Rc3DBgraComposite) -> Option<Self> {
+        let img = RgbaImage::from_raw(bgra.width, bgra.height, bgra.pixels_bgra)?;
+        Some(Self {
+            pixel_rect: bgra.pixel_rect,
+            buffer_size: bgra.buffer_size,
+            image: Arc::new(RenderImage::new(smallvec![Frame::new(img)])),
+        })
+    }
+}
 
 /// A 2D affine transform `[a, b, c, d, tx, ty]` mapping `(x, y)` to `(a*x + c*y + tx, b*x + d*y + ty)`.
 #[derive(Debug, Clone, Copy)]
@@ -1648,10 +1667,12 @@ fn execute_single_draw_command(
                     snap.float(*scale_factor),
                     scale,
                 );
+                let visible_src =
+                    visible_source_rect(paint_dst, image_bounds, (sl, st, sr, sb), (img_w, img_h));
                 let resampled = snap
                     .textures_3d
                     .get(image_id)
-                    .and_then(|tex| resample_bitmap_clamped(tex, (sl, st, sr, sb), paint_dst));
+                    .and_then(|tex| resample_bitmap_clamped(tex, visible_src, paint_dst));
                 if let Some((b, resampled_img)) = resampled {
                     ctx.ops.push(PreparedOp::Image {
                         bounds: b,
@@ -2494,7 +2515,11 @@ fn execute_3d_pass(
                 color_argb,
             } => {
                 engine.set_base_color(*color_argb);
-                composites.push(engine.draw_mesh_to_composite(*mesh_id, *mode));
+                composites.push(
+                    engine
+                        .draw_mesh_to_bgra(*mesh_id, *mode)
+                        .and_then(Rc3DComposite::from_bgra),
+                );
             }
         }
     }
@@ -2743,6 +2768,39 @@ fn rasterize_gradient_quad(
         size: size(px(w as f32), px(h as f32)),
     };
     Some((paint_bounds, render_img))
+}
+
+/// Projects the clipped destination rectangle `paint_dst` back through `image_bounds` into source
+/// texture coordinates, preserving uniform scale and center-crop transforms (e.g. `CROP`, `FIT`,
+/// `FIXED_SCALE`) before resampling.
+fn visible_source_rect(
+    paint_dst: Bounds<Pixels>,
+    image_bounds: Bounds<Pixels>,
+    src_rect: (f32, f32, f32, f32),
+    img_size: (f32, f32),
+) -> (f32, f32, f32, f32) {
+    let (sl, st, sr, sb) = src_rect;
+    let (img_w, img_h) = img_size;
+    let ib_w = f32::from(image_bounds.size.width);
+    let ib_h = f32::from(image_bounds.size.height);
+    if ib_w <= 1e-6 || ib_h <= 1e-6 {
+        return src_rect;
+    }
+    let dl = f32::from(paint_dst.origin.x - image_bounds.origin.x);
+    let dt = f32::from(paint_dst.origin.y - image_bounds.origin.y);
+    let dr = dl + f32::from(paint_dst.size.width);
+    let db = dt + f32::from(paint_dst.size.height);
+
+    let min_x = sl.min(sr);
+    let max_x = sl.max(sr);
+    let min_y = st.min(sb);
+    let max_y = st.max(sb);
+
+    let vis_l = ((dl / ib_w) * img_w).clamp(min_x, max_x);
+    let vis_r = ((dr / ib_w) * img_w).clamp(min_x, max_x);
+    let vis_t = ((dt / ib_h) * img_h).clamp(min_y, max_y);
+    let vis_b = ((db / ib_h) * img_h).clamp(min_y, max_y);
+    (vis_l, vis_t, vis_r, vis_b)
 }
 
 /// Resamples an upscaled `DrawBitmapScaled` region with clamped bilinear filtering so GPUI's
@@ -3135,5 +3193,34 @@ mod tests {
             "height={}",
             max_y - min_y
         );
+    }
+
+    #[test]
+    fn crop_visible_source_rect_preserves_center_crop_aspect_ratio() {
+        // 100x50 source drawn into a 200x200 destination with CROP (scale_type = 4):
+        // uniform scale = 4x (200/50), so the 400x200 scaled image is center-cropped to the
+        // middle 50x50 source region [25..75, 0..50].
+        let dst = Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(200.0), px(200.0)),
+        };
+        let (paint_dst, image_bounds) = compute_scaled_image_bounds(
+            dst,
+            (0.0, 0.0, 100.0, 50.0),
+            (100.0, 50.0),
+            bitmap_scale::CROP,
+            1.0,
+            1.0,
+        );
+        let (vl, vt, vr, vb) = visible_source_rect(
+            paint_dst,
+            image_bounds,
+            (0.0, 0.0, 100.0, 50.0),
+            (100.0, 50.0),
+        );
+        assert!((vl - 25.0).abs() < 0.1, "vl={vl}");
+        assert!((vr - 75.0).abs() < 0.1, "vr={vr}");
+        assert!(vt.abs() < 0.1, "vt={vt}");
+        assert!((vb - 50.0).abs() < 0.1, "vb={vb}");
     }
 }
