@@ -205,3 +205,65 @@ fn pointer_drag_updates_touch_pos_and_touch_expression_slider() {
         snap.float(FloatWord::reference(50))
     );
 }
+
+#[test]
+fn touch_modifiers_handle_hits_and_leave_empty_3d_canvas_free_for_orbit() {
+    use rc_player_gpui::state::{RcLaidOutComponent, RcVisibility};
+
+    let mut doc = RcDocument {
+        header: RcHeader {
+            width: 200,
+            height: 200,
+            ..RcHeader::default()
+        },
+        has_3d: true,
+        ..RcDocument::default()
+    };
+    doc.integers.insert(10, 0);
+    doc.integers.insert(11, 0);
+
+    let mut state = RcDocumentState::new(Arc::new(doc));
+    let snap = state.evaluate_snapshot();
+    snap.layout_tracker
+        .borrow_mut()
+        .components
+        .push(RcLaidOutComponent {
+            id: 7,
+            kind: "Box",
+            x: 10.0,
+            y: 10.0,
+            width: 50.0,
+            height: 50.0,
+            root_x: 10.0,
+            root_y: 10.0,
+            visibility: RcVisibility::Visible,
+            depth: 1,
+            click_actions: Vec::new(),
+            long_click_actions: Vec::new(),
+            double_click_actions: Vec::new(),
+            touch_down_actions: vec![RcAction::ValueIntChange {
+                target_id: 10,
+                value: 1,
+            }],
+            touch_up_actions: vec![RcAction::ValueIntChange {
+                target_id: 11,
+                value: 2,
+            }],
+            touch_cancel_actions: Vec::new(),
+            scroll_axis: None,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            scroll_max: 0.0,
+            scroll_var_id: None,
+        });
+
+    // Pressing outside the touch target returns false so interactive 3D orbit can claim the drag.
+    assert!(!state.dispatch_touch_down(150.0, 150.0));
+    assert_eq!(state.read_current_snapshot().int_value(10), 0);
+
+    // Pressing inside the touch target returns true and runs TouchDown; releasing runs TouchUp.
+    assert!(state.dispatch_touch_down(25.0, 25.0));
+    assert_eq!(state.read_current_snapshot().int_value(10), 1);
+    assert!(state.dispatch_touch_up(25.0, 25.0, 0.0, 0.0));
+    assert_eq!(state.read_current_snapshot().int_value(11), 2);
+}

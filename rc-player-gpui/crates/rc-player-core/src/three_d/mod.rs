@@ -920,13 +920,11 @@ impl Rc3DEngine {
         let mut any_visible = false;
         for y in t..b {
             let row = y * self.width;
-            for x in l..r {
-                let px = self.color_buf[row + x];
-                if px[3] != 0 {
-                    any_visible = true;
-                }
-                raw.extend_from_slice(&px);
+            let span = &self.color_buf[row + l..row + r];
+            if !any_visible && span.iter().any(|px| px[3] != 0) {
+                any_visible = true;
             }
+            raw.extend_from_slice(span.as_flattened());
         }
         self.clear_color();
         if !any_visible {

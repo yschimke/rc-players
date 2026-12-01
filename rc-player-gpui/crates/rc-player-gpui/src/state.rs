@@ -886,17 +886,31 @@ impl RcRuntimeStore {
             }
             RcEvalOp::ParticleLoop { spec, body } => {
                 self.refresh_float_arrays(doc);
+                let var_ids: &[i32] = doc
+                    .particle_defines
+                    .iter()
+                    .find(|p| p.id == spec.id)
+                    .map(|p| p.variable_ids.as_slice())
+                    .unwrap_or(&[]);
                 let mut pr = std::mem::take(&mut self.particle_runtime);
-                let arrays = self.float_arrays.clone();
-                let mut body_snapshots: Vec<HashMap<i32, f32>> = Vec::new();
+                let arrays = std::mem::take(&mut self.float_arrays);
+                let mut rows: Vec<Vec<f32>> = Vec::new();
                 pr.for_each(spec, &mut self.floats, &arrays, |fl| {
                     if !body.is_empty() {
-                        body_snapshots.push(fl.clone());
+                        rows.push(
+                            var_ids
+                                .iter()
+                                .map(|vid| fl.get(vid).copied().unwrap_or(0.0))
+                                .collect(),
+                        );
                     }
                 });
+                self.float_arrays = arrays;
                 self.particle_runtime = pr;
-                for snap_floats in body_snapshots {
-                    self.floats = snap_floats;
+                for row in rows {
+                    for (&vid, &val) in var_ids.iter().zip(row.iter()) {
+                        self.floats.insert(vid, val);
+                    }
                     let mut inner_theme = *current_theme_filter;
                     for child in body {
                         self.execute_eval_op(
@@ -912,17 +926,31 @@ impl RcRuntimeStore {
             }
             RcEvalOp::ParticleCompare { spec, body } => {
                 self.refresh_float_arrays(doc);
+                let var_ids: &[i32] = doc
+                    .particle_defines
+                    .iter()
+                    .find(|p| p.id == spec.id)
+                    .map(|p| p.variable_ids.as_slice())
+                    .unwrap_or(&[]);
                 let mut pr = std::mem::take(&mut self.particle_runtime);
-                let arrays = self.float_arrays.clone();
-                let mut body_snapshots: Vec<HashMap<i32, f32>> = Vec::new();
+                let arrays = std::mem::take(&mut self.float_arrays);
+                let mut rows: Vec<Vec<f32>> = Vec::new();
                 pr.compare(spec, &mut self.floats, &arrays, |fl| {
                     if !body.is_empty() {
-                        body_snapshots.push(fl.clone());
+                        rows.push(
+                            var_ids
+                                .iter()
+                                .map(|vid| fl.get(vid).copied().unwrap_or(0.0))
+                                .collect(),
+                        );
                     }
                 });
+                self.float_arrays = arrays;
                 self.particle_runtime = pr;
-                for snap_floats in body_snapshots {
-                    self.floats = snap_floats;
+                for row in rows {
+                    for (&vid, &val) in var_ids.iter().zip(row.iter()) {
+                        self.floats.insert(vid, val);
+                    }
                     let mut inner_theme = *current_theme_filter;
                     for child in body {
                         self.execute_eval_op(
@@ -1321,8 +1349,8 @@ pub struct RcFrameSnapshot {
     pub texts: HashMap<i32, String>,
     pub colors: HashMap<i32, u32>,
     pub float_arrays: HashMap<i32, Vec<f32>>,
-    pub images: HashMap<i32, Arc<RenderImage>>,
-    pub textures_3d: HashMap<i32, Arc<Rc3DTexture>>,
+    pub images: Arc<HashMap<i32, Arc<RenderImage>>>,
+    pub textures_3d: Arc<HashMap<i32, Arc<Rc3DTexture>>>,
     pub runtime: Arc<RefCell<RcRuntimeStore>>,
     pub layout_tracker: Arc<RefCell<RcLayoutTracker>>,
     pub theme: RcThemeMode,
@@ -1405,8 +1433,8 @@ pub struct RcDocumentState {
     theme: RcThemeMode,
     runtime: Arc<RefCell<RcRuntimeStore>>,
     layout_tracker: Arc<RefCell<RcLayoutTracker>>,
-    images: HashMap<i32, Arc<RenderImage>>,
-    textures_3d: HashMap<i32, Arc<Rc3DTexture>>,
+    images: Arc<HashMap<i32, Arc<RenderImage>>>,
+    textures_3d: Arc<HashMap<i32, Arc<Rc3DTexture>>>,
     started_at: Instant,
     last_tick_at: Instant,
     override_anim_secs: Option<f32>,
@@ -1428,6 +1456,8 @@ impl EventEmitter<RcHostEvent> for RcDocumentState {}
 impl RcDocumentState {
     pub fn new(doc: Arc<RcDocument>) -> Self {
         let (images, textures_3d) = decode_document_bitmaps(&doc);
+        let images = Arc::new(images);
+        let textures_3d = Arc::new(textures_3d);
         let logical_scale = logical_unit_scale(&doc.header);
         let viewport_width = doc.header.width as f32 * logical_scale;
         let viewport_height = doc.header.height as f32 * logical_scale;
@@ -1939,7 +1969,8 @@ impl RcDocumentState {
 
     /// Native GPUI pointer-down entry point: updates `TOUCH_POS_X/Y`, drives `TouchExpression`
     /// and scroll drags, fires matching `TouchDown` modifiers, and notifies observers.
-    pub fn handle_native_touch_down(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+    /// Returns `true` if a touch modifier, `TouchExpression`, or scroll drag handled the press.
+    pub fn handle_native_touch_down(&mut self, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
         let (handled, events) = self.dispatch_touch_down_with_events(x, y);
         for ev in events {
             cx.emit(ev);
@@ -1947,6 +1978,7 @@ impl RcDocumentState {
         if handled || !self.doc.touch_expressions.is_empty() {
             cx.notify();
         }
+        handled
     }
 
     /// Native GPUI pointer-move entry point while pressed: updates `TOUCH_POS_X/Y`, velocity,
@@ -2054,14 +2086,14 @@ impl RcDocumentState {
     }
 
     /// Executes a list of Remote Compose actions sequentially against live state, refreshing the
-    /// evaluated snapshot after each mutation so subsequent actions observe earlier writes.
+    /// evaluated runtime state after each mutation so subsequent actions observe earlier writes.
     pub fn apply_actions(&mut self, actions: &[RcAction]) -> Vec<RcHostEvent> {
         let mut emitted = Vec::new();
         if actions.is_empty() {
             return emitted;
         }
-        // Ensure derived values are up to date before actions read them.
-        let _ = self.evaluate_frame(false);
+        // Ensure derived values are up to date before actions read them without cloning a snapshot.
+        self.refresh_runtime_state(false);
         for action in actions {
             let evs = self
                 .runtime
@@ -2071,7 +2103,7 @@ impl RcDocumentState {
                 self.record_event(&ev);
                 emitted.push(ev);
             }
-            let _ = self.evaluate_frame(false);
+            self.refresh_runtime_state(false);
         }
         emitted
     }
@@ -2090,7 +2122,8 @@ impl RcDocumentState {
     /// Evaluates one full frame (advancing stateful ops & clearing per-frame tracking) and returns
     /// an [`RcFrameSnapshot`] for GPUI `render` / `prepaint` / `paint`.
     pub fn evaluate_snapshot(&self) -> RcFrameSnapshot {
-        self.evaluate_frame(true)
+        self.refresh_runtime_state(true);
+        self.read_current_snapshot()
     }
 
     /// Builds a snapshot reflecting the current live runtime values without advancing stateful ops.
@@ -2120,7 +2153,7 @@ impl RcDocumentState {
         }
     }
 
-    fn evaluate_frame(&self, begin_new_frame: bool) -> RcFrameSnapshot {
+    fn refresh_runtime_state(&self, begin_new_frame: bool) {
         let unit_scale = logical_unit_scale(&self.doc.header);
         let anim_secs = self
             .override_anim_secs
@@ -2149,8 +2182,7 @@ impl RcDocumentState {
         {
             let mut rt = self.runtime.borrow_mut();
             if rt.freeze_simulation {
-                drop(rt);
-                return self.read_current_snapshot();
+                return;
             }
             rt.frame_anim_secs = anim_secs;
             rt.frame_wall_millis = wall_millis;
@@ -2289,8 +2321,6 @@ impl RcDocumentState {
             }
             rt.refresh_float_arrays(&self.doc);
         }
-
-        self.read_current_snapshot()
     }
 
     fn record_event(&mut self, event: &RcHostEvent) {
