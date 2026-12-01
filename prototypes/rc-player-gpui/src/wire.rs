@@ -27,16 +27,112 @@ pub enum WireError {
     },
 }
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+/// Collision-free ID allocator shared across forked [`IdRemapper`] instances during LOOM macro expansion.
+#[derive(Debug, Default)]
+pub struct IdAllocator {
+    reserved: HashSet<i32>,
+    next: i32,
+}
+
+impl IdAllocator {
+    pub fn new(reserved: HashSet<i32>) -> Self {
+        Self { reserved, next: 42 }
+    }
+
+    pub fn allocate(&mut self) -> i32 {
+        while self.reserved.contains(&self.next) {
+            self.next = self.next.saturating_add(1);
+        }
+        let allocated = self.next;
+        self.reserved.insert(allocated);
+        self.next = self.next.saturating_add(1);
+        allocated
+    }
+}
+
+/// Forkable ID translation context used while materializing LOOM macro bodies and `MacroForEach` iterations.
+#[derive(Debug, Clone)]
+pub struct IdRemapper {
+    mappings: HashMap<i32, i32>,
+    allocator: Rc<RefCell<IdAllocator>>,
+}
+
+impl IdRemapper {
+    pub fn expanding(mappings: HashMap<i32, i32>, reserved: HashSet<i32>) -> Self {
+        Self {
+            mappings,
+            allocator: Rc::new(RefCell::new(IdAllocator::new(reserved))),
+        }
+    }
+
+    pub fn resolve(&self, id: i32) -> i32 {
+        self.mappings.get(&id).copied().unwrap_or(id)
+    }
+
+    pub fn declare(&mut self, id: i32) -> i32 {
+        if id == -1 || (0..=41).contains(&id) {
+            return self.resolve(id);
+        }
+        if let Some(&mapped) = self.mappings.get(&id) {
+            return mapped;
+        }
+        let fresh = self.allocator.borrow_mut().allocate();
+        self.mappings.insert(id, fresh);
+        fresh
+    }
+
+    pub fn fork(&self, additional: HashMap<i32, i32>) -> Self {
+        let mut mappings = self.mappings.clone();
+        mappings.extend(additional);
+        Self {
+            mappings,
+            allocator: self.allocator.clone(),
+        }
+    }
+}
+
 /// Bounds-checked big-endian reader over a Remote Compose binary stream.
 #[derive(Debug, Clone)]
 pub struct WireReader<'a> {
     bytes: &'a [u8],
     offset: usize,
+    saw_moving_system_var: bool,
+    remapper: Option<IdRemapper>,
 }
 
 impl<'a> WireReader<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, offset: 0 }
+        Self {
+            bytes,
+            offset: 0,
+            saw_moving_system_var: false,
+            remapper: None,
+        }
+    }
+
+    pub fn with_remapper(bytes: &'a [u8], remapper: IdRemapper) -> Self {
+        Self {
+            bytes,
+            offset: 0,
+            saw_moving_system_var: false,
+            remapper: Some(remapper),
+        }
+    }
+
+    pub fn saw_moving_system_var(&self) -> bool {
+        self.saw_moving_system_var
+    }
+
+    pub fn mark_moving_system_var(&mut self) {
+        self.saw_moving_system_var = true;
+    }
+
+    pub fn bytes(&self) -> &'a [u8] {
+        self.bytes
     }
 
     pub fn offset(&self) -> usize {
@@ -102,6 +198,24 @@ impl<'a> WireReader<'a> {
         Ok(self.read_u32(field)? as i32)
     }
 
+    pub fn resolve_id(&self, id: i32) -> i32 {
+        self.remapper.as_ref().map_or(id, |m| m.resolve(id))
+    }
+
+    pub fn declare_id(&mut self, id: i32) -> i32 {
+        self.remapper.as_mut().map_or(id, |m| m.declare(id))
+    }
+
+    pub fn read_id(&mut self, field: &str) -> Result<i32, WireError> {
+        let id = self.read_i32(field)?;
+        Ok(self.resolve_id(id))
+    }
+
+    pub fn read_declared_id(&mut self, field: &str) -> Result<i32, WireError> {
+        let id = self.read_i32(field)?;
+        Ok(self.declare_id(id))
+    }
+
     pub fn read_i64(&mut self, field: &str) -> Result<i64, WireError> {
         if self.remaining() < 8 {
             return Err(self.malformed(format!("unexpected EOF reading {field}")));
@@ -111,8 +225,35 @@ impl<'a> WireReader<'a> {
         Ok(((hi << 32) | lo) as i64)
     }
 
+    pub fn read_remapped_i64(&mut self, field: &str) -> Result<i64, WireError> {
+        let value = self.read_i64(field)?;
+        let u = value as u64;
+        if (0x1_0000_0000..=0x1_003f_ffff).contains(&u) {
+            let id = (u - 0x1_0000_0000) as i32;
+            let mapped = self.resolve_id(id);
+            Ok((0x1_0000_0000u64 + (mapped as u32 as u64)) as i64)
+        } else {
+            Ok(value)
+        }
+    }
+
     pub fn read_float_word(&mut self, field: &str) -> Result<FloatWord, WireError> {
-        Ok(FloatWord(self.read_u32(field)?))
+        let mut word = FloatWord(self.read_u32(field)?);
+        if let Some(ref_id) = word.reference_id() {
+            if let Some(ref remapper) = self.remapper {
+                let mapped = remapper.resolve(ref_id);
+                if mapped != ref_id {
+                    word = FloatWord(
+                        (word.0 & 0xffc0_0000) | ((mapped as u32) & FloatWord::REFERENCE_MASK),
+                    );
+                }
+            }
+            let effective_id = word.reference_id().unwrap_or(ref_id);
+            if system_var::is_moving(effective_id) {
+                self.saw_moving_system_var = true;
+            }
+        }
+        Ok(word)
     }
 
     pub fn read_count(&mut self, field: &str, max: usize) -> Result<usize, WireError> {
@@ -169,6 +310,26 @@ impl FloatWord {
         Self(value.to_bits())
     }
 
+    pub fn as_f32(self) -> f32 {
+        f32::from_bits(self.0)
+    }
+
+    pub fn path_command_word(cmd: i32) -> Self {
+        Self(0x7fc0_0000 | ((cmd as u32) & Self::REFERENCE_MASK))
+    }
+
+    pub fn path_command(self) -> Option<i32> {
+        if !self.is_nan_encoded() {
+            return None;
+        }
+        let cmd = (self.0 & Self::REFERENCE_MASK) as i32;
+        if (path_cmd::MOVE..=path_cmd::DONE).contains(&cmd) {
+            Some(cmd)
+        } else {
+            None
+        }
+    }
+
     pub fn is_nan_encoded(self) -> bool {
         (self.0 & 0x7f80_0000) == 0x7f80_0000 && (self.0 & Self::PAYLOAD_MASK) != 0
     }
@@ -201,9 +362,24 @@ impl FloatWord {
         }
     }
 
-    /// Returns whether this word is either a scalar float RPN operator or a vector RPN operator.
+    /// Returns the matrix-expression operator index (1..=54) if this word is a matrix opcode.
+    pub fn matrix_operator(self) -> Option<u32> {
+        if !self.is_nan_encoded() {
+            return None;
+        }
+        let payload = self.0 & Self::PAYLOAD_MASK;
+        if payload > matrix_op::OFFSET && payload <= matrix_op::OFFSET + matrix_op::LAST {
+            Some(payload - matrix_op::OFFSET)
+        } else {
+            None
+        }
+    }
+
+    /// Returns whether this word is a scalar float RPN, vector RPN, or matrix RPN operator.
     pub fn is_any_operator(self) -> bool {
-        self.float_operator().is_some() || self.vector_operator().is_some()
+        self.float_operator().is_some()
+            || self.vector_operator().is_some()
+            || self.matrix_operator().is_some()
     }
 
     /// Creates the NaN-boxed word for a scalar or vector RPN operator index (`1..=107`).
@@ -258,8 +434,8 @@ pub mod opcode {
     pub const DATA_SHADER: u8 = 45;
     pub const DRAW_CIRCLE: u8 = 46;
     pub const DRAW_LINE: u8 = 47;
-    pub const DRAW_BITMAP_FONT_TEXT: u8 = 48;
-    pub const DRAW_BITMAP_FONT_TEXT_ON_PATH: u8 = 49;
+    pub const DRAW_BITMAP_FONT_TEXT_RUN: u8 = 48;
+    pub const DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH: u8 = 49;
     pub const DRAW_ROUND_RECT: u8 = 51;
     pub const DRAW_SECTOR: u8 = 52;
     pub const DRAW_TEXT_ON_PATH: u8 = 53;
@@ -283,6 +459,9 @@ pub mod opcode {
     pub const DATA_BITMAP: u8 = 101;
     pub const DATA_TEXT: u8 = 102;
     pub const ROOT_CONTENT_DESCRIPTION: u8 = 103;
+    pub const ADD_MESH_2D: u8 = 104;
+    pub const DRAW_MESH_2D: u8 = 105;
+    pub const MATRIX_FROM_MESH_2D: u8 = 106;
     pub const MODIFIER_BORDER: u8 = 107;
     pub const MODIFIER_CLIP_RECT: u8 = 108;
     pub const MODIFIER_CLIP_PATH: u8 = 109;
@@ -325,10 +504,14 @@ pub mod opcode {
     pub const PATH_TWEEN: u8 = 158;
     pub const PATH_CREATE: u8 = 159;
     pub const PATH_ADD: u8 = 160;
+    pub const PARTICLE_DEFINE: u8 = 161;
+    pub const PARTICLE_LOOP: u8 = 163;
     pub const IMPULSE_START: u8 = 164;
     pub const IMPULSE_PROCESS: u8 = 165;
     pub const FUNCTION_CALL: u8 = 166;
+    pub const DATA_BITMAP_FONT: u8 = 167;
     pub const FUNCTION_DEFINE: u8 = 168;
+    pub const DATA_SOUND: u8 = 169;
     pub const ATTRIBUTE_TEXT: u8 = 170;
     pub const ATTRIBUTE_IMAGE: u8 = 171;
     pub const ATTRIBUTE_TIME: u8 = 172;
@@ -342,6 +525,8 @@ pub mod opcode {
     pub const ATTRIBUTE_COLOR: u8 = 180;
     pub const MATRIX_FROM_PATH: u8 = 181;
     pub const TEXT_SUBTEXT: u8 = 182;
+    pub const BITMAP_TEXT_MEASURE: u8 = 183;
+    pub const DRAW_BITMAP_TEXT_ANCHORED: u8 = 184;
     pub const REM: u8 = 185;
     pub const MATRIX_CONSTANT: u8 = 186;
     pub const MATRIX_EXPRESSION: u8 = 187;
@@ -351,6 +536,7 @@ pub mod opcode {
     pub const WAKE_IN: u8 = 191;
     pub const ID_LOOKUP: u8 = 192;
     pub const PATH_EXPRESSION: u8 = 193;
+    pub const PARTICLE_COMPARE: u8 = 194;
     pub const COLOR_THEME: u8 = 196;
     pub const DYNAMIC_FLOAT_LIST: u8 = 197;
     pub const UPDATE_DYNAMIC_FLOAT_LIST: u8 = 198;
@@ -361,6 +547,7 @@ pub mod opcode {
     pub const LAYOUT_ROW: u8 = 203;
     pub const LAYOUT_COLUMN: u8 = 204;
     pub const LAYOUT_CANVAS: u8 = 205;
+    pub const SOUND_EXPRESSION: u8 = 206;
     pub const LAYOUT_CANVAS_CONTENT: u8 = 207;
     pub const LAYOUT_TEXT: u8 = 208;
     pub const HOST_ACTION: u8 = 209;
@@ -406,12 +593,80 @@ pub mod opcode {
     pub const MACRO_BLOCK: u8 = 249;
     pub const ACCESSIBILITY_SEMANTICS: u8 = 250;
 
-    pub fn name(op: u8) -> &'static str {
+    /// Returns whether `op` opens a container closed by `CONTAINER_END` (214),
+    /// matching `RcOpcodes.CONTAINER_STARTS` in `rc-player-protocol`.
+    pub fn is_container_start(op: u8) -> bool {
+        matches!(
+            op,
+            CANVAS_OPERATIONS
+                | MODIFIER_CLICK
+                | MODIFIER_MULTI_CLICK
+                | MODIFIER_TOUCH_DOWN
+                | MODIFIER_TOUCH_UP
+                | MODIFIER_TOUCH_CANCEL
+                | MODIFIER_SCROLL
+                | RUN_ACTION
+                | LAYOUT_CANVAS_CONTENT
+                | FUNCTION_DEFINE
+                | IMPULSE_START
+                | IMPULSE_PROCESS
+                | CONDITIONAL_OPERATIONS
+                | LOOP_START
+                | PARTICLE_LOOP
+                | PARTICLE_COMPARE
+                | LAYOUT_ROOT
+                | LAYOUT_CONTENT
+                | LAYOUT_CUSTOM
+                | LAYOUT_BOX
+                | LAYOUT_ROW
+                | LAYOUT_COLUMN
+                | LAYOUT_STATE
+                | LAYOUT_FLOW
+                | LAYOUT_COLLAPSIBLE_ROW
+                | LAYOUT_COLLAPSIBLE_COLUMN
+                | LAYOUT_COMPUTE
+                | LAYOUT_CANVAS
+                | LAYOUT_FIT_BOX
+                | LAYOUT_IMAGE
+                | LAYOUT_RC_DOC
+                | LAYOUT_TEXT
+                | CORE_TEXT
+                | COMPONENT_START
+                | REFERENCED_OPERATIONS
+                | MACRO_FOR_EACH
+                | MACRO_CALL
+                | MACRO_BLOCK
+        )
+    }
+
+    /// Returns whether `op` is a laid-out UI component (excluding Root/Content slots).
+    pub fn is_layout_component(op: u8) -> bool {
+        matches!(
+            op,
+            LAYOUT_BOX
+                | LAYOUT_ROW
+                | LAYOUT_COLUMN
+                | LAYOUT_CANVAS
+                | LAYOUT_TEXT
+                | LAYOUT_STATE
+                | LAYOUT_FLOW
+                | LAYOUT_FIT_BOX
+                | LAYOUT_COLLAPSIBLE_ROW
+                | LAYOUT_COLLAPSIBLE_COLUMN
+                | LAYOUT_IMAGE
+                | LAYOUT_CUSTOM
+                | LAYOUT_RC_DOC
+                | CORE_TEXT
+        )
+    }
+
+    /// Returns the exact AndroidX operation class name from `rc-operations.manifest`.
+    pub fn androidx_class_name(op: u8) -> &'static str {
         match op {
             HEADER => "Header",
             COMPONENT_START => "ComponentStart",
             ANIMATION_SPEC => "AnimationSpec",
-            MODIFIER_WIDTH => "WidthModifier",
+            MODIFIER_WIDTH => "WidthModifierOperation",
             CLIP_PATH => "ClipPath",
             CLIP_RECT => "ClipRect",
             PAINT_VALUES => "PaintData",
@@ -422,32 +677,37 @@ pub mod opcode {
             DATA_SHADER => "ShaderData",
             DRAW_CIRCLE => "DrawCircle",
             DRAW_LINE => "DrawLine",
+            DRAW_BITMAP_FONT_TEXT_RUN => "DrawBitmapFontText",
+            DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH => "DrawBitmapFontTextOnPath",
             DRAW_ROUND_RECT => "DrawRoundRect",
             DRAW_SECTOR => "DrawSector",
             DRAW_TEXT_ON_PATH => "DrawTextOnPath",
-            MODIFIER_ROUNDED_CLIP_RECT => "RoundedClipRectModifier",
-            MODIFIER_BACKGROUND => "BackgroundModifier",
+            MODIFIER_ROUNDED_CLIP_RECT => "RoundedClipRectModifierOperation",
+            MODIFIER_BACKGROUND => "BackgroundModifierOperation",
             DRAW_OVAL => "DrawOval",
             DRAW_TEXT_ON_CIRCLE => "DrawTextOnCircle",
-            MODIFIER_PADDING => "PaddingModifier",
-            MODIFIER_CLICK => "ClickModifier",
+            MODIFIER_PADDING => "PaddingModifierOperation",
+            MODIFIER_CLICK => "ClickModifierOperation",
             LAYOUT_TEXT_INPUT => "TextInputLayout",
             THEME => "Theme",
             CLICK_AREA => "ClickArea",
             ROOT_CONTENT_BEHAVIOR => "RootContentBehavior",
             DRAW_BITMAP_INT => "DrawBitmapInt",
-            MODIFIER_HEIGHT => "HeightModifier",
+            MODIFIER_HEIGHT => "HeightModifierOperation",
             DATA_FLOAT => "FloatConstant",
             ANIMATED_FLOAT => "FloatExpression",
             MODIFIER_MULTI_CLICK => "MultiClickModifier",
-            LAYOUT_CUSTOM => "CustomLayout",
-            MODIFIER_EVENT_HANDLER => "EventHandlerModifier",
+            LAYOUT_CUSTOM => "Custom",
+            MODIFIER_EVENT_HANDLER => "EventHandlerModifierOperation",
             DATA_BITMAP => "BitmapData",
             DATA_TEXT => "TextData",
             ROOT_CONTENT_DESCRIPTION => "RootContentDescription",
-            MODIFIER_BORDER => "BorderModifier",
-            MODIFIER_CLIP_RECT => "ClipRectModifier",
-            MODIFIER_CLIP_PATH => "ClipPathModifier",
+            ADD_MESH_2D => "AddMesh2D",
+            DRAW_MESH_2D => "DrawMesh2D",
+            MATRIX_FROM_MESH_2D => "MatrixFromMesh2D",
+            MODIFIER_BORDER => "BorderModifierOperation",
+            MODIFIER_CLIP_RECT => "ClipRectModifierOperation",
+            MODIFIER_CLIP_PATH => "ClipPathModifierOperation",
             super::opcode3d::DEFINE_MESH_3D => "DefineMesh3D",
             super::opcode3d::SET_CAMERA_3D => "SetCamera3D",
             super::opcode3d::MATRIX_3D_OP => "Matrix3DOp",
@@ -458,6 +718,8 @@ pub mod opcode {
             super::opcode3d::MESH_EXPRESSION_3D => "MeshExpression3D",
             super::opcode3d::SET_TEXTURE_3D => "SetTexture3D",
             super::opcode3d::MESH_PRIMITIVE_3D => "MeshPrimitive3D",
+            LAYOUT_RC_DOC => "RcDocLayout",
+            MAP_RC_DOC_VARIABLES => "MapRcDocVariables",
             DATA_PATH => "PathData",
             DRAW_PATH => "DrawPath",
             DRAW_TWEEN_PATH => "DrawTweenPath",
@@ -475,6 +737,7 @@ pub mod opcode {
             COLOR_CONSTANT => "ColorConstant",
             DRAW_CONTENT => "DrawContent",
             DATA_INT => "IntegerConstant",
+            PLAY_SOUND => "PlaySound",
             REFERENCED_OPERATIONS => "ReferencedOperations",
             DATA_BOOLEAN => "BooleanConstant",
             INTEGER_EXPRESSION => "IntegerExpression",
@@ -494,15 +757,19 @@ pub mod opcode {
             PATH_TWEEN => "PathTween",
             PATH_CREATE => "PathCreate",
             PATH_ADD => "PathAppend",
-            IMPULSE_START => "ImpulseStart",
+            PARTICLE_DEFINE => "ParticlesCreate",
+            PARTICLE_LOOP => "ParticlesLoop",
+            IMPULSE_START => "ImpulseOperation",
             IMPULSE_PROCESS => "ImpulseProcess",
-            FUNCTION_CALL => "FunctionCall",
-            FUNCTION_DEFINE => "FunctionDefine",
+            FUNCTION_CALL => "FloatFunctionCall",
+            DATA_BITMAP_FONT => "BitmapFontData",
+            FUNCTION_DEFINE => "FloatFunctionDefine",
+            DATA_SOUND => "SoundData",
             ATTRIBUTE_TEXT => "TextAttribute",
             ATTRIBUTE_IMAGE => "ImageAttribute",
             ATTRIBUTE_TIME => "TimeAttribute",
             CANVAS_OPERATIONS => "CanvasOperations",
-            MODIFIER_DRAW_CONTENT => "ModifierDrawContent",
+            MODIFIER_DRAW_CONTENT => "DrawContentOperation",
             PATH_COMBINE => "PathCombine",
             LAYOUT_FIT_BOX => "FitBoxLayout",
             HAPTIC_FEEDBACK => "HapticFeedback",
@@ -511,6 +778,8 @@ pub mod opcode {
             ATTRIBUTE_COLOR => "ColorAttribute",
             MATRIX_FROM_PATH => "MatrixFromPath",
             TEXT_SUBTEXT => "TextSubtext",
+            BITMAP_TEXT_MEASURE => "BitmapTextMeasure",
+            DRAW_BITMAP_TEXT_ANCHORED => "DrawBitmapTextAnchored",
             REM => "Rem",
             MATRIX_CONSTANT => "MatrixConstant",
             MATRIX_EXPRESSION => "MatrixExpression",
@@ -520,62 +789,258 @@ pub mod opcode {
             WAKE_IN => "WakeIn",
             ID_LOOKUP => "IdLookup",
             PATH_EXPRESSION => "PathExpression",
+            PARTICLE_COMPARE => "ParticlesCompare",
             COLOR_THEME => "ColorTheme",
-            DYNAMIC_FLOAT_LIST => "DynamicFloatList",
+            DYNAMIC_FLOAT_LIST => "DataDynamicListFloat",
             UPDATE_DYNAMIC_FLOAT_LIST => "UpdateDynamicFloatList",
             TEXT_TRANSFORM => "TextTransform",
-            LAYOUT_ROOT => "RootLayout",
-            LAYOUT_CONTENT => "LayoutContent",
+            LAYOUT_ROOT => "RootLayoutComponent",
+            LAYOUT_CONTENT => "LayoutComponentContent",
             LAYOUT_BOX => "BoxLayout",
             LAYOUT_ROW => "RowLayout",
             LAYOUT_COLUMN => "ColumnLayout",
             LAYOUT_CANVAS => "CanvasLayout",
+            SOUND_EXPRESSION => "SoundExpression",
             LAYOUT_CANVAS_CONTENT => "CanvasContent",
             LAYOUT_TEXT => "TextLayout",
-            HOST_ACTION => "HostAction",
-            HOST_NAMED_ACTION => "HostNamedAction",
-            MODIFIER_VISIBILITY => "VisibilityModifier",
-            VALUE_INTEGER_CHANGE_ACTION => "ValueIntegerChangeAction",
-            VALUE_STRING_CHANGE_ACTION => "ValueStringChangeAction",
+            HOST_ACTION => "HostActionOperation",
+            HOST_NAMED_ACTION => "HostNamedActionOperation",
+            MODIFIER_VISIBILITY => "ComponentVisibilityOperation",
+            VALUE_INTEGER_CHANGE_ACTION => "ValueIntegerChangeActionOperation",
+            VALUE_STRING_CHANGE_ACTION => "ValueStringChangeActionOperation",
             CONTAINER_END => "ContainerEnd",
-            LOOP_START => "Loop",
-            HOST_METADATA_ACTION => "HostMetadataAction",
+            LOOP_START => "LoopOperation",
+            HOST_METADATA_ACTION => "HostActionMetadataOperation",
             LAYOUT_STATE => "StateLayout",
-            VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => "ValueIntegerExpressionChangeAction",
-            MODIFIER_TOUCH_DOWN => "TouchDownModifier",
-            MODIFIER_TOUCH_UP => "TouchUpModifier",
-            MODIFIER_OFFSET => "OffsetModifier",
-            VALUE_FLOAT_CHANGE_ACTION => "ValueFloatChangeAction",
-            MODIFIER_ZINDEX => "ZIndexModifier",
-            MODIFIER_GRAPHICS_LAYER => "GraphicsLayerModifier",
-            MODIFIER_TOUCH_CANCEL => "TouchCancelModifier",
-            MODIFIER_SCROLL => "ScrollModifier",
-            VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => "ValueFloatExpressionChangeAction",
-            MODIFIER_MARQUEE => "MarqueeModifier",
-            MODIFIER_RIPPLE => "RippleModifier",
+            VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => "ValueIntegerExpressionChangeActionOperation",
+            MODIFIER_TOUCH_DOWN => "TouchDownModifierOperation",
+            MODIFIER_TOUCH_UP => "TouchUpModifierOperation",
+            MODIFIER_OFFSET => "OffsetModifierOperation",
+            VALUE_FLOAT_CHANGE_ACTION => "ValueFloatChangeActionOperation",
+            MODIFIER_ZINDEX => "ZIndexModifierOperation",
+            MODIFIER_GRAPHICS_LAYER => "GraphicsLayerModifierOperation",
+            MODIFIER_TOUCH_CANCEL => "TouchCancelModifierOperation",
+            MODIFIER_SCROLL => "ScrollModifierOperation",
+            VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => "ValueFloatExpressionChangeActionOperation",
+            MODIFIER_MARQUEE => "MarqueeModifierOperation",
+            MODIFIER_RIPPLE => "RippleModifierOperation",
             LAYOUT_COLLAPSIBLE_ROW => "CollapsibleRowLayout",
-            MODIFIER_WIDTH_IN => "WidthInModifier",
-            MODIFIER_HEIGHT_IN => "HeightInModifier",
+            MODIFIER_WIDTH_IN => "WidthInModifierOperation",
+            MODIFIER_HEIGHT_IN => "HeightInModifierOperation",
             LAYOUT_COLLAPSIBLE_COLUMN => "CollapsibleColumnLayout",
             LAYOUT_IMAGE => "ImageLayout",
-            MODIFIER_COLLAPSIBLE_PRIORITY => "CollapsiblePriorityModifier",
-            RUN_ACTION => "RunAction",
-            MODIFIER_ALIGN_BY => "AlignByModifier",
-            LAYOUT_COMPUTE => "LayoutCompute",
+            MODIFIER_COLLAPSIBLE_PRIORITY => "CollapsiblePriorityModifierOperation",
+            RUN_ACTION => "RunActionOperation",
+            MODIFIER_ALIGN_BY => "AlignByModifierOperation",
+            LAYOUT_COMPUTE => "LayoutComputeOperation",
             CORE_TEXT => "CoreText",
             LAYOUT_FLOW => "FlowLayout",
             SKIP => "Skip",
             TEXT_STYLE => "TextStyle",
-            MODIFIER_DIMENSION_CONSTRAINTS => "DimensionConstraintsModifier",
+            MODIFIER_DIMENSION_CONSTRAINTS => "DimensionConstraintsModifierOperation",
+            MACRO_FOR_EACH => "PatternForEach",
+            INCLUDE_REFERENCED_OPERATIONS => "IncludeReferencedOperations",
+            MACRO_DEFINE => "PatternDefine",
+            MACRO_CALL => "PatternInflation",
+            MACRO_ARGUMENT => "PatternArgument",
+            MACRO_BLOCK => "PatternBlock",
+            ACCESSIBILITY_SEMANTICS => "CoreSemantics",
+            _ => "Unknown",
+        }
+    }
+
+    /// Returns the wire-constant-derived PascalCase name (matching `RcOperationInventory.stableName`).
+    pub fn stable_name(op: u8) -> &'static str {
+        match op {
+            HEADER => "Header",
+            COMPONENT_START => "ComponentStart",
+            ANIMATION_SPEC => "AnimationSpec",
+            MODIFIER_WIDTH => "ModifierWidth",
+            CLIP_PATH => "ClipPath",
+            CLIP_RECT => "ClipRect",
+            PAINT_VALUES => "PaintValues",
+            BINARY_DATA => "BinaryData",
+            DRAW_RECT => "DrawRect",
+            DRAW_TEXT_RUN => "DrawTextRun",
+            DRAW_BITMAP => "DrawBitmap",
+            DATA_SHADER => "DataShader",
+            DRAW_CIRCLE => "DrawCircle",
+            DRAW_LINE => "DrawLine",
+            DRAW_BITMAP_FONT_TEXT_RUN => "DrawBitmapFontTextRun",
+            DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH => "DrawBitmapFontTextRunOnPath",
+            DRAW_ROUND_RECT => "DrawRoundRect",
+            DRAW_SECTOR => "DrawSector",
+            DRAW_TEXT_ON_PATH => "DrawTextOnPath",
+            MODIFIER_ROUNDED_CLIP_RECT => "ModifierRoundedClipRect",
+            MODIFIER_BACKGROUND => "ModifierBackground",
+            DRAW_OVAL => "DrawOval",
+            DRAW_TEXT_ON_CIRCLE => "DrawTextOnCircle",
+            MODIFIER_PADDING => "ModifierPadding",
+            MODIFIER_CLICK => "ModifierClick",
+            LAYOUT_TEXT_INPUT => "LayoutTextInput",
+            THEME => "Theme",
+            CLICK_AREA => "ClickArea",
+            ROOT_CONTENT_BEHAVIOR => "RootContentBehavior",
+            DRAW_BITMAP_INT => "DrawBitmapInt",
+            MODIFIER_HEIGHT => "ModifierHeight",
+            DATA_FLOAT => "DataFloat",
+            ANIMATED_FLOAT => "AnimatedFloat",
+            MODIFIER_MULTI_CLICK => "ModifierMultiClick",
+            LAYOUT_CUSTOM => "LayoutCustom",
+            MODIFIER_EVENT_HANDLER => "ModifierEventHandler",
+            DATA_BITMAP => "DataBitmap",
+            DATA_TEXT => "DataText",
+            ROOT_CONTENT_DESCRIPTION => "RootContentDescription",
+            ADD_MESH_2D => "AddMesh2D",
+            DRAW_MESH_2D => "DrawMesh2D",
+            MATRIX_FROM_MESH_2D => "MatrixFromMesh2D",
+            MODIFIER_BORDER => "ModifierBorder",
+            MODIFIER_CLIP_RECT => "ModifierClipRect",
+            MODIFIER_CLIP_PATH => "ModifierClipPath",
+            super::opcode3d::DEFINE_MESH_3D => "DefineMesh3D",
+            super::opcode3d::SET_CAMERA_3D => "SetCamera3D",
+            super::opcode3d::MATRIX_3D_OP => "Matrix3DOp",
+            super::opcode3d::DRAW_MESH_3D => "DrawMesh3D",
+            super::opcode3d::PAINT_3D_STATE => "Paint3DState",
+            super::opcode3d::SET_LIGHTS_3D => "SetLights3D",
+            super::opcode3d::VECTOR_EXPRESSION => "VectorExpression",
+            super::opcode3d::MESH_EXPRESSION_3D => "MeshExpression3D",
+            super::opcode3d::SET_TEXTURE_3D => "SetTexture3D",
+            super::opcode3d::MESH_PRIMITIVE_3D => "MeshPrimitive3D",
+            LAYOUT_RC_DOC => "LayoutRcDoc",
+            MAP_RC_DOC_VARIABLES => "MapRcDocVariables",
+            DATA_PATH => "DataPath",
+            DRAW_PATH => "DrawPath",
+            DRAW_TWEEN_PATH => "DrawTweenPath",
+            MATRIX_SCALE => "MatrixScale",
+            MATRIX_TRANSLATE => "MatrixTranslate",
+            MATRIX_SKEW => "MatrixSkew",
+            MATRIX_ROTATE => "MatrixRotate",
+            MATRIX_SAVE => "MatrixSave",
+            MATRIX_RESTORE => "MatrixRestore",
+            DRAW_TEXT_ANCHOR => "DrawTextAnchor",
+            COLOR_EXPRESSIONS => "ColorExpressions",
+            TEXT_FROM_FLOAT => "TextFromFloat",
+            TEXT_MERGE => "TextMerge",
+            NAMED_VARIABLE => "NamedVariable",
+            COLOR_CONSTANT => "ColorConstant",
+            DRAW_CONTENT => "DrawContent",
+            DATA_INT => "DataInt",
+            PLAY_SOUND => "PlaySound",
+            REFERENCED_OPERATIONS => "ReferencedOperations",
+            DATA_BOOLEAN => "DataBoolean",
+            INTEGER_EXPRESSION => "IntegerExpression",
+            ID_MAP => "IdMap",
+            ID_LIST => "IdList",
+            FLOAT_LIST => "FloatList",
+            DATA_LONG => "DataLong",
+            DRAW_BITMAP_SCALED => "DrawBitmapScaled",
+            COMPONENT_VALUE => "ComponentValue",
+            TEXT_LOOKUP => "TextLookup",
+            DRAW_ARC => "DrawArc",
+            TEXT_LOOKUP_INT => "TextLookupInt",
+            DATA_MAP_LOOKUP => "DataMapLookup",
+            TEXT_MEASURE => "TextMeasure",
+            TEXT_LENGTH => "TextLength",
+            TOUCH_EXPRESSION => "TouchExpression",
+            PATH_TWEEN => "PathTween",
+            PATH_CREATE => "PathCreate",
+            PATH_ADD => "PathAdd",
+            PARTICLE_DEFINE => "ParticleDefine",
+            PARTICLE_LOOP => "ParticleLoop",
+            IMPULSE_START => "ImpulseStart",
+            IMPULSE_PROCESS => "ImpulseProcess",
+            FUNCTION_CALL => "FunctionCall",
+            DATA_BITMAP_FONT => "DataBitmapFont",
+            FUNCTION_DEFINE => "FunctionDefine",
+            DATA_SOUND => "DataSound",
+            ATTRIBUTE_TEXT => "AttributeText",
+            ATTRIBUTE_IMAGE => "AttributeImage",
+            ATTRIBUTE_TIME => "AttributeTime",
+            CANVAS_OPERATIONS => "CanvasOperations",
+            MODIFIER_DRAW_CONTENT => "ModifierDrawContent",
+            PATH_COMBINE => "PathCombine",
+            LAYOUT_FIT_BOX => "LayoutFitBox",
+            HAPTIC_FEEDBACK => "HapticFeedback",
+            CONDITIONAL_OPERATIONS => "ConditionalOperations",
+            DEBUG_MESSAGE => "DebugMessage",
+            ATTRIBUTE_COLOR => "AttributeColor",
+            MATRIX_FROM_PATH => "MatrixFromPath",
+            TEXT_SUBTEXT => "TextSubtext",
+            BITMAP_TEXT_MEASURE => "BitmapTextMeasure",
+            DRAW_BITMAP_TEXT_ANCHORED => "DrawBitmapTextAnchored",
+            REM => "Rem",
+            MATRIX_CONSTANT => "MatrixConstant",
+            MATRIX_EXPRESSION => "MatrixExpression",
+            MATRIX_VECTOR_MATH => "MatrixVectorMath",
+            DATA_FONT => "DataFont",
+            DRAW_TO_BITMAP => "DrawToBitmap",
+            WAKE_IN => "WakeIn",
+            ID_LOOKUP => "IdLookup",
+            PATH_EXPRESSION => "PathExpression",
+            PARTICLE_COMPARE => "ParticleCompare",
+            COLOR_THEME => "ColorTheme",
+            DYNAMIC_FLOAT_LIST => "DynamicFloatList",
+            UPDATE_DYNAMIC_FLOAT_LIST => "UpdateDynamicFloatList",
+            TEXT_TRANSFORM => "TextTransform",
+            LAYOUT_ROOT => "LayoutRoot",
+            LAYOUT_CONTENT => "LayoutContent",
+            LAYOUT_BOX => "LayoutBox",
+            LAYOUT_ROW => "LayoutRow",
+            LAYOUT_COLUMN => "LayoutColumn",
+            LAYOUT_CANVAS => "LayoutCanvas",
+            SOUND_EXPRESSION => "SoundExpression",
+            LAYOUT_CANVAS_CONTENT => "LayoutCanvasContent",
+            LAYOUT_TEXT => "LayoutText",
+            HOST_ACTION => "HostAction",
+            HOST_NAMED_ACTION => "HostNamedAction",
+            MODIFIER_VISIBILITY => "ModifierVisibility",
+            VALUE_INTEGER_CHANGE_ACTION => "ValueIntegerChangeAction",
+            VALUE_STRING_CHANGE_ACTION => "ValueStringChangeAction",
+            CONTAINER_END => "ContainerEnd",
+            LOOP_START => "LoopStart",
+            HOST_METADATA_ACTION => "HostMetadataAction",
+            LAYOUT_STATE => "LayoutState",
+            VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => "ValueIntegerExpressionChangeAction",
+            MODIFIER_TOUCH_DOWN => "ModifierTouchDown",
+            MODIFIER_TOUCH_UP => "ModifierTouchUp",
+            MODIFIER_OFFSET => "ModifierOffset",
+            VALUE_FLOAT_CHANGE_ACTION => "ValueFloatChangeAction",
+            MODIFIER_ZINDEX => "ModifierZIndex",
+            MODIFIER_GRAPHICS_LAYER => "ModifierGraphicsLayer",
+            MODIFIER_TOUCH_CANCEL => "ModifierTouchCancel",
+            MODIFIER_SCROLL => "ModifierScroll",
+            VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => "ValueFloatExpressionChangeAction",
+            MODIFIER_MARQUEE => "ModifierMarquee",
+            MODIFIER_RIPPLE => "ModifierRipple",
+            LAYOUT_COLLAPSIBLE_ROW => "LayoutCollapsibleRow",
+            MODIFIER_WIDTH_IN => "ModifierWidthIn",
+            MODIFIER_HEIGHT_IN => "ModifierHeightIn",
+            LAYOUT_COLLAPSIBLE_COLUMN => "LayoutCollapsibleColumn",
+            LAYOUT_IMAGE => "LayoutImage",
+            MODIFIER_COLLAPSIBLE_PRIORITY => "ModifierCollapsiblePriority",
+            RUN_ACTION => "RunAction",
+            MODIFIER_ALIGN_BY => "ModifierAlignBy",
+            LAYOUT_COMPUTE => "LayoutCompute",
+            CORE_TEXT => "CoreText",
+            LAYOUT_FLOW => "LayoutFlow",
+            SKIP => "Skip",
+            TEXT_STYLE => "TextStyle",
+            MODIFIER_DIMENSION_CONSTRAINTS => "ModifierDimensionConstraints",
             MACRO_FOR_EACH => "MacroForEach",
             INCLUDE_REFERENCED_OPERATIONS => "IncludeReferencedOperations",
             MACRO_DEFINE => "MacroDefine",
             MACRO_CALL => "MacroCall",
             MACRO_ARGUMENT => "MacroArgument",
             MACRO_BLOCK => "MacroBlock",
-            ACCESSIBILITY_SEMANTICS => "CoreSemantics",
+            ACCESSIBILITY_SEMANTICS => "AccessibilitySemantics",
             _ => "Unknown",
         }
+    }
+
+    /// Human-readable operation name (prefers AndroidX class name).
+    pub fn name(op: u8) -> &'static str {
+        androidx_class_name(op)
     }
 }
 
@@ -591,6 +1056,10 @@ pub mod system_var {
     pub const OFFSET_TO_UTC: i32 = 10;
     pub const WEEK_DAY: i32 = 11;
     pub const DAY_OF_MONTH: i32 = 12;
+    pub const TOUCH_POS_X: i32 = 13;
+    pub const TOUCH_POS_Y: i32 = 14;
+    pub const TOUCH_VEL_X: i32 = 15;
+    pub const TOUCH_VEL_Y: i32 = 16;
     pub const DENSITY: i32 = 27;
     pub const ANIMATION_TIME: i32 = 30;
     pub const ANIMATION_DELTA_TIME: i32 = 31;
@@ -761,6 +1230,11 @@ pub mod float_op {
     pub const ARRAY_SUM: u32 = 35;
     pub const ARRAY_AVG: u32 = 36;
     pub const ARRAY_LEN: u32 = 37;
+    pub const ARRAY_SPLINE: u32 = 38;
+    pub const RAND: u32 = 39;
+    pub const RAND_SEED: u32 = 40;
+    pub const NOISE_FROM: u32 = 41;
+    pub const RAND_IN_RANGE: u32 = 42;
     pub const SQUARE_SUM: u32 = 43;
     pub const STEP: u32 = 44;
     pub const SQUARE: u32 = 45;
@@ -782,11 +1256,20 @@ pub mod float_op {
     pub const LOAD_R1: u32 = 61;
     pub const LOAD_R2: u32 = 62;
     pub const LOAD_R3: u32 = 63;
+    pub const CMD1: u32 = 64;
+    pub const CMD2: u32 = 65;
+    pub const CMD3: u32 = 66;
+    pub const CMD4: u32 = 67;
     pub const VAR1: u32 = 70;
     pub const VAR2: u32 = 71;
     pub const VAR3: u32 = 72;
     pub const CHANGE_SIGN: u32 = 73;
     pub const CUBIC: u32 = 74;
+    pub const ARRAY_SPLINE_LOOP: u32 = 75;
+    pub const ARRAY_SUM_TILL: u32 = 76;
+    pub const ARRAY_DOT: u32 = 77;
+    pub const ARRAY_SUM_SQ: u32 = 78;
+    pub const ARRAY_LOOKUP: u32 = 79;
     pub const LAST: u32 = 79;
 }
 
@@ -957,4 +1440,166 @@ pub mod three_d {
     pub const OP_VLEN: u32 = 105;
     pub const OP_VLENSQ: u32 = 106;
     pub const OP_VNORM: u32 = 107;
+}
+
+/// Matrix expression postfix opcodes (`MatrixOperations`, offset `0x32_0000`).
+pub mod matrix_op {
+    pub const OFFSET: u32 = 0x0032_0000;
+    pub const LAST: u32 = 54;
+    pub const PUSH: u32 = 1;
+    pub const ROT_X: u32 = 2;
+    pub const ROT_Y: u32 = 3;
+    pub const ROT_Z: u32 = 4;
+    pub const TRANS_X: u32 = 5;
+    pub const TRANS_Y: u32 = 6;
+    pub const TRANS_Z: u32 = 7;
+    pub const TRANS_2: u32 = 8;
+    pub const TRANS_3: u32 = 9;
+    pub const SCALE_X: u32 = 10;
+    pub const SCALE_Y: u32 = 11;
+    pub const SCALE_Z: u32 = 12;
+    pub const SCALE_2: u32 = 13;
+    pub const SCALE_3: u32 = 14;
+    pub const MUL_POP: u32 = 15;
+    pub const PIVOT_ROT_Z: u32 = 16;
+    pub const AXIS_ROT: u32 = 17;
+    pub const PROJECTION: u32 = 18;
+}
+
+/// Named constants for `AddMesh2D` / `DrawMesh2D` / `MatrixFromMesh2D`.
+pub mod mesh2d {
+    pub const TYPE_EXPRESSION: i32 = 0;
+    pub const TYPE_VALUES: i32 = 1;
+    pub const TYPE_F16_VALUES: i32 = 2;
+    pub const TYPE_PATH_SPLINE_STRIP: i32 = 3;
+    pub const TYPE_SPLINE_ROUND_STRIP: i32 = 4;
+
+    pub const LAYOUT_GRID: i32 = 0;
+    pub const LAYOUT_POLAR: i32 = 1;
+    pub const LAYOUT_RING: i32 = 2;
+    pub const LAYOUT_STRIP: i32 = 3;
+    pub const LAYOUT_FAN: i32 = 4;
+    pub const LAYOUT_PATH_STRIP: i32 = 5;
+
+    pub const EXP_X: usize = 0;
+    pub const EXP_Y: usize = 1;
+    pub const EXP_TEX_U: usize = 2;
+    pub const EXP_TEX_V: usize = 3;
+    pub const EXP_COLOR_A: usize = 4;
+    pub const EXP_COLOR_R: usize = 5;
+    pub const EXP_COLOR_G: usize = 6;
+    pub const EXP_COLOR_B: usize = 7;
+    pub const EXP_WIDTH: usize = 8;
+    pub const EXPRESSION_GROUPS: usize = 9;
+
+    pub const FLAG_ANTIALIAS: i32 = 1 << 8;
+    pub const MAX_EXPRESSION_SIZE: usize = 32;
+    pub const MAX_VERTICES: usize = 16_384;
+    pub const MAX_INDICES: usize = 49_152;
+    pub const MAX_GRID: i64 = 16_384;
+    pub const MAX_WIDTH_SAMPLES: usize = 64;
+
+    pub const MATRIX_FLAG_ORIGIN: i32 = 0;
+    pub const MATRIX_FLAG_ROTATION: i32 = 1;
+    pub const MATRIX_FLAG_SCALE: i32 = 2;
+    pub const MATRIX_FLAG_FULL: i32 = 3;
+}
+
+/// Named flags for `PathExpression` (193).
+pub mod path_expr {
+    pub const LOOP: i32 = 1;
+    pub const LINEAR: i32 = 0;
+    pub const MONOTONIC: i32 = 2;
+    pub const POLAR: i32 = 1 << 3;
+    pub const WINDING_MASK: i32 = 0x7f << 24;
+}
+
+/// Named scale types for `DrawBitmapScaled` (149) / `ImageLayout` (234).
+pub mod bitmap_scale {
+    pub const NONE: i32 = 0;
+    pub const INSIDE: i32 = 1;
+    pub const FILL_WIDTH: i32 = 2;
+    pub const FILL_HEIGHT: i32 = 3;
+    pub const FIT: i32 = 4;
+    pub const CENTER: i32 = 5;
+    pub const CROP: i32 = 6;
+    pub const FILL_BOUNDS: i32 = 7;
+    pub const FIXED_SCALE: i32 = 8;
+}
+
+/// Named condition types for `ConditionalOperations` (178).
+pub mod conditional {
+    pub const EQUAL: u8 = 0;
+    pub const NOT_EQUAL: u8 = 1;
+    pub const LESS_THAN: u8 = 2;
+    pub const LESS_THAN_OR_EQUAL: u8 = 3;
+    pub const GREATER_THAN: u8 = 4;
+    pub const GREATER_THAN_OR_EQUAL: u8 = 5;
+    pub const CHANGED: u8 = 6;
+}
+
+/// Named click types for `MultiClickModifier` (83).
+pub mod click_type {
+    pub const CLICK: i32 = 0;
+    pub const LONG_PRESS: i32 = 1;
+    pub const DOUBLE_CLICK: i32 = 2;
+}
+
+/// Named stop modes for `TouchExpression` (157).
+pub mod touch_stop {
+    pub const GENTLY: i32 = 0;
+    pub const ENDS: i32 = 1;
+    pub const INSTANTLY: i32 = 2;
+    pub const NOTCHES_EVEN: i32 = 3;
+    pub const NOTCHES_PERCENTS: i32 = 4;
+    pub const NOTCHES_ABSOLUTE: i32 = 5;
+    pub const NOTCHES_SINGLE_EVEN: i32 = 6;
+    pub const ABSOLUTE_POS: i32 = 7;
+}
+
+/// Named value types inside `IdMap` (145).
+pub mod id_map_type {
+    pub const STRING: u8 = 0;
+    pub const INT: u8 = 1;
+    pub const FLOAT: u8 = 2;
+    pub const LONG: u8 = 3;
+    pub const BOOLEAN: u8 = 4;
+}
+
+/// Named measurement modes for `TextMeasure` (155) and `BitmapTextMeasure` (183).
+pub mod text_measure {
+    pub const WIDTH: i32 = 0;
+    pub const HEIGHT: i32 = 1;
+    pub const LEFT: i32 = 2;
+    pub const RIGHT: i32 = 3;
+    pub const TOP: i32 = 4;
+    pub const BOTTOM: i32 = 5;
+    pub const ASCENT: i32 = 6;
+    pub const DESCENT: i32 = 7;
+    pub const MONOSPACE_FLAG: i32 = 1 << 8;
+    pub const MAX_HEIGHT_FLAG: i32 = 1 << 9;
+}
+
+/// Widens an IEEE-754 binary16 half float (`u16`) into an `f32`.
+pub fn half_to_float(half: u16) -> f32 {
+    let h = half as u32;
+    let sign = (h >> 15) & 0x1;
+    let mut exp = (h >> 10) & 0x1f;
+    let mut mant = h & 0x3ff;
+    let bits = if exp == 0 && mant == 0 {
+        sign << 31
+    } else if exp == 0 {
+        exp = 127 - 15 + 1;
+        while (mant & 0x400) == 0 {
+            mant <<= 1;
+            exp -= 1;
+        }
+        mant &= 0x3ff;
+        (sign << 31) | (exp << 23) | (mant << 13)
+    } else if exp == 0x1f {
+        (sign << 31) | 0x7f80_0000 | (mant << 13)
+    } else {
+        (sign << 31) | ((exp - 15 + 127) << 23) | (mant << 13)
+    };
+    f32::from_bits(bits)
 }

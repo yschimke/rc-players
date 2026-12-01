@@ -165,7 +165,7 @@ fn color_expression_and_attributes() {
 #[test]
 fn text_formatting_and_transforms() {
     assert_eq!(format_text_from_float(62.0, 2, 0, 0), "62");
-    assert_eq!(format_text_from_float(3.5, 1, 2, 0), "3.50");
+    assert_eq!(format_text_from_float(3.5, 1, 2, 3), "3.50");
     assert_eq!(format_text_from_float(3.5, 1, 2, 1), "3.5");
     assert_eq!(apply_text_transform("hello world", 0, -1, 4), "Hello World");
     assert_eq!(apply_text_subtext("remote compose", 7, 7), "compose");
@@ -173,7 +173,7 @@ fn text_formatting_and_transforms() {
 
 #[test]
 fn sequential_actions_observe_earlier_mutations() {
-    use rc_player_gpui::model::{RcAction, RcDocument, RcHeader, RcIntExpr, RcNode};
+    use rc_player_gpui::model::{RcAction, RcDocument, RcHeader, RcIntExpr};
     use rc_player_gpui::state::RcHostEvent;
 
     let mut texts = HashMap::new();
@@ -190,42 +190,15 @@ fn sequential_actions_observe_earlier_mutations() {
 
     let doc = Arc::new(RcDocument {
         header: RcHeader {
-            major: 1,
-            minor: 1,
-            patch: 0,
             width: 100,
             height: 100,
-            density_at_generation: 1.0,
-            density_behavior: 0,
-            modern: true,
+            ..RcHeader::default()
         },
-        root: RcNode::new(-1, RcNodeKind::Root),
         texts,
-        floats: HashMap::new(),
         integers,
-        booleans: HashMap::new(),
-        longs: HashMap::new(),
-        colors: HashMap::new(),
-        dark_colors: HashMap::new(),
-        named_variables: Vec::new(),
-        float_expressions: Vec::new(),
         int_expressions,
-        color_expressions: Vec::new(),
-        color_attributes: Vec::new(),
-        text_ops: Vec::new(),
-        id_lists: HashMap::new(),
-        float_lists: HashMap::new(),
-        bitmaps: HashMap::new(),
-        paths: HashMap::new(),
-        click_areas: Vec::new(),
-        component_values: Vec::new(),
-        vector_expressions: Vec::new(),
         operation_count: 1,
-        unsupported_ops: Vec::new(),
-        uses_moving_system_vars: false,
-        has_3d: false,
-        three_d_draw_count: 0,
-        three_d_mesh_count: 0,
+        ..RcDocument::default()
     });
 
     let mut state = RcDocumentState::new(doc);
@@ -598,5 +571,346 @@ fn three_d_depth_occlusion_wireframe_and_texture() {
     assert!(
         comp.is_some(),
         "textured plane should emit a non-empty GPUI composite"
+    );
+}
+
+#[test]
+fn all_manifest_implemented_opcodes_are_named_and_covered() {
+    let manifest_path = Path::new("../../rc-player/protocol/src/main/rc-operations.manifest");
+    if !manifest_path.is_file() {
+        return;
+    }
+    let text = std::fs::read_to_string(manifest_path).expect("read rc-operations.manifest");
+    let mut implemented_count = 0usize;
+    let mut missing = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split('|').collect();
+        if cols.len() < 4 || cols[3] != "implemented" {
+            continue;
+        }
+        let op: u8 = cols[0].parse().expect("valid opcode number");
+        implemented_count += 1;
+        let stable = rc_player_gpui::wire::opcode::stable_name(op);
+        let cls = rc_player_gpui::wire::opcode::androidx_class_name(op);
+        if stable == "Unknown" || cls == "Unknown" {
+            missing.push(format!("{op} ({})", cols[1]));
+        }
+        if let Some(&expected_cls) = cols.get(4)
+            && expected_cls != "-"
+            && cls != expected_cls
+        {
+            missing.push(format!(
+                "{op} ({}): expected androidx_class_name={expected_cls:?}, got {cls:?}",
+                cols[1]
+            ));
+        }
+    }
+    assert!(
+        implemented_count >= 165,
+        "expected >= 165 implemented opcodes in manifest, got {implemented_count}"
+    );
+    assert!(
+        missing.is_empty(),
+        "manifest implemented opcodes mismatch in wire.rs: {missing:#?}"
+    );
+}
+
+#[test]
+fn decodes_all_official_conformance_golds_with_zero_unsupported_ops() {
+    use base64::Engine as _;
+
+    let gold_dir = Path::new(
+        "../../../rc-players-conformance-spec/third_party/rc-conformance-spec/compose/remote/specification/conformance/gold",
+    );
+    if !gold_dir.is_dir() {
+        return;
+    }
+    let mut files = Vec::new();
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.to_str().is_some_and(|s| s.ends_with(".gold.json")) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    walk(gold_dir, &mut files);
+    files.sort();
+    assert!(
+        files.len() >= 300,
+        "expected full conformance corpus (>= 300 golds), got {}",
+        files.len()
+    );
+
+    let mut decode_errors = Vec::new();
+    let mut unsupported = Vec::new();
+    for path in &files {
+        let raw = std::fs::read_to_string(path).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let b64 = val["document_base64"].as_str().unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .unwrap();
+        match decode_document(&bytes) {
+            Ok(doc) => {
+                if !doc.unsupported_ops.is_empty() {
+                    let ops: Vec<String> = doc
+                        .unsupported_ops
+                        .iter()
+                        .map(|u| format!("{}({})", u.opcode, u.name))
+                        .collect();
+                    unsupported.push(format!("{}: {:?}", path.display(), ops));
+                }
+            }
+            Err(err) => {
+                decode_errors.push(format!("{}: {err}", path.display()));
+            }
+        }
+    }
+    assert!(
+        decode_errors.is_empty(),
+        "conformance golds failed to decode ({}/{}): {:#?}",
+        decode_errors.len(),
+        files.len(),
+        &decode_errors[..decode_errors.len().min(20)]
+    );
+    assert!(
+        unsupported.is_empty(),
+        "conformance golds had unsupported ops ({}/{}): {:#?}",
+        unsupported.len(),
+        files.len(),
+        &unsupported[..unsupported.len().min(20)]
+    );
+}
+
+#[test]
+fn moving_system_vars_detected_in_direct_draw_operands() {
+    use rc_player_gpui::wire::{opcode, system_var};
+
+    // Build a minimal legacy header (major, minor, patch, width, height, capabilities: i64) +
+    // DRAW_CIRCLE referencing ANIMATION_TIME directly (not inside FloatExpression).
+    let mut buf = Vec::new();
+    buf.push(opcode::HEADER);
+    buf.extend_from_slice(&1i32.to_be_bytes()); // major
+    buf.extend_from_slice(&0i32.to_be_bytes()); // minor
+    buf.extend_from_slice(&0i32.to_be_bytes()); // patch
+    buf.extend_from_slice(&200i32.to_be_bytes()); // width
+    buf.extend_from_slice(&200i32.to_be_bytes()); // height
+    buf.extend_from_slice(&0i64.to_be_bytes()); // capabilities
+
+    buf.push(opcode::DRAW_CIRCLE);
+    buf.extend_from_slice(&100.0f32.to_bits().to_be_bytes());
+    buf.extend_from_slice(&100.0f32.to_bits().to_be_bytes());
+    buf.extend_from_slice(
+        &FloatWord::reference(system_var::ANIMATION_TIME)
+            .0
+            .to_be_bytes(),
+    );
+
+    let doc = decode_document(&buf).expect("decode doc with direct ANIMATION_TIME draw operand");
+    assert!(
+        doc.uses_moving_system_vars,
+        "direct FloatWord reference to ANIMATION_TIME in DRAW_CIRCLE must set uses_moving_system_vars"
+    );
+}
+
+#[test]
+fn draw_bitmap_scaled_maps_source_subrect_into_image_bounds() {
+    use gpui::{Bounds, point, px, size};
+    use rc_player_gpui::canvas::compute_scaled_image_bounds;
+    use rc_player_gpui::wire::bitmap_scale;
+
+    let dst = Bounds {
+        origin: point(px(10.0), px(20.0)),
+        size: size(px(100.0), px(100.0)),
+    };
+    // Crop source tile [20..70, 10..60] (50x50) out of a 100x100 atlas into a 100x100 dst (2x scale).
+    let (paint_dst, image_bounds) = compute_scaled_image_bounds(
+        dst,
+        (20.0, 10.0, 70.0, 60.0),
+        (100.0, 100.0),
+        bitmap_scale::FILL_BOUNDS,
+        1.0,
+        1.0,
+    );
+    assert!((f32::from(paint_dst.origin.x) - 10.0).abs() < 1e-3);
+    assert!((f32::from(paint_dst.origin.y) - 20.0).abs() < 1e-3);
+    assert!((f32::from(paint_dst.size.width) - 100.0).abs() < 1e-3);
+    assert!((f32::from(paint_dst.size.height) - 100.0).abs() < 1e-3);
+    // Full 100x100 atlas maps to 200x200 at origin (10 - 20*2, 20 - 10*2) = (-30, 0).
+    assert!((f32::from(image_bounds.origin.x) - (-30.0)).abs() < 1e-3);
+    assert!((f32::from(image_bounds.origin.y) - 0.0).abs() < 1e-3);
+    assert!((f32::from(image_bounds.size.width) - 200.0).abs() < 1e-3);
+    assert!((f32::from(image_bounds.size.height) - 200.0).abs() < 1e-3);
+}
+
+#[test]
+fn scroll_modifier_publishes_offset_back_to_bound_float_variable() {
+    use rc_player_gpui::model::RcDocument;
+
+    let mut doc = RcDocument::default();
+    doc.floats.insert(42, 0.0);
+    let mut state = RcDocumentState::new(Arc::new(doc));
+    state.set_scroll_offset_direct(100, Some(42), 75.5);
+    let snap = state.evaluate_snapshot();
+    assert!(
+        (snap.float(FloatWord::reference(42)) - 75.5).abs() < 1e-3,
+        "bound scroll float var #42 must reflect updated scroll offset 75.5"
+    );
+}
+
+#[test]
+fn multi_child_wrapping_box_measures_to_max_child_extents_and_component_values_end_to_end() {
+    use base64::Engine as _;
+    use rc_player_gpui::conformance::{
+        ConformanceJob, FrameRequest, HeadlessConformanceRunner, ValueRequests,
+    };
+    use rc_player_gpui::wire::{dim_type, opcode};
+
+    // Encode a real Remote Compose binary document with:
+    //   Root(-2) -> Wrapping Box(-3, no width/height) containing two overlay children:
+    //     Child A(-4): 120x40
+    //     Child B(-5): 60x90
+    // Expected wrapping Box(-3) size: (max(120, 60), max(40, 90)) = (120, 90).
+    // Plus a nested padded container (-6, pad left=15, top=25) -> child (-7, 30x20) with
+    // ComponentValue bindings for POS_X (100), POS_Y (101), POS_ROOT_X (102), POS_ROOT_Y (103).
+    let mut b = Vec::new();
+    // Legacy header v1.1.0, 300x300
+    b.push(opcode::HEADER);
+    b.extend_from_slice(&1i32.to_be_bytes());
+    b.extend_from_slice(&1i32.to_be_bytes());
+    b.extend_from_slice(&0i32.to_be_bytes());
+    b.extend_from_slice(&300i32.to_be_bytes());
+    b.extend_from_slice(&300i32.to_be_bytes());
+    b.extend_from_slice(&0i64.to_be_bytes());
+
+    let push_box = |buf: &mut Vec<u8>, id: i32| {
+        buf.push(opcode::LAYOUT_BOX);
+        buf.extend_from_slice(&id.to_be_bytes());
+        buf.extend_from_slice(&(-1i32).to_be_bytes());
+        buf.extend_from_slice(&1i32.to_be_bytes());
+        buf.extend_from_slice(&4i32.to_be_bytes());
+    };
+    let push_w = |buf: &mut Vec<u8>, w: f32| {
+        buf.push(opcode::MODIFIER_WIDTH);
+        buf.extend_from_slice(&dim_type::EXACT.to_be_bytes());
+        buf.extend_from_slice(&w.to_be_bytes());
+    };
+    let push_h = |buf: &mut Vec<u8>, h: f32| {
+        buf.push(opcode::MODIFIER_HEIGHT);
+        buf.extend_from_slice(&dim_type::EXACT.to_be_bytes());
+        buf.extend_from_slice(&h.to_be_bytes());
+    };
+
+    // Root(-2)
+    b.push(opcode::LAYOUT_ROOT);
+    b.extend_from_slice(&(-2i32).to_be_bytes());
+    // Wrapping Box(-3)
+    push_box(&mut b, -3);
+    push_box(&mut b, -4);
+    push_w(&mut b, 120.0);
+    push_h(&mut b, 40.0);
+    b.push(opcode::CONTAINER_END);
+    push_box(&mut b, -5);
+    push_w(&mut b, 60.0);
+    push_h(&mut b, 90.0);
+    b.push(opcode::CONTAINER_END);
+    b.push(opcode::CONTAINER_END); // end Box(-3)
+
+    // Padded Box(-6, pad left=15, top=25) -> Box(-7, 30x20) with ComponentValues
+    push_box(&mut b, -6);
+    b.push(opcode::MODIFIER_PADDING);
+    b.extend_from_slice(&15.0f32.to_be_bytes());
+    b.extend_from_slice(&25.0f32.to_be_bytes());
+    b.extend_from_slice(&0.0f32.to_be_bytes());
+    b.extend_from_slice(&0.0f32.to_be_bytes());
+    push_box(&mut b, -7);
+    push_w(&mut b, 30.0);
+    push_h(&mut b, 20.0);
+    for (cv_type, vid) in [(2i32, 100i32), (3, 101), (4, 102), (5, 103)] {
+        b.push(opcode::COMPONENT_VALUE);
+        b.extend_from_slice(&cv_type.to_be_bytes());
+        b.extend_from_slice(&(-7i32).to_be_bytes());
+        b.extend_from_slice(&vid.to_be_bytes());
+    }
+    b.push(opcode::CONTAINER_END); // end Box(-7)
+    b.push(opcode::CONTAINER_END); // end Box(-6)
+    b.push(opcode::CONTAINER_END); // end Root(-2)
+
+    let doc_b64 = base64::engine::general_purpose::STANDARD.encode(&b);
+    let tmp = std::env::temp_dir().join("rc_gpui_codex_regressions");
+    let _ = std::fs::create_dir_all(&tmp);
+    let mut runner = HeadlessConformanceRunner::new().expect("headless GPUI runner");
+    let job = ConformanceJob {
+        document: doc_b64,
+        output: tmp.to_string_lossy().into_owned(),
+        font_path: None,
+        text_metrics: Some("ahem".to_string()),
+        density: 1.0,
+        animations_enabled: false,
+        values: ValueRequests {
+            floats: vec![
+                "100".to_string(),
+                "101".to_string(),
+                "102".to_string(),
+                "103".to_string(),
+            ],
+            ..Default::default()
+        },
+        frames: vec![FrameRequest {
+            id: "initial".to_string(),
+            width: 300,
+            height: 300,
+            time: 0.0,
+            wall_clock: None,
+            theme: None,
+            reset_doc: false,
+            capture_raster: false,
+            repaint: true,
+            paint_frames: Some(2),
+            animations_enabled: Some(false),
+            new_steps: Vec::new(),
+        }],
+    };
+    let res = runner.execute_job(&job);
+    let frame = &res["frames"][0];
+    let tree = frame["tree"].as_array().expect("tree array");
+    let find_node = |id: i64| {
+        tree.iter()
+            .find(|n| n["id"].as_i64() == Some(id))
+            .unwrap_or_else(|| panic!("missing node {id} in {tree:?}"))
+    };
+    // Codex 4745919639: multi-child wrapping Box(-3) must size to (max(120,60), max(40,90)) = (120, 90).
+    let wrap_box = find_node(-3);
+    assert!(
+        (wrap_box["width"].as_f64().unwrap() - 120.0).abs() < 0.5,
+        "wrapping Box(-3) width must be 120, got {wrap_box:?}"
+    );
+    assert!(
+        (wrap_box["height"].as_f64().unwrap() - 90.0).abs() < 0.5,
+        "wrapping Box(-3) height must be 90, got {wrap_box:?}"
+    );
+
+    // Codex 4745919664: ComponentValue POS_X/Y (local) vs POS_ROOT_X/Y (root) in nested padded Box(-6).
+    let floats = &frame["values"]["floats"];
+    let local_x = floats["100"].as_f64().unwrap();
+    let local_y = floats["101"].as_f64().unwrap();
+    let root_x = floats["102"].as_f64().unwrap();
+    let root_y = floats["103"].as_f64().unwrap();
+    assert!(
+        (local_x - 0.0).abs() < 0.5 && (local_y - 0.0).abs() < 0.5,
+        "ComponentValue POS_X/POS_Y inside padded Box(-6) must be local (0, 0), got ({local_x}, {local_y})"
+    );
+    assert!(
+        (root_x - 15.0).abs() < 0.5 && (root_y - 115.0).abs() < 0.5,
+        "ComponentValue POS_ROOT_X/POS_ROOT_Y must be root (15, 90+25=115), got ({root_x}, {root_y})"
     );
 }

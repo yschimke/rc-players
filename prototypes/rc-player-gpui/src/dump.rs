@@ -116,6 +116,7 @@ fn dump_node(node: &RcNode, doc: &RcDocument, depth: usize, out: &mut String) {
             ..
         } => format!("Image(bitmap={bitmap_id}, scale={scale_type})"),
         RcNodeKind::Custom { config_id } => format!("Custom(config={config_id})"),
+        RcNodeKind::RcDoc { url_id } => format!("RcDoc(url={url_id})"),
     };
 
     let _ = writeln!(

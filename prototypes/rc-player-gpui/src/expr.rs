@@ -15,20 +15,70 @@ pub fn resolve_float(word: FloatWord, floats: &HashMap<i32, f32>) -> f32 {
     }
 }
 
-/// Evaluates a Remote Compose RPN float expression.
+/// Java `java.util.Random` 48-bit LCG matching AndroidX / `RcFloatExpressionEvaluator`.
+#[derive(Debug, Clone)]
+pub struct JavaRandom {
+    state: u64,
+}
+
+impl JavaRandom {
+    pub const DEFAULT_SEED: u64 = 0x5243_504c_4159_4552;
+    const MULTIPLIER: u64 = 0x5DEE_CE66D;
+    const ADDEND: u64 = 0xB;
+    const MASK: u64 = (1u64 << 48) - 1;
+
+    pub fn new(seed: u64) -> Self {
+        Self {
+            state: (seed ^ Self::MULTIPLIER) & Self::MASK,
+        }
+    }
+
+    pub fn next_float(&mut self) -> f32 {
+        self.state = (self
+            .state
+            .wrapping_mul(Self::MULTIPLIER)
+            .wrapping_add(Self::ADDEND))
+            & Self::MASK;
+        let bits = (self.state >> 24) as u32;
+        bits as f32 / (1u32 << 24) as f32
+    }
+}
+
+impl Default for JavaRandom {
+    fn default() -> Self {
+        Self::new(Self::DEFAULT_SEED)
+    }
+}
+
+/// Evaluates a Remote Compose RPN float expression with a fresh default RNG.
 pub fn eval_float_expr(
     words: &[FloatWord],
     floats: &HashMap<i32, f32>,
     arrays: &HashMap<i32, Vec<f32>>,
     vars: &[f32],
 ) -> f32 {
+    let mut rng = JavaRandom::default();
+    eval_float_expr_with_resolver(words, &|w| resolve_float(w, floats), arrays, vars, &mut rng)
+}
+
+/// Evaluates a Remote Compose RPN float expression with a custom variable resolver and persistent RNG.
+pub fn eval_float_expr_with_resolver<F>(
+    words: &[FloatWord],
+    resolve: &F,
+    arrays: &HashMap<i32, Vec<f32>>,
+    vars: &[f32],
+    rng: &mut JavaRandom,
+) -> f32
+where
+    F: Fn(FloatWord) -> f32,
+{
     let mut stack: Vec<f32> = Vec::with_capacity(words.len().min(64));
     let mut regs = [0.0f32; 4];
 
     for &word in words {
         if let Some(op) = word.float_operator() {
             match op {
-                float_op::NOP => {}
+                float_op::NOP | float_op::CMD1..=69 => {}
                 float_op::VAR1..=float_op::VAR3 => {
                     let idx = (op - float_op::VAR1) as usize;
                     stack.push(vars.get(idx).copied().unwrap_or(0.0));
@@ -89,7 +139,11 @@ pub fn eval_float_expr(
                 }
                 float_op::COPY_SIGN => {
                     let (b, a) = (stack.pop().unwrap_or(0.0), stack.pop().unwrap_or(0.0));
-                    stack.push(a.abs().copysign(b));
+                    stack.push(if (b.to_bits() as i32) < 0 {
+                        -a.abs()
+                    } else {
+                        a.abs()
+                    });
                 }
                 float_op::EXP => {
                     let v = stack.pop().unwrap_or(0.0);
@@ -109,7 +163,16 @@ pub fn eval_float_expr(
                 }
                 float_op::ROUND => {
                     let v = stack.pop().unwrap_or(0.0);
-                    stack.push(v.round());
+                    let r = if v.is_nan() {
+                        0.0
+                    } else if v >= i32::MAX as f32 {
+                        i32::MAX as f32
+                    } else if v <= i32::MIN as f32 {
+                        i32::MIN as f32
+                    } else {
+                        ((v + 0.5).floor() as i32) as f32
+                    };
+                    stack.push(r);
                 }
                 float_op::SIN => {
                     let v = stack.pop().unwrap_or(0.0);
@@ -165,7 +228,7 @@ pub fn eval_float_expr(
                 }
                 float_op::CBRT => {
                     let v = stack.pop().unwrap_or(0.0);
-                    stack.push(v.cbrt());
+                    stack.push(v.powf(1.0 / 3.0));
                 }
                 float_op::DEG => {
                     let v = stack.pop().unwrap_or(0.0);
@@ -178,6 +241,33 @@ pub fn eval_float_expr(
                 float_op::CEIL => {
                     let v = stack.pop().unwrap_or(0.0);
                     stack.push(v.ceil());
+                }
+                float_op::RAND => {
+                    stack.push(rng.next_float());
+                }
+                float_op::RAND_SEED => {
+                    let seed = stack.pop().unwrap_or(0.0);
+                    *rng = if seed == 0.0 {
+                        JavaRandom::default()
+                    } else {
+                        JavaRandom::new((seed.to_bits() as i32) as i64 as u64)
+                    };
+                }
+                float_op::NOISE_FROM => {
+                    let v = stack.pop().unwrap_or(0.0);
+                    let mut x = v.to_bits() as i32;
+                    x = x.wrapping_shl(13) ^ x;
+                    let scrambled = (x
+                        .wrapping_mul(x.wrapping_mul(x).wrapping_mul(15731).wrapping_add(789221))
+                        .wrapping_add(1376312589))
+                        & 0x7fff_ffff;
+                    stack.push(1.0 - (scrambled as f32) / 1.073_741_8e9);
+                }
+                float_op::RAND_IN_RANGE => {
+                    let hi = stack.pop().unwrap_or(1.0);
+                    let lo = stack.last().copied().unwrap_or(0.0);
+                    let r = rng.next_float() * (hi - lo) + lo;
+                    stack.push(r);
                 }
                 float_op::SQUARE => {
                     let v = stack.pop().unwrap_or(0.0);
@@ -204,24 +294,24 @@ pub fn eval_float_expr(
                     stack.push(a + (b - a) * t);
                 }
                 float_op::SMOOTH_STEP => {
-                    let (edge0, edge1, x) = (
+                    let (minimum, maximum, value) = (
                         stack.pop().unwrap_or(0.0),
                         stack.pop().unwrap_or(0.0),
                         stack.pop().unwrap_or(0.0),
                     );
-                    let res = if x < edge0 {
+                    let res = if value < minimum {
                         0.0
-                    } else if x > edge1 {
+                    } else if value > maximum {
                         1.0
                     } else {
-                        let t = (x - edge0) / (edge1 - edge0);
+                        let t = (value - minimum) / (maximum - minimum);
                         t * t * (3.0 - 2.0 * t)
                     };
                     stack.push(res);
                 }
                 float_op::LOG2 => {
                     let v = stack.pop().unwrap_or(0.0);
-                    stack.push(v.log2());
+                    stack.push(v.ln() / 2.0f32.ln());
                 }
                 float_op::INV => {
                     let v = stack.pop().unwrap_or(0.0);
@@ -229,8 +319,7 @@ pub fn eval_float_expr(
                 }
                 float_op::FRACT => {
                     let v = stack.pop().unwrap_or(0.0);
-                    let f = v - v.floor();
-                    stack.push(if f < 0.0 { f + 1.0 } else { f });
+                    stack.push(v - (v as i32) as f32);
                 }
                 float_op::PING_PONG => {
                     let (len, val) = (stack.pop().unwrap_or(1.0), stack.pop().unwrap_or(0.0));
@@ -256,8 +345,12 @@ pub fn eval_float_expr(
                     let val = array_ref_id(arr_f)
                         .and_then(|id| arrays.get(&id))
                         .and_then(|list| {
-                            let idx = idx_f.max(0.0) as usize;
-                            list.get(idx).copied()
+                            let idx = idx_f as i32;
+                            if idx >= 0 {
+                                list.get(idx as usize).copied()
+                            } else {
+                                None
+                            }
                         })
                         .unwrap_or(0.0);
                     stack.push(val);
@@ -294,19 +387,165 @@ pub fn eval_float_expr(
                         },
                     );
                 }
+                float_op::ARRAY_SPLINE => {
+                    let pos = stack.pop().unwrap_or(0.0);
+                    let arr_f = stack.pop().unwrap_or(0.0);
+                    let list = array_ref_id(arr_f)
+                        .and_then(|id| arrays.get(&id))
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]);
+                    stack.push(monotonic_spline(list, pos));
+                }
+                float_op::ARRAY_SPLINE_LOOP => {
+                    let raw_pos = stack.pop().unwrap_or(0.0);
+                    let arr_f = stack.pop().unwrap_or(0.0);
+                    let list = array_ref_id(arr_f)
+                        .and_then(|id| arrays.get(&id))
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]);
+                    let mut pos = raw_pos - (raw_pos as i32) as f32;
+                    if pos < 0.0 {
+                        pos += 1.0;
+                    }
+                    stack.push(monotonic_spline(list, pos));
+                }
+                float_op::ARRAY_SUM_TILL => {
+                    let last = (stack.pop().unwrap_or(0.0) as i32).min(10_000);
+                    let arr_f = stack.pop().unwrap_or(0.0);
+                    let list = array_ref_id(arr_f)
+                        .and_then(|id| arrays.get(&id))
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]);
+                    let mut total = 0.0f32;
+                    if last >= 0 {
+                        for &v in list.iter().take((last as usize) + 1) {
+                            total += v;
+                        }
+                    }
+                    stack.push(total);
+                }
+                float_op::ARRAY_DOT => {
+                    let y_f = stack.pop().unwrap_or(0.0);
+                    let x_f = stack.pop().unwrap_or(0.0);
+                    let x = array_ref_id(x_f)
+                        .and_then(|id| arrays.get(&id))
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]);
+                    let y = array_ref_id(y_f)
+                        .and_then(|id| arrays.get(&id))
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]);
+                    let total: f32 = x.iter().zip(y.iter()).map(|(a, b)| a * b).sum();
+                    stack.push(total);
+                }
+                float_op::ARRAY_SUM_SQ => {
+                    let arr_f = stack.pop().unwrap_or(0.0);
+                    let list = array_ref_id(arr_f)
+                        .and_then(|id| arrays.get(&id))
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]);
+                    stack.push(list.iter().map(|v| v * v).sum());
+                }
+                float_op::ARRAY_LOOKUP => {
+                    let pos_norm = stack.pop().unwrap_or(0.0);
+                    let arr_f = stack.pop().unwrap_or(0.0);
+                    let list = array_ref_id(arr_f)
+                        .and_then(|id| arrays.get(&id))
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]);
+                    let out = if list.is_empty() {
+                        0.0
+                    } else if list.len() == 1 {
+                        list[0]
+                    } else {
+                        let position = pos_norm * (list.len() - 1) as f32;
+                        let index = position as i32;
+                        if index < 0 {
+                            list[0]
+                        } else if (index as usize) >= list.len() - 1 {
+                            list[list.len() - 1]
+                        } else {
+                            let i = index as usize;
+                            list[i] + (position - i as f32) * (list[i + 1] - list[i])
+                        }
+                    };
+                    stack.push(out);
+                }
                 _ => {
-                    // Unsupported operator: keep stack non-panicking with 0.0.
                     stack.push(0.0);
                 }
             }
         } else if word.is_array_reference() {
             stack.push(f32::from_bits(word.0));
         } else {
-            stack.push(resolve_float(word, floats));
+            stack.push(resolve(word));
         }
     }
 
     stack.last().copied().unwrap_or(0.0)
+}
+
+fn monotonic_spline(values: &[f32], position: f32) -> f32 {
+    if values.is_empty() {
+        return position;
+    }
+    if values.len() == 1 {
+        return values[0];
+    }
+    let n = values.len();
+    let mut slopes = vec![0.0f32; n - 1];
+    for i in 0..n - 1 {
+        slopes[i] = (values[i + 1] - values[i]) * (n - 1) as f32;
+    }
+    let mut tangents = vec![0.0f32; n];
+    for (i, &s) in slopes.iter().enumerate() {
+        tangents[i] = if i == 0 { s } else { (slopes[i - 1] + s) * 0.5 };
+    }
+    tangents[n - 1] = slopes[n - 2];
+    for i in 0..n - 1 {
+        if slopes[i] == 0.0 {
+            tangents[i] = 0.0;
+            tangents[i + 1] = 0.0;
+        } else {
+            let a = tangents[i] / slopes[i];
+            let b = tangents[i + 1] / slopes[i];
+            let h = a.hypot(b);
+            if h > 9.0 {
+                let scale = 3.0 / h;
+                tangents[i] = scale * a * slopes[i];
+                tangents[i + 1] = scale * b * slopes[i];
+            }
+        }
+    }
+    let step = 1.0 / (n - 1) as f32;
+    let clamped = position.clamp(0.0, 1.0);
+    let seg = ((clamped / step) as usize).min(n - 2);
+    let x = (clamped - seg as f32 * step) / step;
+    let x2 = x * x;
+    let x3 = x2 * x;
+    let interp = -2.0 * x3 * values[seg + 1] + 3.0 * x2 * values[seg + 1] + 2.0 * x3 * values[seg]
+        - 3.0 * x2 * values[seg]
+        + values[seg]
+        + step * tangents[seg + 1] * x3
+        + step * tangents[seg] * x3
+        - step * tangents[seg + 1] * x2
+        - 2.0 * step * tangents[seg] * x2
+        + step * tangents[seg] * x;
+    if (0.0..=1.0).contains(&position) {
+        return interp;
+    }
+    let slope = if position < 0.0 {
+        tangents[0]
+    } else {
+        tangents[n - 1]
+    };
+    let edge_pos = if position < 0.0 { 0.0 } else { 1.0 };
+    let edge_val = if position < 0.0 {
+        values[0]
+    } else {
+        values[n - 1]
+    };
+    edge_val + (position - edge_pos) * slope
 }
 
 fn array_ref_id(val: f32) -> Option<i32> {
@@ -599,10 +838,16 @@ pub fn format_text_from_float(
     let after = digits_after.max(0) as usize;
     let before = digits_before.max(0) as usize;
 
-    let pad_after_none = (flags & 0b0011) == 0b0001;
-    let pad_after_space = (flags & 0b0011) == 0b0010;
-    let pad_pre_zero = ((flags >> 2) & 0b0011) == 0b0000;
-    let pad_pre_space = ((flags >> 2) & 0b0011) == 0b0010;
+    let post_pad = match flags & 3 {
+        1 => None,
+        3 => Some('0'),
+        _ => Some(' '),
+    };
+    let pre_pad = match flags & 12 {
+        4 => None,
+        12 => Some('0'),
+        _ => Some(' '),
+    };
 
     let formatted = format!("{abs_v:.prec$}", prec = after);
     let (int_part, frac_part) = match formatted.split_once('.') {
@@ -611,10 +856,12 @@ pub fn format_text_from_float(
     };
 
     let padded_int = if before > 0 && int_part.len() < before {
-        if pad_pre_zero && ((flags >> 2) & 0b0011) != 0b0001 {
-            format!("{}{}", "0".repeat(before - int_part.len()), int_part)
-        } else if pad_pre_space {
-            format!("{}{}", " ".repeat(before - int_part.len()), int_part)
+        if let Some(ch) = pre_pad {
+            format!(
+                "{}{}",
+                ch.to_string().repeat(before - int_part.len()),
+                int_part
+            )
         } else {
             int_part
         }
@@ -629,23 +876,29 @@ pub fn format_text_from_float(
     out.push_str(&padded_int);
 
     if let Some(frac) = frac_part {
-        if pad_after_none {
-            let trimmed = frac.trim_end_matches('0');
-            if !trimmed.is_empty() {
-                out.push('.');
-                out.push_str(trimmed);
+        match post_pad {
+            None => {
+                let trimmed = frac.trim_end_matches('0');
+                if !trimmed.is_empty() {
+                    out.push('.');
+                    out.push_str(trimmed);
+                }
             }
-        } else if pad_after_space {
-            let trimmed = frac.trim_end_matches('0');
-            let spaces = frac.len() - trimmed.len();
-            if !trimmed.is_empty() {
-                out.push('.');
-                out.push_str(trimmed);
-                out.push_str(&" ".repeat(spaces));
+            Some(' ') => {
+                let trimmed = frac.trim_end_matches('0');
+                let spaces = frac.len() - trimmed.len();
+                if !trimmed.is_empty() {
+                    out.push('.');
+                    out.push_str(trimmed);
+                    out.push_str(&" ".repeat(spaces));
+                }
             }
-        } else if after > 0 {
-            out.push('.');
-            out.push_str(&frac);
+            Some('0') | Some(_) => {
+                if after > 0 {
+                    out.push('.');
+                    out.push_str(&frac);
+                }
+            }
         }
     }
     out
@@ -656,7 +909,7 @@ pub fn apply_text_transform(text: &str, start: i32, length: i32, op: i32) -> Str
     let s = start.max(0) as usize;
     let slice: String = if s >= chars.len() {
         String::new()
-    } else if length < 0 {
+    } else if length <= 0 {
         chars[s..].iter().collect()
     } else {
         let e = (s + length as usize).min(chars.len());
@@ -694,7 +947,7 @@ pub fn apply_text_subtext(text: &str, start: i32, length: i32) -> String {
     if s >= chars.len() {
         return String::new();
     }
-    if length < 0 {
+    if length <= 0 {
         chars[s..].iter().collect()
     } else {
         let e = (s + length as usize).min(chars.len());

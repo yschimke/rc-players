@@ -1,42 +1,29 @@
-//! Binary `.rc` stream decoder producing an immutable [`RcDocument`].
+//! Binary `.rc` stream decoder + LOOM linker producing an immutable [`RcDocument`].
+//!
+//! Decoding runs in two clean stages:
+//! 1. Decode every operation in the flat stream (all 169 `rc-operations.manifest` opcodes plus
+//!    the 10 optional draft-3D opcodes), preserving each operation's exact wire byte slice so LOOM
+//!    macro/foreach expansion can re-decode bodies under a forked [`IdRemapper`].
+//! 2. Link containers (`CONTAINER_STARTS` / `CONTAINER_END`), expand LOOM (`MacroDefine`,
+//!    `MacroCall`, `MacroBlock`, `MacroArgument`, `MacroForEach`, `ReferencedOperations`,
+//!    `IncludeReferencedOperations`, `ComponentStart`), compute conformance census/record metadata,
+//!    and lower into [`RcDocument`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::model::*;
 use crate::wire::*;
 
-const LIBRARY_API_LEVEL: i32 = 8;
-const PROFILE_BITS: i32 = 0x7fff_ffff;
-
-/// A scope pushed onto the decoder stack; every scope is closed by `CONTAINER_END` (214).
-#[derive(Debug)]
-enum Scope {
-    Node(RcNode),
-    ActionList {
-        target: ActionTarget,
-        actions: Vec<RcAction>,
-    },
-    /// Structural/inert container whose body is either executed inline or skipped (e.g. CanvasOperations, RunAction, LayoutCompute).
-    Transparent,
-    /// Skipped container (e.g. a non-taken ConditionalOperations branch or unsupported container).
-    Ignored,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum ActionTarget {
-    Click,
-    TouchDown,
-    TouchUp,
-    TouchCancel,
-    RunAction,
-}
-
-#[derive(Debug, Clone, Default)]
-struct RawTextStyle {
-    ints: HashMap<u8, i32>,
-    floats: HashMap<u8, FloatWord>,
-    bools: HashMap<u8, bool>,
-}
+const LIBRARY_API_LEVEL: i32 = 7;
+const PROFILE_BITS: i32 = 0x201;
+const MAX_NESTING_DEPTH: usize = 256;
+const MAX_EXPANSION_DEPTH: usize = 64;
+const MAX_EXPANDED_NODES: usize = 100_000;
+const MAX_PARTICLES: usize = 8_000;
+const MAX_PARTICLE_VARS: usize = 2_000;
+const MAX_PARTICLE_EXPR_WORDS: usize = 32;
+const MAX_COMPARE_EXPR_WORDS: usize = 46;
+const MAX_SOUND_BYTES: usize = 256 * 1024;
 
 /// Options controlling which optional wire extensions are accepted when decoding `.rc` streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +50,549 @@ impl Default for DecodeOptions {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct RawTextStyle {
+    ints: HashMap<u8, i32>,
+    floats: HashMap<u8, FloatWord>,
+    bools: HashMap<u8, bool>,
+}
+
+/// Decoded single wire operation carrying its exact raw byte span for LOOM re-decoding.
+#[derive(Debug, Clone)]
+struct WireOp {
+    opcode: u8,
+    raw_bytes: Vec<u8>,
+    payload: RawOp,
+}
+
+#[derive(Debug, Clone)]
+enum RawOp {
+    ContainerEnd,
+    Skip,
+    NoOp,
+    Theme(i32),
+    RootContentBehavior(RcRootContentBehavior),
+    RootContentDescription(#[allow(dead_code)] i32),
+    DebugMessage {
+        text_id: i32,
+        value: FloatWord,
+        flags: i32,
+    },
+    WakeIn(FloatWord),
+    HapticFeedback(i32),
+    AnimationSpec(RcAnimationSpec),
+    // Data definitions
+    DataText {
+        id: i32,
+        text: String,
+    },
+    DataFloat {
+        id: i32,
+        word: FloatWord,
+    },
+    AnimatedFloat(RcFloatExpr),
+    DataInt {
+        id: i32,
+        value: i32,
+    },
+    IntExpr(RcIntExpr),
+    DataBoolean {
+        id: i32,
+        value: bool,
+    },
+    DataLong {
+        id: i32,
+        value: i64,
+    },
+    ColorConstant {
+        id: i32,
+        argb: u32,
+    },
+    ColorExpr(RcColorExpr),
+    ColorTheme {
+        out_id: i32,
+        light_fallback: u32,
+        dark_fallback: u32,
+    },
+    ColorAttr(RcColorAttr),
+    NamedVariable(RcNamedVar),
+    IdList {
+        id: i32,
+        ids: Vec<i32>,
+    },
+    FloatList {
+        id: i32,
+        words: Vec<FloatWord>,
+    },
+    DynamicFloatList {
+        id: i32,
+        length: FloatWord,
+    },
+    UpdateDynamicFloatList {
+        list_id: i32,
+        index: FloatWord,
+        value: FloatWord,
+    },
+    IdMap(RcIdMap),
+    DataMapLookup {
+        out_id: i32,
+        map_id: i32,
+        key_text_id: i32,
+    },
+    IdLookup {
+        out_id: i32,
+        list_id: i32,
+        index: FloatWord,
+    },
+    DataBitmap(RcBitmap),
+    DataFont {
+        id: i32,
+        data: Vec<u8>,
+    },
+    DataBitmapFont(RcBitmapFont),
+    DataSound(RcSoundData),
+    SoundExpr(RcSoundExpression),
+    PlaySound(i32),
+    BinaryData(RcBinaryData),
+    MapRcDocVariables(RcDocVariableMap),
+    DataPath(RcPath),
+    PathCreate {
+        id: i32,
+        sx: FloatWord,
+        sy: FloatWord,
+    },
+    PathAppend {
+        id: i32,
+        words: Vec<FloatWord>,
+    },
+    PathTween {
+        out_id: i32,
+        p1: i32,
+        p2: i32,
+        tween: FloatWord,
+    },
+    PathCombine {
+        out_id: i32,
+        p1: i32,
+        p2: i32,
+        op: u8,
+    },
+    PathExpr {
+        id: i32,
+        flags: i32,
+        min: FloatWord,
+        max: FloatWord,
+        count: FloatWord,
+        expr_x: Vec<FloatWord>,
+        expr_y: Vec<FloatWord>,
+    },
+    DataShader(RcShaderData),
+    MatrixConstant(RcMatrixConstant),
+    MatrixExpr {
+        id: i32,
+        matrix_type: i32,
+        words: Vec<FloatWord>,
+    },
+    MatrixVectorMath {
+        math_type: u16,
+        matrix_id: i32,
+        outputs: Vec<i32>,
+        inputs: Vec<FloatWord>,
+    },
+    MatrixFromPath {
+        path_id: i32,
+        fraction: FloatWord,
+        v_offset: FloatWord,
+        flags: i32,
+    },
+    AddMesh2D(RcAddMesh2D),
+    DrawMesh2D {
+        mesh_id: i32,
+        blend: i32,
+        image_id: i32,
+    },
+    MatrixFromMesh2D {
+        mesh_id: i32,
+        u: FloatWord,
+        v: FloatWord,
+        flags: i32,
+    },
+    ParticleDefine(RcParticleDefine),
+    ParticleLoop(RcParticleLoop),
+    ParticleCompare(RcParticleCompare),
+    TextOp(RcTextOp),
+    TextMeasure {
+        out_id: i32,
+        text_id: i32,
+        measure_type: i32,
+    },
+    BitmapTextMeasure {
+        out_id: i32,
+        text_id: i32,
+        bitmap_font_id: i32,
+        measure_type: i32,
+        glyph_spacing: FloatWord,
+    },
+    TextAttr {
+        out_id: i32,
+        text_id: i32,
+        attr_type: i32,
+    },
+    ImageAttr {
+        out_id: i32,
+        image_id: i32,
+        attr_type: i32,
+    },
+    TimeAttr {
+        out_id: i32,
+        time_id: i32,
+        attr_type: i32,
+        arg_ids: Vec<i32>,
+    },
+    ComponentValue(RcComponentValue),
+    TouchExpr(RcTouchExpr),
+    TextStyle(RawTextStyle),
+    // Layout nodes (containers)
+    ComponentStart,
+    LayoutRoot {
+        id: i32,
+    },
+    LayoutContent {
+        id: i32,
+    },
+    LayoutBox {
+        id: i32,
+        h_pos: i32,
+        v_pos: i32,
+    },
+    LayoutRow {
+        id: i32,
+        h_pos: i32,
+        v_pos: i32,
+        spaced_by: FloatWord,
+        collapsible: bool,
+    },
+    LayoutColumn {
+        id: i32,
+        h_pos: i32,
+        v_pos: i32,
+        spaced_by: FloatWord,
+        collapsible: bool,
+    },
+    LayoutFlow {
+        id: i32,
+        h_pos: i32,
+        v_pos: i32,
+        spaced_by: FloatWord,
+        max_items_per_row: i32,
+        max_lines: i32,
+    },
+    LayoutState {
+        id: i32,
+        h_pos: i32,
+        v_pos: i32,
+        index_id: i32,
+    },
+    LayoutFitBox {
+        id: i32,
+        h_pos: i32,
+        v_pos: i32,
+    },
+    LayoutCanvas {
+        id: i32,
+    },
+    LayoutCanvasContent {
+        id: i32,
+    },
+    LayoutText {
+        id: i32,
+        props: RcTextProps,
+    },
+    CoreText {
+        text_id: i32,
+        style: RawTextStyle,
+    },
+    LayoutImage {
+        id: i32,
+        bitmap_id: i32,
+        scale_type: i32,
+        alpha: FloatWord,
+    },
+    LayoutCustom {
+        id: i32,
+        config_id: i32,
+    },
+    LayoutRcDoc {
+        id: i32,
+        url_id: i32,
+    },
+    // Modifiers & Actions
+    Modifier(RcModifier),
+    Semantics(RcSemantics),
+    ModifierClick,
+    ModifierMultiClick(i32),
+    ModifierTouchDown,
+    ModifierTouchUp,
+    ModifierTouchCancel,
+    ModifierScroll(RcModifier),
+    RunAction,
+    ClickArea(RcClickArea),
+    Action(RcAction),
+    // Structural / control flow containers
+    CanvasOperations,
+    Conditional {
+        cond_type: u8,
+        left: FloatWord,
+        right: FloatWord,
+    },
+    Loop {
+        index_id: i32,
+        from: FloatWord,
+        step: FloatWord,
+        until: FloatWord,
+    },
+    LayoutCompute {
+        compute_type: i32,
+        bounds_id: i32,
+        animate_changes: bool,
+    },
+    ImpulseStart {
+        duration: FloatWord,
+        start_at: FloatWord,
+    },
+    ImpulseProcess,
+    FunctionDefine {
+        id: i32,
+        arg_ids: Vec<i32>,
+    },
+    FunctionCall {
+        id: i32,
+        args: Vec<FloatWord>,
+    },
+    // LOOM
+    ReferencedOperations {
+        id: i32,
+    },
+    IncludeReferencedOperations {
+        id: i32,
+    },
+    MacroDefine {
+        id: i32,
+        param_ids: Vec<i32>,
+        body: Vec<u8>,
+    },
+    MacroCall {
+        id: i32,
+        arg_ids: Vec<i32>,
+    },
+    MacroForEach {
+        collection_id: i32,
+        local_item_id: i32,
+    },
+    MacroArgument {
+        param_index: i32,
+    },
+    MacroBlock {
+        param_index: i32,
+    },
+    // Paint & Draw ops
+    PaintValues(Vec<i32>),
+    MatrixSave,
+    MatrixRestore,
+    MatrixTranslate {
+        dx: FloatWord,
+        dy: FloatWord,
+    },
+    MatrixScale {
+        sx: FloatWord,
+        sy: FloatWord,
+        px: FloatWord,
+        py: FloatWord,
+    },
+    MatrixRotate {
+        angle: FloatWord,
+        px: FloatWord,
+        py: FloatWord,
+    },
+    MatrixSkew {
+        kx: FloatWord,
+        ky: FloatWord,
+    },
+    ClipRect {
+        left: FloatWord,
+        top: FloatWord,
+        right: FloatWord,
+        bottom: FloatWord,
+    },
+    ClipPath {
+        path_id: i32,
+        region_op: i32,
+    },
+    DrawRect {
+        left: FloatWord,
+        top: FloatWord,
+        right: FloatWord,
+        bottom: FloatWord,
+    },
+    DrawRoundRect {
+        left: FloatWord,
+        top: FloatWord,
+        right: FloatWord,
+        bottom: FloatWord,
+        rx: FloatWord,
+        ry: FloatWord,
+    },
+    DrawCircle {
+        cx: FloatWord,
+        cy: FloatWord,
+        radius: FloatWord,
+    },
+    DrawOval {
+        left: FloatWord,
+        top: FloatWord,
+        right: FloatWord,
+        bottom: FloatWord,
+    },
+    DrawLine {
+        x1: FloatWord,
+        y1: FloatWord,
+        x2: FloatWord,
+        y2: FloatWord,
+    },
+    DrawArc {
+        left: FloatWord,
+        top: FloatWord,
+        right: FloatWord,
+        bottom: FloatWord,
+        start_angle: FloatWord,
+        sweep_angle: FloatWord,
+    },
+    DrawSector {
+        left: FloatWord,
+        top: FloatWord,
+        right: FloatWord,
+        bottom: FloatWord,
+        start_angle: FloatWord,
+        sweep_angle: FloatWord,
+    },
+    DrawPath {
+        path_id: i32,
+    },
+    DrawTweenPath {
+        path1_id: i32,
+        path2_id: i32,
+        tween: FloatWord,
+        start: FloatWord,
+        stop: FloatWord,
+    },
+    DrawText {
+        text_id: i32,
+        start: i32,
+        end: i32,
+        x: FloatWord,
+        y: FloatWord,
+        rtl: bool,
+    },
+    DrawTextAnchored {
+        text_id: i32,
+        x: FloatWord,
+        y: FloatWord,
+        pan_x: FloatWord,
+        pan_y: FloatWord,
+        flags: i32,
+    },
+    DrawTextOnPath {
+        text_id: i32,
+        path_id: i32,
+        h_offset: FloatWord,
+        v_offset: FloatWord,
+    },
+    DrawTextOnCircle {
+        text_id: i32,
+        cx: FloatWord,
+        cy: FloatWord,
+        radius: FloatWord,
+        start_angle: FloatWord,
+        warp_radius_offset: FloatWord,
+        alignment: u8,
+        placement: u8,
+    },
+    DrawBitmapFontText {
+        text_id: i32,
+        bitmap_font_id: i32,
+        start: i32,
+        end: i32,
+        x: FloatWord,
+        y: FloatWord,
+        glyph_spacing: FloatWord,
+    },
+    DrawBitmapFontTextOnPath {
+        text_id: i32,
+        bitmap_font_id: i32,
+        path_id: i32,
+        start: i32,
+        end: i32,
+        y_adj: FloatWord,
+        glyph_spacing: FloatWord,
+    },
+    DrawBitmapTextAnchored {
+        text_id: i32,
+        bitmap_font_id: i32,
+        start: FloatWord,
+        end: FloatWord,
+        x: FloatWord,
+        y: FloatWord,
+        pan_x: FloatWord,
+        pan_y: FloatWord,
+        glyph_spacing: FloatWord,
+    },
+    DrawBitmap {
+        image_id: i32,
+        left: FloatWord,
+        top: FloatWord,
+        right: FloatWord,
+        bottom: FloatWord,
+    },
+    DrawBitmapScaled {
+        image_id: i32,
+        src_left: FloatWord,
+        src_top: FloatWord,
+        src_right: FloatWord,
+        src_bottom: FloatWord,
+        dst_left: FloatWord,
+        dst_top: FloatWord,
+        dst_right: FloatWord,
+        dst_bottom: FloatWord,
+        scale_type: i32,
+        scale_factor: FloatWord,
+    },
+    DrawToBitmap {
+        bitmap_id: i32,
+        mode: i32,
+        color: u32,
+    },
+    DrawContent,
+    ThreeD(Rc3DCommand),
+}
+
+#[derive(Debug, Clone)]
+enum LinkedNode {
+    Op(WireOp),
+    Container {
+        op: WireOp,
+        children: Vec<LinkedNode>,
+    },
+}
+
+impl LinkedNode {
+    fn op(&self) -> &WireOp {
+        match self {
+            LinkedNode::Op(op) => op,
+            LinkedNode::Container { op, .. } => op,
+        }
+    }
+}
+
 /// Decodes a Remote Compose `.rc` binary payload into an [`RcDocument`] with default extensions.
 pub fn decode_document(bytes: &[u8]) -> Result<RcDocument, WireError> {
     decode_document_with_options(bytes, DecodeOptions::default())
@@ -82,2309 +612,4547 @@ pub fn decode_document_with_options(
         )));
     }
     let header = decode_header(&mut r)?;
+    let ops_start = r.offset();
 
-    let mut texts: HashMap<i32, String> = HashMap::new();
-    let mut floats: HashMap<i32, f32> = HashMap::new();
-    let mut integers: HashMap<i32, i32> = HashMap::new();
-    let mut booleans: HashMap<i32, bool> = HashMap::new();
-    let mut longs: HashMap<i32, i64> = HashMap::new();
-    let mut colors: HashMap<i32, u32> = HashMap::new();
-    let mut dark_colors: HashMap<i32, u32> = HashMap::new();
-    let mut named_variables: Vec<RcNamedVar> = Vec::new();
-    let mut float_expressions: Vec<RcFloatExpr> = Vec::new();
-    let mut int_expressions: Vec<RcIntExpr> = Vec::new();
-    let mut color_expressions: Vec<RcColorExpr> = Vec::new();
-    let mut color_attributes: Vec<RcColorAttr> = Vec::new();
-    let mut text_ops: Vec<RcTextOp> = Vec::new();
-    let mut id_lists: HashMap<i32, Vec<i32>> = HashMap::new();
-    let mut float_lists: HashMap<i32, Vec<FloatWord>> = HashMap::new();
-    let mut bitmaps: HashMap<i32, RcBitmap> = HashMap::new();
-    let mut paths: HashMap<i32, RcPath> = HashMap::new();
-    let mut click_areas: Vec<RcClickArea> = Vec::new();
-    let mut component_values: Vec<RcComponentValue> = Vec::new();
-    let mut vector_expressions: Vec<RcVectorExpr> = Vec::new();
-    let mut text_styles: HashMap<i32, RawTextStyle> = HashMap::new();
-    let mut unsupported_ops: Vec<RcUnsupportedOp> = Vec::new();
+    let mut op_budget = MAX_OPERATIONS.saturating_sub(1);
+    let flat_ops = decode_flat_ops(&mut r, options, &mut op_budget)?;
+    let mut uses_moving_system_vars = r.saw_moving_system_var();
 
-    let mut paint = RcPaint::default();
-    let mut current_theme_filter: i32 = -1;
-    let mut scopes: Vec<Scope> = Vec::new();
-    let mut root: Option<RcNode> = None;
-    let mut implicit_canvas: Option<RcNode> = None;
-    let mut operation_count: usize = 1;
-    let mut uses_moving_system_vars = false;
-    let mut has_3d = false;
-    let mut three_d_draw_count: usize = 0;
-    let mut three_d_mesh_count: usize = 0;
+    // Census opcodes from the decoded flat stream (excluding Header 0, which is added in conformance).
+    let raw_opcodes: Vec<u8> = flat_ops
+        .iter()
+        .filter(|o| o.opcode != opcode::SKIP)
+        .map(|o| o.opcode)
+        .collect();
+    let operation_count = 1 + flat_ops.len();
+    let ref_ops_decl_count = flat_ops
+        .iter()
+        .filter(|o| o.opcode == opcode::REFERENCED_OPERATIONS)
+        .count();
 
+    // Stage 2: Link and expand LOOM / ReferencedOperations / MacroForEach.
+    let linked = link_nodes(flat_ops)?;
+    let needs_expand = has_expandable_ops(&linked);
+    let expanded = if needs_expand {
+        let mut references = HashMap::new();
+        let mut macros = HashMap::new();
+        let mut arrays = HashMap::new();
+        collect_definitions(&linked, &mut references, &mut macros, &mut arrays);
+        let reserved = scan_reserved_ids(&bytes[ops_start..]);
+        let mut state = ExpansionState {
+            references,
+            macros,
+            arrays,
+            id_remapper: IdRemapper::expanding(HashMap::new(), reserved),
+            options,
+            op_budget,
+            expanded_nodes: 0,
+            saw_moving: false,
+        };
+        let out = expand_nodes(&linked, &mut state, 0, &HashSet::new(), &HashMap::new())?;
+        uses_moving_system_vars |= state.saw_moving;
+        out
+    } else {
+        linked
+    };
+
+    // Count top-level linked operations (Header + top-level nodes excluding MacroDefine + ReferencedOperations decls).
+    let linked_op_count = expanded
+        .iter()
+        .filter(|n| !matches!(n.op().payload, RawOp::MacroDefine { .. }))
+        .count()
+        + ref_ops_decl_count
+        + 1;
+
+    // Collect conformance metadata from the expanded tree.
+    let mut drawn_component_names = Vec::new();
+    collect_drawn_component_names(&expanded, &mut drawn_component_names);
+    let mut component_bindings = Vec::new();
+    collect_component_bindings(&expanded, &mut component_bindings);
+
+    // Stage 3: Lower expanded tree into RcDocument.
+    let mut builder = DocBuilder::new(
+        header,
+        raw_opcodes,
+        linked_op_count,
+        drawn_component_names,
+        component_bindings,
+        operation_count,
+        uses_moving_system_vars,
+    );
+    builder.lower_top_level(&expanded);
+    Ok(builder.finish())
+}
+
+fn decode_flat_ops(
+    r: &mut WireReader<'_>,
+    options: DecodeOptions,
+    budget: &mut usize,
+) -> Result<Vec<WireOp>, WireError> {
+    let mut out = Vec::new();
     while !r.is_at_end() {
-        if operation_count >= MAX_OPERATIONS {
+        if *budget == 0 {
             return Err(r.malformed("operation count limit exceeded"));
         }
-        let op_offset = r.offset();
+        *budget -= 1;
+        let op_start = r.offset();
         let op = r.read_u8("opcode")?;
-        operation_count += 1;
+        let payload = decode_one_op(op, r, options, op_start)?;
+        let op_end = r.offset();
+        if matches!(payload, RawOp::Skip) {
+            continue;
+        }
+        let raw_bytes = r.bytes()[op_start..op_end].to_vec();
+        out.push(WireOp {
+            opcode: op,
+            raw_bytes,
+            payload,
+        });
+    }
+    Ok(out)
+}
 
-        let in_ignored = scopes.iter().any(|s| matches!(s, Scope::Ignored));
+fn decode_one_op(
+    op: u8,
+    r: &mut WireReader<'_>,
+    options: DecodeOptions,
+    op_offset: usize,
+) -> Result<RawOp, WireError> {
+    match op {
+        opcode::CONTAINER_END => Ok(RawOp::ContainerEnd),
 
-        match op {
-            opcode::CONTAINER_END => {
-                if let Some(popped) = scopes.pop() {
-                    match popped {
-                        Scope::Node(node) => {
-                            if let Some(parent) = find_top_node_mut(&mut scopes) {
-                                parent.children.push(node);
-                            } else if root.is_none() {
-                                root = Some(node);
-                            } else if let Some(ref mut r_node) = root {
-                                r_node.children.push(node);
-                            }
-                        }
-                        Scope::ActionList { target, actions } => {
-                            if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                                match target {
-                                    ActionTarget::Click => {
-                                        node.modifiers.push(RcModifier::Click { actions })
-                                    }
-                                    ActionTarget::TouchDown => {
-                                        node.modifiers.push(RcModifier::TouchDown { actions })
-                                    }
-                                    ActionTarget::TouchUp => {
-                                        node.modifiers.push(RcModifier::TouchUp { actions })
-                                    }
-                                    ActionTarget::TouchCancel | ActionTarget::RunAction => {}
-                                }
-                            }
-                        }
-                        Scope::Transparent | Scope::Ignored => {}
-                    }
-                }
+        opcode::SKIP => {
+            let cond = r.read_i32("skip.cond")?;
+            let value = r.read_i32("skip.value")?;
+            let skip_len = r.read_count("skip.length", MAX_BLOB_BYTES)?;
+            let should_skip = match cond {
+                1 => LIBRARY_API_LEVEL < value,
+                2 => LIBRARY_API_LEVEL > value,
+                3 => LIBRARY_API_LEVEL == value,
+                4 => LIBRARY_API_LEVEL != value,
+                5 => (PROFILE_BITS & value) != 0,
+                6 => (PROFILE_BITS & value) == 0,
+                _ => false,
+            };
+            if should_skip {
+                r.skip_raw_bytes("skip.bytes", skip_len)?;
             }
+            Ok(RawOp::Skip)
+        }
 
-            opcode::SKIP => {
-                let cond = r.read_i32("skip.cond")?;
-                let value = r.read_i32("skip.value")?;
-                let skip_len = r.read_count("skip.length", MAX_BLOB_BYTES)?;
-                let should_skip = match cond {
-                    1 => LIBRARY_API_LEVEL < value,
-                    2 => LIBRARY_API_LEVEL > value,
-                    3 => LIBRARY_API_LEVEL == value,
-                    4 => LIBRARY_API_LEVEL != value,
-                    5 => (PROFILE_BITS & value) != 0,
-                    6 => (PROFILE_BITS & value) == 0,
-                    _ => false,
+        opcode::THEME => Ok(RawOp::Theme(r.read_i32("theme")?)),
+
+        opcode::ROOT_CONTENT_BEHAVIOR => Ok(RawOp::RootContentBehavior(RcRootContentBehavior {
+            scroll: r.read_i32("scroll")?,
+            alignment: r.read_i32("alignment")?,
+            sizing: r.read_i32("sizing")?,
+            mode: r.read_i32("mode")?,
+        })),
+
+        opcode::ROOT_CONTENT_DESCRIPTION => {
+            Ok(RawOp::RootContentDescription(r.read_id("text_id")?))
+        }
+
+        opcode::REM => {
+            let _ = r.read_utf8("rem")?;
+            Ok(RawOp::NoOp)
+        }
+
+        opcode::DEBUG_MESSAGE => Ok(RawOp::DebugMessage {
+            text_id: r.read_id("debug.text_id")?,
+            value: r.read_float_word("debug.value")?,
+            flags: r.read_i32("debug.flags")?,
+        }),
+
+        opcode::WAKE_IN => Ok(RawOp::WakeIn(r.read_float_word("wake")?)),
+
+        opcode::HAPTIC_FEEDBACK => Ok(RawOp::HapticFeedback(r.read_i32("haptic_type")?)),
+
+        opcode::ANIMATION_SPEC => {
+            let animation_id = r.read_i32("animation_id")?;
+            let motion_duration = r.read_float_word("motion_dur")?;
+            let motion_easing_type = r.read_i32("motion_ease")?;
+            let visibility_duration = r.read_float_word("vis_dur")?;
+            let visibility_easing_type = r.read_i32("vis_ease")?;
+            let enter_animation = r.read_i32("enter_anim")?;
+            let exit_animation = r.read_i32("exit_anim")?;
+            let (enter_function_id, exit_function_id) =
+                if (enter_animation & 0xff) == 8 || (exit_animation & 0xff) == 8 {
+                    (r.read_id("enter_fn")?, r.read_id("exit_fn")?)
+                } else {
+                    (-1, -1)
                 };
-                if should_skip {
-                    r.skip_raw_bytes("skip.bytes", skip_len)?;
+            Ok(RawOp::AnimationSpec(RcAnimationSpec {
+                animation_id,
+                motion_duration,
+                motion_easing_type,
+                visibility_duration,
+                visibility_easing_type,
+                enter_animation,
+                exit_animation,
+                enter_function_id,
+                exit_function_id,
+            }))
+        }
+
+        // ----- Data definitions -----
+        opcode::DATA_TEXT => Ok(RawOp::DataText {
+            id: r.read_declared_id("text.id")?,
+            text: r.read_utf8("text.value")?,
+        }),
+
+        opcode::DATA_FLOAT => Ok(RawOp::DataFloat {
+            id: r.read_declared_id("float.id")?,
+            word: r.read_float_word("float.value")?,
+        }),
+
+        opcode::ANIMATED_FLOAT => {
+            let id = r.read_declared_id("float_expr.id")?;
+            let lengths = r.read_u32("float_expr.lengths")?;
+            let expr_len = (lengths & 0xffff) as usize;
+            let anim_len = (lengths >> 16) as usize;
+            if expr_len > 64 {
+                return Err(r.malformed(format!("float expression too long: {expr_len}")));
+            }
+            let mut words = Vec::with_capacity(expr_len);
+            for _ in 0..expr_len {
+                words.push(r.read_float_word("float_expr.word")?);
+            }
+            let animation_words = if anim_len > 0 {
+                let mut anim = Vec::with_capacity(anim_len);
+                for _ in 0..anim_len {
+                    anim.push(r.read_float_word("float_expr.anim")?);
+                }
+                Some(anim)
+            } else {
+                None
+            };
+            Ok(RawOp::AnimatedFloat(RcFloatExpr {
+                id,
+                words,
+                animation_words,
+            }))
+        }
+
+        opcode::DATA_INT => Ok(RawOp::DataInt {
+            id: r.read_declared_id("int.id")?,
+            value: r.read_i32("int.value")?,
+        }),
+
+        opcode::INTEGER_EXPRESSION => {
+            let out_id = r.read_declared_id("int_expr.out_id")?;
+            let mask = r.read_i32("int_expr.mask")?;
+            let count = r.read_count("int_expr.count", 512)?;
+            let mut values = Vec::with_capacity(count);
+            for idx in 0..count {
+                let raw = r.read_i32("int_expr.val")?;
+                let is_op_or_var = idx < 32 && ((mask as u32) & (1u32 << idx)) != 0;
+                let v = if is_op_or_var && raw < int_op::OFFSET {
+                    let mapped = r.resolve_id(raw);
+                    if system_var::is_moving(mapped) {
+                        r.mark_moving_system_var();
+                    }
+                    mapped
+                } else {
+                    raw
+                };
+                values.push(v);
+            }
+            Ok(RawOp::IntExpr(RcIntExpr {
+                out_id,
+                mask,
+                values,
+            }))
+        }
+
+        opcode::DATA_BOOLEAN => Ok(RawOp::DataBoolean {
+            id: r.read_declared_id("bool.id")?,
+            value: r.read_bool("bool.val")?,
+        }),
+
+        opcode::DATA_LONG => Ok(RawOp::DataLong {
+            id: r.read_declared_id("long.id")?,
+            value: r.read_remapped_i64("long.val")?,
+        }),
+
+        opcode::COLOR_CONSTANT => Ok(RawOp::ColorConstant {
+            id: r.read_declared_id("color.id")?,
+            argb: r.read_u32("color.argb")?,
+        }),
+
+        opcode::COLOR_EXPRESSIONS => {
+            let out_id = r.read_declared_id("color_expr.out_id")?;
+            let mode_and_alpha = r.read_i32("color_expr.mode_and_alpha")?;
+            let mode = (mode_and_alpha & 0xffff) as u32;
+            let raw_first = r.read_i32("color_expr.first")?;
+            let raw_second = r.read_i32("color_expr.second")?;
+            let third_word = r.read_float_word("color_expr.third")?;
+            let first = match mode {
+                color_expr_mode::ID_COLOR | color_expr_mode::ID_ID => r.resolve_id(raw_first),
+                color_expr_mode::HSV | color_expr_mode::ARGB | color_expr_mode::ID_ARGB => {
+                    remap_float_bits(raw_first as u32, r) as i32
+                }
+                _ => raw_first,
+            };
+            let second = match mode {
+                color_expr_mode::COLOR_ID | color_expr_mode::ID_ID => r.resolve_id(raw_second),
+                color_expr_mode::HSV | color_expr_mode::ARGB | color_expr_mode::ID_ARGB => {
+                    remap_float_bits(raw_second as u32, r) as i32
+                }
+                _ => raw_second,
+            };
+            let mode_and_alpha = if mode == color_expr_mode::ID_ARGB {
+                let alpha_id = r.resolve_id(((mode_and_alpha as u32) >> 16) as i32);
+                ((alpha_id as u32) << 16 | (mode & 0xffff)) as i32
+            } else {
+                mode_and_alpha
+            };
+            Ok(RawOp::ColorExpr(RcColorExpr {
+                out_id,
+                mode_and_alpha,
+                first,
+                second,
+                third: third_word.0 as i32,
+            }))
+        }
+
+        opcode::COLOR_THEME => {
+            let out_id = r.read_declared_id("color_theme.out_id")?;
+            let _group_id = r.read_id("color_theme.group_id")?;
+            let _light_idx = r.read_i16("color_theme.light_idx")?;
+            let _dark_idx = r.read_i16("color_theme.dark_idx")?;
+            let light_fallback = r.read_u32("color_theme.light_fallback")?;
+            let dark_fallback = r.read_u32("color_theme.dark_fallback")?;
+            Ok(RawOp::ColorTheme {
+                out_id,
+                light_fallback,
+                dark_fallback,
+            })
+        }
+
+        opcode::ATTRIBUTE_COLOR => Ok(RawOp::ColorAttr(RcColorAttr {
+            out_id: r.read_declared_id("color_attr.out_id")?,
+            color_id: r.read_id("color_attr.color_id")?,
+            attr_type: r.read_i16("color_attr.type")? as i32,
+        })),
+
+        opcode::NAMED_VARIABLE => Ok(RawOp::NamedVariable(RcNamedVar {
+            id: r.read_declared_id("named_var.id")?,
+            var_type: r.read_i32("named_var.type")?,
+            name: r.read_utf8("named_var.name")?,
+        })),
+
+        opcode::ID_LIST => {
+            let id = r.read_declared_id("id_list.id")?;
+            let count = r.read_count("id_list.count", MAX_COLLECTION_ENTRIES)?;
+            let mut ids = Vec::with_capacity(count);
+            for _ in 0..count {
+                ids.push(r.read_id("id_list.item")?);
+            }
+            Ok(RawOp::IdList { id, ids })
+        }
+
+        opcode::FLOAT_LIST => {
+            let id = r.read_declared_id("float_list.id")?;
+            let count = r.read_count("float_list.count", MAX_COLLECTION_ENTRIES)?;
+            let mut words = Vec::with_capacity(count);
+            for _ in 0..count {
+                words.push(r.read_float_word("float_list.item")?);
+            }
+            Ok(RawOp::FloatList { id, words })
+        }
+
+        opcode::DYNAMIC_FLOAT_LIST => Ok(RawOp::DynamicFloatList {
+            id: r.read_declared_id("dyn_float_list.id")?,
+            length: r.read_float_word("dyn_float_list.len")?,
+        }),
+
+        opcode::UPDATE_DYNAMIC_FLOAT_LIST => Ok(RawOp::UpdateDynamicFloatList {
+            list_id: r.read_id("update_dyn_list.id")?,
+            index: r.read_float_word("update_dyn_list.idx")?,
+            value: r.read_float_word("update_dyn_list.val")?,
+        }),
+
+        opcode::ID_MAP => {
+            let id = r.read_declared_id("id_map.id")?;
+            let count = r.read_count("id_map.count", MAX_COLLECTION_ENTRIES)?;
+            let mut entries = Vec::with_capacity(count);
+            for _ in 0..count {
+                let name = r.read_utf8("id_map.name")?;
+                let value_type = r.read_u8("id_map.type")?;
+                let value_id = r.read_id("id_map.val_id")?;
+                entries.push(RcIdMapEntry {
+                    name,
+                    value_type,
+                    value_id,
+                });
+            }
+            Ok(RawOp::IdMap(RcIdMap { id, entries }))
+        }
+
+        opcode::DATA_MAP_LOOKUP => Ok(RawOp::DataMapLookup {
+            out_id: r.read_declared_id("map_lookup.out")?,
+            map_id: r.read_id("map_lookup.map")?,
+            key_text_id: r.read_id("map_lookup.key")?,
+        }),
+
+        opcode::ID_LOOKUP => Ok(RawOp::IdLookup {
+            out_id: r.read_declared_id("id_lookup.out")?,
+            list_id: r.read_id("id_lookup.list")?,
+            index: r.read_float_word("id_lookup.idx")?,
+        }),
+
+        opcode::DATA_BITMAP => {
+            let id = r.read_declared_id("bitmap.id")?;
+            let width_and_type = r.read_u32("bitmap.width_and_type")?;
+            let height_and_enc = r.read_u32("bitmap.height_and_enc")?;
+            let width = width_and_type & 0xffff;
+            let pixel_type = (width_and_type >> 16) as u16;
+            let height = height_and_enc & 0xffff;
+            let encoding = (height_and_enc >> 16) as u16;
+            let data = r.read_byte_array("bitmap.data", MAX_BLOB_BYTES)?;
+            Ok(RawOp::DataBitmap(RcBitmap {
+                id,
+                width,
+                height,
+                pixel_type,
+                encoding,
+                data,
+            }))
+        }
+
+        opcode::DATA_FONT => {
+            let id = r.read_declared_id("font.id")?;
+            let _ty = r.read_i32("font.type")?;
+            let data = r.read_byte_array("font.data", MAX_BLOB_BYTES)?;
+            Ok(RawOp::DataFont { id, data })
+        }
+
+        opcode::DATA_BITMAP_FONT => {
+            let font_id = r.read_id("bmfont.id")?;
+            let version_and_count = r.read_u32("bmfont.version_and_count")?;
+            let version = version_and_count >> 16;
+            let count = (version_and_count & 0xffff) as usize;
+            if count > MAX_COLLECTION_ENTRIES {
+                return Err(r.malformed(format!("bitmap font glyph count {count} too large")));
+            }
+            let mut glyphs = Vec::with_capacity(count);
+            for _ in 0..count {
+                let chars = r.read_utf8("bmfont.glyph.chars")?;
+                let bitmap_id = r.read_id("bmfont.glyph.bitmap_id")?;
+                let margin_left = r.read_i16("bmfont.glyph.ml")?;
+                let margin_top = r.read_i16("bmfont.glyph.mt")?;
+                let margin_right = r.read_i16("bmfont.glyph.mr")?;
+                let margin_bottom = r.read_i16("bmfont.glyph.mb")?;
+                let bitmap_width = r.read_i16("bmfont.glyph.bw")?;
+                let bitmap_height = r.read_i16("bmfont.glyph.bh")?;
+                glyphs.push(RcBitmapFontGlyph {
+                    chars,
+                    bitmap_id,
+                    margin_left,
+                    margin_top,
+                    margin_right,
+                    margin_bottom,
+                    bitmap_width,
+                    bitmap_height,
+                });
+            }
+            glyphs.sort_by_key(|g| std::cmp::Reverse(g.chars.len()));
+            let mut kerning = HashMap::new();
+            if version >= 1 {
+                let kcount = r.read_u16("bmfont.kerning.count")? as usize;
+                if kcount > MAX_COLLECTION_ENTRIES {
+                    return Err(
+                        r.malformed(format!("bitmap font kerning count {kcount} too large"))
+                    );
+                }
+                for _ in 0..kcount {
+                    let pair = r.read_utf8("bmfont.kerning.pair")?;
+                    let adj = r.read_i16("bmfont.kerning.adj")?;
+                    kerning.insert(pair, adj);
                 }
             }
+            Ok(RawOp::DataBitmapFont(RcBitmapFont {
+                font_id,
+                glyphs,
+                kerning,
+            }))
+        }
 
-            opcode::THEME => {
-                let t = r.read_i32("theme")?;
-                if !in_ignored {
-                    current_theme_filter = t;
+        opcode::DATA_SOUND => {
+            let sound_id = r.read_id("sound.id")?;
+            let data = r.read_byte_array("sound.data", MAX_SOUND_BYTES)?;
+            Ok(RawOp::DataSound(RcSoundData { sound_id, data }))
+        }
+
+        opcode::SOUND_EXPRESSION => {
+            let id = r.read_id("sound_expr.id")?;
+            let left_volume = r.read_float_word("sound_expr.lv")?;
+            let right_volume = r.read_float_word("sound_expr.rv")?;
+            let rate = r.read_float_word("sound_expr.rate")?;
+            let count = r.read_count("sound_expr.params", 64)?;
+            let mut parameters = Vec::with_capacity(count);
+            for _ in 0..count {
+                parameters.push(r.read_float_word("sound_expr.param")?);
+            }
+            Ok(RawOp::SoundExpr(RcSoundExpression {
+                id,
+                left_volume,
+                right_volume,
+                rate,
+                parameters,
+            }))
+        }
+
+        opcode::PLAY_SOUND => Ok(RawOp::PlaySound(r.read_id("play_sound.id")?)),
+
+        opcode::BINARY_DATA => Ok(RawOp::BinaryData(RcBinaryData {
+            id: r.read_declared_id("bin.id")?,
+            data_type: r.read_i32("bin.type")?,
+            flags: r.read_i32("bin.flags")?,
+            data: r.read_byte_array("bin.data", MAX_BLOB_BYTES)?,
+        })),
+
+        opcode::DATA_PATH => {
+            let id_and_winding = r.read_u32("path.id_and_winding")?;
+            let raw_id = (id_and_winding & 0x00ff_ffff) as i32;
+            let id = r.declare_id(raw_id);
+            let even_odd = ((id_and_winding >> 24) & 0xff) == 1;
+            let count = r.read_count("path.count", MAX_COLLECTION_ENTRIES)?;
+            let mut words = Vec::with_capacity(count);
+            for _ in 0..count {
+                words.push(r.read_float_word("path.word")?);
+            }
+            Ok(RawOp::DataPath(RcPath {
+                id,
+                even_odd,
+                words,
+            }))
+        }
+
+        opcode::PATH_CREATE => Ok(RawOp::PathCreate {
+            id: r.read_declared_id("path_create.id")?,
+            sx: r.read_float_word("path_create.sx")?,
+            sy: r.read_float_word("path_create.sy")?,
+        }),
+
+        opcode::PATH_ADD => {
+            let id = r.read_id("path_add.id")?;
+            let count = r.read_count("path_add.count", MAX_COLLECTION_ENTRIES)?;
+            let mut words = Vec::with_capacity(count);
+            for _ in 0..count {
+                words.push(r.read_float_word("path_add.word")?);
+            }
+            Ok(RawOp::PathAppend { id, words })
+        }
+
+        opcode::PATH_TWEEN => Ok(RawOp::PathTween {
+            out_id: r.read_declared_id("path_tween.out")?,
+            p1: r.read_id("path_tween.p1")?,
+            p2: r.read_id("path_tween.p2")?,
+            tween: r.read_float_word("path_tween.t")?,
+        }),
+
+        opcode::PATH_COMBINE => Ok(RawOp::PathCombine {
+            out_id: r.read_declared_id("path_combine.out")?,
+            p1: r.read_id("path_combine.p1")?,
+            p2: r.read_id("path_combine.p2")?,
+            op: r.read_u8("path_combine.op")?,
+        }),
+
+        opcode::PATH_EXPRESSION => {
+            let id = r.read_declared_id("path_expr.id")?;
+            let flags = r.read_i32("path_expr.flags")?;
+            let min = r.read_float_word("path_expr.min")?;
+            let max = r.read_float_word("path_expr.max")?;
+            let count = r.read_float_word("path_expr.cnt")?;
+            let xc = r.read_count("path_expr.xc", 64)?;
+            let mut expr_x = Vec::with_capacity(xc);
+            for _ in 0..xc {
+                expr_x.push(r.read_float_word("path_expr.x")?);
+            }
+            let yc = r.read_count("path_expr.yc", 64)?;
+            let mut expr_y = Vec::with_capacity(yc);
+            for _ in 0..yc {
+                expr_y.push(r.read_float_word("path_expr.y")?);
+            }
+            Ok(RawOp::PathExpr {
+                id,
+                flags,
+                min,
+                max,
+                count,
+                expr_x,
+                expr_y,
+            })
+        }
+
+        opcode::PARTICLE_DEFINE => {
+            let id = r.read_id("particle_def.id")?;
+            let particle_count = r.read_count("particle_def.count", MAX_PARTICLES)?;
+            let var_count = r.read_count("particle_def.vars", MAX_PARTICLE_VARS)?;
+            let mut variable_ids = Vec::with_capacity(var_count);
+            let mut init_equations = Vec::with_capacity(var_count);
+            for _ in 0..var_count {
+                variable_ids.push(r.read_id("particle_def.var_id")?);
+                let eq_len = r.read_count("particle_def.eq_len", MAX_PARTICLE_EXPR_WORDS)?;
+                let mut eq = Vec::with_capacity(eq_len);
+                for _ in 0..eq_len {
+                    eq.push(r.read_float_word("particle_def.eq")?);
                 }
+                init_equations.push(eq);
             }
+            Ok(RawOp::ParticleDefine(RcParticleDefine {
+                id,
+                particle_count,
+                variable_ids,
+                init_equations,
+            }))
+        }
 
-            opcode::ROOT_CONTENT_BEHAVIOR => {
-                let _scroll = r.read_i32("scroll")?;
-                let _alignment = r.read_i32("alignment")?;
-                let _sizing = r.read_i32("sizing")?;
-                let _mode = r.read_i32("mode")?;
+        opcode::PARTICLE_LOOP => {
+            let id = r.read_id("particle_loop.id")?;
+            let restart_len = r.read_count("particle_loop.restart_len", MAX_PARTICLE_EXPR_WORDS)?;
+            let mut restart_equation = Vec::with_capacity(restart_len);
+            for _ in 0..restart_len {
+                restart_equation.push(r.read_float_word("particle_loop.restart")?);
             }
-
-            opcode::ROOT_CONTENT_DESCRIPTION => {
-                let _text_id = r.read_i32("text_id")?;
-            }
-
-            opcode::REM => {
-                let _ = r.read_utf8("rem")?;
-            }
-
-            opcode::DEBUG_MESSAGE => {
-                let _ = r.read_i32("text_id")?;
-                let _ = r.read_float_word("value")?;
-                let _ = r.read_i32("flags")?;
-            }
-
-            opcode::WAKE_IN => {
-                let _ = r.read_float_word("wake")?;
-            }
-
-            opcode::HAPTIC_FEEDBACK => {
-                let _ = r.read_i32("haptic_type")?;
-            }
-
-            opcode::ANIMATION_SPEC => {
-                let _anim_id = r.read_i32("animation_id")?;
-                let _motion_dur = r.read_float_word("motion_dur")?;
-                let _motion_ease = r.read_i32("motion_ease")?;
-                let _vis_dur = r.read_float_word("vis_dur")?;
-                let _vis_ease = r.read_i32("vis_ease")?;
-                let enter = r.read_i32("enter_anim")?;
-                let exit = r.read_i32("exit_anim")?;
-                if (enter & 0xff) == 8 || (exit & 0xff) == 8 {
-                    let _ = r.read_i32("enter_fn")?;
-                    let _ = r.read_i32("exit_fn")?;
+            let upd_count = r.read_count("particle_loop.upd_count", MAX_PARTICLE_VARS)?;
+            let mut update_equations = Vec::with_capacity(upd_count);
+            for _ in 0..upd_count {
+                let eq_len = r.read_count("particle_loop.eq_len", MAX_PARTICLE_EXPR_WORDS)?;
+                let mut eq = Vec::with_capacity(eq_len);
+                for _ in 0..eq_len {
+                    eq.push(r.read_float_word("particle_loop.eq")?);
                 }
+                update_equations.push(eq);
             }
+            Ok(RawOp::ParticleLoop(RcParticleLoop {
+                id,
+                restart_equation,
+                update_equations,
+            }))
+        }
 
-            // ----- Data definitions -----
-            opcode::DATA_TEXT => {
-                let id = r.read_i32("text.id")?;
-                let text = r.read_utf8("text.value")?;
-                if !in_ignored {
-                    texts.insert(id, text);
-                }
+        opcode::PARTICLE_COMPARE => {
+            let id = r.read_id("particle_cmp.id")?;
+            let flags = r.read_u16("particle_cmp.flags")?;
+            let min_index = r.read_float_word("particle_cmp.min")?;
+            let max_index = r.read_float_word("particle_cmp.max")?;
+            let cond_len = r.read_count("particle_cmp.cond_len", MAX_COMPARE_EXPR_WORDS)?;
+            let mut condition = Vec::with_capacity(cond_len);
+            for _ in 0..cond_len {
+                condition.push(r.read_float_word("particle_cmp.cond")?);
             }
+            let first_equations = read_particle_eq_list(r, "particle_cmp.first")?;
+            let second_equations = read_particle_eq_list(r, "particle_cmp.second")?;
+            Ok(RawOp::ParticleCompare(RcParticleCompare {
+                id,
+                flags,
+                min_index,
+                max_index,
+                condition,
+                first_equations,
+                second_equations,
+            }))
+        }
 
-            opcode::DATA_FLOAT => {
-                let id = r.read_i32("float.id")?;
-                let word = r.read_float_word("float.value")?;
-                if !in_ignored {
-                    if let Some(lit) = word.as_literal_f32() {
-                        floats.insert(id, lit);
-                        integers.entry(id).or_insert(lit as i32);
-                    } else {
-                        if let Some(ref_id) = word.reference_id()
-                            && system_var::is_moving(ref_id)
-                        {
-                            uses_moving_system_vars = true;
+        opcode::ADD_MESH_2D => {
+            let mesh_id = r.read_declared_id("mesh2d.id")?;
+            let mesh_type = r.read_i32("mesh2d.type")?;
+            let layout = r.read_i32("mesh2d.layout")?;
+            let u_count = r.read_i32("mesh2d.u_count")?;
+            let v_count = r.read_i32("mesh2d.v_count")?;
+            let flags = r.read_i32("mesh2d.flags")?;
+            let aux = r.read_i32("mesh2d.aux")?;
+            let mut expressions = Vec::new();
+            let mut indices = Vec::new();
+            let mut vertices = Vec::new();
+            let mut uv = Vec::new();
+            let mut colors = Vec::new();
+            let mut widths = Vec::new();
+            let mut width_positions = Vec::new();
+            match mesh_type {
+                mesh2d::TYPE_EXPRESSION
+                | mesh2d::TYPE_PATH_SPLINE_STRIP
+                | mesh2d::TYPE_SPLINE_ROUND_STRIP => {
+                    if (u_count as i64) * (v_count as i64) > mesh2d::MAX_GRID {
+                        return Err(r.malformed("Mesh2D grid exceeds MAX_GRID"));
+                    }
+                    if mesh_type == mesh2d::TYPE_EXPRESSION {
+                        for _ in 0..mesh2d::EXPRESSION_GROUPS {
+                            let len =
+                                r.read_count("mesh2d.expr.len", mesh2d::MAX_EXPRESSION_SIZE)?;
+                            let mut group = Vec::with_capacity(len);
+                            for _ in 0..len {
+                                group.push(r.read_float_word("mesh2d.expr.word")?);
+                            }
+                            expressions.push(group);
                         }
-                        float_expressions.push(RcFloatExpr {
-                            id,
-                            words: vec![word],
-                            animation_words: None,
-                        });
+                    } else {
+                        let wc = r.read_count("mesh2d.widths", mesh2d::MAX_WIDTH_SAMPLES)?;
+                        for _ in 0..wc {
+                            widths.push(r.read_float_word("mesh2d.width")?);
+                        }
+                        let pc = r.read_count("mesh2d.width_pos", mesh2d::MAX_WIDTH_SAMPLES)?;
+                        for _ in 0..pc {
+                            width_positions.push(r.read_float_word("mesh2d.width_pos")?);
+                        }
+                    }
+                }
+                _ => {
+                    let ic = r.read_count("mesh2d.indices", mesh2d::MAX_INDICES)?;
+                    for _ in 0..ic {
+                        indices.push(r.read_u16("mesh2d.index")?);
+                    }
+                    let vc = r.read_count("mesh2d.verts", mesh2d::MAX_VERTICES * 2 + 1)?;
+                    let uvc = r.read_count("mesh2d.uv", mesh2d::MAX_VERTICES * 2 + 1)?;
+                    let cc = r.read_count("mesh2d.colors", mesh2d::MAX_VERTICES)?;
+                    if mesh_type == mesh2d::TYPE_F16_VALUES {
+                        for _ in 0..vc {
+                            vertices
+                                .push(FloatWord::literal(half_to_float(r.read_u16("mesh2d.v16")?)));
+                        }
+                        for _ in 0..uvc {
+                            uv.push(half_to_float(r.read_u16("mesh2d.uv16")?));
+                        }
+                    } else {
+                        for _ in 0..vc {
+                            vertices.push(r.read_float_word("mesh2d.v32")?);
+                        }
+                        for _ in 0..uvc {
+                            uv.push(f32::from_bits(r.read_u32("mesh2d.uv32")?));
+                        }
+                    }
+                    for _ in 0..cc {
+                        colors.push(r.read_u32("mesh2d.color")?);
                     }
                 }
             }
+            let antialias_width = if (flags & mesh2d::FLAG_ANTIALIAS) != 0 {
+                Some(r.read_float_word("mesh2d.aa_width")?)
+            } else {
+                None
+            };
+            Ok(RawOp::AddMesh2D(RcAddMesh2D {
+                mesh_id,
+                mesh_type,
+                layout,
+                u_count,
+                v_count,
+                flags,
+                aux,
+                expressions,
+                indices,
+                vertices,
+                uv,
+                colors,
+                widths,
+                width_positions,
+                antialias_width,
+            }))
+        }
 
-            opcode::ANIMATED_FLOAT => {
-                let id = r.read_i32("float_expr.id")?;
-                let lengths = r.read_u32("float_expr.lengths")?;
-                let expr_len = (lengths & 0xffff) as usize;
-                let anim_len = (lengths >> 16) as usize;
-                if expr_len > 64 {
-                    return Err(r.malformed(format!("float expression too long: {expr_len}")));
-                }
-                let mut words = Vec::with_capacity(expr_len);
-                for _ in 0..expr_len {
-                    let w = r.read_float_word("float_expr.word")?;
-                    if let Some(ref_id) = w.reference_id()
-                        && system_var::is_moving(ref_id)
-                    {
-                        uses_moving_system_vars = true;
-                    }
-                    words.push(w);
-                }
-                let animation_words = if anim_len > 0 {
-                    let mut anim = Vec::with_capacity(anim_len);
-                    for _ in 0..anim_len {
-                        anim.push(r.read_float_word("float_expr.anim")?);
-                    }
-                    Some(anim)
+        opcode::DRAW_MESH_2D => Ok(RawOp::DrawMesh2D {
+            mesh_id: r.read_id("draw_mesh2d.id")?,
+            blend: r.read_i32("draw_mesh2d.blend")?,
+            image_id: r.read_id("draw_mesh2d.image_id")?,
+        }),
+
+        opcode::MATRIX_FROM_MESH_2D => Ok(RawOp::MatrixFromMesh2D {
+            mesh_id: r.read_id("mat_mesh2d.id")?,
+            u: r.read_float_word("mat_mesh2d.u")?,
+            v: r.read_float_word("mat_mesh2d.v")?,
+            flags: r.read_i32("mat_mesh2d.flags")?,
+        }),
+
+        // ----- Text operations -----
+        opcode::TEXT_FROM_FLOAT => {
+            let out_id = r.read_declared_id("text_from_float.out")?;
+            let value = r.read_float_word("text_from_float.value")?;
+            let digits = r.read_u32("text_from_float.digits")?;
+            let digits_before = (digits >> 16) as i16;
+            let digits_after = (digits & 0xffff) as i16;
+            let flags = r.read_i32("text_from_float.flags")?;
+            Ok(RawOp::TextOp(RcTextOp::FromFloat {
+                out_id,
+                value,
+                digits_before,
+                digits_after,
+                flags,
+            }))
+        }
+
+        opcode::TEXT_MERGE => Ok(RawOp::TextOp(RcTextOp::Merge {
+            out_id: r.read_declared_id("text_merge.out")?,
+            left_id: r.read_id("text_merge.left")?,
+            right_id: r.read_id("text_merge.right")?,
+        })),
+
+        opcode::TEXT_LOOKUP => Ok(RawOp::TextOp(RcTextOp::Lookup {
+            out_id: r.read_declared_id("text_lookup.out")?,
+            list_id: r.read_id("text_lookup.list")?,
+            index: r.read_float_word("text_lookup.index")?,
+        })),
+
+        opcode::TEXT_LOOKUP_INT => Ok(RawOp::TextOp(RcTextOp::LookupInt {
+            out_id: r.read_declared_id("text_lookup_int.out")?,
+            list_id: r.read_id("text_lookup_int.list")?,
+            index_id: r.read_id("text_lookup_int.index")?,
+        })),
+
+        opcode::TEXT_TRANSFORM => Ok(RawOp::TextOp(RcTextOp::Transform {
+            out_id: r.read_declared_id("text_transform.out")?,
+            text_id: r.read_id("text_transform.text")?,
+            start: r.read_float_word("text_transform.start")?,
+            length: r.read_float_word("text_transform.length")?,
+            op: r.read_i32("text_transform.op")?,
+        })),
+
+        opcode::TEXT_SUBTEXT => Ok(RawOp::TextOp(RcTextOp::Subtext {
+            out_id: r.read_declared_id("text_subtext.out")?,
+            text_id: r.read_id("text_subtext.text")?,
+            start: r.read_float_word("text_subtext.start")?,
+            length: r.read_float_word("text_subtext.length")?,
+        })),
+
+        opcode::TEXT_LENGTH => Ok(RawOp::TextOp(RcTextOp::Length {
+            out_id: r.read_declared_id("text_length.out")?,
+            text_id: r.read_id("text_length.text")?,
+        })),
+
+        opcode::TEXT_MEASURE => Ok(RawOp::TextMeasure {
+            out_id: r.read_declared_id("text_measure.out")?,
+            text_id: r.read_id("text_measure.text")?,
+            measure_type: r.read_i32("text_measure.type")?,
+        }),
+
+        opcode::BITMAP_TEXT_MEASURE => {
+            let (out_id, glyph_spacing) =
+                read_flagged_spacing(r, "bm_text_measure.out", 0x7fff_ffff)?;
+            let text_id = r.read_id("bm_text_measure.text")?;
+            let bitmap_font_id = r.read_id("bm_text_measure.font")?;
+            let measure_type = r.read_i32("bm_text_measure.type")?;
+            Ok(RawOp::BitmapTextMeasure {
+                out_id,
+                text_id,
+                bitmap_font_id,
+                measure_type,
+                glyph_spacing,
+            })
+        }
+
+        opcode::ATTRIBUTE_TEXT => {
+            let out_id = r.read_declared_id("attr_text.out")?;
+            let text_id = r.read_id("attr_text.text")?;
+            let attr_type = r.read_i16("attr_text.type")? as i32;
+            let _reserved = r.read_u16("attr_text.reserved")?;
+            Ok(RawOp::TextAttr {
+                out_id,
+                text_id,
+                attr_type,
+            })
+        }
+
+        opcode::ATTRIBUTE_IMAGE => {
+            let out_id = r.read_declared_id("attr_img.out")?;
+            let image_id = r.read_id("attr_img.img")?;
+            let attr_type = r.read_i16("attr_img.type")? as i32;
+            let argc = r.read_u16("attr_img.argc")? as usize;
+            for _ in 0..argc {
+                let _ = r.read_id("attr_img.arg")?;
+            }
+            Ok(RawOp::ImageAttr {
+                out_id,
+                image_id,
+                attr_type,
+            })
+        }
+
+        opcode::ATTRIBUTE_TIME => {
+            let out_id = r.read_declared_id("attr_time.out")?;
+            let time_id = r.read_id("attr_time.time_id")?;
+            let attr_type = r.read_i16("attr_time.type")? as i32;
+            let argc = r.read_i16("attr_time.argc")?.max(0) as usize;
+            let mut arg_ids = Vec::with_capacity(argc);
+            for _ in 0..argc {
+                arg_ids.push(r.read_id("attr_time.arg")?);
+            }
+            Ok(RawOp::TimeAttr {
+                out_id,
+                time_id,
+                attr_type,
+                arg_ids,
+            })
+        }
+
+        opcode::COMPONENT_VALUE => Ok(RawOp::ComponentValue(RcComponentValue {
+            value_type: r.read_i32("comp_val.type")?,
+            component_id: r.read_id("comp_val.comp_id")?,
+            value_id: r.read_id("comp_val.val_id")?,
+        })),
+
+        opcode::TOUCH_EXPRESSION => {
+            let id = r.read_declared_id("touch_expr.id")?;
+            let default_value = r.read_float_word("touch_expr.default")?;
+            let min = r.read_float_word("touch_expr.min")?;
+            let max = r.read_float_word("touch_expr.max")?;
+            let velocity_id = r.read_float_word("touch_expr.vel")?;
+            let touch_effects = r.read_i32("touch_expr.eff")?;
+            let ec = r.read_count("touch_expr.ec", 64)?;
+            let mut expression = Vec::with_capacity(ec);
+            for _ in 0..ec {
+                expression.push(r.read_float_word("touch_expr.e")?);
+            }
+            let stop_mode_cnt = r.read_u32("touch_expr.stop_cnt")?;
+            let stop_mode = (stop_mode_cnt >> 16) as i32;
+            let sc = (stop_mode_cnt & 0xffff) as usize;
+            let mut stop_spec = Vec::with_capacity(sc);
+            for _ in 0..sc {
+                stop_spec.push(r.read_float_word("touch_expr.s")?);
+            }
+            let eas_c = r.read_count("touch_expr.eas_cnt", 512)?;
+            let mut easing_spec = Vec::with_capacity(eas_c);
+            for _ in 0..eas_c {
+                easing_spec.push(r.read_float_word("touch_expr.eas")?);
+            }
+            Ok(RawOp::TouchExpr(RcTouchExpr {
+                id,
+                default_value,
+                min,
+                max,
+                velocity_id,
+                touch_effects,
+                expression,
+                stop_mode,
+                stop_spec,
+                easing_spec,
+            }))
+        }
+
+        // ----- TextStyle & Layout components -----
+        opcode::TEXT_STYLE => Ok(RawOp::TextStyle(read_text_style_properties(r)?)),
+
+        opcode::COMPONENT_START => {
+            let _ty = r.read_i32("comp_start.ty")?;
+            let _id = r.read_id("comp_start.id")?;
+            let _w = r.read_float_word("comp_start.w")?;
+            let _h = r.read_float_word("comp_start.h")?;
+            Ok(RawOp::ComponentStart)
+        }
+
+        opcode::LAYOUT_ROOT => Ok(RawOp::LayoutRoot {
+            id: r.read_declared_id("root.id")?,
+        }),
+
+        opcode::LAYOUT_CONTENT => Ok(RawOp::LayoutContent {
+            id: r.read_declared_id("content.id")?,
+        }),
+
+        opcode::LAYOUT_BOX => {
+            let id = r.read_declared_id("box.id")?;
+            let _anim = r.read_id("box.anim")?;
+            let h_pos = r.read_i32("box.h_pos")?;
+            let v_pos = r.read_i32("box.v_pos")?;
+            Ok(RawOp::LayoutBox { id, h_pos, v_pos })
+        }
+
+        opcode::LAYOUT_ROW | opcode::LAYOUT_COLLAPSIBLE_ROW => {
+            let id = r.read_declared_id("row.id")?;
+            let _anim = r.read_id("row.anim")?;
+            let h_pos = r.read_i32("row.h_pos")?;
+            let v_pos = r.read_i32("row.v_pos")?;
+            let spaced_by = r.read_float_word("row.spaced_by")?;
+            Ok(RawOp::LayoutRow {
+                id,
+                h_pos,
+                v_pos,
+                spaced_by,
+                collapsible: op == opcode::LAYOUT_COLLAPSIBLE_ROW,
+            })
+        }
+
+        opcode::LAYOUT_COLUMN | opcode::LAYOUT_COLLAPSIBLE_COLUMN => {
+            let id = r.read_declared_id("col.id")?;
+            let _anim = r.read_id("col.anim")?;
+            let h_pos = r.read_i32("col.h_pos")?;
+            let v_pos = r.read_i32("col.v_pos")?;
+            let spaced_by = r.read_float_word("col.spaced_by")?;
+            Ok(RawOp::LayoutColumn {
+                id,
+                h_pos,
+                v_pos,
+                spaced_by,
+                collapsible: op == opcode::LAYOUT_COLLAPSIBLE_COLUMN,
+            })
+        }
+
+        opcode::LAYOUT_FLOW => {
+            let id = r.read_declared_id("flow.id")?;
+            let _anim = r.read_id("flow.anim")?;
+            let h_pos = r.read_i32("flow.h_pos")?;
+            let v_pos = r.read_i32("flow.v_pos")?;
+            let spaced_by = r.read_float_word("flow.spaced_by")?;
+            let max_items_per_row = r.read_i32("flow.max_items")?;
+            let max_lines = r.read_i32("flow.max_lines")?;
+            Ok(RawOp::LayoutFlow {
+                id,
+                h_pos,
+                v_pos,
+                spaced_by,
+                max_items_per_row,
+                max_lines,
+            })
+        }
+
+        opcode::LAYOUT_STATE => {
+            let id = r.read_declared_id("state.id")?;
+            let _anim = r.read_id("state.anim")?;
+            let h_pos = r.read_i32("state.h_pos")?;
+            let v_pos = r.read_i32("state.v_pos")?;
+            let index_id = r.read_id("state.index_id")?;
+            Ok(RawOp::LayoutState {
+                id,
+                h_pos,
+                v_pos,
+                index_id,
+            })
+        }
+
+        opcode::LAYOUT_FIT_BOX => {
+            let id = r.read_declared_id("fitbox.id")?;
+            let _anim = r.read_id("fitbox.anim")?;
+            let h_pos = r.read_i32("fitbox.h_pos")?;
+            let v_pos = r.read_i32("fitbox.v_pos")?;
+            Ok(RawOp::LayoutFitBox { id, h_pos, v_pos })
+        }
+
+        opcode::LAYOUT_CANVAS => {
+            let id = r.read_declared_id("canvas.id")?;
+            let _anim = r.read_id("canvas.anim")?;
+            Ok(RawOp::LayoutCanvas { id })
+        }
+
+        opcode::LAYOUT_CANVAS_CONTENT => Ok(RawOp::LayoutCanvasContent {
+            id: r.read_declared_id("canvas_content.id")?,
+        }),
+
+        opcode::LAYOUT_TEXT => {
+            let id = r.read_declared_id("text_layout.id")?;
+            let _anim = r.read_id("text_layout.anim")?;
+            let text_id = r.read_id("text_layout.text_id")?;
+            let color_raw = r.read_u32("text_layout.color")?;
+            let font_size = r.read_float_word("text_layout.font_size")?;
+            let font_style = r.read_i32("text_layout.font_style")?;
+            let font_weight = r.read_float_word("text_layout.font_weight")?;
+            let font_family_id = r.read_id("text_layout.font_family_id")?;
+            let align_and_flags = r.read_u32("text_layout.align_and_flags")?;
+            let overflow = r.read_i32("text_layout.overflow")?;
+            let max_lines = r.read_i32("text_layout.max_lines")?;
+            let is_dynamic_color = (align_and_flags >> 16) & 1 != 0;
+            let text_align = (align_and_flags & 0xffff) as i32;
+            let props = RcTextProps {
+                is_core_text: false,
+                text_id,
+                color_argb: if is_dynamic_color {
+                    0xff00_0000
+                } else {
+                    color_raw
+                },
+                color_id: if is_dynamic_color {
+                    Some(r.resolve_id(color_raw as i32))
                 } else {
                     None
-                };
-                if !in_ignored {
-                    float_expressions.push(RcFloatExpr {
-                        id,
-                        words,
-                        animation_words,
-                    });
-                }
-            }
+                },
+                font_size,
+                font_style,
+                font_weight,
+                font_family_id,
+                text_align,
+                overflow,
+                max_lines: if max_lines <= 0 { i32::MAX } else { max_lines },
+                ..Default::default()
+            };
+            Ok(RawOp::LayoutText { id, props })
+        }
 
-            opcode::DATA_INT => {
-                let id = r.read_i32("int.id")?;
-                let v = r.read_i32("int.value")?;
-                if !in_ignored {
-                    integers.insert(id, v);
-                    floats.entry(id).or_insert(v as f32);
-                }
-            }
+        opcode::CORE_TEXT => {
+            let text_id = r.read_id("core_text.text_id")?;
+            let style = read_text_style_properties(r)?;
+            Ok(RawOp::CoreText { text_id, style })
+        }
 
-            opcode::INTEGER_EXPRESSION => {
-                let out_id = r.read_i32("int_expr.out_id")?;
-                let mask = r.read_i32("int_expr.mask")?;
-                let count = r.read_count("int_expr.count", 512)?;
-                let mut values = Vec::with_capacity(count);
-                for idx in 0..count {
-                    let v = r.read_i32("int_expr.val")?;
-                    if idx < 32
-                        && ((mask as u32) & (1u32 << idx)) != 0
-                        && v < int_op::OFFSET
-                        && system_var::is_moving(v)
-                    {
-                        uses_moving_system_vars = true;
+        opcode::LAYOUT_IMAGE => {
+            let id = r.read_declared_id("image.id")?;
+            let _anim = r.read_id("image.anim")?;
+            let bitmap_id = r.read_id("image.bitmap_id")?;
+            let scale_type = r.read_i32("image.scale_type")?;
+            let alpha = r.read_float_word("image.alpha")?;
+            Ok(RawOp::LayoutImage {
+                id,
+                bitmap_id,
+                scale_type,
+                alpha,
+            })
+        }
+
+        opcode::LAYOUT_CUSTOM => {
+            let id = r.read_declared_id("custom.id")?;
+            let _anim = r.read_id("custom.anim")?;
+            let config_id = r.read_id("custom.config_id")?;
+            let prop_count = r.read_count("custom.props", 2000)?;
+            for _ in 0..prop_count {
+                let _ty = r.read_i16("custom.prop.type")?;
+                let _dt = r.read_i16("custom.prop.data_type")?;
+                let _val = r.read_u32("custom.prop.val")?;
+            }
+            Ok(RawOp::LayoutCustom { id, config_id })
+        }
+
+        opcode::LAYOUT_RC_DOC => {
+            let id = r.read_declared_id("rc_doc.id")?;
+            let _anim = r.read_id("rc_doc.anim")?;
+            let url_id = r.read_id("rc_doc.url_id")?;
+            Ok(RawOp::LayoutRcDoc { id, url_id })
+        }
+
+        opcode::MAP_RC_DOC_VARIABLES => Ok(RawOp::MapRcDocVariables(RcDocVariableMap {
+            doc_id: r.read_id("map_rc_doc.doc_id")?,
+            mode: r.read_u8("map_rc_doc.mode")?,
+            local_id: r.read_id("map_rc_doc.local_id")?,
+            remote_id_or_name: r.read_id("map_rc_doc.remote")?,
+        })),
+
+        // ----- Modifiers -----
+        opcode::MODIFIER_WIDTH => Ok(RawOp::Modifier(RcModifier::Width {
+            dim_type: r.read_i32("width.type")?,
+            value: r.read_float_word("width.value")?,
+        })),
+
+        opcode::MODIFIER_HEIGHT => Ok(RawOp::Modifier(RcModifier::Height {
+            dim_type: r.read_i32("height.type")?,
+            value: r.read_float_word("height.value")?,
+        })),
+
+        opcode::MODIFIER_WIDTH_IN => Ok(RawOp::Modifier(RcModifier::WidthIn {
+            min: r.read_float_word("width_in.min")?,
+            max: r.read_float_word("width_in.max")?,
+        })),
+
+        opcode::MODIFIER_HEIGHT_IN => Ok(RawOp::Modifier(RcModifier::HeightIn {
+            min: r.read_float_word("height_in.min")?,
+            max: r.read_float_word("height_in.max")?,
+        })),
+
+        opcode::MODIFIER_DIMENSION_CONSTRAINTS => {
+            Ok(RawOp::Modifier(RcModifier::DimensionConstraints {
+                constraint_type: r.read_u8("dim_constraints.type")?,
+                min: r.read_float_word("dim_constraints.min")?,
+                max: r.read_float_word("dim_constraints.max")?,
+            }))
+        }
+
+        opcode::MODIFIER_PADDING => Ok(RawOp::Modifier(RcModifier::Padding {
+            left: r.read_float_word("padding.left")?,
+            top: r.read_float_word("padding.top")?,
+            right: r.read_float_word("padding.right")?,
+            bottom: r.read_float_word("padding.bottom")?,
+        })),
+
+        opcode::MODIFIER_BACKGROUND => {
+            let flags = r.read_i32("bg.flags")?;
+            let color_id = r.read_id("bg.color_id")?;
+            let _r1 = r.read_i32("bg.r1")?;
+            let _r2 = r.read_i32("bg.r2")?;
+            let red = r.read_float_word("bg.red")?;
+            let green = r.read_float_word("bg.green")?;
+            let blue = r.read_float_word("bg.blue")?;
+            let alpha = r.read_float_word("bg.alpha")?;
+            let shape_type = r.read_i32("bg.shape_type")?;
+            Ok(RawOp::Modifier(RcModifier::Background {
+                flags,
+                color_id,
+                red,
+                green,
+                blue,
+                alpha,
+                shape_type,
+            }))
+        }
+
+        opcode::MODIFIER_BORDER => {
+            let flags = r.read_i32("border.flags")?;
+            let color_id = r.read_id("border.color_id")?;
+            let _wire_ver = r.read_i32("border.wire_ver")?;
+            let _reserved = r.read_i32("border.reserved")?;
+            let width = r.read_float_word("border.width")?;
+            let rounded_corner = r.read_float_word("border.rounded_corner")?;
+            let red = r.read_float_word("border.red")?;
+            let green = r.read_float_word("border.green")?;
+            let blue = r.read_float_word("border.blue")?;
+            let alpha = r.read_float_word("border.alpha")?;
+            let shape_type = r.read_i32("border.shape_type")?;
+            Ok(RawOp::Modifier(RcModifier::Border {
+                flags,
+                color_id,
+                width,
+                rounded_corner,
+                red,
+                green,
+                blue,
+                alpha,
+                shape_type,
+            }))
+        }
+
+        opcode::MODIFIER_CLIP_RECT => Ok(RawOp::Modifier(RcModifier::ClipRect)),
+
+        opcode::MODIFIER_CLIP_PATH => Ok(RawOp::Modifier(RcModifier::ClipPath {
+            path_id: r.read_id("clip_path_mod.id")?,
+        })),
+
+        opcode::MODIFIER_ROUNDED_CLIP_RECT => Ok(RawOp::Modifier(RcModifier::RoundedClipRect {
+            top_start: r.read_float_word("rclip.ts")?,
+            top_end: r.read_float_word("rclip.te")?,
+            bottom_start: r.read_float_word("rclip.bs")?,
+            bottom_end: r.read_float_word("rclip.be")?,
+        })),
+
+        opcode::MODIFIER_OFFSET => Ok(RawOp::Modifier(RcModifier::Offset {
+            x: r.read_float_word("offset.x")?,
+            y: r.read_float_word("offset.y")?,
+        })),
+
+        opcode::MODIFIER_ZINDEX => Ok(RawOp::Modifier(RcModifier::ZIndex {
+            value: r.read_float_word("zindex.value")?,
+        })),
+
+        opcode::MODIFIER_VISIBILITY => Ok(RawOp::Modifier(RcModifier::Visibility {
+            visibility_id: r.read_id("visibility.id")?,
+        })),
+
+        opcode::MODIFIER_GRAPHICS_LAYER => {
+            let count = r.read_count("glayer.count", graphics_layer_attr::COUNT)?;
+            let mut alpha = None;
+            let mut scale_x = None;
+            let mut scale_y = None;
+            let mut rotation_z = None;
+            let mut translation_x = None;
+            let mut translation_y = None;
+            let mut shadow_elevation = None;
+            let mut shape = None;
+            let mut shape_radius = None;
+            for _ in 0..count {
+                let key = r.read_u32("glayer.key")?;
+                let val_type = key >> 10;
+                let attr = key & 63;
+                match val_type {
+                    0 => {
+                        let iv = r.read_i32("glayer.int")?;
+                        if attr == graphics_layer_attr::SHAPE {
+                            shape = Some(iv);
+                        }
                     }
-                    values.push(v);
-                }
-                if !in_ignored {
-                    int_expressions.push(RcIntExpr {
-                        out_id,
-                        mask,
-                        values,
-                    });
-                }
-            }
-
-            opcode::DATA_BOOLEAN => {
-                let id = r.read_i32("bool.id")?;
-                let v = r.read_bool("bool.val")?;
-                if !in_ignored {
-                    booleans.insert(id, v);
-                    integers.insert(id, if v { 1 } else { 0 });
-                }
-            }
-
-            opcode::DATA_LONG => {
-                let id = r.read_i32("long.id")?;
-                let v = r.read_i64("long.val")?;
-                if !in_ignored {
-                    longs.insert(id, v);
+                    1 => {
+                        let fw = r.read_float_word("glayer.float")?;
+                        match attr {
+                            graphics_layer_attr::SCALE_X => scale_x = Some(fw),
+                            graphics_layer_attr::SCALE_Y => scale_y = Some(fw),
+                            graphics_layer_attr::ROTATION_Z => rotation_z = Some(fw),
+                            graphics_layer_attr::TRANSLATION_X => translation_x = Some(fw),
+                            graphics_layer_attr::TRANSLATION_Y => translation_y = Some(fw),
+                            graphics_layer_attr::SHADOW_ELEVATION => shadow_elevation = Some(fw),
+                            graphics_layer_attr::ALPHA => alpha = Some(fw),
+                            graphics_layer_attr::SHAPE_RADIUS => shape_radius = Some(fw),
+                            _ => {}
+                        }
+                    }
+                    _ => {
+                        let _ = r.read_u32("glayer.unknown")?;
+                    }
                 }
             }
+            Ok(RawOp::Modifier(RcModifier::GraphicsLayer {
+                alpha,
+                scale_x,
+                scale_y,
+                rotation_z,
+                translation_x,
+                translation_y,
+                shadow_elevation,
+                shape,
+                shape_radius,
+            }))
+        }
 
-            opcode::COLOR_CONSTANT => {
-                let id = r.read_i32("color.id")?;
-                let argb = r.read_u32("color.argb")?;
-                if !in_ignored {
-                    colors.insert(id, argb);
+        opcode::MODIFIER_SCROLL => Ok(RawOp::ModifierScroll(RcModifier::Scroll {
+            direction: r.read_i32("scroll.dir")?,
+            position: r.read_float_word("scroll.pos")?,
+            max: r.read_float_word("scroll.max")?,
+            notch_max: r.read_float_word("scroll.notch_max")?,
+        })),
+
+        opcode::MODIFIER_MARQUEE => Ok(RawOp::Modifier(RcModifier::Marquee {
+            iterations: r.read_i32("marquee.iter")?,
+            animation_mode: r.read_i32("marquee.mode")?,
+            repeat_delay_ms: r.read_float_word("marquee.rdelay")?,
+            initial_delay_ms: r.read_float_word("marquee.idelay")?,
+            spacing: r.read_float_word("marquee.spacing")?,
+            velocity: r.read_float_word("marquee.vel")?,
+        })),
+
+        opcode::MODIFIER_RIPPLE => Ok(RawOp::Modifier(RcModifier::Ripple)),
+
+        opcode::MODIFIER_COLLAPSIBLE_PRIORITY => {
+            Ok(RawOp::Modifier(RcModifier::CollapsiblePriority {
+                orientation: r.read_i32("cprio.orient")?,
+                priority: r.read_float_word("cprio.priority")?,
+            }))
+        }
+
+        opcode::MODIFIER_ALIGN_BY => Ok(RawOp::Modifier(RcModifier::AlignBy {
+            line: r.read_float_word("align_by.line")?,
+            flags: r.read_i32("align_by.flags")?,
+        })),
+
+        opcode::MODIFIER_DRAW_CONTENT => Ok(RawOp::NoOp),
+
+        opcode::ACCESSIBILITY_SEMANTICS => Ok(RawOp::Semantics(RcSemantics {
+            content_description_id: r.read_id("sem.desc")?,
+            role: r.read_u8("sem.role")? as i8 as i32,
+            text_id: r.read_id("sem.text")?,
+            state_description_id: r.read_id("sem.state_desc")?,
+            mode: r.read_u8("sem.mode")? as i32,
+            enabled: r.read_bool("sem.enabled")?,
+            clickable: r.read_bool("sem.clickable")?,
+        })),
+
+        // ----- Action containers & Actions -----
+        opcode::MODIFIER_CLICK => Ok(RawOp::ModifierClick),
+        opcode::MODIFIER_MULTI_CLICK => {
+            Ok(RawOp::ModifierMultiClick(r.read_i32("multi_click.type")?))
+        }
+        opcode::MODIFIER_TOUCH_DOWN => Ok(RawOp::ModifierTouchDown),
+        opcode::MODIFIER_TOUCH_UP => Ok(RawOp::ModifierTouchUp),
+        opcode::MODIFIER_TOUCH_CANCEL => Ok(RawOp::ModifierTouchCancel),
+        opcode::RUN_ACTION => Ok(RawOp::RunAction),
+
+        opcode::CLICK_AREA => Ok(RawOp::ClickArea(RcClickArea {
+            id: r.read_i32("click_area.id")?,
+            content_description_id: r.read_id("click_area.desc")?,
+            left: r.read_float_word("click_area.l")?,
+            top: r.read_float_word("click_area.t")?,
+            right: r.read_float_word("click_area.r")?,
+            bottom: r.read_float_word("click_area.b")?,
+            metadata_id: r.read_id("click_area.meta")?,
+        })),
+
+        opcode::HOST_ACTION => Ok(RawOp::Action(RcAction::HostAction {
+            action_id: r.read_i32("host_action.id")?,
+        })),
+
+        opcode::HOST_NAMED_ACTION => Ok(RawOp::Action(RcAction::HostNamedAction {
+            name_text_id: r.read_id("host_named.name")?,
+            value_type: r.read_i32("host_named.type")?,
+            value_id: r.read_id("host_named.val")?,
+        })),
+
+        opcode::HOST_METADATA_ACTION => Ok(RawOp::Action(RcAction::HostMetadataAction {
+            action_id: r.read_i32("host_meta.id")?,
+            metadata_text_id: r.read_id("host_meta.meta")?,
+        })),
+
+        opcode::VALUE_INTEGER_CHANGE_ACTION => Ok(RawOp::Action(RcAction::ValueIntChange {
+            target_id: r.read_id("val_int_chg.target")?,
+            value: r.read_i32("val_int_chg.val")?,
+        })),
+
+        opcode::VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => {
+            let target_id = unpack_long_id(r.read_remapped_i64("val_int_expr_chg.target")?);
+            let expr_id = unpack_long_id(r.read_remapped_i64("val_int_expr_chg.expr")?);
+            Ok(RawOp::Action(RcAction::ValueIntExprChange {
+                target_id,
+                expr_id,
+            }))
+        }
+
+        opcode::VALUE_FLOAT_CHANGE_ACTION => Ok(RawOp::Action(RcAction::ValueFloatChange {
+            target_id: r.read_id("val_flt_chg.target")?,
+            value: r.read_float_word("val_flt_chg.val")?,
+        })),
+
+        opcode::VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => {
+            Ok(RawOp::Action(RcAction::ValueFloatExprChange {
+                target_id: r.read_id("val_flt_expr_chg.target")?,
+                expr_id: r.read_id("val_flt_expr_chg.expr")?,
+            }))
+        }
+
+        opcode::VALUE_STRING_CHANGE_ACTION => Ok(RawOp::Action(RcAction::ValueStringChange {
+            target_id: r.read_id("val_str_chg.target")?,
+            value_id: r.read_id("val_str_chg.val")?,
+        })),
+
+        // ----- Structural / control flow containers -----
+        opcode::CANVAS_OPERATIONS => Ok(RawOp::CanvasOperations),
+
+        opcode::CONDITIONAL_OPERATIONS => Ok(RawOp::Conditional {
+            cond_type: r.read_u8("cond.type")?,
+            left: r.read_float_word("cond.left")?,
+            right: r.read_float_word("cond.right")?,
+        }),
+
+        opcode::LOOP_START => Ok(RawOp::Loop {
+            index_id: r.read_id("loop.idx")?,
+            from: r.read_float_word("loop.from")?,
+            step: r.read_float_word("loop.step")?,
+            until: r.read_float_word("loop.until")?,
+        }),
+
+        opcode::LAYOUT_COMPUTE => Ok(RawOp::LayoutCompute {
+            compute_type: r.read_i32("layout_compute.type")?,
+            bounds_id: r.read_id("layout_compute.bounds")?,
+            animate_changes: r.read_bool("layout_compute.anim")?,
+        }),
+
+        opcode::IMPULSE_START => Ok(RawOp::ImpulseStart {
+            duration: r.read_float_word("impulse.dur")?,
+            start_at: r.read_float_word("impulse.start")?,
+        }),
+
+        opcode::IMPULSE_PROCESS => Ok(RawOp::ImpulseProcess),
+
+        opcode::FUNCTION_DEFINE => {
+            let id = r.read_id("fn_def.id")?;
+            let argc = r.read_count("fn_def.argc", 64)?;
+            let mut arg_ids = Vec::with_capacity(argc);
+            for _ in 0..argc {
+                arg_ids.push(r.read_id("fn_def.arg")?);
+            }
+            Ok(RawOp::FunctionDefine { id, arg_ids })
+        }
+
+        opcode::FUNCTION_CALL => {
+            let id = r.read_id("fn_call.id")?;
+            let argc = r.read_count("fn_call.argc", 128)?;
+            let mut args = Vec::with_capacity(argc);
+            for _ in 0..argc {
+                args.push(r.read_float_word("fn_call.arg")?);
+            }
+            Ok(RawOp::FunctionCall { id, args })
+        }
+
+        // ----- LOOM -----
+        opcode::REFERENCED_OPERATIONS => Ok(RawOp::ReferencedOperations {
+            id: r.read_declared_id("ref_ops.id")?,
+        }),
+
+        opcode::INCLUDE_REFERENCED_OPERATIONS => Ok(RawOp::IncludeReferencedOperations {
+            id: r.read_id("inc_ref_ops.id")?,
+        }),
+
+        opcode::MACRO_DEFINE => {
+            let id = r.read_id("macro_def.id")?;
+            let pc = r.read_count("macro_def.params", MAX_COLLECTION_ENTRIES)?;
+            let mut param_ids = Vec::with_capacity(pc);
+            for _ in 0..pc {
+                param_ids.push(r.read_id("macro_def.param")?);
+            }
+            let body = r.read_byte_array("macro_def.body", MAX_BLOB_BYTES)?;
+            Ok(RawOp::MacroDefine {
+                id,
+                param_ids,
+                body,
+            })
+        }
+
+        opcode::MACRO_CALL => {
+            let id = r.read_id("macro_call.id")?;
+            let ac = r.read_count("macro_call.args", MAX_COLLECTION_ENTRIES)?;
+            let mut arg_ids = Vec::with_capacity(ac);
+            for _ in 0..ac {
+                arg_ids.push(r.read_id("macro_call.arg")?);
+            }
+            Ok(RawOp::MacroCall { id, arg_ids })
+        }
+
+        opcode::MACRO_FOR_EACH => Ok(RawOp::MacroForEach {
+            collection_id: r.read_id("macro_fe.col")?,
+            local_item_id: r.read_id("macro_fe.item")?,
+        }),
+
+        opcode::MACRO_ARGUMENT => Ok(RawOp::MacroArgument {
+            param_index: r.read_id("macro_arg.idx")?,
+        }),
+
+        opcode::MACRO_BLOCK => Ok(RawOp::MacroBlock {
+            param_index: r.read_id("macro_block.idx")?,
+        }),
+
+        // ----- Paint & Canvas drawing -----
+        opcode::PAINT_VALUES => {
+            let count = r.read_count("paint.count", 4096)?;
+            let mut words = Vec::with_capacity(count);
+            for _ in 0..count {
+                words.push(r.read_i32("paint.word")?);
+            }
+            remap_paint_bundle_words(&mut words, r);
+            Ok(RawOp::PaintValues(words))
+        }
+
+        opcode::MATRIX_SAVE => Ok(RawOp::MatrixSave),
+        opcode::MATRIX_RESTORE => Ok(RawOp::MatrixRestore),
+        opcode::MATRIX_TRANSLATE => Ok(RawOp::MatrixTranslate {
+            dx: r.read_float_word("m_trans.dx")?,
+            dy: r.read_float_word("m_trans.dy")?,
+        }),
+        opcode::MATRIX_SCALE => Ok(RawOp::MatrixScale {
+            sx: r.read_float_word("m_scale.sx")?,
+            sy: r.read_float_word("m_scale.sy")?,
+            px: r.read_float_word("m_scale.px")?,
+            py: r.read_float_word("m_scale.py")?,
+        }),
+        opcode::MATRIX_ROTATE => Ok(RawOp::MatrixRotate {
+            angle: r.read_float_word("m_rot.angle")?,
+            px: r.read_float_word("m_rot.px")?,
+            py: r.read_float_word("m_rot.py")?,
+        }),
+        opcode::MATRIX_SKEW => Ok(RawOp::MatrixSkew {
+            kx: r.read_float_word("m_skew.kx")?,
+            ky: r.read_float_word("m_skew.ky")?,
+        }),
+
+        opcode::CLIP_RECT => Ok(RawOp::ClipRect {
+            left: r.read_float_word("clip_rect.l")?,
+            top: r.read_float_word("clip_rect.t")?,
+            right: r.read_float_word("clip_rect.r")?,
+            bottom: r.read_float_word("clip_rect.b")?,
+        }),
+
+        opcode::CLIP_PATH => {
+            let raw = r.read_i32("clip_path.id")?;
+            let path_id = r.resolve_id(raw & 0x000f_ffff);
+            let region_op = raw >> 24;
+            Ok(RawOp::ClipPath { path_id, region_op })
+        }
+
+        opcode::DRAW_RECT => Ok(RawOp::DrawRect {
+            left: r.read_float_word("rect.l")?,
+            top: r.read_float_word("rect.t")?,
+            right: r.read_float_word("rect.r")?,
+            bottom: r.read_float_word("rect.b")?,
+        }),
+
+        opcode::DRAW_ROUND_RECT => Ok(RawOp::DrawRoundRect {
+            left: r.read_float_word("rrect.l")?,
+            top: r.read_float_word("rrect.t")?,
+            right: r.read_float_word("rrect.r")?,
+            bottom: r.read_float_word("rrect.b")?,
+            rx: r.read_float_word("rrect.rx")?,
+            ry: r.read_float_word("rrect.ry")?,
+        }),
+
+        opcode::DRAW_CIRCLE => Ok(RawOp::DrawCircle {
+            cx: r.read_float_word("circle.cx")?,
+            cy: r.read_float_word("circle.cy")?,
+            radius: r.read_float_word("circle.r")?,
+        }),
+
+        opcode::DRAW_OVAL => Ok(RawOp::DrawOval {
+            left: r.read_float_word("oval.l")?,
+            top: r.read_float_word("oval.t")?,
+            right: r.read_float_word("oval.r")?,
+            bottom: r.read_float_word("oval.b")?,
+        }),
+
+        opcode::DRAW_LINE => Ok(RawOp::DrawLine {
+            x1: r.read_float_word("line.x1")?,
+            y1: r.read_float_word("line.y1")?,
+            x2: r.read_float_word("line.x2")?,
+            y2: r.read_float_word("line.y2")?,
+        }),
+
+        opcode::DRAW_ARC => Ok(RawOp::DrawArc {
+            left: r.read_float_word("arc.l")?,
+            top: r.read_float_word("arc.t")?,
+            right: r.read_float_word("arc.r")?,
+            bottom: r.read_float_word("arc.b")?,
+            start_angle: r.read_float_word("arc.start")?,
+            sweep_angle: r.read_float_word("arc.sweep")?,
+        }),
+
+        opcode::DRAW_SECTOR => Ok(RawOp::DrawSector {
+            left: r.read_float_word("sector.l")?,
+            top: r.read_float_word("sector.t")?,
+            right: r.read_float_word("sector.r")?,
+            bottom: r.read_float_word("sector.b")?,
+            start_angle: r.read_float_word("sector.start")?,
+            sweep_angle: r.read_float_word("sector.sweep")?,
+        }),
+
+        opcode::DRAW_PATH => Ok(RawOp::DrawPath {
+            path_id: r.read_id("draw_path.id")?,
+        }),
+
+        opcode::DRAW_TWEEN_PATH => Ok(RawOp::DrawTweenPath {
+            path1_id: r.read_id("draw_tween.p1")?,
+            path2_id: r.read_id("draw_tween.p2")?,
+            tween: r.read_float_word("draw_tween.t")?,
+            start: r.read_float_word("draw_tween.start")?,
+            stop: r.read_float_word("draw_tween.stop")?,
+        }),
+
+        opcode::DRAW_TEXT_RUN => {
+            let text_id = r.read_id("draw_text.id")?;
+            let start = r.read_i32("draw_text.start")?;
+            let end = r.read_i32("draw_text.end")?;
+            let _ctx_start = r.read_i32("draw_text.ctx_start")?;
+            let _ctx_end = r.read_i32("draw_text.ctx_end")?;
+            let x = r.read_float_word("draw_text.x")?;
+            let y = r.read_float_word("draw_text.y")?;
+            let rtl = r.read_bool("draw_text.rtl")?;
+            Ok(RawOp::DrawText {
+                text_id,
+                start,
+                end,
+                x,
+                y,
+                rtl,
+            })
+        }
+
+        opcode::DRAW_TEXT_ANCHOR => Ok(RawOp::DrawTextAnchored {
+            text_id: r.read_id("draw_text_anc.id")?,
+            x: r.read_float_word("draw_text_anc.x")?,
+            y: r.read_float_word("draw_text_anc.y")?,
+            pan_x: r.read_float_word("draw_text_anc.pan_x")?,
+            pan_y: r.read_float_word("draw_text_anc.pan_y")?,
+            flags: r.read_i32("draw_text_anc.flags")?,
+        }),
+
+        opcode::DRAW_TEXT_ON_PATH => {
+            let text_id = r.read_id("dtop.text")?;
+            let path_id = r.read_id("dtop.path")?;
+            let v_offset = r.read_float_word("dtop.vo")?;
+            let h_offset = r.read_float_word("dtop.ho")?;
+            Ok(RawOp::DrawTextOnPath {
+                text_id,
+                path_id,
+                h_offset,
+                v_offset,
+            })
+        }
+
+        opcode::DRAW_TEXT_ON_CIRCLE => Ok(RawOp::DrawTextOnCircle {
+            text_id: r.read_id("dtoc.text")?,
+            cx: r.read_float_word("dtoc.cx")?,
+            cy: r.read_float_word("dtoc.cy")?,
+            radius: r.read_float_word("dtoc.rad")?,
+            start_angle: r.read_float_word("dtoc.sa")?,
+            warp_radius_offset: r.read_float_word("dtoc.wo")?,
+            alignment: r.read_u8("dtoc.align")?,
+            placement: r.read_u8("dtoc.place")?,
+        }),
+
+        opcode::DRAW_BITMAP_FONT_TEXT_RUN => {
+            let (text_id, glyph_spacing) = read_flagged_spacing(r, "dbft.text", 0x7fff_ffff)?;
+            Ok(RawOp::DrawBitmapFontText {
+                text_id,
+                bitmap_font_id: r.read_id("dbft.font")?,
+                start: r.read_i32("dbft.start")?,
+                end: r.read_i32("dbft.end")?,
+                x: r.read_float_word("dbft.x")?,
+                y: r.read_float_word("dbft.y")?,
+                glyph_spacing,
+            })
+        }
+
+        opcode::DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH => {
+            let (text_id, glyph_spacing) = read_flagged_spacing(r, "dbftop.text", 0x7fff_ffff)?;
+            Ok(RawOp::DrawBitmapFontTextOnPath {
+                text_id,
+                bitmap_font_id: r.read_id("dbftop.font")?,
+                path_id: r.read_id("dbftop.path")?,
+                start: r.read_i32("dbftop.start")?,
+                end: r.read_i32("dbftop.end")?,
+                y_adj: r.read_float_word("dbftop.y_adj")?,
+                glyph_spacing,
+            })
+        }
+
+        opcode::DRAW_BITMAP_TEXT_ANCHORED => {
+            let (text_id, glyph_spacing) = read_flagged_spacing(r, "dbta.text", 0xffff)?;
+            Ok(RawOp::DrawBitmapTextAnchored {
+                text_id,
+                bitmap_font_id: r.read_id("dbta.font")?,
+                start: r.read_float_word("dbta.start")?,
+                end: r.read_float_word("dbta.end")?,
+                x: r.read_float_word("dbta.x")?,
+                y: r.read_float_word("dbta.y")?,
+                pan_x: r.read_float_word("dbta.pan_x")?,
+                pan_y: r.read_float_word("dbta.pan_y")?,
+                glyph_spacing,
+            })
+        }
+
+        opcode::DRAW_BITMAP => {
+            let image_id = r.read_id("draw_bm.id")?;
+            let left = r.read_float_word("draw_bm.l")?;
+            let top = r.read_float_word("draw_bm.t")?;
+            let right = r.read_float_word("draw_bm.r")?;
+            let bottom = r.read_float_word("draw_bm.b")?;
+            let _cd = r.read_id("draw_bm.cd")?;
+            Ok(RawOp::DrawBitmap {
+                image_id,
+                left,
+                top,
+                right,
+                bottom,
+            })
+        }
+
+        opcode::DRAW_BITMAP_INT => {
+            let image_id = r.read_id("draw_bmi.id")?;
+            let sl = r.read_i32("draw_bmi.sl")? as f32;
+            let st = r.read_i32("draw_bmi.st")? as f32;
+            let sr = r.read_i32("draw_bmi.sr")? as f32;
+            let sb = r.read_i32("draw_bmi.sb")? as f32;
+            let dl = r.read_i32("draw_bmi.dl")? as f32;
+            let dt = r.read_i32("draw_bmi.dt")? as f32;
+            let dr = r.read_i32("draw_bmi.dr")? as f32;
+            let db = r.read_i32("draw_bmi.db")? as f32;
+            let _cd = r.read_id("draw_bmi.cd")?;
+            Ok(RawOp::DrawBitmapScaled {
+                image_id,
+                src_left: FloatWord::literal(sl),
+                src_top: FloatWord::literal(st),
+                src_right: FloatWord::literal(sr),
+                src_bottom: FloatWord::literal(sb),
+                dst_left: FloatWord::literal(dl),
+                dst_top: FloatWord::literal(dt),
+                dst_right: FloatWord::literal(dr),
+                dst_bottom: FloatWord::literal(db),
+                scale_type: bitmap_scale::FILL_BOUNDS,
+                scale_factor: FloatWord::literal(1.0),
+            })
+        }
+
+        opcode::DRAW_BITMAP_SCALED => {
+            let image_id = r.read_id("draw_bms.id")?;
+            let src_left = r.read_float_word("draw_bms.sl")?;
+            let src_top = r.read_float_word("draw_bms.st")?;
+            let src_right = r.read_float_word("draw_bms.sr")?;
+            let src_bottom = r.read_float_word("draw_bms.sb")?;
+            let dst_left = r.read_float_word("draw_bms.dl")?;
+            let dst_top = r.read_float_word("draw_bms.dt")?;
+            let dst_right = r.read_float_word("draw_bms.dr")?;
+            let dst_bottom = r.read_float_word("draw_bms.db")?;
+            let scale_type = r.read_i32("draw_bms.scale_type")?;
+            let scale_factor = r.read_float_word("draw_bms.scale_factor")?;
+            let _cd = r.read_id("draw_bms.cd")?;
+            Ok(RawOp::DrawBitmapScaled {
+                image_id,
+                src_left,
+                src_top,
+                src_right,
+                src_bottom,
+                dst_left,
+                dst_top,
+                dst_right,
+                dst_bottom,
+                scale_type,
+                scale_factor,
+            })
+        }
+
+        opcode::DRAW_CONTENT => Ok(RawOp::DrawContent),
+
+        opcode::DRAW_TO_BITMAP => Ok(RawOp::DrawToBitmap {
+            bitmap_id: r.read_id("draw_to_bm.id")?,
+            mode: r.read_i32("draw_to_bm.mode")?,
+            color: r.read_u32("draw_to_bm.color")?,
+        }),
+
+        opcode::DATA_SHADER => {
+            let shader_id = r.read_declared_id("shader.id")?;
+            let text_id = r.read_id("shader.tid")?;
+            let sizes = r.read_u32("shader.sizes")?;
+            let fc = (sizes & 0xff) as usize;
+            let ic = ((sizes >> 8) & 0xff) as usize;
+            let bc = ((sizes >> 16) & 0xff) as usize;
+            let mut float_uniforms = Vec::with_capacity(fc);
+            for _ in 0..fc {
+                let name = r.read_utf8("shader.fu.name")?;
+                let n = r.read_count("shader.fu.n", 1024)?;
+                let mut vals = Vec::with_capacity(n);
+                for _ in 0..n {
+                    vals.push(r.read_float_word("shader.fu.v")?);
                 }
+                float_uniforms.push((name, vals));
             }
-
-            opcode::COLOR_EXPRESSIONS => {
-                let out_id = r.read_i32("color_expr.out_id")?;
-                let mode_and_alpha = r.read_i32("color_expr.mode_and_alpha")?;
-                let first = r.read_i32("color_expr.first")?;
-                let second = r.read_i32("color_expr.second")?;
-                let third = r.read_i32("color_expr.third")?;
-                if !in_ignored {
-                    color_expressions.push(RcColorExpr {
-                        out_id,
-                        mode_and_alpha,
-                        first,
-                        second,
-                        third,
-                    });
+            let mut int_uniforms = Vec::with_capacity(ic);
+            for _ in 0..ic {
+                let name = r.read_utf8("shader.iu.name")?;
+                let n = r.read_count("shader.iu.n", 1024)?;
+                let mut vals = Vec::with_capacity(n);
+                for _ in 0..n {
+                    vals.push(r.read_i32("shader.iu.v")?);
                 }
+                int_uniforms.push((name, vals));
             }
-
-            opcode::COLOR_THEME => {
-                let out_id = r.read_i32("color_theme.out_id")?;
-                let _group_id = r.read_i32("color_theme.group_id")?;
-                let _light_idx = r.read_i16("color_theme.light_idx")?;
-                let _dark_idx = r.read_i16("color_theme.dark_idx")?;
-                let light_fallback = r.read_u32("color_theme.light_fallback")?;
-                let dark_fallback = r.read_u32("color_theme.dark_fallback")?;
-                if !in_ignored {
-                    colors.insert(out_id, light_fallback);
-                    dark_colors.insert(out_id, dark_fallback);
-                }
+            let mut bitmap_uniforms = Vec::with_capacity(bc);
+            for _ in 0..bc {
+                let name = r.read_utf8("shader.bu.name")?;
+                let id = r.read_id("shader.bu.id")?;
+                bitmap_uniforms.push((name, id));
             }
+            Ok(RawOp::DataShader(RcShaderData {
+                shader_id,
+                text_id,
+                float_uniforms,
+                int_uniforms,
+                bitmap_uniforms,
+            }))
+        }
 
-            opcode::ATTRIBUTE_COLOR => {
-                let out_id = r.read_i32("color_attr.out_id")?;
-                let color_id = r.read_i32("color_attr.color_id")?;
-                let attr_type = r.read_i16("color_attr.type")? as i32;
-                if !in_ignored {
-                    color_attributes.push(RcColorAttr {
-                        out_id,
-                        color_id,
-                        attr_type,
-                    });
-                }
+        opcode::MATRIX_CONSTANT => {
+            let id = r.read_declared_id("mconst.id")?;
+            let matrix_type = r.read_i32("mconst.ty")?;
+            let n = r.read_count("mconst.n", 16)?;
+            let mut values = Vec::with_capacity(n);
+            for _ in 0..n {
+                values.push(r.read_float_word("mconst.v")?);
             }
+            Ok(RawOp::MatrixConstant(RcMatrixConstant {
+                id,
+                matrix_type,
+                values,
+            }))
+        }
 
-            opcode::NAMED_VARIABLE => {
-                let id = r.read_i32("named_var.id")?;
-                let var_type = r.read_i32("named_var.type")?;
-                let name = r.read_utf8("named_var.name")?;
-                if !in_ignored {
-                    named_variables.push(RcNamedVar { id, var_type, name });
-                }
+        opcode::MATRIX_EXPRESSION => {
+            let id = r.read_declared_id("mexpr.id")?;
+            let matrix_type = r.read_i32("mexpr.ty")?;
+            let n = r.read_count("mexpr.n", 64)?;
+            let mut words = Vec::with_capacity(n);
+            for _ in 0..n {
+                words.push(r.read_float_word("mexpr.v")?);
             }
+            Ok(RawOp::MatrixExpr {
+                id,
+                matrix_type,
+                words,
+            })
+        }
 
-            opcode::ID_LIST => {
-                let id = r.read_i32("id_list.id")?;
-                let count = r.read_count("id_list.count", MAX_COLLECTION_ENTRIES)?;
-                let mut ids = Vec::with_capacity(count);
-                for _ in 0..count {
-                    ids.push(r.read_i32("id_list.item")?);
-                }
-                if !in_ignored {
-                    id_lists.insert(id, ids);
-                }
+        opcode::MATRIX_VECTOR_MATH => {
+            let math_type = r.read_u16("mvm.ty")?;
+            let matrix_id = r.read_id("mvm.mid")?;
+            let oc = r.read_count("mvm.oc", 8)?;
+            let mut outputs = Vec::with_capacity(oc);
+            for _ in 0..oc {
+                outputs.push(r.read_declared_id("mvm.o")?);
             }
-
-            opcode::FLOAT_LIST => {
-                let id = r.read_i32("float_list.id")?;
-                let count = r.read_count("float_list.count", MAX_COLLECTION_ENTRIES)?;
-                let mut vals = Vec::with_capacity(count);
-                for _ in 0..count {
-                    vals.push(r.read_float_word("float_list.item")?);
-                }
-                if !in_ignored {
-                    float_lists.insert(id, vals);
-                }
+            let ic = r.read_count("mvm.ic", 8)?;
+            let mut inputs = Vec::with_capacity(ic);
+            for _ in 0..ic {
+                inputs.push(r.read_float_word("mvm.i")?);
             }
+            Ok(RawOp::MatrixVectorMath {
+                math_type,
+                matrix_id,
+                outputs,
+                inputs,
+            })
+        }
 
-            opcode::DYNAMIC_FLOAT_LIST => {
-                let id = r.read_i32("dyn_float_list.id")?;
-                let len_word = r.read_float_word("dyn_float_list.len")?;
-                let len = len_word.as_literal_f32().unwrap_or(0.0).max(0.0) as usize;
-                if !in_ignored {
-                    float_lists.insert(id, vec![FloatWord::literal(0.0); len.min(2_000)]);
-                }
-            }
+        opcode::MATRIX_FROM_PATH => Ok(RawOp::MatrixFromPath {
+            path_id: r.read_id("mfp.pid")?,
+            fraction: r.read_float_word("mfp.pct")?,
+            v_offset: r.read_float_word("mfp.vo")?,
+            flags: r.read_i32("mfp.flags")?,
+        }),
 
-            opcode::UPDATE_DYNAMIC_FLOAT_LIST => {
-                let _list_id = r.read_i32("update_dyn_list.id")?;
-                let _idx = r.read_float_word("update_dyn_list.idx")?;
-                let _val = r.read_float_word("update_dyn_list.val")?;
-            }
-
-            opcode::ID_MAP => {
-                let _id = r.read_i32("id_map.id")?;
-                let count = r.read_count("id_map.count", MAX_COLLECTION_ENTRIES)?;
-                for _ in 0..count {
-                    let _name = r.read_utf8("id_map.name")?;
-                    let _ty = r.read_u8("id_map.type")?;
-                    let _val_id = r.read_i32("id_map.val_id")?;
-                }
-            }
-
-            opcode::DATA_MAP_LOOKUP => {
-                let _out_id = r.read_i32("map_lookup.out")?;
-                let _map_id = r.read_i32("map_lookup.map")?;
-                let _key_id = r.read_i32("map_lookup.key")?;
-            }
-
-            opcode::ID_LOOKUP => {
-                let _out_id = r.read_i32("id_lookup.out")?;
-                let _list_id = r.read_i32("id_lookup.list")?;
-                let _idx = r.read_float_word("id_lookup.idx")?;
-            }
-
-            opcode::DATA_BITMAP => {
-                let id = r.read_i32("bitmap.id")?;
-                let width_and_type = r.read_u32("bitmap.width_and_type")?;
-                let height_and_enc = r.read_u32("bitmap.height_and_enc")?;
-                let width = width_and_type & 0xffff;
-                let pixel_type = (width_and_type >> 16) as u16;
-                let height = height_and_enc & 0xffff;
-                let encoding = (height_and_enc >> 16) as u16;
-                let data = r.read_byte_array("bitmap.data", MAX_BLOB_BYTES)?;
-                if !in_ignored {
-                    bitmaps.insert(
-                        id,
-                        RcBitmap {
-                            id,
-                            width,
-                            height,
-                            pixel_type,
-                            encoding,
-                            data,
-                        },
-                    );
-                }
-            }
-
-            opcode::DATA_FONT => {
-                let _id = r.read_i32("font.id")?;
-                let _ty = r.read_i32("font.type")?;
-                let _data = r.read_byte_array("font.data", MAX_BLOB_BYTES)?;
-            }
-
-            opcode::BINARY_DATA => {
-                let _id = r.read_i32("bin.id")?;
-                let _ty = r.read_i32("bin.type")?;
-                let _flags = r.read_i32("bin.flags")?;
-                let _data = r.read_byte_array("bin.data", MAX_BLOB_BYTES)?;
-            }
-
-            opcode::DATA_PATH => {
-                let id_and_winding = r.read_u32("path.id_and_winding")?;
-                let id = (id_and_winding & 0x00ff_ffff) as i32;
-                let even_odd = ((id_and_winding >> 24) & 0xff) == 1;
-                let count = r.read_count("path.count", MAX_COLLECTION_ENTRIES)?;
-                let mut words = Vec::with_capacity(count);
-                for _ in 0..count {
-                    words.push(r.read_float_word("path.word")?);
-                }
-                if !in_ignored {
-                    paths.insert(
-                        id,
-                        RcPath {
-                            id,
-                            even_odd,
-                            words,
-                        },
-                    );
-                }
-            }
-
-            opcode::PATH_CREATE => {
-                let id = r.read_i32("path_create.id")?;
-                let sx = r.read_float_word("path_create.sx")?;
-                let sy = r.read_float_word("path_create.sy")?;
-                if !in_ignored {
-                    let move_tok = FloatWord(0x7fc0_0000 | (path_cmd::MOVE as u32));
-                    paths.insert(
-                        id,
-                        RcPath {
-                            id,
-                            even_odd: false,
-                            words: vec![move_tok, sx, sy],
-                        },
-                    );
-                }
-            }
-
-            opcode::PATH_ADD => {
-                let id = r.read_i32("path_add.id")?;
-                let count = r.read_count("path_add.count", MAX_COLLECTION_ENTRIES)?;
-                let mut words = Vec::with_capacity(count);
-                for _ in 0..count {
-                    words.push(r.read_float_word("path_add.word")?);
-                }
-                if !in_ignored && let Some(path) = paths.get_mut(&id) {
-                    path.words.extend(words);
-                }
-            }
-
-            opcode::PATH_TWEEN => {
-                let _out = r.read_i32("path_tween.out")?;
-                let _p1 = r.read_i32("path_tween.p1")?;
-                let _p2 = r.read_i32("path_tween.p2")?;
-                let _t = r.read_float_word("path_tween.t")?;
-                unsupported_ops.push(RcUnsupportedOp {
+        opcode3d::DEFINE_MESH_3D
+        | opcode3d::SET_CAMERA_3D
+        | opcode3d::MATRIX_3D_OP
+        | opcode3d::DRAW_MESH_3D
+        | opcode3d::PAINT_3D_STATE
+        | opcode3d::SET_LIGHTS_3D
+        | opcode3d::VECTOR_EXPRESSION
+        | opcode3d::MESH_EXPRESSION_3D
+        | opcode3d::SET_TEXTURE_3D
+        | opcode3d::MESH_PRIMITIVE_3D => {
+            if !options.enable_3d {
+                return Err(WireError::Unsupported {
                     opcode: op,
                     name: opcode::name(op),
                     offset: op_offset,
-                    note: "path tweening not yet rendered".into(),
+                    reason: "draft 3D extension is disabled (DecodeOptions::enable_3d = false)"
+                        .into(),
                 });
             }
+            Ok(RawOp::ThreeD(decode_3d_command(op, r)?))
+        }
 
-            opcode::PATH_COMBINE => {
-                let _out = r.read_i32("path_combine.out")?;
-                let _p1 = r.read_i32("path_combine.p1")?;
-                let _p2 = r.read_i32("path_combine.p2")?;
-                let _op = r.read_u8("path_combine.op")?;
-                unsupported_ops.push(RcUnsupportedOp {
-                    opcode: op,
-                    name: opcode::name(op),
-                    offset: op_offset,
-                    note: "boolean path combine not yet rendered".into(),
+        other => Err(WireError::Unsupported {
+            opcode: other,
+            name: opcode::name(other),
+            offset: op_offset,
+            reason: format!("no wire decoder for opcode {other}"),
+        }),
+    }
+}
+
+fn read_flagged_spacing(
+    r: &mut WireReader<'_>,
+    field: &str,
+    id_mask: i32,
+) -> Result<(i32, FloatWord), WireError> {
+    let flagged = r.read_i32(field)?;
+    if flagged < 0 {
+        let id = r.resolve_id(flagged & id_mask);
+        let spacing = r.read_float_word("glyph_spacing")?;
+        Ok((id, spacing))
+    } else {
+        Ok((r.resolve_id(flagged), FloatWord::literal(0.0)))
+    }
+}
+
+fn read_particle_eq_list(
+    r: &mut WireReader<'_>,
+    field: &str,
+) -> Result<Vec<Vec<FloatWord>>, WireError> {
+    let count = r.read_count(field, MAX_PARTICLE_VARS)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let len = r.read_count(field, MAX_COMPARE_EXPR_WORDS)?;
+        let mut eq = Vec::with_capacity(len);
+        for _ in 0..len {
+            eq.push(r.read_float_word(field)?);
+        }
+        out.push(eq);
+    }
+    Ok(out)
+}
+
+fn remap_float_bits(bits: u32, r: &mut WireReader<'_>) -> u32 {
+    let word = FloatWord(bits);
+    if let Some(ref_id) = word.reference_id() {
+        let mapped = r.resolve_id(ref_id);
+        if system_var::is_moving(mapped) {
+            r.mark_moving_system_var();
+        }
+        (bits & 0xffc0_0000) | ((mapped as u32) & FloatWord::REFERENCE_MASK)
+    } else {
+        bits
+    }
+}
+
+fn remap_paint_bundle_words(words: &mut [i32], r: &mut WireReader<'_>) {
+    let mut i = 0;
+    while i < words.len() {
+        let cmd = words[i] as u32;
+        i += 1;
+        let ty = cmd & 0xffff;
+        let hi = cmd >> 16;
+        if ty == paint_cmd::GRADIENT {
+            if i >= words.len() {
+                break;
+            }
+            let meta = words[i] as u32;
+            let color_count = (meta & 0xff) as usize;
+            let color_register = (meta >> 16) & 0xffff;
+            if i + 1 + color_count >= words.len() {
+                break;
+            }
+            for c_idx in 0..color_count {
+                if ((color_register >> c_idx) & 1) != 0 {
+                    words[i + 1 + c_idx] = r.resolve_id(words[i + 1 + c_idx]);
+                }
+            }
+            let stop_count = words[i + 1 + color_count].max(0) as usize;
+            let coord_count = match hi {
+                0 => 4,
+                1 => 3,
+                _ => 2,
+            };
+            let has_tile = hi == 0 || hi == 1;
+            let arg_count = 1 + color_count + 1 + stop_count + coord_count + usize::from(has_tile);
+            if i + arg_count > words.len() {
+                break;
+            }
+            let stop_start = i + 2 + color_count;
+            for w in &mut words[stop_start..stop_start + stop_count + coord_count] {
+                *w = remap_float_bits(*w as u32, r) as i32;
+            }
+            i += arg_count;
+            continue;
+        }
+        let arg_count = match ty {
+            paint_cmd::TEXT_SIZE
+            | paint_cmd::COLOR
+            | paint_cmd::STROKE_WIDTH
+            | paint_cmd::SHADER
+            | paint_cmd::ALPHA
+            | paint_cmd::COLOR_FILTER
+            | paint_cmd::TYPEFACE
+            | paint_cmd::COLOR_ID
+            | paint_cmd::COLOR_FILTER_ID
+            | paint_cmd::SHADER_MATRIX
+            | paint_cmd::STROKE_MITER
+            | paint_cmd::FALLBACK_TYPEFACE => 1,
+            paint_cmd::TEXTURE => 3,
+            paint_cmd::STROKE_CAP
+            | paint_cmd::STYLE
+            | paint_cmd::IMAGE_FILTER_QUALITY
+            | paint_cmd::ANTI_ALIAS
+            | paint_cmd::STROKE_JOIN
+            | paint_cmd::FILTER_BITMAP
+            | paint_cmd::BLEND_MODE
+            | paint_cmd::CLEAR_COLOR_FILTER => 0,
+            paint_cmd::FONT_AXIS => (hi as usize) * 2,
+            paint_cmd::PATH_EFFECT => hi as usize,
+            _ => break,
+        };
+        if i + arg_count > words.len() {
+            break;
+        }
+        match ty {
+            paint_cmd::TEXT_SIZE | paint_cmd::STROKE_WIDTH | paint_cmd::ALPHA => {
+                words[i] = remap_float_bits(words[i] as u32, r) as i32;
+            }
+            paint_cmd::COLOR_ID | paint_cmd::SHADER | paint_cmd::COLOR_FILTER_ID => {
+                words[i] = r.resolve_id(words[i]);
+            }
+            _ => {}
+        }
+        i += arg_count;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stage 2: Container linking + LOOM expansion (matches RcDocumentLinker.kt)
+// ---------------------------------------------------------------------------
+
+fn drop_macro_body_terminators(ops: Vec<WireOp>) -> Vec<WireOp> {
+    let terminated: Vec<usize> = ops
+        .iter()
+        .enumerate()
+        .filter_map(|(i, op)| {
+            if let RawOp::MacroDefine { body, .. } = &op.payload
+                && !body.is_empty()
+                && ops
+                    .get(i + 1)
+                    .is_some_and(|next| next.opcode == opcode::CONTAINER_END)
+            {
+                Some(i)
+            } else {
+                None
+            }
+        })
+        .collect();
+    if terminated.is_empty() {
+        return ops;
+    }
+    let starts = ops
+        .iter()
+        .filter(|op| {
+            opcode::is_container_start(op.opcode)
+                || matches!(&op.payload, RawOp::MacroDefine { body, .. } if body.is_empty())
+        })
+        .count();
+    let ends = ops
+        .iter()
+        .filter(|op| op.opcode == opcode::CONTAINER_END)
+        .count();
+    if ends.saturating_sub(starts) != terminated.len() {
+        return ops;
+    }
+    let dropped: HashSet<usize> = terminated.into_iter().map(|i| i + 1).collect();
+    ops.into_iter()
+        .enumerate()
+        .filter_map(|(i, op)| if dropped.contains(&i) { None } else { Some(op) })
+        .collect()
+}
+
+fn fold_macro_bodies(raw_ops: Vec<WireOp>) -> Result<Vec<WireOp>, WireError> {
+    let ops = drop_macro_body_terminators(raw_ops);
+    let has_empty = ops
+        .iter()
+        .any(|o| matches!(&o.payload, RawOp::MacroDefine { body, .. } if body.is_empty()));
+    if !has_empty {
+        return Ok(ops);
+    }
+    let mut out = Vec::with_capacity(ops.len());
+    let mut i = 0;
+    while i < ops.len() {
+        if let RawOp::MacroDefine {
+            id,
+            param_ids,
+            body,
+        } = &ops[i].payload
+            && body.is_empty()
+        {
+            let mut folded_bytes = Vec::new();
+            let mut depth = 0usize;
+            let mut cursor = i + 1;
+            let mut closed = false;
+            while cursor < ops.len() {
+                let candidate = &ops[cursor];
+                if candidate.opcode == opcode::CONTAINER_END {
+                    if depth == 0 {
+                        closed = true;
+                        break;
+                    }
+                    depth -= 1;
+                } else if opcode::is_container_start(candidate.opcode) {
+                    depth += 1;
+                }
+                folded_bytes.extend_from_slice(&candidate.raw_bytes);
+                cursor += 1;
+            }
+            if !closed {
+                return Err(WireError::Malformed {
+                    offset: 0,
+                    reason: "unclosed MacroDefine container at end of document".into(),
                 });
             }
+            out.push(WireOp {
+                opcode: ops[i].opcode,
+                raw_bytes: ops[i].raw_bytes.clone(),
+                payload: RawOp::MacroDefine {
+                    id: *id,
+                    param_ids: param_ids.clone(),
+                    body: folded_bytes,
+                },
+            });
+            i = cursor + 1;
+            continue;
+        }
+        out.push(ops[i].clone());
+        i += 1;
+    }
+    Ok(out)
+}
 
-            opcode::PATH_EXPRESSION => {
-                let _id = r.read_i32("path_expr.id")?;
-                let _flags = r.read_i32("path_expr.flags")?;
-                let _min = r.read_float_word("path_expr.min")?;
-                let _max = r.read_float_word("path_expr.max")?;
-                let _cnt = r.read_float_word("path_expr.cnt")?;
-                let xc = r.read_count("path_expr.xc", 64)?;
-                for _ in 0..xc {
-                    let _ = r.read_float_word("path_expr.x")?;
-                }
-                let yc = r.read_count("path_expr.yc", 64)?;
-                for _ in 0..yc {
-                    let _ = r.read_float_word("path_expr.y")?;
-                }
-                unsupported_ops.push(RcUnsupportedOp {
-                    opcode: op,
-                    name: opcode::name(op),
-                    offset: op_offset,
-                    note: "parametric path expression not yet rendered".into(),
+fn link_nodes(raw_ops: Vec<WireOp>) -> Result<Vec<LinkedNode>, WireError> {
+    let ops = fold_macro_bodies(raw_ops)?;
+    let mut stack: Vec<(WireOp, Vec<LinkedNode>)> = Vec::new();
+    let mut root: Vec<LinkedNode> = Vec::new();
+
+    for op in ops {
+        if opcode::is_container_start(op.opcode) {
+            if stack.len() >= MAX_NESTING_DEPTH {
+                return Err(WireError::Malformed {
+                    offset: 0,
+                    reason: format!("container nesting exceeds {MAX_NESTING_DEPTH}"),
                 });
             }
+            stack.push((op, Vec::new()));
+        } else if op.opcode == opcode::CONTAINER_END {
+            if let Some((container_op, children)) = stack.pop() {
+                let node = LinkedNode::Container {
+                    op: container_op,
+                    children,
+                };
+                if let Some((_, parent_children)) = stack.last_mut() {
+                    parent_children.push(node);
+                } else {
+                    root.push(node);
+                }
+            }
+        } else {
+            let node = LinkedNode::Op(op);
+            if let Some((_, parent_children)) = stack.last_mut() {
+                parent_children.push(node);
+            } else {
+                root.push(node);
+            }
+        }
+    }
 
-            // ----- Text operations -----
-            opcode::TEXT_FROM_FLOAT => {
-                let out_id = r.read_i32("text_from_float.out")?;
-                let value = r.read_float_word("text_from_float.value")?;
-                let digits = r.read_u32("text_from_float.digits")?;
-                let digits_before = (digits >> 16) as i16;
-                let digits_after = (digits & 0xffff) as i16;
-                let flags = r.read_i32("text_from_float.flags")?;
-                if !in_ignored {
-                    text_ops.push(RcTextOp::FromFloat {
-                        out_id,
-                        value,
-                        digits_before,
-                        digits_after,
-                        flags,
+    // Gracefully drain any unclosed containers (matches previous prototype behavior on truncated fixtures).
+    while let Some((container_op, children)) = stack.pop() {
+        let node = LinkedNode::Container {
+            op: container_op,
+            children,
+        };
+        if let Some((_, parent_children)) = stack.last_mut() {
+            parent_children.push(node);
+        } else {
+            root.push(node);
+        }
+    }
+    Ok(root)
+}
+
+fn has_expandable_ops(nodes: &[LinkedNode]) -> bool {
+    for node in nodes {
+        match node.op().opcode {
+            opcode::REFERENCED_OPERATIONS
+            | opcode::INCLUDE_REFERENCED_OPERATIONS
+            | opcode::MACRO_DEFINE
+            | opcode::MACRO_CALL
+            | opcode::MACRO_FOR_EACH
+            | opcode::MACRO_ARGUMENT
+            | opcode::MACRO_BLOCK
+            | opcode::COMPONENT_START => return true,
+            _ => {}
+        }
+        if let LinkedNode::Container { children, .. } = node
+            && has_expandable_ops(children)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone)]
+struct MacroDef {
+    param_ids: Vec<i32>,
+    body: Vec<u8>,
+}
+
+struct ExpansionState {
+    references: HashMap<i32, Vec<LinkedNode>>,
+    macros: HashMap<i32, MacroDef>,
+    arrays: HashMap<i32, Vec<i32>>,
+    id_remapper: IdRemapper,
+    options: DecodeOptions,
+    op_budget: usize,
+    expanded_nodes: usize,
+    saw_moving: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum DefKey {
+    Ref(i32),
+    Macro(i32),
+}
+
+fn collect_definitions(
+    nodes: &[LinkedNode],
+    references: &mut HashMap<i32, Vec<LinkedNode>>,
+    macros: &mut HashMap<i32, MacroDef>,
+    arrays: &mut HashMap<i32, Vec<i32>>,
+) {
+    for node in nodes {
+        match &node.op().payload {
+            RawOp::MacroDefine {
+                id,
+                param_ids,
+                body,
+            } => {
+                macros.insert(
+                    *id,
+                    MacroDef {
+                        param_ids: param_ids.clone(),
+                        body: body.clone(),
+                    },
+                );
+            }
+            RawOp::IdList { id, ids } => {
+                arrays.insert(*id, ids.clone());
+            }
+            RawOp::ReferencedOperations { id } => {
+                if let LinkedNode::Container { children, .. } = node {
+                    references.insert(*id, children.clone());
+                }
+            }
+            _ => {}
+        }
+        if let LinkedNode::Container { children, .. } = node {
+            collect_definitions(children, references, macros, arrays);
+        }
+    }
+}
+
+fn expand_nodes(
+    nodes: &[LinkedNode],
+    state: &mut ExpansionState,
+    depth: usize,
+    active: &HashSet<DefKey>,
+    blocks: &HashMap<i32, Vec<LinkedNode>>,
+) -> Result<Vec<LinkedNode>, WireError> {
+    if depth > MAX_EXPANSION_DEPTH {
+        return Err(WireError::Malformed {
+            offset: 0,
+            reason: format!("LOOM expansion exceeded {MAX_EXPANSION_DEPTH} levels"),
+        });
+    }
+    let mut out = Vec::new();
+    for node in nodes {
+        match node {
+            LinkedNode::Container { op, .. }
+                if matches!(op.payload, RawOp::ReferencedOperations { .. }) => {}
+            LinkedNode::Op(op) if matches!(op.payload, RawOp::MacroDefine { .. }) => {}
+            LinkedNode::Container { op, children }
+                if matches!(op.payload, RawOp::ComponentStart) =>
+            {
+                out.extend(expand_nodes(children, state, depth, active, blocks)?);
+            }
+            LinkedNode::Op(op)
+                if matches!(op.payload, RawOp::IncludeReferencedOperations { .. }) =>
+            {
+                let RawOp::IncludeReferencedOperations { id } = op.payload else {
+                    unreachable!()
+                };
+                let key = DefKey::Ref(id);
+                if active.contains(&key) {
+                    return Err(WireError::Malformed {
+                        offset: 0,
+                        reason: format!("cyclic ReferencedOperations include for id {id}"),
+                    });
+                }
+                if let Some(def_children) = state.references.get(&id).cloned() {
+                    let mut next_active = active.clone();
+                    next_active.insert(key);
+                    out.extend(expand_nodes(
+                        &def_children,
+                        state,
+                        depth + 1,
+                        &next_active,
+                        blocks,
+                    )?);
+                }
+            }
+            LinkedNode::Container { op, children }
+                if matches!(op.payload, RawOp::MacroCall { .. }) =>
+            {
+                let RawOp::MacroCall { id, arg_ids } = &op.payload else {
+                    unreachable!()
+                };
+                let key = DefKey::Macro(*id);
+                if active.contains(&key) {
+                    return Err(WireError::Malformed {
+                        offset: 0,
+                        reason: format!("recursive MacroCall id {id}"),
+                    });
+                }
+                let Some(def) = state.macros.get(id).cloned() else {
+                    return Err(WireError::Malformed {
+                        offset: 0,
+                        reason: format!("missing MacroDefine id {id}"),
+                    });
+                };
+                let mut call_blocks = HashMap::new();
+                for child in children {
+                    if let LinkedNode::Container {
+                        op: block_op,
+                        children: block_children,
+                    } = child
+                        && let RawOp::MacroBlock { param_index } = block_op.payload
+                    {
+                        call_blocks.insert(param_index, block_children.clone());
+                    }
+                }
+                let mappings: HashMap<i32, i32> = def
+                    .param_ids
+                    .iter()
+                    .copied()
+                    .zip(arg_ids.iter().copied())
+                    .collect();
+                let forked = state.id_remapper.fork(mappings);
+                let mut body_reader = WireReader::with_remapper(&def.body, forked);
+                let body_ops =
+                    decode_flat_ops(&mut body_reader, state.options, &mut state.op_budget)?;
+                state.saw_moving |= body_reader.saw_moving_system_var();
+                let linked_body = link_nodes(body_ops)?;
+                collect_definitions(
+                    &linked_body,
+                    &mut state.references,
+                    &mut state.macros,
+                    &mut state.arrays,
+                );
+                let mut next_active = active.clone();
+                next_active.insert(key);
+                out.extend(expand_nodes(
+                    &linked_body,
+                    state,
+                    depth + 1,
+                    &next_active,
+                    &call_blocks,
+                )?);
+            }
+            LinkedNode::Op(op) if matches!(op.payload, RawOp::MacroArgument { .. }) => {
+                let RawOp::MacroArgument { param_index } = op.payload else {
+                    unreachable!()
+                };
+                if let Some(body) = blocks.get(&param_index) {
+                    out.extend(expand_nodes(body, state, depth + 1, active, blocks)?);
+                }
+            }
+            LinkedNode::Container { op, children }
+                if matches!(op.payload, RawOp::MacroForEach { .. }) =>
+            {
+                let RawOp::MacroForEach {
+                    collection_id,
+                    local_item_id,
+                } = op.payload
+                else {
+                    unreachable!()
+                };
+                if let Some(ids) = state.arrays.get(&collection_id).cloned() {
+                    let serialized = serialize_linked_nodes(children);
+                    for item_id in ids {
+                        let mut map = HashMap::new();
+                        map.insert(local_item_id, item_id);
+                        let forked = state.id_remapper.fork(map);
+                        let mut iter_reader = WireReader::with_remapper(&serialized, forked);
+                        let iter_ops =
+                            decode_flat_ops(&mut iter_reader, state.options, &mut state.op_budget)?;
+                        state.saw_moving |= iter_reader.saw_moving_system_var();
+                        let linked_iter = link_nodes(iter_ops)?;
+                        collect_definitions(
+                            &linked_iter,
+                            &mut state.references,
+                            &mut state.macros,
+                            &mut state.arrays,
+                        );
+                        out.extend(expand_nodes(
+                            &linked_iter,
+                            state,
+                            depth + 1,
+                            active,
+                            blocks,
+                        )?);
+                    }
+                }
+            }
+            LinkedNode::Container { op, children } => {
+                let expanded_children = expand_nodes(children, state, depth, active, blocks)?;
+                out.push(LinkedNode::Container {
+                    op: op.clone(),
+                    children: expanded_children,
+                });
+            }
+            LinkedNode::Op(op) => {
+                out.push(LinkedNode::Op(op.clone()));
+            }
+        }
+        state.expanded_nodes += 1;
+        if state.expanded_nodes > MAX_EXPANDED_NODES {
+            return Err(WireError::Malformed {
+                offset: 0,
+                reason: format!("expanded document exceeds {MAX_EXPANDED_NODES} nodes"),
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn serialize_linked_nodes(nodes: &[LinkedNode]) -> Vec<u8> {
+    let mut out = Vec::new();
+    fn write(node: &LinkedNode, out: &mut Vec<u8>) {
+        match node {
+            LinkedNode::Op(op) => out.extend_from_slice(&op.raw_bytes),
+            LinkedNode::Container { op, children } => {
+                out.extend_from_slice(&op.raw_bytes);
+                for c in children {
+                    write(c, out);
+                }
+                out.push(opcode::CONTAINER_END);
+            }
+        }
+    }
+    for n in nodes {
+        write(n, &mut out);
+    }
+    out
+}
+
+fn scan_reserved_ids(bytes: &[u8]) -> HashSet<i32> {
+    let mut set = HashSet::new();
+    if bytes.len() < 4 {
+        return set;
+    }
+    for win in bytes.windows(4) {
+        let v = i32::from_be_bytes([win[0], win[1], win[2], win[3]]);
+        if (42..=0x003f_ffff).contains(&v) {
+            set.insert(v);
+        }
+    }
+    set
+}
+
+fn collect_drawn_component_names(nodes: &[LinkedNode], out: &mut Vec<&'static str>) {
+    for node in nodes {
+        match node {
+            LinkedNode::Op(op) => {
+                let name = opcode::androidx_class_name(op.opcode);
+                if name.starts_with("Draw") {
+                    out.push(name);
+                }
+            }
+            LinkedNode::Container { children, .. } => {
+                collect_drawn_component_names(children, out);
+            }
+        }
+    }
+}
+
+fn has_component_below(nodes: &[LinkedNode]) -> bool {
+    for node in nodes {
+        if let LinkedNode::Container { op, children } = node
+            && (opcode::is_layout_component(op.opcode) || has_component_below(children))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_component_bindings(nodes: &[LinkedNode], out: &mut Vec<RcComponentBinding>) {
+    for node in nodes {
+        if let LinkedNode::Container { op, children } = node {
+            if opcode::is_layout_component(op.opcode) && !has_component_below(children) {
+                let spec = children.iter().rev().find_map(|c| {
+                    if let LinkedNode::Op(wop) = c
+                        && let RawOp::AnimationSpec(spec) = &wop.payload
+                    {
+                        Some(spec.clone())
+                    } else {
+                        None
+                    }
+                });
+                out.push(RcComponentBinding {
+                    component_type: opcode::androidx_class_name(op.opcode),
+                    spec,
+                });
+            }
+            collect_component_bindings(children, out);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stage 3: Lower expanded LinkedNode tree into RcDocument
+// ---------------------------------------------------------------------------
+
+struct DocBuilder {
+    header: RcHeader,
+    texts: HashMap<i32, String>,
+    floats: HashMap<i32, f32>,
+    integers: HashMap<i32, i32>,
+    booleans: HashMap<i32, bool>,
+    longs: HashMap<i32, i64>,
+    colors: HashMap<i32, u32>,
+    dark_colors: HashMap<i32, u32>,
+    named_variables: Vec<RcNamedVar>,
+    float_expressions: Vec<RcFloatExpr>,
+    int_expressions: Vec<RcIntExpr>,
+    color_expressions: Vec<RcColorExpr>,
+    color_attributes: Vec<RcColorAttr>,
+    text_ops: Vec<RcTextOp>,
+    id_lists: HashMap<i32, Vec<i32>>,
+    id_maps: HashMap<i32, RcIdMap>,
+    float_lists: HashMap<i32, Vec<FloatWord>>,
+    dynamic_float_list_ids: Vec<i32>,
+    bitmaps: HashMap<i32, RcBitmap>,
+    fonts: HashMap<i32, Vec<u8>>,
+    bitmap_fonts: HashMap<i32, RcBitmapFont>,
+    binary_data: HashMap<i32, RcBinaryData>,
+    rc_doc_mappings: HashMap<i32, Vec<RcDocVariableMap>>,
+    paths: HashMap<i32, RcPath>,
+    matrices: HashMap<i32, RcMatrixConstant>,
+    meshes_2d: HashMap<i32, RcAddMesh2D>,
+    sounds: HashMap<i32, RcSoundData>,
+    sound_expressions: HashMap<i32, RcSoundExpression>,
+    shaders: HashMap<i32, RcShaderData>,
+    particle_defines: Vec<RcParticleDefine>,
+    functions: HashMap<i32, RcFunctionDef>,
+    touch_expressions: Vec<RcTouchExpr>,
+    click_areas: Vec<RcClickArea>,
+    component_values: Vec<RcComponentValue>,
+    vector_expressions: Vec<RcVectorExpr>,
+    root_content_behavior: Option<RcRootContentBehavior>,
+    eval_ops: Vec<RcEvalOp>,
+    raw_opcodes: Vec<u8>,
+    linked_op_count: usize,
+    drawn_component_names: Vec<&'static str>,
+    animation_specs: Vec<RcAnimationSpec>,
+    impulse_records: Vec<RcImpulseRecord>,
+    semantics_records: Vec<RcSemantics>,
+    declared_path_ids: Vec<i32>,
+    declared_tween_ids: Vec<i32>,
+    component_bindings: Vec<RcComponentBinding>,
+    conditional_tree: Vec<RcConditionalMeta>,
+    text_styles: HashMap<i32, RawTextStyle>,
+    paint: RcPaint,
+    root: Option<RcNode>,
+    implicit_canvas: Option<RcNode>,
+    operation_count: usize,
+    uses_moving_system_vars: bool,
+    has_3d: bool,
+    three_d_draw_count: usize,
+    three_d_mesh_count: usize,
+    next_cond_uid: usize,
+    next_impulse_uid: usize,
+}
+
+impl DocBuilder {
+    fn new(
+        header: RcHeader,
+        raw_opcodes: Vec<u8>,
+        linked_op_count: usize,
+        drawn_component_names: Vec<&'static str>,
+        component_bindings: Vec<RcComponentBinding>,
+        operation_count: usize,
+        uses_moving_system_vars: bool,
+    ) -> Self {
+        Self {
+            header,
+            texts: HashMap::new(),
+            floats: HashMap::new(),
+            integers: HashMap::new(),
+            booleans: HashMap::new(),
+            longs: HashMap::new(),
+            colors: HashMap::new(),
+            dark_colors: HashMap::new(),
+            named_variables: Vec::new(),
+            float_expressions: Vec::new(),
+            int_expressions: Vec::new(),
+            color_expressions: Vec::new(),
+            color_attributes: Vec::new(),
+            text_ops: Vec::new(),
+            id_lists: HashMap::new(),
+            id_maps: HashMap::new(),
+            float_lists: HashMap::new(),
+            dynamic_float_list_ids: Vec::new(),
+            bitmaps: HashMap::new(),
+            fonts: HashMap::new(),
+            bitmap_fonts: HashMap::new(),
+            binary_data: HashMap::new(),
+            rc_doc_mappings: HashMap::new(),
+            paths: HashMap::new(),
+            matrices: HashMap::new(),
+            meshes_2d: HashMap::new(),
+            sounds: HashMap::new(),
+            sound_expressions: HashMap::new(),
+            shaders: HashMap::new(),
+            particle_defines: Vec::new(),
+            functions: HashMap::new(),
+            touch_expressions: Vec::new(),
+            click_areas: Vec::new(),
+            component_values: Vec::new(),
+            vector_expressions: Vec::new(),
+            root_content_behavior: None,
+            eval_ops: Vec::new(),
+            raw_opcodes,
+            linked_op_count,
+            drawn_component_names,
+            animation_specs: Vec::new(),
+            impulse_records: Vec::new(),
+            semantics_records: Vec::new(),
+            declared_path_ids: Vec::new(),
+            declared_tween_ids: Vec::new(),
+            component_bindings,
+            conditional_tree: Vec::new(),
+            text_styles: HashMap::new(),
+            paint: RcPaint::default(),
+            root: None,
+            implicit_canvas: None,
+            operation_count,
+            uses_moving_system_vars,
+            has_3d: false,
+            three_d_draw_count: 0,
+            three_d_mesh_count: 0,
+            next_cond_uid: 0,
+            next_impulse_uid: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn alloc_cond(
+        &mut self,
+        prefix: &str,
+        sibling_idx: usize,
+        parent_uid: Option<usize>,
+        cond_type: u8,
+        left: FloatWord,
+        right: FloatWord,
+        child_op_count: usize,
+    ) -> (usize, String) {
+        let uid = self.next_cond_uid;
+        self.next_cond_uid += 1;
+        let path = if prefix.is_empty() {
+            sibling_idx.to_string()
+        } else {
+            format!("{prefix}.{sibling_idx}")
+        };
+        self.conditional_tree.push(RcConditionalMeta {
+            uid,
+            path: path.clone(),
+            cond_type,
+            left,
+            right,
+            child_op_count,
+            parent_uid,
+        });
+        (uid, path)
+    }
+
+    fn alloc_impulse(&mut self, duration: FloatWord, start_at: FloatWord) -> usize {
+        let uid = self.next_impulse_uid;
+        self.next_impulse_uid += 1;
+        self.impulse_records
+            .push(RcImpulseRecord { duration, start_at });
+        uid
+    }
+
+    fn record_path_id(&mut self, id: i32) {
+        if !self.declared_path_ids.contains(&id) {
+            self.declared_path_ids.push(id);
+        }
+    }
+
+    fn record_tween_id(&mut self, id: i32) {
+        if !self.declared_tween_ids.contains(&id) {
+            self.declared_tween_ids.push(id);
+        }
+    }
+
+    fn lower_top_level(&mut self, nodes: &[LinkedNode]) {
+        let mut theme_filter = -1;
+        let mut cond_sibling = 0usize;
+        let mut top_eval = Vec::new();
+        let mut top_draws = Vec::new();
+        for node in nodes {
+            self.lower_node_into(
+                node,
+                &mut theme_filter,
+                "",
+                &mut cond_sibling,
+                None,
+                None,
+                &mut top_eval,
+                &mut top_draws,
+                None,
+            );
+        }
+        self.eval_ops.extend(top_eval);
+        if !top_draws.is_empty() {
+            let canvas = self
+                .implicit_canvas
+                .get_or_insert_with(|| RcNode::new(-1, RcNodeKind::Canvas));
+            canvas.draw_commands.extend(top_draws);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_node_into(
+        &mut self,
+        node: &LinkedNode,
+        theme_filter: &mut i32,
+        cond_prefix: &str,
+        cond_sibling: &mut usize,
+        parent_cond_uid: Option<usize>,
+        parent_layout: Option<&mut RcNode>,
+        eval_out: &mut Vec<RcEvalOp>,
+        draw_out: &mut Vec<RcDrawCommand>,
+        action_out: Option<&mut Vec<RcAction>>,
+    ) {
+        match node {
+            LinkedNode::Op(wop) => {
+                self.lower_leaf_op(
+                    wop,
+                    theme_filter,
+                    parent_layout,
+                    eval_out,
+                    draw_out,
+                    action_out,
+                );
+            }
+            LinkedNode::Container { op, children } => {
+                self.lower_container(
+                    op,
+                    children,
+                    theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                    parent_layout,
+                    eval_out,
+                    draw_out,
+                );
+            }
+        }
+    }
+
+    fn lower_leaf_op(
+        &mut self,
+        wop: &WireOp,
+        theme_filter: &mut i32,
+        mut parent_layout: Option<&mut RcNode>,
+        eval_out: &mut Vec<RcEvalOp>,
+        draw_out: &mut Vec<RcDrawCommand>,
+        action_out: Option<&mut Vec<RcAction>>,
+    ) {
+        match &wop.payload {
+            RawOp::ContainerEnd | RawOp::Skip | RawOp::NoOp => {}
+            RawOp::Theme(t) => {
+                *theme_filter = *t;
+                eval_out.push(RcEvalOp::Theme(*t));
+            }
+            RawOp::RootContentBehavior(b) => self.root_content_behavior = Some(b.clone()),
+            RawOp::RootContentDescription(_) => {}
+            RawOp::DebugMessage {
+                text_id,
+                value,
+                flags,
+            } => {
+                eval_out.push(RcEvalOp::DebugMessage {
+                    text_id: *text_id,
+                    value: *value,
+                    flags: *flags,
+                });
+            }
+            RawOp::WakeIn(seconds) => {
+                eval_out.push(RcEvalOp::WakeIn { seconds: *seconds });
+            }
+            RawOp::HapticFeedback(ht) => {
+                if let Some(actions) = action_out {
+                    actions.push(RcAction::HapticFeedback { haptic_type: *ht });
+                } else {
+                    eval_out.push(RcEvalOp::HapticFeedback { haptic_type: *ht });
+                }
+            }
+            RawOp::PlaySound(sound_id) => {
+                if let Some(actions) = action_out {
+                    actions.push(RcAction::PlaySound {
+                        sound_id: *sound_id,
+                    });
+                } else {
+                    eval_out.push(RcEvalOp::PlaySound {
+                        sound_id: *sound_id,
                     });
                 }
             }
-
-            opcode::TEXT_MERGE => {
-                let out_id = r.read_i32("text_merge.out")?;
-                let left_id = r.read_i32("text_merge.left")?;
-                let right_id = r.read_i32("text_merge.right")?;
-                if !in_ignored {
-                    text_ops.push(RcTextOp::Merge {
-                        out_id,
-                        left_id,
-                        right_id,
+            RawOp::AnimationSpec(spec) => {
+                self.animation_specs.push(spec.clone());
+                if let Some(node) = parent_layout.as_deref_mut() {
+                    node.animation_spec = Some(spec.clone());
+                }
+            }
+            // Data declarations
+            RawOp::DataText { id, text } => {
+                self.texts.insert(*id, text.clone());
+            }
+            RawOp::DataFloat { id, word } => {
+                if let Some(lit) = word.as_literal_f32() {
+                    self.floats.insert(*id, lit);
+                    self.integers.entry(*id).or_insert(lit as i32);
+                } else {
+                    self.float_expressions.push(RcFloatExpr {
+                        id: *id,
+                        words: vec![*word],
+                        animation_words: None,
                     });
                 }
+                eval_out.push(RcEvalOp::FloatConst {
+                    id: *id,
+                    word: *word,
+                });
             }
-
-            opcode::TEXT_LOOKUP => {
-                let out_id = r.read_i32("text_lookup.out")?;
-                let list_id = r.read_i32("text_lookup.list")?;
-                let index = r.read_float_word("text_lookup.index")?;
-                if !in_ignored {
-                    text_ops.push(RcTextOp::Lookup {
-                        out_id,
-                        list_id,
-                        index,
-                    });
+            RawOp::AnimatedFloat(expr) => {
+                self.float_expressions.push(expr.clone());
+                eval_out.push(RcEvalOp::FloatExpr(expr.clone()));
+            }
+            RawOp::DataInt { id, value } => {
+                self.integers.insert(*id, *value);
+                self.floats.entry(*id).or_insert(*value as f32);
+                eval_out.push(RcEvalOp::IntConst {
+                    id: *id,
+                    value: *value,
+                });
+            }
+            RawOp::IntExpr(expr) => {
+                self.int_expressions.push(expr.clone());
+                eval_out.push(RcEvalOp::IntExpr(expr.clone()));
+            }
+            RawOp::DataBoolean { id, value } => {
+                self.booleans.insert(*id, *value);
+                self.integers.insert(*id, i32::from(*value));
+            }
+            RawOp::DataLong { id, value } => {
+                self.longs.insert(*id, *value);
+            }
+            RawOp::ColorConstant { id, argb } => {
+                self.colors.insert(*id, *argb);
+                eval_out.push(RcEvalOp::ColorConst {
+                    id: *id,
+                    argb: *argb,
+                });
+            }
+            RawOp::ColorExpr(expr) => {
+                self.color_expressions.push(expr.clone());
+                eval_out.push(RcEvalOp::ColorExpr(expr.clone()));
+            }
+            RawOp::ColorTheme {
+                out_id,
+                light_fallback,
+                dark_fallback,
+            } => {
+                self.colors.insert(*out_id, *light_fallback);
+                self.dark_colors.insert(*out_id, *dark_fallback);
+                eval_out.push(RcEvalOp::ColorTheme {
+                    out_id: *out_id,
+                    light_fallback: *light_fallback,
+                    dark_fallback: *dark_fallback,
+                });
+            }
+            RawOp::ColorAttr(attr) => {
+                self.color_attributes.push(attr.clone());
+                eval_out.push(RcEvalOp::ColorAttr(attr.clone()));
+            }
+            RawOp::NamedVariable(nv) => {
+                self.named_variables.push(nv.clone());
+            }
+            RawOp::IdList { id, ids } => {
+                self.id_lists.insert(*id, ids.clone());
+            }
+            RawOp::FloatList { id, words } => {
+                self.float_lists.insert(*id, words.clone());
+            }
+            RawOp::DynamicFloatList { id, length } => {
+                if !self.dynamic_float_list_ids.contains(id) {
+                    self.dynamic_float_list_ids.push(*id);
+                }
+                eval_out.push(RcEvalOp::DynamicFloatList {
+                    id: *id,
+                    length: *length,
+                });
+            }
+            RawOp::UpdateDynamicFloatList {
+                list_id,
+                index,
+                value,
+            } => {
+                eval_out.push(RcEvalOp::UpdateDynamicFloatList {
+                    list_id: *list_id,
+                    index: *index,
+                    value: *value,
+                });
+            }
+            RawOp::IdMap(map) => {
+                self.id_maps.insert(map.id, map.clone());
+            }
+            RawOp::DataMapLookup {
+                out_id,
+                map_id,
+                key_text_id,
+            } => {
+                eval_out.push(RcEvalOp::DataMapLookup {
+                    out_id: *out_id,
+                    map_id: *map_id,
+                    key_text_id: *key_text_id,
+                });
+            }
+            RawOp::IdLookup {
+                out_id,
+                list_id,
+                index,
+            } => {
+                eval_out.push(RcEvalOp::IdLookup {
+                    out_id: *out_id,
+                    list_id: *list_id,
+                    index: *index,
+                });
+            }
+            RawOp::DataBitmap(bm) => {
+                self.bitmaps.insert(bm.id, bm.clone());
+            }
+            RawOp::DataFont { id, data } => {
+                self.fonts.insert(*id, data.clone());
+            }
+            RawOp::DataBitmapFont(bf) => {
+                self.bitmap_fonts.insert(bf.font_id, bf.clone());
+            }
+            RawOp::DataSound(snd) => {
+                self.sounds.insert(snd.sound_id, snd.clone());
+            }
+            RawOp::SoundExpr(se) => {
+                self.sound_expressions.insert(se.id, se.clone());
+            }
+            RawOp::BinaryData(bd) => {
+                self.binary_data.insert(bd.id, bd.clone());
+            }
+            RawOp::MapRcDocVariables(m) => {
+                self.rc_doc_mappings
+                    .entry(m.doc_id)
+                    .or_default()
+                    .push(m.clone());
+            }
+            RawOp::DataPath(path) => {
+                self.record_path_id(path.id);
+                self.paths.insert(path.id, path.clone());
+            }
+            RawOp::PathCreate { id, sx, sy } => {
+                self.record_path_id(*id);
+                let move_tok = FloatWord(0x7fc0_0000 | (path_cmd::MOVE as u32));
+                self.paths.insert(
+                    *id,
+                    RcPath {
+                        id: *id,
+                        even_odd: false,
+                        words: vec![move_tok, *sx, *sy],
+                    },
+                );
+                eval_out.push(RcEvalOp::PathCreate {
+                    id: *id,
+                    sx: *sx,
+                    sy: *sy,
+                });
+            }
+            RawOp::PathAppend { id, words } => {
+                self.record_path_id(*id);
+                if let Some(p) = self.paths.get_mut(id) {
+                    p.words.extend_from_slice(words);
+                }
+                eval_out.push(RcEvalOp::PathAppend {
+                    id: *id,
+                    words: words.clone(),
+                });
+            }
+            RawOp::PathTween {
+                out_id,
+                p1,
+                p2,
+                tween,
+            } => {
+                self.record_tween_id(*out_id);
+                eval_out.push(RcEvalOp::PathTween {
+                    out_id: *out_id,
+                    p1: *p1,
+                    p2: *p2,
+                    tween: *tween,
+                });
+            }
+            RawOp::PathCombine { out_id, p1, p2, op } => {
+                eval_out.push(RcEvalOp::PathCombine {
+                    out_id: *out_id,
+                    p1: *p1,
+                    p2: *p2,
+                    op: *op,
+                });
+            }
+            RawOp::PathExpr {
+                id,
+                flags,
+                min,
+                max,
+                count,
+                expr_x,
+                expr_y,
+            } => {
+                eval_out.push(RcEvalOp::PathExpr {
+                    id: *id,
+                    flags: *flags,
+                    min: *min,
+                    max: *max,
+                    count: *count,
+                    expr_x: expr_x.clone(),
+                    expr_y: expr_y.clone(),
+                });
+            }
+            RawOp::DataShader(sd) => {
+                self.shaders.insert(sd.shader_id, sd.clone());
+            }
+            RawOp::MatrixConstant(mc) => {
+                self.matrices.insert(mc.id, mc.clone());
+            }
+            RawOp::MatrixExpr {
+                id,
+                matrix_type,
+                words,
+            } => {
+                eval_out.push(RcEvalOp::MatrixExpr {
+                    id: *id,
+                    matrix_type: *matrix_type,
+                    words: words.clone(),
+                });
+            }
+            RawOp::MatrixVectorMath {
+                math_type,
+                matrix_id,
+                outputs,
+                inputs,
+            } => {
+                eval_out.push(RcEvalOp::MatrixVectorMath {
+                    math_type: *math_type,
+                    matrix_id: *matrix_id,
+                    outputs: outputs.clone(),
+                    inputs: inputs.clone(),
+                });
+            }
+            RawOp::MatrixFromPath {
+                path_id,
+                fraction,
+                v_offset,
+                flags,
+            } => {
+                draw_out.push(RcDrawCommand::MatrixFromPath {
+                    path_id: *path_id,
+                    fraction: *fraction,
+                    v_offset: *v_offset,
+                    flags: *flags,
+                });
+            }
+            RawOp::AddMesh2D(mesh) => {
+                self.meshes_2d.insert(mesh.mesh_id, mesh.clone());
+                draw_out.push(RcDrawCommand::AddMesh2D(mesh.clone()));
+            }
+            RawOp::DrawMesh2D {
+                mesh_id,
+                blend,
+                image_id,
+            } => {
+                draw_out.push(RcDrawCommand::DrawMesh2D {
+                    mesh_id: *mesh_id,
+                    blend: *blend,
+                    image_id: *image_id,
+                    paint: self.paint.clone(),
+                });
+            }
+            RawOp::MatrixFromMesh2D {
+                mesh_id,
+                u,
+                v,
+                flags,
+            } => {
+                draw_out.push(RcDrawCommand::MatrixFromMesh2D {
+                    mesh_id: *mesh_id,
+                    u: *u,
+                    v: *v,
+                    flags: *flags,
+                });
+            }
+            RawOp::ParticleDefine(pd) => {
+                if !self.particle_defines.iter().any(|p| p.id == pd.id) {
+                    self.particle_defines.push(pd.clone());
+                } else {
+                    eval_out.push(RcEvalOp::ParticleReseed { id: pd.id });
+                    draw_out.push(RcDrawCommand::ParticleReseed { id: pd.id });
                 }
             }
-
-            opcode::TEXT_LOOKUP_INT => {
-                let out_id = r.read_i32("text_lookup_int.out")?;
-                let list_id = r.read_i32("text_lookup_int.list")?;
-                let index_id = r.read_i32("text_lookup_int.index")?;
-                if !in_ignored {
-                    text_ops.push(RcTextOp::LookupInt {
-                        out_id,
-                        list_id,
-                        index_id,
-                    });
-                }
+            RawOp::TextOp(op) => {
+                self.text_ops.push(op.clone());
+                eval_out.push(RcEvalOp::TextOp(op.clone()));
             }
-
-            opcode::TEXT_TRANSFORM => {
-                let out_id = r.read_i32("text_transform.out")?;
-                let text_id = r.read_i32("text_transform.text")?;
-                let start = r.read_float_word("text_transform.start")?;
-                let length = r.read_float_word("text_transform.length")?;
-                let transform_op = r.read_i32("text_transform.op")?;
-                if !in_ignored {
-                    text_ops.push(RcTextOp::Transform {
-                        out_id,
-                        text_id,
-                        start,
-                        length,
-                        op: transform_op,
-                    });
-                }
+            RawOp::TextMeasure {
+                out_id,
+                text_id,
+                measure_type,
+            } => {
+                eval_out.push(RcEvalOp::TextMeasure {
+                    out_id: *out_id,
+                    text_id: *text_id,
+                    measure_type: *measure_type,
+                    text_size: self.paint.text_size,
+                });
             }
-
-            opcode::TEXT_SUBTEXT => {
-                let out_id = r.read_i32("text_subtext.out")?;
-                let text_id = r.read_i32("text_subtext.text")?;
-                let start = r.read_float_word("text_subtext.start")?;
-                let length = r.read_float_word("text_subtext.length")?;
-                if !in_ignored {
-                    text_ops.push(RcTextOp::Subtext {
-                        out_id,
-                        text_id,
-                        start,
-                        length,
-                    });
-                }
+            RawOp::BitmapTextMeasure {
+                out_id,
+                text_id,
+                bitmap_font_id,
+                measure_type,
+                glyph_spacing,
+            } => {
+                eval_out.push(RcEvalOp::BitmapTextMeasure {
+                    out_id: *out_id,
+                    text_id: *text_id,
+                    bitmap_font_id: *bitmap_font_id,
+                    measure_type: *measure_type,
+                    glyph_spacing: *glyph_spacing,
+                });
             }
-
-            opcode::TEXT_LENGTH => {
-                let out_id = r.read_i32("text_length.out")?;
-                let text_id = r.read_i32("text_length.text")?;
-                if !in_ignored {
-                    text_ops.push(RcTextOp::Length { out_id, text_id });
-                }
+            RawOp::TextAttr {
+                out_id,
+                text_id,
+                attr_type,
+            } => {
+                eval_out.push(RcEvalOp::TextAttr {
+                    out_id: *out_id,
+                    text_id: *text_id,
+                    attr_type: *attr_type,
+                    text_size: self.paint.text_size,
+                });
             }
-
-            opcode::TEXT_MEASURE => {
-                let _out = r.read_i32("text_measure.out")?;
-                let _text = r.read_i32("text_measure.text")?;
-                let _ty = r.read_i32("text_measure.type")?;
-            }
-
-            opcode::ATTRIBUTE_TEXT => {
-                let out_id = r.read_i32("attr_text.out")?;
-                let text_id = r.read_i32("attr_text.text")?;
-                let ty = r.read_i16("attr_text.type")?;
-                let _reserved = r.read_u16("attr_text.reserved")?;
-                if !in_ignored && ty == 0 {
-                    text_ops.push(RcTextOp::Length { out_id, text_id });
-                }
-            }
-
-            opcode::ATTRIBUTE_IMAGE => {
-                let out_id = r.read_i32("attr_img.out")?;
-                let image_id = r.read_i32("attr_img.img")?;
-                let ty = r.read_i16("attr_img.type")?;
-                let argc = r.read_u16("attr_img.argc")? as usize;
-                for _ in 0..argc {
-                    let _ = r.read_i32("attr_img.arg")?;
-                }
-                if !in_ignored && let Some(bm) = bitmaps.get(&image_id) {
-                    let val = if ty == 0 {
+            RawOp::ImageAttr {
+                out_id,
+                image_id,
+                attr_type,
+            } => {
+                if let Some(bm) = self.bitmaps.get(image_id) {
+                    let v = if *attr_type == 0 {
                         bm.width as f32
                     } else {
                         bm.height as f32
                     };
-                    floats.insert(out_id, val);
+                    self.floats.insert(*out_id, v);
+                }
+                eval_out.push(RcEvalOp::ImageAttr {
+                    out_id: *out_id,
+                    image_id: *image_id,
+                    attr_type: *attr_type,
+                });
+            }
+            RawOp::TimeAttr {
+                out_id,
+                time_id,
+                attr_type,
+                arg_ids,
+            } => {
+                eval_out.push(RcEvalOp::TimeAttr {
+                    out_id: *out_id,
+                    time_id: *time_id,
+                    attr_type: *attr_type,
+                    arg_ids: arg_ids.clone(),
+                });
+            }
+            RawOp::ComponentValue(cv) => {
+                self.component_values.push(*cv);
+            }
+            RawOp::TouchExpr(te) => {
+                if let Some(v) = te.default_value.as_literal_f32() {
+                    self.floats.insert(te.id, v);
+                }
+                self.touch_expressions.push(te.clone());
+            }
+            RawOp::TextStyle(style) => {
+                if let Some(&style_id) = style.ints.get(&text_prop::COMPONENT_ID) {
+                    self.text_styles.insert(style_id, style.clone());
                 }
             }
-
-            opcode::ATTRIBUTE_TIME => {
-                let _out = r.read_i32("attr_time.out")?;
-                let _time_id = r.read_i32("attr_time.time_id")?;
-                let _ty = r.read_i16("attr_time.type")?;
-                let argc = r.read_i16("attr_time.argc")?.max(0) as usize;
-                for _ in 0..argc {
-                    let _ = r.read_i32("attr_time.arg")?;
+            RawOp::Modifier(m) => {
+                if let Some(node) = parent_layout.as_deref_mut() {
+                    node.modifiers.push(m.clone());
                 }
             }
+            RawOp::Semantics(sem) => {
+                self.semantics_records.push(sem.clone());
+                if let Some(node) = parent_layout {
+                    node.semantics = Some(sem.clone());
+                }
+            }
+            RawOp::ClickArea(ca) => {
+                self.click_areas.push(ca.clone());
+            }
+            RawOp::Action(act) => {
+                if let Some(actions) = action_out {
+                    actions.push(act.clone());
+                }
+            }
+            RawOp::FunctionCall { id, args } => {
+                eval_out.push(RcEvalOp::FunctionCall {
+                    id: *id,
+                    args: args.clone(),
+                });
+                draw_out.push(RcDrawCommand::FunctionCall {
+                    id: *id,
+                    args: args.clone(),
+                });
+            }
+            RawOp::PaintValues(words) => {
+                let _ = apply_paint_bundle(words, &mut self.paint);
+            }
+            RawOp::MatrixSave => draw_out.push(RcDrawCommand::MatrixSave),
+            RawOp::MatrixRestore => draw_out.push(RcDrawCommand::MatrixRestore),
+            RawOp::MatrixTranslate { dx, dy } => {
+                draw_out.push(RcDrawCommand::MatrixTranslate { dx: *dx, dy: *dy });
+            }
+            RawOp::MatrixScale { sx, sy, px, py } => {
+                draw_out.push(RcDrawCommand::MatrixScale {
+                    sx: *sx,
+                    sy: *sy,
+                    px: *px,
+                    py: *py,
+                });
+            }
+            RawOp::MatrixRotate { angle, px, py } => {
+                draw_out.push(RcDrawCommand::MatrixRotate {
+                    angle: *angle,
+                    px: *px,
+                    py: *py,
+                });
+            }
+            RawOp::MatrixSkew { kx, ky } => {
+                draw_out.push(RcDrawCommand::MatrixSkew { kx: *kx, ky: *ky });
+            }
+            RawOp::ClipRect {
+                left,
+                top,
+                right,
+                bottom,
+            } => {
+                draw_out.push(RcDrawCommand::ClipRect {
+                    left: *left,
+                    top: *top,
+                    right: *right,
+                    bottom: *bottom,
+                });
+            }
+            RawOp::ClipPath { path_id, region_op } => {
+                draw_out.push(RcDrawCommand::ClipPath {
+                    path_id: *path_id,
+                    region_op: *region_op,
+                });
+            }
+            RawOp::DrawRect {
+                left,
+                top,
+                right,
+                bottom,
+            } => draw_out.push(RcDrawCommand::DrawRect {
+                left: *left,
+                top: *top,
+                right: *right,
+                bottom: *bottom,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawRoundRect {
+                left,
+                top,
+                right,
+                bottom,
+                rx,
+                ry,
+            } => draw_out.push(RcDrawCommand::DrawRoundRect {
+                left: *left,
+                top: *top,
+                right: *right,
+                bottom: *bottom,
+                rx: *rx,
+                ry: *ry,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawCircle { cx, cy, radius } => draw_out.push(RcDrawCommand::DrawCircle {
+                cx: *cx,
+                cy: *cy,
+                radius: *radius,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawOval {
+                left,
+                top,
+                right,
+                bottom,
+            } => draw_out.push(RcDrawCommand::DrawOval {
+                left: *left,
+                top: *top,
+                right: *right,
+                bottom: *bottom,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawLine { x1, y1, x2, y2 } => draw_out.push(RcDrawCommand::DrawLine {
+                x1: *x1,
+                y1: *y1,
+                x2: *x2,
+                y2: *y2,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawArc {
+                left,
+                top,
+                right,
+                bottom,
+                start_angle,
+                sweep_angle,
+            } => draw_out.push(RcDrawCommand::DrawArc {
+                left: *left,
+                top: *top,
+                right: *right,
+                bottom: *bottom,
+                start_angle: *start_angle,
+                sweep_angle: *sweep_angle,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawSector {
+                left,
+                top,
+                right,
+                bottom,
+                start_angle,
+                sweep_angle,
+            } => draw_out.push(RcDrawCommand::DrawSector {
+                left: *left,
+                top: *top,
+                right: *right,
+                bottom: *bottom,
+                start_angle: *start_angle,
+                sweep_angle: *sweep_angle,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawPath { path_id } => draw_out.push(RcDrawCommand::DrawPath {
+                path_id: *path_id,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawTweenPath {
+                path1_id,
+                path2_id,
+                tween,
+                start,
+                stop,
+            } => draw_out.push(RcDrawCommand::DrawTweenPath {
+                path1_id: *path1_id,
+                path2_id: *path2_id,
+                tween: *tween,
+                start: *start,
+                stop: *stop,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawText {
+                text_id,
+                start,
+                end,
+                x,
+                y,
+                rtl,
+            } => draw_out.push(RcDrawCommand::DrawText {
+                text_id: *text_id,
+                start: *start,
+                end: *end,
+                x: *x,
+                y: *y,
+                rtl: *rtl,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawTextAnchored {
+                text_id,
+                x,
+                y,
+                pan_x,
+                pan_y,
+                flags,
+            } => draw_out.push(RcDrawCommand::DrawTextAnchored {
+                text_id: *text_id,
+                x: *x,
+                y: *y,
+                pan_x: *pan_x,
+                pan_y: *pan_y,
+                flags: *flags,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawTextOnPath {
+                text_id,
+                path_id,
+                h_offset,
+                v_offset,
+            } => draw_out.push(RcDrawCommand::DrawTextOnPath {
+                text_id: *text_id,
+                path_id: *path_id,
+                h_offset: *h_offset,
+                v_offset: *v_offset,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawTextOnCircle {
+                text_id,
+                cx,
+                cy,
+                radius,
+                start_angle,
+                warp_radius_offset,
+                alignment,
+                placement,
+            } => draw_out.push(RcDrawCommand::DrawTextOnCircle {
+                text_id: *text_id,
+                cx: *cx,
+                cy: *cy,
+                radius: *radius,
+                start_angle: *start_angle,
+                warp_radius_offset: *warp_radius_offset,
+                alignment: *alignment,
+                placement: *placement,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawBitmapFontText {
+                text_id,
+                bitmap_font_id,
+                start,
+                end,
+                x,
+                y,
+                glyph_spacing,
+            } => draw_out.push(RcDrawCommand::DrawBitmapFontText {
+                text_id: *text_id,
+                bitmap_font_id: *bitmap_font_id,
+                start: *start,
+                end: *end,
+                x: *x,
+                y: *y,
+                glyph_spacing: *glyph_spacing,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawBitmapFontTextOnPath {
+                text_id,
+                bitmap_font_id,
+                path_id,
+                start,
+                end,
+                y_adj,
+                glyph_spacing,
+            } => draw_out.push(RcDrawCommand::DrawBitmapFontTextOnPath {
+                text_id: *text_id,
+                bitmap_font_id: *bitmap_font_id,
+                path_id: *path_id,
+                start: *start,
+                end: *end,
+                y_adj: *y_adj,
+                glyph_spacing: *glyph_spacing,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawBitmapTextAnchored {
+                text_id,
+                bitmap_font_id,
+                start,
+                end,
+                x,
+                y,
+                pan_x,
+                pan_y,
+                glyph_spacing,
+            } => draw_out.push(RcDrawCommand::DrawBitmapTextAnchored {
+                text_id: *text_id,
+                bitmap_font_id: *bitmap_font_id,
+                start: *start,
+                end: *end,
+                x: *x,
+                y: *y,
+                pan_x: *pan_x,
+                pan_y: *pan_y,
+                glyph_spacing: *glyph_spacing,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawBitmap {
+                image_id,
+                left,
+                top,
+                right,
+                bottom,
+            } => draw_out.push(RcDrawCommand::DrawBitmap {
+                image_id: *image_id,
+                left: *left,
+                top: *top,
+                right: *right,
+                bottom: *bottom,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawBitmapScaled {
+                image_id,
+                src_left,
+                src_top,
+                src_right,
+                src_bottom,
+                dst_left,
+                dst_top,
+                dst_right,
+                dst_bottom,
+                scale_type,
+                scale_factor,
+            } => draw_out.push(RcDrawCommand::DrawBitmapScaled {
+                image_id: *image_id,
+                src_left: *src_left,
+                src_top: *src_top,
+                src_right: *src_right,
+                src_bottom: *src_bottom,
+                dst_left: *dst_left,
+                dst_top: *dst_top,
+                dst_right: *dst_right,
+                dst_bottom: *dst_bottom,
+                scale_type: *scale_type,
+                scale_factor: *scale_factor,
+                paint: self.paint.clone(),
+            }),
+            RawOp::DrawToBitmap {
+                bitmap_id,
+                mode,
+                color,
+            } => draw_out.push(RcDrawCommand::DrawToBitmap {
+                bitmap_id: *bitmap_id,
+                mode: *mode,
+                color: *color,
+            }),
+            RawOp::DrawContent => draw_out.push(RcDrawCommand::DrawContent),
+            RawOp::ThreeD(cmd3d) => {
+                self.has_3d = true;
+                let mut cmd = cmd3d.clone();
+                match &mut cmd {
+                    Rc3DCommand::DefineMesh { .. }
+                    | Rc3DCommand::MeshPrimitive { .. }
+                    | Rc3DCommand::MeshExpression { .. } => {
+                        self.three_d_mesh_count += 1;
+                    }
+                    Rc3DCommand::DrawMesh { paint, .. } => {
+                        *paint = self.paint.clone();
+                        self.three_d_draw_count += 1;
+                    }
+                    Rc3DCommand::VectorExpression {
+                        id,
+                        dimension,
+                        flags,
+                        program,
+                    } => {
+                        let ve = RcVectorExpr {
+                            id: *id,
+                            dimension: *dimension,
+                            flags: *flags,
+                            program: program.clone(),
+                        };
+                        self.vector_expressions.push(ve.clone());
+                        eval_out.push(RcEvalOp::VectorExpr(ve));
+                    }
+                    _ => {}
+                }
+                draw_out.push(RcDrawCommand::ThreeD(cmd));
+            }
+            _ => {}
+        }
+    }
 
-            opcode::COMPONENT_VALUE => {
-                let value_type = r.read_i32("comp_val.type")?;
-                let component_id = r.read_i32("comp_val.comp_id")?;
-                let value_id = r.read_i32("comp_val.val_id")?;
-                if !in_ignored {
-                    component_values.push(RcComponentValue {
-                        value_type,
-                        component_id,
-                        value_id,
+    #[allow(clippy::too_many_arguments)]
+    fn lower_container(
+        &mut self,
+        op: &WireOp,
+        children: &[LinkedNode],
+        theme_filter: &mut i32,
+        cond_prefix: &str,
+        cond_sibling: &mut usize,
+        parent_cond_uid: Option<usize>,
+        mut parent_layout: Option<&mut RcNode>,
+        eval_out: &mut Vec<RcEvalOp>,
+        draw_out: &mut Vec<RcDrawCommand>,
+    ) {
+        match &op.payload {
+            // Layout component containers
+            RawOp::LayoutRoot { id } => {
+                let mut node = RcNode::new(*id, RcNodeKind::Root);
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                if let Some(parent) = parent_layout {
+                    parent.children.push(node);
+                } else if self.root.is_none() {
+                    self.root = Some(node);
+                } else if let Some(ref mut r) = self.root {
+                    r.children.push(node);
+                }
+            }
+            RawOp::LayoutContent { id } => {
+                let mut node = RcNode::new(*id, RcNodeKind::Content);
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutBox { id, h_pos, v_pos } => {
+                let mut node = RcNode::new(
+                    *id,
+                    RcNodeKind::Box {
+                        h_pos: *h_pos,
+                        v_pos: *v_pos,
+                    },
+                );
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutRow {
+                id,
+                h_pos,
+                v_pos,
+                spaced_by,
+                collapsible,
+            } => {
+                let mut node = RcNode::new(
+                    *id,
+                    RcNodeKind::Row {
+                        h_pos: *h_pos,
+                        v_pos: *v_pos,
+                        spaced_by: *spaced_by,
+                        collapsible: *collapsible,
+                    },
+                );
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutColumn {
+                id,
+                h_pos,
+                v_pos,
+                spaced_by,
+                collapsible,
+            } => {
+                let mut node = RcNode::new(
+                    *id,
+                    RcNodeKind::Column {
+                        h_pos: *h_pos,
+                        v_pos: *v_pos,
+                        spaced_by: *spaced_by,
+                        collapsible: *collapsible,
+                    },
+                );
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutFlow {
+                id,
+                h_pos,
+                v_pos,
+                spaced_by,
+                max_items_per_row,
+                max_lines,
+            } => {
+                let mut node = RcNode::new(
+                    *id,
+                    RcNodeKind::Flow {
+                        h_pos: *h_pos,
+                        v_pos: *v_pos,
+                        spaced_by: *spaced_by,
+                        max_items_per_row: *max_items_per_row,
+                        max_lines: *max_lines,
+                    },
+                );
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutState {
+                id,
+                h_pos,
+                v_pos,
+                index_id,
+            } => {
+                let mut node = RcNode::new(
+                    *id,
+                    RcNodeKind::State {
+                        h_pos: *h_pos,
+                        v_pos: *v_pos,
+                        index_id: *index_id,
+                    },
+                );
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutFitBox { id, h_pos, v_pos } => {
+                let mut node = RcNode::new(
+                    *id,
+                    RcNodeKind::FitBox {
+                        h_pos: *h_pos,
+                        v_pos: *v_pos,
+                    },
+                );
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutCanvas { id } => {
+                let mut node = RcNode::new(*id, RcNodeKind::Canvas);
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutCanvasContent { id } => {
+                let mut node = RcNode::new(*id, RcNodeKind::CanvasContent);
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutText { id, props } => {
+                let mut node = RcNode::new(*id, RcNodeKind::Text(props.clone()));
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::CoreText { text_id, style } => {
+                let (comp_id, props) = self.resolve_core_text(*text_id, style);
+                let mut node = RcNode::new(comp_id, RcNodeKind::Text(props));
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutImage {
+                id,
+                bitmap_id,
+                scale_type,
+                alpha,
+            } => {
+                let mut node = RcNode::new(
+                    *id,
+                    RcNodeKind::Image {
+                        bitmap_id: *bitmap_id,
+                        scale_type: *scale_type,
+                        alpha: *alpha,
+                    },
+                );
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutCustom { id, config_id } => {
+                let mut node = RcNode::new(
+                    *id,
+                    RcNodeKind::Custom {
+                        config_id: *config_id,
+                    },
+                );
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            RawOp::LayoutRcDoc { id, url_id } => {
+                let mut node = RcNode::new(*id, RcNodeKind::RcDoc { url_id: *url_id });
+                node.theme_filter = *theme_filter;
+                self.populate_layout_node(
+                    &mut node,
+                    children,
+                    *theme_filter,
+                    cond_prefix,
+                    cond_sibling,
+                    parent_cond_uid,
+                );
+                self.attach_layout_node(node, parent_layout);
+            }
+            // Modifier action containers
+            RawOp::ModifierClick => {
+                let actions = self.lower_action_children(children);
+                if let Some(node) = parent_layout {
+                    node.modifiers.push(RcModifier::Click { actions });
+                }
+            }
+            RawOp::ModifierMultiClick(click_type) => {
+                let actions = self.lower_action_children(children);
+                if let Some(node) = parent_layout {
+                    node.modifiers.push(RcModifier::MultiClick {
+                        click_type: *click_type,
+                        actions,
                     });
                 }
             }
-
-            opcode::TOUCH_EXPRESSION => {
-                let id = r.read_i32("touch_expr.id")?;
-                let def = r.read_float_word("touch_expr.default")?;
-                let _min = r.read_float_word("touch_expr.min")?;
-                let _max = r.read_float_word("touch_expr.max")?;
-                let _vel = r.read_float_word("touch_expr.vel")?;
-                let _eff = r.read_i32("touch_expr.eff")?;
-                let ec = r.read_count("touch_expr.ec", 64)?;
-                for _ in 0..ec {
-                    let _ = r.read_float_word("touch_expr.e")?;
-                }
-                let stop_mode_cnt = r.read_u32("touch_expr.stop_cnt")?;
-                let sc = (stop_mode_cnt & 0xffff) as usize;
-                for _ in 0..sc {
-                    let _ = r.read_float_word("touch_expr.s")?;
-                }
-                let eas_c = r.read_count("touch_expr.eas_cnt", 512)?;
-                for _ in 0..eas_c {
-                    let _ = r.read_float_word("touch_expr.eas")?;
-                }
-                if !in_ignored && let Some(v) = def.as_literal_f32() {
-                    floats.insert(id, v);
+            RawOp::ModifierTouchDown => {
+                let actions = self.lower_action_children(children);
+                if let Some(node) = parent_layout {
+                    node.modifiers.push(RcModifier::TouchDown { actions });
                 }
             }
-
-            // ----- TextStyle & Layout components -----
-            opcode::TEXT_STYLE => {
-                let props = read_text_style_properties(&mut r)?;
-                if !in_ignored && let Some(&style_id) = props.ints.get(&text_prop::COMPONENT_ID) {
-                    text_styles.insert(style_id, props);
+            RawOp::ModifierTouchUp => {
+                let actions = self.lower_action_children(children);
+                if let Some(node) = parent_layout {
+                    node.modifiers.push(RcModifier::TouchUp { actions });
                 }
             }
-
-            opcode::LAYOUT_ROOT => {
-                let id = r.read_i32("root.id")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(id, RcNodeKind::Root);
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
+            RawOp::ModifierTouchCancel => {
+                let actions = self.lower_action_children(children);
+                if let Some(node) = parent_layout {
+                    node.modifiers.push(RcModifier::TouchCancel { actions });
                 }
             }
-
-            opcode::LAYOUT_CONTENT => {
-                let id = r.read_i32("content.id")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(id, RcNodeKind::Content);
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
+            RawOp::ModifierScroll(scroll_mod) => {
+                if let Some(node) = parent_layout.as_deref_mut() {
+                    node.modifiers.push(scroll_mod.clone());
                 }
-            }
-
-            opcode::LAYOUT_BOX => {
-                let id = r.read_i32("box.id")?;
-                let _anim = r.read_i32("box.anim")?;
-                let h_pos = r.read_i32("box.h_pos")?;
-                let v_pos = r.read_i32("box.v_pos")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(id, RcNodeKind::Box { h_pos, v_pos });
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
-                }
-            }
-
-            opcode::LAYOUT_ROW | opcode::LAYOUT_COLLAPSIBLE_ROW => {
-                let id = r.read_i32("row.id")?;
-                let _anim = r.read_i32("row.anim")?;
-                let h_pos = r.read_i32("row.h_pos")?;
-                let v_pos = r.read_i32("row.v_pos")?;
-                let spaced_by = r.read_float_word("row.spaced_by")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(
-                        id,
-                        RcNodeKind::Row {
-                            h_pos,
-                            v_pos,
-                            spaced_by,
-                            collapsible: op == opcode::LAYOUT_COLLAPSIBLE_ROW,
-                        },
+                let mut local_theme = *theme_filter;
+                for c in children {
+                    self.lower_node_into(
+                        c,
+                        &mut local_theme,
+                        cond_prefix,
+                        cond_sibling,
+                        parent_cond_uid,
+                        parent_layout.as_deref_mut(),
+                        eval_out,
+                        draw_out,
+                        None,
                     );
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
                 }
             }
-
-            opcode::LAYOUT_COLUMN | opcode::LAYOUT_COLLAPSIBLE_COLUMN => {
-                let id = r.read_i32("col.id")?;
-                let _anim = r.read_i32("col.anim")?;
-                let h_pos = r.read_i32("col.h_pos")?;
-                let v_pos = r.read_i32("col.v_pos")?;
-                let spaced_by = r.read_float_word("col.spaced_by")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(
-                        id,
-                        RcNodeKind::Column {
-                            h_pos,
-                            v_pos,
-                            spaced_by,
-                            collapsible: op == opcode::LAYOUT_COLLAPSIBLE_COLUMN,
-                        },
+            RawOp::RunAction => {
+                let actions = self.lower_action_children(children);
+                if !actions.is_empty() {
+                    eval_out.push(RcEvalOp::RunAction {
+                        actions: actions.clone(),
+                    });
+                    draw_out.push(RcDrawCommand::RunAction { actions });
+                }
+            }
+            RawOp::CanvasOperations => {
+                let mut local_theme = *theme_filter;
+                for c in children {
+                    self.lower_node_into(
+                        c,
+                        &mut local_theme,
+                        cond_prefix,
+                        cond_sibling,
+                        parent_cond_uid,
+                        parent_layout.as_deref_mut(),
+                        eval_out,
+                        draw_out,
+                        None,
                     );
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
                 }
             }
-
-            opcode::LAYOUT_FLOW => {
-                let id = r.read_i32("flow.id")?;
-                let _anim = r.read_i32("flow.anim")?;
-                let h_pos = r.read_i32("flow.h_pos")?;
-                let v_pos = r.read_i32("flow.v_pos")?;
-                let spaced_by = r.read_float_word("flow.spaced_by")?;
-                let max_items_per_row = r.read_i32("flow.max_items")?;
-                let max_lines = r.read_i32("flow.max_lines")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(
-                        id,
-                        RcNodeKind::Flow {
-                            h_pos,
-                            v_pos,
-                            spaced_by,
-                            max_items_per_row,
-                            max_lines,
-                        },
+            RawOp::LayoutCompute {
+                compute_type,
+                bounds_id,
+                animate_changes,
+            } => {
+                let mut ops = Vec::new();
+                let mut dummy_draws = Vec::new();
+                let mut local_theme = *theme_filter;
+                for c in children {
+                    self.lower_node_into(
+                        c,
+                        &mut local_theme,
+                        cond_prefix,
+                        cond_sibling,
+                        parent_cond_uid,
+                        None,
+                        &mut ops,
+                        &mut dummy_draws,
+                        None,
                     );
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
+                }
+                if let Some(node) = parent_layout {
+                    node.layout_computes.push(RcLayoutCompute {
+                        compute_type: *compute_type,
+                        bounds_id: *bounds_id,
+                        animate_changes: *animate_changes,
+                        ops,
+                    });
                 }
             }
-
-            opcode::LAYOUT_STATE => {
-                let id = r.read_i32("state.id")?;
-                let _anim = r.read_i32("state.anim")?;
-                let h_pos = r.read_i32("state.h_pos")?;
-                let v_pos = r.read_i32("state.v_pos")?;
-                let index_id = r.read_i32("state.index_id")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(
-                        id,
-                        RcNodeKind::State {
-                            h_pos,
-                            v_pos,
-                            index_id,
-                        },
-                    );
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
-                }
-            }
-
-            opcode::LAYOUT_FIT_BOX => {
-                let id = r.read_i32("fitbox.id")?;
-                let _anim = r.read_i32("fitbox.anim")?;
-                let h_pos = r.read_i32("fitbox.h_pos")?;
-                let v_pos = r.read_i32("fitbox.v_pos")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(id, RcNodeKind::FitBox { h_pos, v_pos });
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
-                }
-            }
-
-            opcode::LAYOUT_CANVAS => {
-                let id = r.read_i32("canvas.id")?;
-                let _anim = r.read_i32("canvas.anim")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(id, RcNodeKind::Canvas);
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
-                }
-            }
-
-            opcode::LAYOUT_CANVAS_CONTENT => {
-                let id = r.read_i32("canvas_content.id")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(id, RcNodeKind::CanvasContent);
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
-                }
-            }
-
-            opcode::LAYOUT_TEXT => {
-                let id = r.read_i32("text_layout.id")?;
-                let _anim = r.read_i32("text_layout.anim")?;
-                let text_id = r.read_i32("text_layout.text_id")?;
-                let color_raw = r.read_u32("text_layout.color")?;
-                let font_size = r.read_float_word("text_layout.font_size")?;
-                let font_style = r.read_i32("text_layout.font_style")?;
-                let font_weight = r.read_float_word("text_layout.font_weight")?;
-                let font_family_id = r.read_i32("text_layout.font_family_id")?;
-                let align_and_flags = r.read_u32("text_layout.align_and_flags")?;
-                let overflow = r.read_i32("text_layout.overflow")?;
-                let max_lines = r.read_i32("text_layout.max_lines")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let is_dynamic_color = (align_and_flags >> 16) & 1 != 0;
-                    let text_align = (align_and_flags & 0xffff) as i32;
-                    let props = RcTextProps {
-                        text_id,
-                        color_argb: if is_dynamic_color {
-                            0xff00_0000
-                        } else {
-                            color_raw
-                        },
-                        color_id: if is_dynamic_color {
-                            Some(color_raw as i32)
+            RawOp::Conditional {
+                cond_type,
+                left,
+                right,
+            } => {
+                let sib_idx = *cond_sibling;
+                *cond_sibling += 1;
+                let (uid, path) = self.alloc_cond(
+                    cond_prefix,
+                    sib_idx,
+                    parent_cond_uid,
+                    *cond_type,
+                    *left,
+                    *right,
+                    children.len(),
+                );
+                let mut child_eval = Vec::new();
+                let mut child_draws = Vec::new();
+                let mut child_cond_sib = 0usize;
+                let mut local_theme = *theme_filter;
+                let mut guarded_layout_children = Vec::new();
+                let mut temp_holder = RcNode::new(0, RcNodeKind::Content);
+                for c in children {
+                    self.lower_node_into(
+                        c,
+                        &mut local_theme,
+                        &path,
+                        &mut child_cond_sib,
+                        Some(uid),
+                        if parent_layout.is_some() {
+                            Some(&mut temp_holder)
                         } else {
                             None
                         },
-                        font_size,
-                        font_style,
-                        font_weight,
-                        font_family_id,
-                        text_align,
-                        overflow,
-                        max_lines: if max_lines <= 0 { i32::MAX } else { max_lines },
-                        ..Default::default()
-                    };
-                    let mut node = RcNode::new(id, RcNodeKind::Text(props));
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
-                }
-            }
-
-            opcode::CORE_TEXT => {
-                let text_id = r.read_i32("core_text.text_id")?;
-                let own = read_text_style_properties(&mut r)?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut merged = RawTextStyle::default();
-                    if let Some(&style_id) = own.ints.get(&text_prop::TEXT_STYLE_ID)
-                        && style_id != -1
-                        && let Some(parent_style) = text_styles.get(&style_id)
-                    {
-                        merged = parent_style.clone();
-                    }
-                    merged.ints.extend(own.ints);
-                    merged.floats.extend(own.floats);
-                    merged.bools.extend(own.bools);
-
-                    let comp_id = merged
-                        .ints
-                        .get(&text_prop::COMPONENT_ID)
-                        .copied()
-                        .unwrap_or(-1);
-                    let mut props = RcTextProps {
-                        text_id,
-                        ..Default::default()
-                    };
-                    if let Some(&c) = merged.ints.get(&text_prop::COLOR) {
-                        props.color_argb = c as u32;
-                    }
-                    if let Some(&cid) = merged.ints.get(&text_prop::COLOR_ID)
-                        && cid >= 0
-                    {
-                        props.color_id = Some(cid);
-                    }
-                    if let Some(&fs) = merged.floats.get(&text_prop::FONT_SIZE) {
-                        props.font_size = fs;
-                    }
-                    if let Some(&style) = merged.ints.get(&text_prop::FONT_STYLE) {
-                        props.font_style = style;
-                    }
-                    if let Some(&fw) = merged.floats.get(&text_prop::FONT_WEIGHT) {
-                        props.font_weight = fw;
-                    }
-                    if let Some(&ff) = merged.ints.get(&text_prop::FONT_FAMILY) {
-                        props.font_family_id = ff;
-                    }
-                    if let Some(&ta) = merged.ints.get(&text_prop::TEXT_ALIGN) {
-                        props.text_align = ta;
-                    }
-                    if let Some(&ov) = merged.ints.get(&text_prop::OVERFLOW) {
-                        props.overflow = ov;
-                    }
-                    if let Some(&ml) = merged.ints.get(&text_prop::MAX_LINES)
-                        && ml > 0
-                    {
-                        props.max_lines = ml;
-                    }
-                    props.letter_spacing = merged.floats.get(&text_prop::LETTER_SPACING).copied();
-                    props.line_height_add = merged.floats.get(&text_prop::LINE_HEIGHT_ADD).copied();
-                    props.line_height_mult = merged
-                        .floats
-                        .get(&text_prop::LINE_HEIGHT_MULTIPLIER)
-                        .copied();
-                    props.underline = merged
-                        .bools
-                        .get(&text_prop::UNDERLINE)
-                        .copied()
-                        .unwrap_or(false);
-                    props.strikethrough = merged
-                        .bools
-                        .get(&text_prop::STRIKETHROUGH)
-                        .copied()
-                        .unwrap_or(false);
-
-                    let mut node = RcNode::new(comp_id, RcNodeKind::Text(props));
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
-                }
-            }
-
-            opcode::LAYOUT_IMAGE => {
-                let id = r.read_i32("image.id")?;
-                let _anim = r.read_i32("image.anim")?;
-                let bitmap_id = r.read_i32("image.bitmap_id")?;
-                let scale_type = r.read_i32("image.scale_type")?;
-                let alpha = r.read_float_word("image.alpha")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    let mut node = RcNode::new(
-                        id,
-                        RcNodeKind::Image {
-                            bitmap_id,
-                            scale_type,
-                            alpha,
-                        },
+                        &mut child_eval,
+                        &mut child_draws,
+                        None,
                     );
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
                 }
-            }
-
-            opcode::LAYOUT_CUSTOM => {
-                let id = r.read_i32("custom.id")?;
-                let _anim = r.read_i32("custom.anim")?;
-                let config_id = r.read_i32("custom.config_id")?;
-                let prop_count = r.read_count("custom.props", 2000)?;
-                for _ in 0..prop_count {
-                    let _ty = r.read_i16("custom.prop.type")?;
-                    let _dt = r.read_i16("custom.prop.data_type")?;
-                    let _val = r.read_u32("custom.prop.val")?;
+                if let Some(parent) = parent_layout {
+                    for mut child_node in temp_holder.children {
+                        child_node.conditional_guard = Some((uid, *cond_type, *left, *right));
+                        guarded_layout_children.push(child_node);
+                    }
+                    parent.children.extend(guarded_layout_children);
                 }
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    unsupported_ops.push(RcUnsupportedOp {
-                        opcode: op,
-                        name: opcode::name(op),
-                        offset: op_offset,
-                        note: format!("custom component config_id={config_id}"),
+                if !child_eval.is_empty() || child_draws.is_empty() {
+                    eval_out.push(RcEvalOp::Conditional {
+                        uid,
+                        cond_type: *cond_type,
+                        left: *left,
+                        right: *right,
+                        body: child_eval,
                     });
-                    let mut node = RcNode::new(id, RcNodeKind::Custom { config_id });
-                    node.theme_filter = current_theme_filter;
-                    scopes.push(Scope::Node(node));
                 }
-            }
-
-            opcode::LAYOUT_RC_DOC => {
-                let id = r.read_i32("rc_doc.id")?;
-                let _anim = r.read_i32("rc_doc.anim")?;
-                let _url_id = r.read_i32("rc_doc.url_id")?;
-                if in_ignored {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    unsupported_ops.push(RcUnsupportedOp {
-                        opcode: op,
-                        name: opcode::name(op),
-                        offset: op_offset,
-                        note: "embedded RcDocLayout not yet supported".into(),
+                if !child_draws.is_empty() {
+                    draw_out.push(RcDrawCommand::Conditional {
+                        uid,
+                        cond_type: *cond_type,
+                        left: *left,
+                        right: *right,
+                        body: child_draws,
                     });
-                    scopes.push(Scope::Node(RcNode::new(
-                        id,
-                        RcNodeKind::Box { h_pos: 1, v_pos: 4 },
-                    )));
                 }
             }
-
-            opcode::MAP_RC_DOC_VARIABLES => {
-                let _doc_id = r.read_i32("map_rc_doc.doc_id")?;
-                let _mode = r.read_u8("map_rc_doc.mode")?;
-                let _local_id = r.read_i32("map_rc_doc.local_id")?;
-                let _remote = r.read_i32("map_rc_doc.remote")?;
-            }
-
-            // ----- Modifiers -----
-            opcode::MODIFIER_WIDTH => {
-                let dim_type = r.read_i32("width.type")?;
-                let value = r.read_float_word("width.value")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::Width { dim_type, value });
-                }
-            }
-
-            opcode::MODIFIER_HEIGHT => {
-                let dim_type = r.read_i32("height.type")?;
-                let value = r.read_float_word("height.value")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::Height { dim_type, value });
-                }
-            }
-
-            opcode::MODIFIER_WIDTH_IN => {
-                let min = r.read_float_word("width_in.min")?;
-                let max = r.read_float_word("width_in.max")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::WidthIn { min, max });
-                }
-            }
-
-            opcode::MODIFIER_HEIGHT_IN => {
-                let min = r.read_float_word("height_in.min")?;
-                let max = r.read_float_word("height_in.max")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::HeightIn { min, max });
-                }
-            }
-
-            opcode::MODIFIER_DIMENSION_CONSTRAINTS => {
-                let ctype = r.read_u8("dim_constraints.type")?;
-                let min = r.read_float_word("dim_constraints.min")?;
-                let max = r.read_float_word("dim_constraints.max")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    match ctype {
-                        0 | 2 => node.modifiers.push(RcModifier::WidthIn { min, max }),
-                        _ => node.modifiers.push(RcModifier::HeightIn { min, max }),
+            RawOp::Loop {
+                index_id,
+                from,
+                step,
+                until,
+            } => {
+                let mut body_eval = Vec::new();
+                let mut body_draws = Vec::new();
+                let mut local_theme = *theme_filter;
+                for c in children {
+                    let prev_eval_len = body_eval.len();
+                    self.lower_node_into(
+                        c,
+                        &mut local_theme,
+                        cond_prefix,
+                        cond_sibling,
+                        parent_cond_uid,
+                        None,
+                        &mut body_eval,
+                        &mut body_draws,
+                        None,
+                    );
+                    // Inline eval ops into draw stream if this loop draws, so per-iteration
+                    // expressions/text ops run before draws inside the loop.
+                    for new_eval in &body_eval[prev_eval_len..] {
+                        body_draws.push(RcDrawCommand::EvalOp(Box::new(new_eval.clone())));
                     }
                 }
-            }
-
-            opcode::MODIFIER_PADDING => {
-                let left = r.read_float_word("padding.left")?;
-                let top = r.read_float_word("padding.top")?;
-                let right = r.read_float_word("padding.right")?;
-                let bottom = r.read_float_word("padding.bottom")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::Padding {
-                        left,
-                        top,
-                        right,
-                        bottom,
+                if !body_eval.is_empty() {
+                    eval_out.push(RcEvalOp::Loop {
+                        index_id: *index_id,
+                        from: *from,
+                        step: *step,
+                        until: *until,
+                        body: body_eval,
+                    });
+                }
+                if !body_draws.is_empty() {
+                    draw_out.push(RcDrawCommand::Loop {
+                        index_id: *index_id,
+                        from: *from,
+                        step: *step,
+                        until: *until,
+                        body: body_draws,
                     });
                 }
             }
-
-            opcode::MODIFIER_BACKGROUND => {
-                let flags = r.read_i32("bg.flags")?;
-                let color_id = r.read_i32("bg.color_id")?;
-                let _r1 = r.read_i32("bg.r1")?;
-                let _r2 = r.read_i32("bg.r2")?;
-                let red = r.read_float_word("bg.red")?;
-                let green = r.read_float_word("bg.green")?;
-                let blue = r.read_float_word("bg.blue")?;
-                let alpha = r.read_float_word("bg.alpha")?;
-                let shape_type = r.read_i32("bg.shape_type")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::Background {
-                        flags,
-                        color_id,
-                        red,
-                        green,
-                        blue,
-                        alpha,
-                        shape_type,
-                    });
-                }
-            }
-
-            opcode::MODIFIER_BORDER => {
-                let flags = r.read_i32("border.flags")?;
-                let color_id = r.read_i32("border.color_id")?;
-                let _wire_ver = r.read_i32("border.wire_ver")?;
-                let _reserved = r.read_i32("border.reserved")?;
-                let width = r.read_float_word("border.width")?;
-                let rounded_corner = r.read_float_word("border.rounded_corner")?;
-                let red = r.read_float_word("border.red")?;
-                let green = r.read_float_word("border.green")?;
-                let blue = r.read_float_word("border.blue")?;
-                let alpha = r.read_float_word("border.alpha")?;
-                let shape_type = r.read_i32("border.shape_type")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::Border {
-                        flags,
-                        color_id,
-                        width,
-                        rounded_corner,
-                        red,
-                        green,
-                        blue,
-                        alpha,
-                        shape_type,
-                    });
-                }
-            }
-
-            opcode::MODIFIER_CLIP_RECT => {
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::ClipRect);
-                }
-            }
-
-            opcode::MODIFIER_CLIP_PATH => {
-                let _path_id = r.read_i32("clip_path_mod.id")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::ClipRect);
-                }
-            }
-
-            opcode::MODIFIER_ROUNDED_CLIP_RECT => {
-                let top_start = r.read_float_word("rclip.ts")?;
-                let top_end = r.read_float_word("rclip.te")?;
-                let bottom_start = r.read_float_word("rclip.bs")?;
-                let bottom_end = r.read_float_word("rclip.be")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::RoundedClipRect {
-                        top_start,
-                        top_end,
-                        bottom_start,
-                        bottom_end,
-                    });
-                }
-            }
-
-            opcode::MODIFIER_OFFSET => {
-                let x = r.read_float_word("offset.x")?;
-                let y = r.read_float_word("offset.y")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::Offset { x, y });
-                }
-            }
-
-            opcode::MODIFIER_ZINDEX => {
-                let value = r.read_float_word("zindex.value")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::ZIndex { value });
-                }
-            }
-
-            opcode::MODIFIER_VISIBILITY => {
-                let visibility_id = r.read_i32("visibility.id")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers
-                        .push(RcModifier::Visibility { visibility_id });
-                }
-            }
-
-            opcode::MODIFIER_GRAPHICS_LAYER => {
-                let count = r.read_count("glayer.count", graphics_layer_attr::COUNT)?;
-                let mut alpha = None;
-                let mut scale_x = None;
-                let mut scale_y = None;
-                let mut rotation_z = None;
-                let mut translation_x = None;
-                let mut translation_y = None;
-                let mut shadow_elevation = None;
-                let mut shape = None;
-                let mut shape_radius = None;
-                for _ in 0..count {
-                    let key = r.read_u32("glayer.key")?;
-                    let val_type = key >> 10;
-                    let attr = key & 63;
-                    match val_type {
-                        0 => {
-                            let iv = r.read_i32("glayer.int")?;
-                            if attr == graphics_layer_attr::SHAPE {
-                                shape = Some(iv);
+            RawOp::ImpulseStart { duration, start_at } => {
+                let uid = self.alloc_impulse(*duration, *start_at);
+                let mut init_eval = Vec::new();
+                let mut init_draws = Vec::new();
+                let mut process_eval = Vec::new();
+                let mut process_draws = Vec::new();
+                let mut local_theme = *theme_filter;
+                for c in children {
+                    if let LinkedNode::Container {
+                        op: child_op,
+                        children: proc_children,
+                    } = c
+                        && matches!(child_op.payload, RawOp::ImpulseProcess)
+                    {
+                        for pc in proc_children {
+                            let prev = process_eval.len();
+                            self.lower_node_into(
+                                pc,
+                                &mut local_theme,
+                                cond_prefix,
+                                cond_sibling,
+                                parent_cond_uid,
+                                None,
+                                &mut process_eval,
+                                &mut process_draws,
+                                None,
+                            );
+                            for ev in &process_eval[prev..] {
+                                process_draws.push(RcDrawCommand::EvalOp(Box::new(ev.clone())));
                             }
                         }
-                        1 => {
-                            let fw = r.read_float_word("glayer.float")?;
-                            match attr {
-                                graphics_layer_attr::SCALE_X => scale_x = Some(fw),
-                                graphics_layer_attr::SCALE_Y => scale_y = Some(fw),
-                                graphics_layer_attr::ROTATION_Z => rotation_z = Some(fw),
-                                graphics_layer_attr::TRANSLATION_X => translation_x = Some(fw),
-                                graphics_layer_attr::TRANSLATION_Y => translation_y = Some(fw),
-                                graphics_layer_attr::SHADOW_ELEVATION => {
-                                    shadow_elevation = Some(fw)
-                                }
-                                graphics_layer_attr::ALPHA => alpha = Some(fw),
-                                graphics_layer_attr::SHAPE_RADIUS => shape_radius = Some(fw),
-                                _ => {}
-                            }
-                        }
-                        _ => {
-                            let _ = r.read_u32("glayer.unknown")?;
+                    } else {
+                        let prev = init_eval.len();
+                        self.lower_node_into(
+                            c,
+                            &mut local_theme,
+                            cond_prefix,
+                            cond_sibling,
+                            parent_cond_uid,
+                            None,
+                            &mut init_eval,
+                            &mut init_draws,
+                            None,
+                        );
+                        for ev in &init_eval[prev..] {
+                            init_draws.push(RcDrawCommand::EvalOp(Box::new(ev.clone())));
                         }
                     }
                 }
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::GraphicsLayer {
-                        alpha,
-                        scale_x,
-                        scale_y,
-                        rotation_z,
-                        translation_x,
-                        translation_y,
-                        shadow_elevation,
-                        shape,
-                        shape_radius,
+                eval_out.push(RcEvalOp::Impulse {
+                    uid,
+                    duration: *duration,
+                    start_at: *start_at,
+                    init_ops: init_eval,
+                    process_ops: process_eval,
+                });
+                if !init_draws.is_empty() || !process_draws.is_empty() {
+                    draw_out.push(RcDrawCommand::Impulse {
+                        uid,
+                        duration: *duration,
+                        start_at: *start_at,
+                        init_cmds: init_draws,
+                        process_cmds: process_draws,
                     });
                 }
             }
-
-            opcode::MODIFIER_SCROLL => {
-                let direction = r.read_i32("scroll.dir")?;
-                let position = r.read_float_word("scroll.pos")?;
-                let max = r.read_float_word("scroll.max")?;
-                let notch_max = r.read_float_word("scroll.notch_max")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::Scroll {
-                        direction,
-                        position,
-                        max,
-                        notch_max,
-                    });
+            RawOp::ImpulseProcess => {
+                let mut local_theme = *theme_filter;
+                for c in children {
+                    self.lower_node_into(
+                        c,
+                        &mut local_theme,
+                        cond_prefix,
+                        cond_sibling,
+                        parent_cond_uid,
+                        parent_layout.as_deref_mut(),
+                        eval_out,
+                        draw_out,
+                        None,
+                    );
                 }
-                // `ScrollModifierOperation` is a container modifier closed by `CONTAINER_END` (214).
-                scopes.push(if in_ignored {
-                    Scope::Ignored
+            }
+            RawOp::ParticleLoop(spec) => {
+                let mut body_eval = Vec::new();
+                let mut body_draws = Vec::new();
+                let mut local_theme = *theme_filter;
+                for c in children {
+                    let prev = body_eval.len();
+                    self.lower_node_into(
+                        c,
+                        &mut local_theme,
+                        cond_prefix,
+                        cond_sibling,
+                        parent_cond_uid,
+                        None,
+                        &mut body_eval,
+                        &mut body_draws,
+                        None,
+                    );
+                    for ev in &body_eval[prev..] {
+                        body_draws.push(RcDrawCommand::EvalOp(Box::new(ev.clone())));
+                    }
+                }
+                if !body_draws.is_empty() || parent_layout.is_some() {
+                    draw_out.push(RcDrawCommand::ParticleLoop {
+                        spec: spec.clone(),
+                        body: body_draws,
+                    });
                 } else {
-                    Scope::Transparent
-                });
-            }
-
-            opcode::MODIFIER_MARQUEE => {
-                let _iter = r.read_i32("marquee.iter")?;
-                let _mode = r.read_i32("marquee.mode")?;
-                let _rdelay = r.read_float_word("marquee.rdelay")?;
-                let _idelay = r.read_float_word("marquee.idelay")?;
-                let _spacing = r.read_float_word("marquee.spacing")?;
-                let _vel = r.read_float_word("marquee.vel")?;
-            }
-
-            opcode::MODIFIER_RIPPLE => {}
-
-            opcode::MODIFIER_COLLAPSIBLE_PRIORITY => {
-                let orientation = r.read_i32("cprio.orient")?;
-                let priority = r.read_float_word("cprio.priority")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.modifiers.push(RcModifier::CollapsiblePriority {
-                        orientation,
-                        priority,
+                    eval_out.push(RcEvalOp::ParticleLoop {
+                        spec: spec.clone(),
+                        body: body_eval,
                     });
                 }
             }
-
-            opcode::MODIFIER_ALIGN_BY => {
-                let _line = r.read_float_word("align_by.line")?;
-                let _flags = r.read_i32("align_by.flags")?;
-            }
-
-            opcode::MODIFIER_DRAW_CONTENT => {}
-
-            opcode::ACCESSIBILITY_SEMANTICS => {
-                let content_description_id = r.read_i32("sem.desc")?;
-                let role = r.read_u8("sem.role")? as i8 as i32;
-                let text_id = r.read_i32("sem.text")?;
-                let _state_desc_id = r.read_i32("sem.state_desc")?;
-                let _mode = r.read_u8("sem.mode")?;
-                let enabled = r.read_bool("sem.enabled")?;
-                let clickable = r.read_bool("sem.clickable")?;
-                if !in_ignored && let Some(node) = find_top_node_mut(&mut scopes) {
-                    node.semantics = Some(RcSemantics {
-                        content_description_id,
-                        role,
-                        text_id,
-                        clickable,
-                        enabled,
+            RawOp::ParticleCompare(spec) => {
+                let mut body_eval = Vec::new();
+                let mut body_draws = Vec::new();
+                let mut local_theme = *theme_filter;
+                for c in children {
+                    let prev = body_eval.len();
+                    self.lower_node_into(
+                        c,
+                        &mut local_theme,
+                        cond_prefix,
+                        cond_sibling,
+                        parent_cond_uid,
+                        None,
+                        &mut body_eval,
+                        &mut body_draws,
+                        None,
+                    );
+                    for ev in &body_eval[prev..] {
+                        body_draws.push(RcDrawCommand::EvalOp(Box::new(ev.clone())));
+                    }
+                }
+                if !body_draws.is_empty() || parent_layout.is_some() {
+                    draw_out.push(RcDrawCommand::ParticleCompare {
+                        spec: spec.clone(),
+                        body: body_draws,
+                    });
+                } else {
+                    eval_out.push(RcEvalOp::ParticleCompare {
+                        spec: spec.clone(),
+                        body: body_eval,
                     });
                 }
             }
-
-            // ----- Action containers & Actions -----
-            opcode::MODIFIER_CLICK => {
-                scopes.push(Scope::ActionList {
-                    target: ActionTarget::Click,
-                    actions: Vec::new(),
-                });
-            }
-
-            opcode::MODIFIER_MULTI_CLICK => {
-                let _click_type = r.read_i32("multi_click.type")?;
-                scopes.push(Scope::ActionList {
-                    target: ActionTarget::Click,
-                    actions: Vec::new(),
-                });
-            }
-
-            opcode::MODIFIER_TOUCH_DOWN => {
-                scopes.push(Scope::ActionList {
-                    target: ActionTarget::TouchDown,
-                    actions: Vec::new(),
-                });
-            }
-
-            opcode::MODIFIER_TOUCH_UP => {
-                scopes.push(Scope::ActionList {
-                    target: ActionTarget::TouchUp,
-                    actions: Vec::new(),
-                });
-            }
-
-            opcode::MODIFIER_TOUCH_CANCEL => {
-                scopes.push(Scope::ActionList {
-                    target: ActionTarget::TouchCancel,
-                    actions: Vec::new(),
-                });
-            }
-
-            opcode::RUN_ACTION => {
-                scopes.push(Scope::ActionList {
-                    target: ActionTarget::RunAction,
-                    actions: Vec::new(),
-                });
-            }
-
-            opcode::CLICK_AREA => {
-                let id = r.read_i32("click_area.id")?;
-                let content_description_id = r.read_i32("click_area.desc")?;
-                let left = r.read_float_word("click_area.l")?;
-                let top = r.read_float_word("click_area.t")?;
-                let right = r.read_float_word("click_area.r")?;
-                let bottom = r.read_float_word("click_area.b")?;
-                let metadata_id = r.read_i32("click_area.meta")?;
-                if !in_ignored {
-                    click_areas.push(RcClickArea {
-                        id,
-                        content_description_id,
-                        left,
-                        top,
-                        right,
-                        bottom,
-                        metadata_id,
-                    });
+            RawOp::FunctionDefine { id, arg_ids } => {
+                let mut body_eval = Vec::new();
+                let mut body_draws = Vec::new();
+                let mut local_theme = *theme_filter;
+                for c in children {
+                    let prev = body_eval.len();
+                    self.lower_node_into(
+                        c,
+                        &mut local_theme,
+                        cond_prefix,
+                        cond_sibling,
+                        parent_cond_uid,
+                        None,
+                        &mut body_eval,
+                        &mut body_draws,
+                        None,
+                    );
+                    for ev in &body_eval[prev..] {
+                        body_draws.push(RcDrawCommand::EvalOp(Box::new(ev.clone())));
+                    }
                 }
-            }
-
-            opcode::HOST_ACTION => {
-                let action_id = r.read_i32("host_action.id")?;
-                push_action(&mut scopes, RcAction::HostAction { action_id });
-            }
-
-            opcode::HOST_NAMED_ACTION => {
-                let name_text_id = r.read_i32("host_named.name")?;
-                let value_type = r.read_i32("host_named.type")?;
-                let value_id = r.read_i32("host_named.val")?;
-                push_action(
-                    &mut scopes,
-                    RcAction::HostNamedAction {
-                        name_text_id,
-                        value_type,
-                        value_id,
+                self.functions.insert(
+                    *id,
+                    RcFunctionDef {
+                        id: *id,
+                        arg_ids: arg_ids.clone(),
+                        body: body_eval,
+                        draw_body: body_draws,
                     },
                 );
             }
-
-            opcode::HOST_METADATA_ACTION => {
-                let action_id = r.read_i32("host_meta.id")?;
-                let metadata_text_id = r.read_i32("host_meta.meta")?;
-                push_action(
-                    &mut scopes,
-                    RcAction::HostMetadataAction {
-                        action_id,
-                        metadata_text_id,
-                    },
-                );
-            }
-
-            opcode::VALUE_INTEGER_CHANGE_ACTION => {
-                let target_id = r.read_i32("val_int_chg.target")?;
-                let value = r.read_i32("val_int_chg.val")?;
-                push_action(&mut scopes, RcAction::ValueIntChange { target_id, value });
-            }
-
-            opcode::VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => {
-                let target_id = unpack_long_id(r.read_i64("val_int_expr_chg.target")?);
-                let expr_id = unpack_long_id(r.read_i64("val_int_expr_chg.expr")?);
-                push_action(
-                    &mut scopes,
-                    RcAction::ValueIntExprChange { target_id, expr_id },
-                );
-            }
-
-            opcode::VALUE_FLOAT_CHANGE_ACTION => {
-                let target_id = r.read_i32("val_flt_chg.target")?;
-                let value = r.read_float_word("val_flt_chg.val")?;
-                push_action(&mut scopes, RcAction::ValueFloatChange { target_id, value });
-            }
-
-            opcode::VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => {
-                let target_id = r.read_i32("val_flt_expr_chg.target")?;
-                let expr_id = r.read_i32("val_flt_expr_chg.expr")?;
-                push_action(
-                    &mut scopes,
-                    RcAction::ValueFloatExprChange { target_id, expr_id },
-                );
-            }
-
-            opcode::VALUE_STRING_CHANGE_ACTION => {
-                let target_id = r.read_i32("val_str_chg.target")?;
-                let value_id = r.read_i32("val_str_chg.val")?;
-                push_action(
-                    &mut scopes,
-                    RcAction::ValueStringChange {
-                        target_id,
-                        value_id,
-                    },
-                );
-            }
-
-            // ----- Structural containers -----
-            opcode::CANVAS_OPERATIONS => {
-                scopes.push(Scope::Transparent);
-            }
-
-            opcode::CONDITIONAL_OPERATIONS => {
-                let cond_type = r.read_u8("cond.type")?;
-                let left = r.read_float_word("cond.left")?;
-                let right = r.read_float_word("cond.right")?;
-                let l = crate::expr::resolve_float(left, &floats);
-                let rv = crate::expr::resolve_float(right, &floats);
-                let taken = match cond_type {
-                    0 => l == rv,
-                    1 => l != rv,
-                    2 => l < rv,
-                    3 => l <= rv,
-                    4 => l > rv,
-                    5 => l >= rv,
-                    _ => true,
-                };
-                if in_ignored || !taken {
-                    scopes.push(Scope::Ignored);
-                } else {
-                    scopes.push(Scope::Transparent);
-                }
-            }
-
-            opcode::LOOP_START => {
-                let _idx_id = r.read_i32("loop.idx")?;
-                let _from = r.read_float_word("loop.from")?;
-                let _step = r.read_float_word("loop.step")?;
-                let _until = r.read_float_word("loop.until")?;
-                unsupported_ops.push(RcUnsupportedOp {
-                    opcode: op,
-                    name: opcode::name(op),
-                    offset: op_offset,
-                    note: "loop body evaluated once in prototype".into(),
-                });
-                scopes.push(Scope::Transparent);
-            }
-
-            opcode::LAYOUT_COMPUTE => {
-                let _ty = r.read_i32("layout_compute.type")?;
-                let _bounds = r.read_i32("layout_compute.bounds")?;
-                let _anim = r.read_bool("layout_compute.anim")?;
-                scopes.push(Scope::Ignored);
-            }
-
-            opcode::IMPULSE_START => {
-                let _dur = r.read_float_word("impulse.dur")?;
-                let _start = r.read_float_word("impulse.start")?;
-                scopes.push(Scope::Ignored);
-            }
-
-            opcode::IMPULSE_PROCESS => {
-                scopes.push(Scope::Ignored);
-            }
-
-            opcode::FUNCTION_DEFINE => {
-                let _id = r.read_i32("fn_def.id")?;
-                let argc = r.read_count("fn_def.argc", 64)?;
-                for _ in 0..argc {
-                    let _ = r.read_i32("fn_def.arg")?;
-                }
-                scopes.push(Scope::Ignored);
-            }
-
-            opcode::FUNCTION_CALL => {
-                let _id = r.read_i32("fn_call.id")?;
-                let argc = r.read_count("fn_call.argc", 128)?;
-                for _ in 0..argc {
-                    let _ = r.read_float_word("fn_call.arg")?;
-                }
-            }
-
-            opcode::REFERENCED_OPERATIONS => {
-                let _id = r.read_i32("ref_ops.id")?;
-                scopes.push(Scope::Ignored);
-            }
-
-            opcode::INCLUDE_REFERENCED_OPERATIONS => {
-                let _id = r.read_i32("inc_ref_ops.id")?;
-            }
-
-            opcode::MACRO_DEFINE => {
-                let _id = r.read_i32("macro_def.id")?;
-                let pc = r.read_count("macro_def.params", MAX_COLLECTION_ENTRIES)?;
-                for _ in 0..pc {
-                    let _ = r.read_i32("macro_def.param")?;
-                }
-                let _body = r.read_byte_array("macro_def.body", MAX_BLOB_BYTES)?;
-            }
-
-            opcode::MACRO_CALL => {
-                let _id = r.read_i32("macro_call.id")?;
-                let ac = r.read_count("macro_call.args", MAX_COLLECTION_ENTRIES)?;
-                for _ in 0..ac {
-                    let _ = r.read_i32("macro_call.arg")?;
-                }
-            }
-
-            opcode::MACRO_FOR_EACH => {
-                let _col = r.read_i32("macro_fe.col")?;
-                let _item = r.read_i32("macro_fe.item")?;
-                scopes.push(Scope::Ignored);
-            }
-
-            opcode::MACRO_ARGUMENT | opcode::MACRO_BLOCK => {
-                let _idx = r.read_i32("macro_arg_block.idx")?;
-                if op == opcode::MACRO_BLOCK {
-                    scopes.push(Scope::Ignored);
-                }
-            }
-
-            // ----- Paint & Canvas drawing -----
-            opcode::PAINT_VALUES => {
-                let count = r.read_count("paint.count", 4096)?;
-                let mut words = Vec::with_capacity(count);
-                for _ in 0..count {
-                    words.push(r.read_i32("paint.word")?);
-                }
-                if !in_ignored {
-                    apply_paint_bundle(&words, &mut paint)?;
-                }
-            }
-
-            opcode::MATRIX_SAVE => {
-                if !in_ignored {
-                    push_draw(&mut scopes, &mut implicit_canvas, RcDrawCommand::MatrixSave);
-                }
-            }
-
-            opcode::MATRIX_RESTORE => {
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::MatrixRestore,
-                    );
-                }
-            }
-
-            opcode::MATRIX_TRANSLATE => {
-                let dx = r.read_float_word("m_trans.dx")?;
-                let dy = r.read_float_word("m_trans.dy")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::MatrixTranslate { dx, dy },
-                    );
-                }
-            }
-
-            opcode::MATRIX_SCALE => {
-                let sx = r.read_float_word("m_scale.sx")?;
-                let sy = r.read_float_word("m_scale.sy")?;
-                let px = r.read_float_word("m_scale.px")?;
-                let py = r.read_float_word("m_scale.py")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::MatrixScale { sx, sy, px, py },
-                    );
-                }
-            }
-
-            opcode::MATRIX_ROTATE => {
-                let angle = r.read_float_word("m_rot.angle")?;
-                let px = r.read_float_word("m_rot.px")?;
-                let py = r.read_float_word("m_rot.py")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::MatrixRotate { angle, px, py },
-                    );
-                }
-            }
-
-            opcode::MATRIX_SKEW => {
-                let kx = r.read_float_word("m_skew.kx")?;
-                let ky = r.read_float_word("m_skew.ky")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::MatrixSkew { kx, ky },
-                    );
-                }
-            }
-
-            opcode::CLIP_RECT => {
-                let left = r.read_float_word("clip_rect.l")?;
-                let top = r.read_float_word("clip_rect.t")?;
-                let right = r.read_float_word("clip_rect.r")?;
-                let bottom = r.read_float_word("clip_rect.b")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::ClipRect {
-                            left,
-                            top,
-                            right,
-                            bottom,
-                        },
-                    );
-                }
-            }
-
-            opcode::CLIP_PATH => {
-                let raw = r.read_i32("clip_path.id")?;
-                let path_id = raw & 0x000f_ffff;
-                let region_op = raw >> 24;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::ClipPath { path_id, region_op },
-                    );
-                }
-            }
-
-            opcode::DRAW_RECT => {
-                let left = r.read_float_word("rect.l")?;
-                let top = r.read_float_word("rect.t")?;
-                let right = r.read_float_word("rect.r")?;
-                let bottom = r.read_float_word("rect.b")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawRect {
-                            left,
-                            top,
-                            right,
-                            bottom,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_ROUND_RECT => {
-                let left = r.read_float_word("rrect.l")?;
-                let top = r.read_float_word("rrect.t")?;
-                let right = r.read_float_word("rrect.r")?;
-                let bottom = r.read_float_word("rrect.b")?;
-                let rx = r.read_float_word("rrect.rx")?;
-                let ry = r.read_float_word("rrect.ry")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawRoundRect {
-                            left,
-                            top,
-                            right,
-                            bottom,
-                            rx,
-                            ry,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_CIRCLE => {
-                let cx = r.read_float_word("circle.cx")?;
-                let cy = r.read_float_word("circle.cy")?;
-                let radius = r.read_float_word("circle.r")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawCircle {
-                            cx,
-                            cy,
-                            radius,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_OVAL => {
-                let left = r.read_float_word("oval.l")?;
-                let top = r.read_float_word("oval.t")?;
-                let right = r.read_float_word("oval.r")?;
-                let bottom = r.read_float_word("oval.b")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawOval {
-                            left,
-                            top,
-                            right,
-                            bottom,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_LINE => {
-                let x1 = r.read_float_word("line.x1")?;
-                let y1 = r.read_float_word("line.y1")?;
-                let x2 = r.read_float_word("line.x2")?;
-                let y2 = r.read_float_word("line.y2")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawLine {
-                            x1,
-                            y1,
-                            x2,
-                            y2,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_ARC => {
-                let left = r.read_float_word("arc.l")?;
-                let top = r.read_float_word("arc.t")?;
-                let right = r.read_float_word("arc.r")?;
-                let bottom = r.read_float_word("arc.b")?;
-                let start_angle = r.read_float_word("arc.start")?;
-                let sweep_angle = r.read_float_word("arc.sweep")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawArc {
-                            left,
-                            top,
-                            right,
-                            bottom,
-                            start_angle,
-                            sweep_angle,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_SECTOR => {
-                let left = r.read_float_word("sector.l")?;
-                let top = r.read_float_word("sector.t")?;
-                let right = r.read_float_word("sector.r")?;
-                let bottom = r.read_float_word("sector.b")?;
-                let start_angle = r.read_float_word("sector.start")?;
-                let sweep_angle = r.read_float_word("sector.sweep")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawSector {
-                            left,
-                            top,
-                            right,
-                            bottom,
-                            start_angle,
-                            sweep_angle,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_PATH => {
-                let path_id = r.read_i32("draw_path.id")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawPath {
-                            path_id,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_TWEEN_PATH => {
-                let p1 = r.read_i32("draw_tween.p1")?;
-                let _p2 = r.read_i32("draw_tween.p2")?;
-                let _t = r.read_float_word("draw_tween.t")?;
-                let _s = r.read_float_word("draw_tween.start")?;
-                let _e = r.read_float_word("draw_tween.stop")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawPath {
-                            path_id: p1,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_TEXT_RUN => {
-                let text_id = r.read_i32("draw_text.id")?;
-                let start = r.read_i32("draw_text.start")?;
-                let end = r.read_i32("draw_text.end")?;
-                let _ctx_start = r.read_i32("draw_text.ctx_start")?;
-                let _ctx_end = r.read_i32("draw_text.ctx_end")?;
-                let x = r.read_float_word("draw_text.x")?;
-                let y = r.read_float_word("draw_text.y")?;
-                let rtl = r.read_bool("draw_text.rtl")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawText {
-                            text_id,
-                            start,
-                            end,
-                            x,
-                            y,
-                            rtl,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_TEXT_ANCHOR => {
-                let text_id = r.read_i32("draw_text_anc.id")?;
-                let x = r.read_float_word("draw_text_anc.x")?;
-                let y = r.read_float_word("draw_text_anc.y")?;
-                let pan_x = r.read_float_word("draw_text_anc.pan_x")?;
-                let pan_y = r.read_float_word("draw_text_anc.pan_y")?;
-                let flags = r.read_i32("draw_text_anc.flags")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawTextAnchored {
-                            text_id,
-                            x,
-                            y,
-                            pan_x,
-                            pan_y,
-                            flags,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_TEXT_ON_PATH => {
-                let _text_id = r.read_i32("dtop.text")?;
-                let _path_id = r.read_i32("dtop.path")?;
-                let _vo = r.read_float_word("dtop.vo")?;
-                let _ho = r.read_float_word("dtop.ho")?;
-                unsupported_ops.push(RcUnsupportedOp {
-                    opcode: op,
-                    name: opcode::name(op),
-                    offset: op_offset,
-                    note: "text on path not yet rendered".into(),
-                });
-            }
-
-            opcode::DRAW_TEXT_ON_CIRCLE => {
-                let _text_id = r.read_i32("dtoc.text")?;
-                let _cx = r.read_float_word("dtoc.cx")?;
-                let _cy = r.read_float_word("dtoc.cy")?;
-                let _rad = r.read_float_word("dtoc.rad")?;
-                let _sa = r.read_float_word("dtoc.sa")?;
-                let _wo = r.read_float_word("dtoc.wo")?;
-                let _align = r.read_u8("dtoc.align")?;
-                let _place = r.read_u8("dtoc.place")?;
-                unsupported_ops.push(RcUnsupportedOp {
-                    opcode: op,
-                    name: opcode::name(op),
-                    offset: op_offset,
-                    note: "text on circle not yet rendered".into(),
-                });
-            }
-
-            opcode::DRAW_BITMAP => {
-                let image_id = r.read_i32("draw_bm.id")?;
-                let left = r.read_float_word("draw_bm.l")?;
-                let top = r.read_float_word("draw_bm.t")?;
-                let right = r.read_float_word("draw_bm.r")?;
-                let bottom = r.read_float_word("draw_bm.b")?;
-                let _cd = r.read_i32("draw_bm.cd")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawBitmap {
-                            image_id,
-                            left,
-                            top,
-                            right,
-                            bottom,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_BITMAP_INT => {
-                let image_id = r.read_i32("draw_bmi.id")?;
-                let sl = r.read_i32("draw_bmi.sl")? as f32;
-                let st = r.read_i32("draw_bmi.st")? as f32;
-                let sr = r.read_i32("draw_bmi.sr")? as f32;
-                let sb = r.read_i32("draw_bmi.sb")? as f32;
-                let dl = r.read_i32("draw_bmi.dl")? as f32;
-                let dt = r.read_i32("draw_bmi.dt")? as f32;
-                let dr = r.read_i32("draw_bmi.dr")? as f32;
-                let db = r.read_i32("draw_bmi.db")? as f32;
-                let _cd = r.read_i32("draw_bmi.cd")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawBitmapScaled {
-                            image_id,
-                            src_left: FloatWord::literal(sl),
-                            src_top: FloatWord::literal(st),
-                            src_right: FloatWord::literal(sr),
-                            src_bottom: FloatWord::literal(sb),
-                            dst_left: FloatWord::literal(dl),
-                            dst_top: FloatWord::literal(dt),
-                            dst_right: FloatWord::literal(dr),
-                            dst_bottom: FloatWord::literal(db),
-                            scale_type: 6,
-                            scale_factor: FloatWord::literal(1.0),
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_BITMAP_SCALED => {
-                let image_id = r.read_i32("draw_bms.id")?;
-                let src_left = r.read_float_word("draw_bms.sl")?;
-                let src_top = r.read_float_word("draw_bms.st")?;
-                let src_right = r.read_float_word("draw_bms.sr")?;
-                let src_bottom = r.read_float_word("draw_bms.sb")?;
-                let dst_left = r.read_float_word("draw_bms.dl")?;
-                let dst_top = r.read_float_word("draw_bms.dt")?;
-                let dst_right = r.read_float_word("draw_bms.dr")?;
-                let dst_bottom = r.read_float_word("draw_bms.db")?;
-                let scale_type = r.read_i32("draw_bms.scale_type")?;
-                let scale_factor = r.read_float_word("draw_bms.scale_factor")?;
-                let _cd = r.read_i32("draw_bms.cd")?;
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawBitmapScaled {
-                            image_id,
-                            src_left,
-                            src_top,
-                            src_right,
-                            src_bottom,
-                            dst_left,
-                            dst_top,
-                            dst_right,
-                            dst_bottom,
-                            scale_type,
-                            scale_factor,
-                            paint: paint.clone(),
-                        },
-                    );
-                }
-            }
-
-            opcode::DRAW_CONTENT => {
-                if !in_ignored {
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::DrawContent,
-                    );
-                }
-            }
-
-            opcode::DRAW_TO_BITMAP => {
-                let _bm_id = r.read_i32("draw_to_bm.id")?;
-                let _mode = r.read_i32("draw_to_bm.mode")?;
-                let _color = r.read_i32("draw_to_bm.color")?;
-                unsupported_ops.push(RcUnsupportedOp {
-                    opcode: op,
-                    name: opcode::name(op),
-                    offset: op_offset,
-                    note: "offscreen DrawToBitmap not yet supported".into(),
-                });
-            }
-
-            opcode::DATA_SHADER => {
-                let _sid = r.read_i32("shader.id")?;
-                let _tid = r.read_i32("shader.tid")?;
-                let sizes = r.read_u32("shader.sizes")?;
-                let fc = (sizes & 0xff) as usize;
-                let ic = ((sizes >> 8) & 0xff) as usize;
-                let bc = ((sizes >> 16) & 0xff) as usize;
-                for _ in 0..fc {
-                    let _ = r.read_utf8("shader.fu.name")?;
-                    let n = r.read_count("shader.fu.n", 1024)?;
-                    for _ in 0..n {
-                        let _ = r.read_float_word("shader.fu.v")?;
-                    }
-                }
-                for _ in 0..ic {
-                    let _ = r.read_utf8("shader.iu.name")?;
-                    let n = r.read_count("shader.iu.n", 1024)?;
-                    for _ in 0..n {
-                        let _ = r.read_i32("shader.iu.v")?;
-                    }
-                }
-                for _ in 0..bc {
-                    let _ = r.read_utf8("shader.bu.name")?;
-                    let _ = r.read_i32("shader.bu.id")?;
-                }
-                unsupported_ops.push(RcUnsupportedOp {
-                    opcode: op,
-                    name: opcode::name(op),
-                    offset: op_offset,
-                    note: "AGSL runtime shader not supported in GPUI prototype".into(),
-                });
-            }
-
-            opcode::MATRIX_CONSTANT => {
-                let _id = r.read_i32("mconst.id")?;
-                let _ty = r.read_i32("mconst.ty")?;
-                let n = r.read_count("mconst.n", 16)?;
-                for _ in 0..n {
-                    let _ = r.read_float_word("mconst.v")?;
-                }
-            }
-
-            opcode::MATRIX_EXPRESSION => {
-                let _id = r.read_i32("mexpr.id")?;
-                let _ty = r.read_i32("mexpr.ty")?;
-                let n = r.read_count("mexpr.n", 64)?;
-                for _ in 0..n {
-                    let _ = r.read_float_word("mexpr.v")?;
-                }
-            }
-
-            opcode::MATRIX_VECTOR_MATH => {
-                let _ty = r.read_u16("mvm.ty")?;
-                let _mid = r.read_i32("mvm.mid")?;
-                let oc = r.read_count("mvm.oc", 8)?;
-                for _ in 0..oc {
-                    let _ = r.read_i32("mvm.o")?;
-                }
-                let ic = r.read_count("mvm.ic", 8)?;
-                for _ in 0..ic {
-                    let _ = r.read_float_word("mvm.i")?;
-                }
-            }
-
-            opcode::MATRIX_FROM_PATH => {
-                let _pid = r.read_i32("mfp.pid")?;
-                let _pct = r.read_float_word("mfp.pct")?;
-                let _vo = r.read_float_word("mfp.vo")?;
-                let _flags = r.read_i32("mfp.flags")?;
-            }
-
-            opcode::COMPONENT_START => {
-                let _ty = r.read_i32("comp_start.ty")?;
-                let _id = r.read_i32("comp_start.id")?;
-                let _w = r.read_float_word("comp_start.w")?;
-                let _h = r.read_float_word("comp_start.h")?;
-            }
-
-            opcode3d::DEFINE_MESH_3D
-            | opcode3d::SET_CAMERA_3D
-            | opcode3d::MATRIX_3D_OP
-            | opcode3d::DRAW_MESH_3D
-            | opcode3d::PAINT_3D_STATE
-            | opcode3d::SET_LIGHTS_3D
-            | opcode3d::VECTOR_EXPRESSION
-            | opcode3d::MESH_EXPRESSION_3D
-            | opcode3d::SET_TEXTURE_3D
-            | opcode3d::MESH_PRIMITIVE_3D => {
-                if !options.enable_3d {
-                    return Err(WireError::Unsupported {
-                        opcode: op,
-                        name: opcode::name(op),
-                        offset: op_offset,
-                        reason: "draft 3D extension is disabled (DecodeOptions::enable_3d = false)"
-                            .into(),
-                    });
-                }
-                let cmd = decode_3d_command(op, &mut r, &paint, &mut uses_moving_system_vars)?;
-                if !in_ignored {
-                    has_3d = true;
-                    match &cmd {
-                        Rc3DCommand::DefineMesh { .. }
-                        | Rc3DCommand::MeshPrimitive { .. }
-                        | Rc3DCommand::MeshExpression { .. } => {
-                            three_d_mesh_count += 1;
-                        }
-                        Rc3DCommand::DrawMesh { .. } => {
-                            three_d_draw_count += 1;
-                        }
-                        Rc3DCommand::VectorExpression {
-                            id,
-                            dimension,
-                            flags,
-                            program,
-                        } => {
-                            // Also register top-level vector expressions so declarative layout
-                            // nodes can read their outputs during snapshot evaluation.
-                            if scopes.is_empty() {
-                                vector_expressions.push(RcVectorExpr {
-                                    id: *id,
-                                    dimension: *dimension,
-                                    flags: *flags,
-                                    program: program.clone(),
-                                });
-                            }
-                        }
-                        _ => {}
-                    }
-                    push_draw(
-                        &mut scopes,
-                        &mut implicit_canvas,
-                        RcDrawCommand::ThreeD(cmd),
-                    );
-                }
-            }
-
-            other => {
-                return Err(WireError::Unsupported {
-                    opcode: other,
-                    name: opcode::name(other),
-                    offset: op_offset,
-                    reason: format!("no wire decoder for opcode {other}"),
-                });
-            }
+            _ => {}
         }
     }
 
-    // Drain any unclosed scopes gracefully.
-    while let Some(popped) = scopes.pop() {
-        if let Scope::Node(node) = popped {
-            if let Some(parent) = find_top_node_mut(&mut scopes) {
-                parent.children.push(node);
-            } else if root.is_none() {
-                root = Some(node);
+    fn populate_layout_node(
+        &mut self,
+        node: &mut RcNode,
+        children: &[LinkedNode],
+        inherited_theme: i32,
+        cond_prefix: &str,
+        cond_sibling: &mut usize,
+        parent_cond_uid: Option<usize>,
+    ) {
+        let mut local_theme = inherited_theme;
+        let mut local_eval = Vec::new();
+        let mut local_draws = Vec::new();
+        for c in children {
+            let prev_eval = local_eval.len();
+            self.lower_node_into(
+                c,
+                &mut local_theme,
+                cond_prefix,
+                cond_sibling,
+                parent_cond_uid,
+                Some(node),
+                &mut local_eval,
+                &mut local_draws,
+                None,
+            );
+            // If this is a canvas/content node and we added inline eval ops alongside draws,
+            // mirror them in draw order so canvas draws see updated expressions/texts.
+            if matches!(
+                node.kind,
+                RcNodeKind::Canvas | RcNodeKind::CanvasContent | RcNodeKind::Box { .. }
+            ) {
+                for ev in &local_eval[prev_eval..] {
+                    local_draws.push(RcDrawCommand::EvalOp(Box::new(ev.clone())));
+                }
             }
+        }
+        node.eval_ops.extend(local_eval.clone());
+        // Hoist pure state operations from root/content scopes into document-level eval_ops
+        // (matching RcPlayerState.applyLayoutContentStateOperations!).
+        if matches!(
+            node.kind,
+            RcNodeKind::Root | RcNodeKind::Content | RcNodeKind::Canvas | RcNodeKind::CanvasContent
+        ) {
+            self.eval_ops.extend(local_eval);
+        }
+        node.draw_commands.extend(local_draws);
+    }
+
+    fn attach_layout_node(&mut self, node: RcNode, parent_layout: Option<&mut RcNode>) {
+        if let Some(parent) = parent_layout {
+            parent.children.push(node);
+        } else if self.root.is_none() {
+            self.root = Some(node);
+        } else if let Some(ref mut r) = self.root {
+            r.children.push(node);
         }
     }
 
-    let final_root = match (root, implicit_canvas) {
-        (Some(mut r_node), Some(canvas)) => {
-            r_node.children.insert(0, canvas);
-            r_node
+    fn lower_action_children(&mut self, children: &[LinkedNode]) -> Vec<RcAction> {
+        let mut actions = Vec::new();
+        let mut dummy_eval = Vec::new();
+        let mut dummy_draws = Vec::new();
+        let mut theme = -1;
+        let mut cond_sib = 0;
+        for c in children {
+            self.lower_node_into(
+                c,
+                &mut theme,
+                "",
+                &mut cond_sib,
+                None,
+                None,
+                &mut dummy_eval,
+                &mut dummy_draws,
+                Some(&mut actions),
+            );
         }
-        (Some(r_node), None) => r_node,
-        (None, Some(canvas)) => {
-            let mut r_node = RcNode::new(0, RcNodeKind::Root);
-            r_node.children.push(canvas);
-            r_node
-        }
-        (None, None) => RcNode::new(0, RcNodeKind::Root),
-    };
+        actions
+    }
 
-    Ok(RcDocument {
-        header,
-        root: final_root,
-        texts,
-        floats,
-        integers,
-        booleans,
-        longs,
-        colors,
-        dark_colors,
-        named_variables,
-        float_expressions,
-        int_expressions,
-        color_expressions,
-        color_attributes,
-        text_ops,
-        id_lists,
-        float_lists,
-        bitmaps,
-        paths,
-        click_areas,
-        component_values,
-        vector_expressions,
-        operation_count,
-        unsupported_ops,
-        uses_moving_system_vars,
-        has_3d,
-        three_d_draw_count,
-        three_d_mesh_count,
-    })
+    fn resolve_core_text(&self, text_id: i32, own: &RawTextStyle) -> (i32, RcTextProps) {
+        let mut merged = RawTextStyle::default();
+        if let Some(&style_id) = own.ints.get(&text_prop::TEXT_STYLE_ID)
+            && style_id != -1
+            && let Some(parent_style) = self.text_styles.get(&style_id)
+        {
+            merged = parent_style.clone();
+        }
+        merged.ints.extend(own.ints.iter().map(|(&k, &v)| (k, v)));
+        merged
+            .floats
+            .extend(own.floats.iter().map(|(&k, &v)| (k, v)));
+        merged.bools.extend(own.bools.iter().map(|(&k, &v)| (k, v)));
+
+        let comp_id = merged
+            .ints
+            .get(&text_prop::COMPONENT_ID)
+            .copied()
+            .unwrap_or(-1);
+        let mut props = RcTextProps {
+            is_core_text: true,
+            text_id,
+            ..Default::default()
+        };
+        if let Some(&c) = merged.ints.get(&text_prop::COLOR) {
+            props.color_argb = c as u32;
+        }
+        if let Some(&cid) = merged.ints.get(&text_prop::COLOR_ID)
+            && cid >= 0
+        {
+            props.color_id = Some(cid);
+        }
+        if let Some(&fs) = merged.floats.get(&text_prop::FONT_SIZE) {
+            props.font_size = fs;
+        }
+        if let Some(&style) = merged.ints.get(&text_prop::FONT_STYLE) {
+            props.font_style = style;
+        }
+        if let Some(&fw) = merged.floats.get(&text_prop::FONT_WEIGHT) {
+            props.font_weight = fw;
+        }
+        if let Some(&ff) = merged.ints.get(&text_prop::FONT_FAMILY) {
+            props.font_family_id = ff;
+        }
+        if let Some(&ta) = merged.ints.get(&text_prop::TEXT_ALIGN) {
+            props.text_align = ta;
+        }
+        if let Some(&ov) = merged.ints.get(&text_prop::OVERFLOW) {
+            props.overflow = ov;
+        }
+        if let Some(&ml) = merged.ints.get(&text_prop::MAX_LINES)
+            && ml > 0
+        {
+            props.max_lines = ml;
+        }
+        props.letter_spacing = merged.floats.get(&text_prop::LETTER_SPACING).copied();
+        props.line_height_add = merged.floats.get(&text_prop::LINE_HEIGHT_ADD).copied();
+        props.line_height_mult = merged
+            .floats
+            .get(&text_prop::LINE_HEIGHT_MULTIPLIER)
+            .copied();
+        props.underline = merged
+            .bools
+            .get(&text_prop::UNDERLINE)
+            .copied()
+            .unwrap_or(false);
+        props.strikethrough = merged
+            .bools
+            .get(&text_prop::STRIKETHROUGH)
+            .copied()
+            .unwrap_or(false);
+        props.autosize = merged
+            .bools
+            .get(&text_prop::AUTOSIZE)
+            .copied()
+            .unwrap_or(false);
+        props.min_font_size = merged.floats.get(&text_prop::MIN_FONT_SIZE).copied();
+        props.max_font_size = merged.floats.get(&text_prop::MAX_FONT_SIZE).copied();
+        (comp_id, props)
+    }
+
+    fn finish(self) -> RcDocument {
+        let final_root = match (self.root, self.implicit_canvas) {
+            (Some(mut r_node), Some(canvas)) => {
+                r_node.children.insert(0, canvas);
+                r_node
+            }
+            (Some(r_node), None) => r_node,
+            (None, Some(canvas)) => {
+                let mut r_node = RcNode::new(0, RcNodeKind::Root);
+                r_node.children.push(canvas);
+                r_node
+            }
+            (None, None) => RcNode::new(0, RcNodeKind::Root),
+        };
+        RcDocument {
+            header: self.header,
+            root: final_root,
+            texts: self.texts,
+            floats: self.floats,
+            integers: self.integers,
+            booleans: self.booleans,
+            longs: self.longs,
+            colors: self.colors,
+            dark_colors: self.dark_colors,
+            named_variables: self.named_variables,
+            float_expressions: self.float_expressions,
+            int_expressions: self.int_expressions,
+            color_expressions: self.color_expressions,
+            color_attributes: self.color_attributes,
+            text_ops: self.text_ops,
+            id_lists: self.id_lists,
+            id_maps: self.id_maps,
+            float_lists: self.float_lists,
+            dynamic_float_list_ids: self.dynamic_float_list_ids,
+            bitmaps: self.bitmaps,
+            fonts: self.fonts,
+            bitmap_fonts: self.bitmap_fonts,
+            binary_data: self.binary_data,
+            rc_doc_mappings: self.rc_doc_mappings,
+            paths: self.paths,
+            matrices: self.matrices,
+            meshes_2d: self.meshes_2d,
+            sounds: self.sounds,
+            sound_expressions: self.sound_expressions,
+            shaders: self.shaders,
+            particle_defines: self.particle_defines,
+            functions: self.functions,
+            touch_expressions: self.touch_expressions,
+            click_areas: self.click_areas,
+            component_values: self.component_values,
+            vector_expressions: self.vector_expressions,
+            root_content_behavior: self.root_content_behavior,
+            eval_ops: self.eval_ops,
+            raw_opcodes: self.raw_opcodes,
+            linked_op_count: self.linked_op_count,
+            drawn_component_names: self.drawn_component_names,
+            animation_specs: self.animation_specs,
+            impulse_records: self.impulse_records,
+            semantics_records: self.semantics_records,
+            declared_path_ids: self.declared_path_ids,
+            declared_tween_ids: self.declared_tween_ids,
+            component_bindings: self.component_bindings,
+            conditional_tree: self.conditional_tree,
+            operation_count: self.operation_count,
+            unsupported_ops: Vec::new(),
+            uses_moving_system_vars: self.uses_moving_system_vars,
+            has_3d: self.has_3d,
+            three_d_draw_count: self.three_d_draw_count,
+            three_d_mesh_count: self.three_d_mesh_count,
+        }
+    }
 }
+
+// ---------------------------------------------------------------------------
+// Draft 3D extension decoding
+// ---------------------------------------------------------------------------
 
 const MAX_3D_INDICES: usize = 600_000;
 const MAX_3D_VERT_FLOATS: usize = 3 * 200_000;
@@ -2394,26 +5162,15 @@ const MAX_3D_EXPRESSION: usize = 4096;
 const MAX_3D_GROUP: usize = 8;
 const MAX_3D_VECTOR_PROGRAM: usize = 512;
 
-fn scan_moving_word(word: FloatWord, uses_moving: &mut bool) {
-    if let Some(ref_id) = word.reference_id()
-        && system_var::is_moving(ref_id)
-    {
-        *uses_moving = true;
-    }
-}
-
 fn read_3d_words(
     r: &mut WireReader<'_>,
     field: &str,
     max: usize,
-    uses_moving: &mut bool,
 ) -> Result<Vec<FloatWord>, WireError> {
     let count = r.read_count(field, max)?;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
-        let w = r.read_float_word(field)?;
-        scan_moving_word(w, uses_moving);
-        out.push(w);
+        out.push(r.read_float_word(field)?);
     }
     Ok(out)
 }
@@ -2430,28 +5187,19 @@ fn read_3d_literal_floats(
     Ok(out)
 }
 
-fn read_3d_group(
-    r: &mut WireReader<'_>,
-    field: &str,
-    uses_moving: &mut bool,
-) -> Result<Vec<Vec<FloatWord>>, WireError> {
+fn read_3d_group(r: &mut WireReader<'_>, field: &str) -> Result<Vec<Vec<FloatWord>>, WireError> {
     let count = r.read_count(field, MAX_3D_GROUP)?;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
-        out.push(read_3d_words(r, field, MAX_3D_EXPRESSION, uses_moving)?);
+        out.push(read_3d_words(r, field, MAX_3D_EXPRESSION)?);
     }
     Ok(out)
 }
 
-fn decode_3d_command(
-    op: u8,
-    r: &mut WireReader<'_>,
-    paint: &RcPaint,
-    uses_moving: &mut bool,
-) -> Result<Rc3DCommand, WireError> {
+fn decode_3d_command(op: u8, r: &mut WireReader<'_>) -> Result<Rc3DCommand, WireError> {
     match op {
         opcode3d::DEFINE_MESH_3D => {
-            let id = r.read_i32("mesh3d.id")?;
+            let id = r.read_declared_id("mesh3d.id")?;
             let index_count = r.read_count("mesh3d.indices", MAX_3D_INDICES)?;
             if !index_count.is_multiple_of(3) {
                 return Err(r.malformed(format!(
@@ -2501,35 +5249,24 @@ fn decode_3d_command(
                 uv,
             })
         }
-        opcode3d::SET_CAMERA_3D => {
-            let projection = r.read_i32("cam3d.projection")?;
-            let proj_params = read_3d_words(r, "cam3d.proj_params", 16, uses_moving)?;
-            let view_params = read_3d_words(r, "cam3d.view_params", 16, uses_moving)?;
-            Ok(Rc3DCommand::SetCamera {
-                projection,
-                proj_params,
-                view_params,
-            })
-        }
-        opcode3d::MATRIX_3D_OP => {
-            let sub = r.read_i32("mat3d.sub")?;
-            let args = read_3d_words(r, "mat3d.args", 16, uses_moving)?;
-            Ok(Rc3DCommand::MatrixOp { sub, args })
-        }
-        opcode3d::DRAW_MESH_3D => {
-            let mesh_id = r.read_i32("draw3d.mesh_id")?;
-            let mode = r.read_i32("draw3d.mode")?;
-            Ok(Rc3DCommand::DrawMesh {
-                mesh_id,
-                mode,
-                paint: paint.clone(),
-            })
-        }
-        opcode3d::PAINT_3D_STATE => {
-            let sub = r.read_i32("paint3d.sub")?;
-            let params = read_3d_words(r, "paint3d.params", 8, uses_moving)?;
-            Ok(Rc3DCommand::PaintState { sub, params })
-        }
+        opcode3d::SET_CAMERA_3D => Ok(Rc3DCommand::SetCamera {
+            projection: r.read_i32("cam3d.projection")?,
+            proj_params: read_3d_words(r, "cam3d.proj_params", 16)?,
+            view_params: read_3d_words(r, "cam3d.view_params", 16)?,
+        }),
+        opcode3d::MATRIX_3D_OP => Ok(Rc3DCommand::MatrixOp {
+            sub: r.read_i32("mat3d.sub")?,
+            args: read_3d_words(r, "mat3d.args", 16)?,
+        }),
+        opcode3d::DRAW_MESH_3D => Ok(Rc3DCommand::DrawMesh {
+            mesh_id: r.read_id("draw3d.mesh_id")?,
+            mode: r.read_i32("draw3d.mode")?,
+            paint: RcPaint::default(),
+        }),
+        opcode3d::PAINT_3D_STATE => Ok(Rc3DCommand::PaintState {
+            sub: r.read_i32("paint3d.sub")?,
+            params: read_3d_words(r, "paint3d.params", 8)?,
+        }),
         opcode3d::SET_LIGHTS_3D => {
             let count = r.read_count("lights3d.count", MAX_3D_LIGHTS)?;
             let mut types = Vec::with_capacity(count);
@@ -2538,7 +5275,7 @@ fn decode_3d_command(
                 types.push(r.read_i32("lights3d.type")?);
                 colors.push(r.read_u32("lights3d.color")?);
             }
-            let params = read_3d_words(r, "lights3d.params", MAX_3D_LIGHTS * 4, uses_moving)?;
+            let params = read_3d_words(r, "lights3d.params", MAX_3D_LIGHTS * 4)?;
             Ok(Rc3DCommand::SetLights {
                 types,
                 colors,
@@ -2546,7 +5283,7 @@ fn decode_3d_command(
             })
         }
         opcode3d::VECTOR_EXPRESSION => {
-            let id = r.read_i32("vec_expr.id")?;
+            let id = r.read_declared_id("vec_expr.id")?;
             let dimension = r.read_u8("vec_expr.dimension")?;
             if !(1..=4).contains(&dimension) {
                 return Err(r.malformed(format!(
@@ -2562,9 +5299,7 @@ fn decode_3d_command(
             }
             let mut program = Vec::with_capacity(length);
             for _ in 0..length {
-                let w = r.read_float_word("vec_expr.word")?;
-                scan_moving_word(w, uses_moving);
-                program.push(w);
+                program.push(r.read_float_word("vec_expr.word")?);
             }
             Ok(Rc3DCommand::VectorExpression {
                 id,
@@ -2574,13 +5309,13 @@ fn decode_3d_command(
             })
         }
         opcode3d::MESH_EXPRESSION_3D => {
-            let id = r.read_i32("mesh_expr.id")?;
+            let id = r.read_declared_id("mesh_expr.id")?;
             let surface_type = r.read_i32("mesh_expr.type")?;
             let flags = r.read_i32("mesh_expr.flags")?;
-            let params = read_3d_words(r, "mesh_expr.params", MAX_3D_EXPRESSION, uses_moving)?;
-            let position = read_3d_group(r, "mesh_expr.position", uses_moving)?;
-            let normal = read_3d_group(r, "mesh_expr.normal", uses_moving)?;
-            let uv = read_3d_group(r, "mesh_expr.uv", uses_moving)?;
+            let params = read_3d_words(r, "mesh_expr.params", MAX_3D_EXPRESSION)?;
+            let position = read_3d_group(r, "mesh_expr.position")?;
+            let normal = read_3d_group(r, "mesh_expr.normal")?;
+            let uv = read_3d_group(r, "mesh_expr.uv")?;
             let needed = match surface_type {
                 three_d::SURFACE_HEIGHT_FIELD => 8,
                 three_d::SURFACE_SPHERE => 3,
@@ -2614,25 +5349,18 @@ fn decode_3d_command(
                 uv,
             })
         }
-        opcode3d::SET_TEXTURE_3D => {
-            let bitmap_id = r.read_i32("tex3d.bitmap_id")?;
-            Ok(Rc3DCommand::SetTexture { bitmap_id })
-        }
+        opcode3d::SET_TEXTURE_3D => Ok(Rc3DCommand::SetTexture {
+            bitmap_id: r.read_id("tex3d.bitmap_id")?,
+        }),
         opcode3d::MESH_PRIMITIVE_3D => {
-            let id = r.read_i32("prim3d.id")?;
+            let id = r.read_declared_id("prim3d.id")?;
             let prim_type = r.read_i32("prim3d.type")?;
             let segments = r.read_float_word("prim3d.segments")?;
-            scan_moving_word(segments, uses_moving);
             let flags = r.read_i32("prim3d.flags")?;
             let ch_count = r.read_count("prim3d.channels", MAX_3D_CHANNELS)?;
             let mut channels = Vec::with_capacity(ch_count);
             for _ in 0..ch_count {
-                channels.push(read_3d_words(
-                    r,
-                    "prim3d.channel",
-                    MAX_3D_VERT_FLOATS,
-                    uses_moving,
-                )?);
+                channels.push(read_3d_words(r, "prim3d.channel", MAX_3D_VERT_FLOATS)?);
             }
             Ok(Rc3DCommand::MeshPrimitive {
                 id,
@@ -2744,7 +5472,15 @@ fn read_text_style_properties(r: &mut WireReader<'_>) -> Result<RawTextStyle, Wi
     for _ in 0..count {
         let id = r.read_u8("text_style.prop.id")?;
         match id {
-            1 | 2 | 3 | 4 | 6 | 8 | 9 | 10 | 11 | 15 | 16 | 17 | 23 | 24 => {
+            text_prop::COMPONENT_ID | text_prop::ANIMATION_ID => {
+                let v = r.read_declared_id("text_style.prop.id")?;
+                style.ints.insert(id, v);
+            }
+            text_prop::COLOR_ID | text_prop::FONT_FAMILY | text_prop::TEXT_STYLE_ID => {
+                let v = r.read_id("text_style.prop.ref")?;
+                style.ints.insert(id, v);
+            }
+            3 | 6 | 9 | 10 | 11 | 15 | 16 | 17 | 23 => {
                 let v = r.read_i32("text_style.prop.int")?;
                 style.ints.insert(id, v);
             }
@@ -2827,6 +5563,7 @@ fn apply_paint_bundle(words: &[i32], paint: &mut RcPaint) -> Result<(), WireErro
                 coord_words,
                 tile_mode,
             });
+            paint.shader_id = None;
             i += arg_count;
             continue;
         }
@@ -2871,6 +5608,9 @@ fn apply_paint_bundle(words: &[i32], paint: &mut RcPaint) -> Result<(), WireErro
                 paint.color_id = Some(words[i]);
                 paint.gradient = None;
             }
+            paint_cmd::SHADER => {
+                paint.shader_id = if words[i] == 0 { None } else { Some(words[i]) };
+            }
             paint_cmd::STROKE_WIDTH => paint.stroke_width = FloatWord(words[i] as u32),
             paint_cmd::STROKE_CAP => paint.stroke_cap = hi,
             paint_cmd::STROKE_JOIN => paint.stroke_join = hi,
@@ -2884,28 +5624,6 @@ fn apply_paint_bundle(words: &[i32], paint: &mut RcPaint) -> Result<(), WireErro
         i += arg_count;
     }
     Ok(())
-}
-
-fn find_top_node_mut(scopes: &mut [Scope]) -> Option<&mut RcNode> {
-    scopes.iter_mut().rev().find_map(|s| match s {
-        Scope::Node(n) => Some(n),
-        _ => None,
-    })
-}
-
-fn push_action(scopes: &mut [Scope], action: RcAction) {
-    if let Some(Scope::ActionList { actions, .. }) = scopes.last_mut() {
-        actions.push(action);
-    }
-}
-
-fn push_draw(scopes: &mut [Scope], implicit_canvas: &mut Option<RcNode>, cmd: RcDrawCommand) {
-    if let Some(node) = find_top_node_mut(scopes) {
-        node.draw_commands.push(cmd);
-    } else {
-        let canvas = implicit_canvas.get_or_insert_with(|| RcNode::new(-1, RcNodeKind::Canvas));
-        canvas.draw_commands.push(cmd);
-    }
 }
 
 fn unpack_long_id(v: i64) -> i32 {

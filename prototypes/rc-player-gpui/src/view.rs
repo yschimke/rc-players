@@ -1,31 +1,45 @@
 //! GPUI [`Render`] view (`RcPlayerView`) that lowers a Remote Compose document tree directly into
-//! idiomatic GPUI declarative elements (`div`, `img`, and [`RcCanvasElement`]).
+//! idiomatic GPUI declarative elements (`div`, `img`), custom layout elements (`RcBoxElement`,
+//! `RcFitBoxElement`, `RcCollapsibleElement`, `RcTrackedComponent`), and [`RcCanvasElement`].
 //!
 //! Layout is delegated to GPUI's Taffy engine, hit-testing and event dispatch to GPUI's
-//! interactive element listeners, scrolling to GPUI scroll containers, and frame scheduling for
-//! animated documents to `window.on_next_frame`.
+//! interactive element listeners, scrolling to retained GPUI [`ScrollHandle`] containers, and
+//! frame scheduling for animated documents to `window.on_next_frame`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::panic::Location;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement, IntoElement, Length, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ParentElement, Pixels, Point, Position, Render, ScrollDelta,
-    ScrollEvent, StatefulInteractiveElement, Style, Styled, StyledImage, Subscription, Window, div,
-    img, point, px, relative,
+    AnyElement, App, AvailableSpace, Bounds, BoxShadow, Context, Div, Element, ElementId, Entity,
+    Font, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, InteractiveElement,
+    IntoElement, LayoutId, Length, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, ParentElement, Pixels, Point, Position, Render, ScrollDelta, ScrollEvent,
+    ScrollHandle, ShapedLine, SharedString, Size, StatefulInteractiveElement, StrikethroughStyle,
+    Style, Styled, StyledImage, Subscription, TextRun, UnderlineStyle, Window, div, img, point, px,
+    relative, size,
 };
 
 use crate::canvas::RcCanvasElement;
+use crate::decoder::decode_document;
 use crate::expr::pack_argb;
 use crate::model::*;
-use crate::state::{RcDocumentState, RcFrameSnapshot, argb_to_hsla, argb_with_alpha};
-use crate::wire::{dim_type, positioning, visibility};
+use crate::runtime::wrap_ahem_text;
+use crate::state::{
+    RcDocumentState, RcFrameSnapshot, RcLaidOutComponent, RcVisibility, argb_to_hsla,
+    argb_with_alpha,
+};
+use crate::wire::{click_type, dim_type, positioning, visibility};
 
 /// Stateful GPUI view observing an [`Entity<RcDocumentState>`] and rendering it into GPUI elements.
 pub struct RcPlayerView {
     state: Entity<RcDocumentState>,
     interactive_3d: bool,
     drag_anchor: Option<Point<Pixels>>,
+    scroll_handles: HashMap<i32, ScrollHandle>,
+    conformance_mode: bool,
     _subscription: Subscription,
 }
 
@@ -38,6 +52,8 @@ impl RcPlayerView {
             state,
             interactive_3d: false,
             drag_anchor: None,
+            scroll_handles: HashMap::new(),
+            conformance_mode: false,
             _subscription: subscription,
         }
     }
@@ -48,18 +64,32 @@ impl RcPlayerView {
         self
     }
 
+    /// Disables automatic `window.on_next_frame` animation ticks so conformance steps drive time
+    /// deterministically.
+    pub fn with_conformance_mode(mut self, enabled: bool) -> Self {
+        self.conformance_mode = enabled;
+        self
+    }
+
     pub fn state(&self) -> &Entity<RcDocumentState> {
         &self.state
+    }
+
+    pub fn scroll_handle(&mut self, component_id: i32) -> ScrollHandle {
+        self.scroll_handles.entry(component_id).or_default().clone()
     }
 }
 
 impl Render for RcPlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[allow(clippy::arc_with_non_send_sync)]
         let snap = Arc::new(self.state.read(cx).evaluate_snapshot());
 
         // Vsync-aligned frame scheduling only when the document references moving system variables
-        // (such as `ANIMATION_TIME` or `CONTINUOUS_SEC`); static documents use zero idle CPU.
-        if snap.doc.uses_moving_system_vars {
+        // or active animations; static documents and deterministic conformance runs use zero idle CPU.
+        let needs_next_frame = !self.conformance_mode
+            && (snap.doc.uses_moving_system_vars || snap.runtime.borrow().has_active_animations);
+        if needs_next_frame {
             let state = self.state.clone();
             window.on_next_frame(move |_window, cx| {
                 state.update(cx, |s, cx| s.tick_animation(cx));
@@ -71,11 +101,19 @@ impl Render for RcPlayerView {
             &snap.doc.root,
             &snap,
             &self.state,
+            &mut self.scroll_handles,
             &mut id_counter,
             ParentAxis::None,
+            RcVisibility::Visible,
+            true,
+            false,
         );
 
-        let (w, h) = self.state.read(cx).logical_size();
+        let (w, h) = if self.conformance_mode {
+            (snap.viewport_width.max(1.0), snap.viewport_height.max(1.0))
+        } else {
+            self.state.read(cx).logical_size()
+        };
         let mut viewport = div()
             .id("rc-player-viewport")
             .relative()
@@ -130,6 +168,8 @@ enum ParentAxis {
     None,
     Row,
     Column,
+    CollapsibleRow,
+    CollapsibleColumn,
     BoxOverlay,
 }
 
@@ -140,52 +180,1738 @@ fn next_id(prefix: &'static str, component_id: i32, counter: &mut usize) -> Elem
     ElementId::NamedInteger(prefix.into(), combined)
 }
 
+// ---------------------------------------------------------------------------
+// Custom GPUI Element: Component Layout Tracker (tree probe + ComponentValue)
+// ---------------------------------------------------------------------------
+
+struct RcTrackedComponentMeta {
+    component_id: i32,
+    kind: &'static str,
+    is_root: bool,
+    visibility: RcVisibility,
+    content_inset_x: f32,
+    content_inset_y: f32,
+    offset_x: f32,
+    offset_y: f32,
+    scroll_x: f32,
+    scroll_y: f32,
+    scroll_axis: Option<i32>,
+    scroll_var_id: Option<i32>,
+    /// `(initial_delay_ms, velocity_px_per_sec)` when a `Marquee` modifier is attached.
+    marquee: Option<(f32, f32)>,
+    anim_enabled: bool,
+    anim_duration_ms: f32,
+    anim_easing: i32,
+    click_actions: Vec<RcAction>,
+    long_click_actions: Vec<RcAction>,
+    double_click_actions: Vec<RcAction>,
+    touch_down_actions: Vec<RcAction>,
+    touch_up_actions: Vec<RcAction>,
+    touch_cancel_actions: Vec<RcAction>,
+    layout_computes: Vec<RcLayoutCompute>,
+}
+
+struct RcTrackedComponent {
+    meta: RcTrackedComponentMeta,
+    snap: Arc<RcFrameSnapshot>,
+    child: AnyElement,
+}
+
+impl Element for RcTrackedComponent {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let layout_id = self.child.request_layout(window, cx);
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let scale = self.snap.unit_scale;
+        let bx = f32::from(bounds.origin.x) / scale;
+        let by = f32::from(bounds.origin.y) / scale;
+        let bw = f32::from(bounds.size.width) / scale;
+        let bh = f32::from(bounds.size.height) / scale;
+
+        let (frozen, anim_secs) = {
+            let rt = self.snap.runtime.borrow();
+            (rt.freeze_simulation, rt.frame_anim_secs)
+        };
+        let (local_x, local_y, root_x, root_y, depth, recorded_len_before) = {
+            let mut tracker = self.snap.layout_tracker.borrow_mut();
+            if self.meta.is_root && tracker.root_origin.is_none() {
+                tracker.root_origin = Some((bx, by));
+            }
+            let root_o = tracker.root_origin.unwrap_or((bx, by));
+            let ((px, py), depth) = tracker.current_parent();
+            let lx = bx - px - self.meta.offset_x;
+            let ly = by - py - self.meta.offset_y;
+            let rx = bx - root_o.0 - self.meta.offset_x;
+            let ry = by - root_o.1 - self.meta.offset_y;
+
+            let (rep_x, rep_y, rep_w, rep_h) = if !frozen
+                && !self.meta.visibility.is_gone()
+                && (self.meta.is_root || self.meta.component_id != 0)
+            {
+                let mut rt = self.snap.runtime.borrow_mut();
+                let [ax, ay, aw, ah] = rt.step_layout_anim(
+                    self.meta.component_id,
+                    [lx, ly, bw, bh],
+                    self.snap.animations_enabled && self.meta.anim_enabled,
+                    self.meta.anim_duration_ms,
+                    self.meta.anim_easing,
+                );
+                (ax, ay, aw, ah)
+            } else {
+                (lx, ly, bw, bh)
+            };
+
+            let mut scroll_x = self.meta.scroll_x;
+            let scroll_y = self.meta.scroll_y;
+            if let Some((initial_delay_ms, velocity)) = self.meta.marquee
+                && bw > 0.0
+                && velocity > 0.0
+            {
+                let dt = anim_secs - (initial_delay_ms / 1000.0);
+                let period = bw / velocity;
+                if dt >= 0.0 && period > 0.0 {
+                    scroll_x =
+                        -(bw * 0.5) * (1.0 + (2.0 * std::f32::consts::PI * dt / period).sin());
+                }
+            }
+
+            let len_before = tracker.components.len();
+            if !frozen && (self.meta.is_root || self.meta.component_id != 0) {
+                tracker.record(RcLaidOutComponent {
+                    id: self.meta.component_id,
+                    kind: self.meta.kind,
+                    depth,
+                    x: rep_x,
+                    y: rep_y,
+                    width: rep_w,
+                    height: rep_h,
+                    root_x: rx,
+                    root_y: ry,
+                    visibility: self.meta.visibility,
+                    scroll_x,
+                    scroll_y,
+                    scroll_axis: self.meta.scroll_axis,
+                    scroll_max: 0.0,
+                    scroll_var_id: self.meta.scroll_var_id,
+                    click_actions: self.meta.click_actions.clone(),
+                    long_click_actions: self.meta.long_click_actions.clone(),
+                    double_click_actions: self.meta.double_click_actions.clone(),
+                    touch_down_actions: self.meta.touch_down_actions.clone(),
+                    touch_up_actions: self.meta.touch_up_actions.clone(),
+                    touch_cancel_actions: self.meta.touch_cancel_actions.clone(),
+                });
+            }
+
+            // Children are measured relative to parent content origin (padding inset only).
+            let child_origin_x = bx + self.meta.content_inset_x;
+            let child_origin_y = by + self.meta.content_inset_y;
+            let next_depth = if self.meta.is_root || self.meta.component_id != 0 {
+                depth + 1
+            } else {
+                depth
+            };
+            tracker.push_parent((child_origin_x, child_origin_y), next_depth);
+            (lx, ly, rx, ry, depth, len_before)
+        };
+
+        // Publish exact Taffy-computed ComponentValue slots (including distinct LOCAL_X/Y vs ROOT_X/Y).
+        if !self.snap.doc.component_values.is_empty() {
+            let mut rt = self.snap.runtime.borrow_mut();
+            let mut updated = false;
+            for cv in &self.snap.doc.component_values {
+                if cv.component_id == self.meta.component_id {
+                    let val = match cv.value_type {
+                        0 => bw,
+                        1 => bh,
+                        2 => local_x,
+                        3 => local_y,
+                        4 => root_x,
+                        5 => root_y,
+                        6 => (bw - self.meta.content_inset_x * 2.0).max(0.0),
+                        7 => (bh - self.meta.content_inset_y * 2.0).max(0.0),
+                        _ => bw,
+                    };
+                    rt.floats.insert(cv.value_id, val);
+                    updated = true;
+                }
+            }
+            if updated {
+                let mut tf = -1;
+                for op in &self.snap.doc.eval_ops {
+                    if matches!(op, RcEvalOp::FloatExpr(_) | RcEvalOp::ColorExpr(_)) {
+                        rt.execute_eval_op(
+                            op,
+                            &self.snap.doc,
+                            self.snap.theme,
+                            &mut tf,
+                            self.snap.animations_enabled,
+                            0,
+                        );
+                    }
+                }
+            }
+        }
+
+        // Execute any attached `LayoutCompute` ops with the resolved bounds written into `bounds_id`.
+        if !self.meta.layout_computes.is_empty() {
+            let mut rt = self.snap.runtime.borrow_mut();
+            for lc in &self.meta.layout_computes {
+                if lc.bounds_id != 0 {
+                    let arr = vec![local_x, local_y, bw, bh];
+                    rt.dynamic_float_lists.insert(lc.bounds_id, arr.clone());
+                    rt.float_arrays.insert(lc.bounds_id, arr);
+                }
+                let mut tf = -1;
+                for op in &lc.ops {
+                    rt.execute_eval_op(
+                        op,
+                        &self.snap.doc,
+                        self.snap.theme,
+                        &mut tf,
+                        self.snap.animations_enabled,
+                        0,
+                    );
+                }
+            }
+        }
+
+        self.child.prepaint(window, cx);
+        {
+            let mut tracker = self.snap.layout_tracker.borrow_mut();
+            if !frozen && let Some(axis) = self.meta.scroll_axis {
+                let child_depth = depth + 1;
+                let mut extent = 0.0f32;
+                for c in tracker.components.iter().skip(recorded_len_before + 1) {
+                    if c.depth == child_depth && !c.visibility.is_gone() {
+                        let edge = if axis == 0 {
+                            c.y + c.height
+                        } else {
+                            c.x + c.width
+                        };
+                        extent = extent.max(edge);
+                    }
+                }
+                let viewport_axis = if axis == 0 { bh } else { bw };
+                let max_scroll = (extent - viewport_axis).max(0.0);
+                if let Some(me) = tracker
+                    .components
+                    .iter_mut()
+                    .find(|c| c.id == self.meta.component_id)
+                {
+                    me.scroll_max = max_scroll;
+                }
+            }
+            tracker.pop_parent();
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+/// Zero-size GPUI marker element that records a `GONE` component (and its descendants) into
+/// `RcLayoutTracker` without emitting any visible pixels or taking layout space.
+struct RcGoneMarker {
+    entries: Vec<(i32, &'static str, usize)>,
+    snap: Arc<RcFrameSnapshot>,
+}
+
+impl Element for RcGoneMarker {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.size.width = px(0.0).into();
+        style.size.height = px(0.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+        if self.snap.runtime.borrow().freeze_simulation {
+            return;
+        }
+        let mut tracker = self.snap.layout_tracker.borrow_mut();
+        let (_, base_depth) = tracker.current_parent();
+        for &(id, kind, rel_depth) in &self.entries {
+            tracker.record(RcLaidOutComponent {
+                id,
+                kind,
+                depth: base_depth + rel_depth,
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+                root_x: 0.0,
+                root_y: 0.0,
+                visibility: RcVisibility::Gone,
+                scroll_x: 0.0,
+                scroll_y: 0.0,
+                scroll_axis: None,
+                scroll_max: 0.0,
+                scroll_var_id: None,
+                click_actions: Vec::new(),
+                long_click_actions: Vec::new(),
+                double_click_actions: Vec::new(),
+                touch_down_actions: Vec::new(),
+                touch_up_actions: Vec::new(),
+                touch_cancel_actions: Vec::new(),
+            });
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+}
+
+fn collect_subtree_ids(node: &RcNode, rel_depth: usize, out: &mut Vec<(i32, &'static str, usize)>) {
+    if node.component_id != 0 {
+        out.push((node.component_id, node.androidx_kind(), rel_depth));
+    }
+    let next = if node.component_id != 0 {
+        rel_depth + 1
+    } else {
+        rel_depth
+    };
+    for child in flattened_children(node) {
+        collect_subtree_ids(child, next, out);
+    }
+}
+
+fn record_gone_subtree_now(node: &RcNode, snap: &RcFrameSnapshot) {
+    if snap.runtime.borrow().freeze_simulation {
+        return;
+    }
+    let mut entries = Vec::new();
+    collect_subtree_ids(node, 0, &mut entries);
+    let mut tracker = snap.layout_tracker.borrow_mut();
+    let (_, base_depth) = tracker.current_parent();
+    for (id, kind, rel_depth) in entries {
+        tracker.record(RcLaidOutComponent {
+            id,
+            kind,
+            depth: base_depth + rel_depth,
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            root_x: 0.0,
+            root_y: 0.0,
+            visibility: RcVisibility::Gone,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            scroll_axis: None,
+            scroll_max: 0.0,
+            scroll_var_id: None,
+            click_actions: Vec::new(),
+            long_click_actions: Vec::new(),
+            double_click_actions: Vec::new(),
+            touch_down_actions: Vec::new(),
+            touch_up_actions: Vec::new(),
+            touch_cancel_actions: Vec::new(),
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Custom GPUI Element: Wrapping Multi-Child BoxLayout (ZStack)
+// ---------------------------------------------------------------------------
+
+/// Custom GPUI [`Element`] implementing Compose `Box` semantics: measures EVERY child and wraps
+/// to `(max_width, max_height)` when unconstrained, then overlays all children aligned by
+/// `(h_pos, v_pos)`.
+struct RcBoxElement {
+    style: Style,
+    h_pos: i32,
+    v_pos: i32,
+    bg_overlay: Option<AnyElement>,
+    children: Rc<RefCell<Vec<AnyElement>>>,
+}
+
+impl Element for RcBoxElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = self.style.clone();
+        if style.size.width == Length::Auto || style.size.height == Length::Auto {
+            let mut max_w = px(0.0);
+            let mut max_h = px(0.0);
+            let avail = Size {
+                width: AvailableSpace::MaxContent,
+                height: AvailableSpace::MaxContent,
+            };
+            for child in self.children.borrow_mut().iter_mut() {
+                let s = child.layout_as_root(avail, window, cx);
+                max_w = max_w.max(s.width);
+                max_h = max_h.max(s.height);
+            }
+            if style.size.width == Length::Auto {
+                style.size.width = max_w.into();
+            }
+            if style.size.height == Length::Auto {
+                style.size.height = max_h.into();
+            }
+        }
+        let layout_id = window.request_layout(style, [], cx);
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let avail = Size {
+            width: AvailableSpace::Definite(bounds.size.width),
+            height: AvailableSpace::Definite(bounds.size.height),
+        };
+        if let Some(bg) = self.bg_overlay.as_mut() {
+            bg.layout_as_root(avail, window, cx);
+            bg.prepaint_at(bounds.origin, window, cx);
+        }
+        for child in self.children.borrow_mut().iter_mut() {
+            let cs = child.layout_as_root(avail, window, cx);
+            let dx = align_offset(bounds.size.width, cs.width, self.h_pos);
+            let dy = align_offset(bounds.size.height, cs.height, self.v_pos);
+            child.prepaint_at(
+                point(bounds.origin.x + dx, bounds.origin.y + dy),
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(bg) = self.bg_overlay.as_mut() {
+            bg.paint(window, cx);
+        }
+        for child in self.children.borrow_mut().iter_mut() {
+            child.paint(window, cx);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Custom GPUI Element: FitBoxLayout (picks first child that fits)
+// ---------------------------------------------------------------------------
+
+struct RcFitBoxElement {
+    component_id: i32,
+    style: Style,
+    h_pos: i32,
+    v_pos: i32,
+    bg_overlay: Option<AnyElement>,
+    children: Rc<RefCell<Vec<(AnyElement, RcNode)>>>,
+    snap: Arc<RcFrameSnapshot>,
+}
+
+impl Element for RcFitBoxElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<usize>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = self.style.clone();
+        if style.size.width == Length::Auto || style.size.height == Length::Auto {
+            let mut chosen = size(px(0.0), px(0.0));
+            if let Some((first, _)) = self.children.borrow_mut().first_mut() {
+                chosen = first.layout_as_root(
+                    Size {
+                        width: AvailableSpace::MaxContent,
+                        height: AvailableSpace::MaxContent,
+                    },
+                    window,
+                    cx,
+                );
+            }
+            if style.size.width == Length::Auto {
+                style.size.width = chosen.width.into();
+            }
+            if style.size.height == Length::Auto {
+                style.size.height = chosen.height.into();
+            }
+        }
+        let layout_id = window.request_layout(style, [], cx);
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let box_avail = Size {
+            width: AvailableSpace::Definite(bounds.size.width),
+            height: AvailableSpace::Definite(bounds.size.height),
+        };
+        if let Some(bg) = self.bg_overlay.as_mut() {
+            bg.layout_as_root(box_avail, window, cx);
+            bg.prepaint_at(bounds.origin, window, cx);
+        }
+        let mut list = self.children.borrow_mut();
+        if list.is_empty() {
+            return None;
+        }
+        let mut chosen_idx: Option<usize> = None;
+        let mut sizes = Vec::with_capacity(list.len());
+        for (idx, (el, _)) in list.iter_mut().enumerate() {
+            let s = el.layout_as_root(
+                Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                },
+                window,
+                cx,
+            );
+            sizes.push(s);
+            if chosen_idx.is_none()
+                && s.width <= bounds.size.width + px(0.5)
+                && s.height <= bounds.size.height + px(0.5)
+            {
+                chosen_idx = Some(idx);
+            }
+        }
+        let frozen = self.snap.runtime.borrow().freeze_simulation;
+        if chosen_idx.is_none() && !frozen {
+            self.snap
+                .layout_tracker
+                .borrow_mut()
+                .set_visibility(self.component_id, RcVisibility::Gone);
+        }
+        for (idx, (el, node)) in list.iter_mut().enumerate() {
+            let s = sizes[idx];
+            let dx = align_offset(bounds.size.width, s.width, self.h_pos);
+            let dy = align_offset(bounds.size.height, s.height, self.v_pos);
+            el.prepaint_at(
+                point(bounds.origin.x + dx, bounds.origin.y + dy),
+                window,
+                cx,
+            );
+            if chosen_idx != Some(idx) && !frozen && node.component_id != 0 {
+                self.snap
+                    .layout_tracker
+                    .borrow_mut()
+                    .set_visibility(node.component_id, RcVisibility::Gone);
+            }
+        }
+        chosen_idx
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if prepaint.is_none() {
+            return;
+        }
+        if let Some(bg) = self.bg_overlay.as_mut() {
+            bg.paint(window, cx);
+        }
+        if let Some(idx) = *prepaint
+            && let Some((el, _)) = self.children.borrow_mut().get_mut(idx)
+        {
+            el.paint(window, cx);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Custom GPUI Element: CollapsibleRowLayout / CollapsibleColumnLayout
+// ---------------------------------------------------------------------------
+
+type RcCollapsibleChild = (AnyElement, f32, f32, RcNode);
+
+struct RcCollapsibleElement {
+    component_id: i32,
+    collapsible: bool,
+    style: Style,
+    is_row: bool,
+    h_pos: i32,
+    v_pos: i32,
+    gap: Pixels,
+    bg_overlay: Option<AnyElement>,
+    /// `(element, priority, weight, source_node)`
+    children: Rc<RefCell<Vec<RcCollapsibleChild>>>,
+    snap: Arc<RcFrameSnapshot>,
+}
+
+impl Element for RcCollapsibleElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Vec<usize>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = self.style.clone();
+        if style.size.width == Length::Auto || style.size.height == Length::Auto {
+            let mut total_main = px(0.0);
+            let mut max_cross = px(0.0);
+            let avail = Size {
+                width: AvailableSpace::MaxContent,
+                height: AvailableSpace::MaxContent,
+            };
+            for (k, (el, _, _, _)) in self.children.borrow_mut().iter_mut().enumerate() {
+                let s = el.layout_as_root(avail, window, cx);
+                if k > 0 {
+                    total_main += self.gap;
+                }
+                if self.is_row {
+                    total_main += s.width;
+                    max_cross = max_cross.max(s.height);
+                } else {
+                    total_main += s.height;
+                    max_cross = max_cross.max(s.width);
+                }
+            }
+            let (nat_w, nat_h) = if self.is_row {
+                (total_main, max_cross)
+            } else {
+                (max_cross, total_main)
+            };
+            if style.size.width == Length::Auto {
+                style.size.width = nat_w.into();
+            }
+            if style.size.height == Length::Auto {
+                style.size.height = nat_h.into();
+            }
+        }
+        let layout_id = window.request_layout(style, [], cx);
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let box_avail = Size {
+            width: AvailableSpace::Definite(bounds.size.width),
+            height: AvailableSpace::Definite(bounds.size.height),
+        };
+        if let Some(bg) = self.bg_overlay.as_mut() {
+            bg.layout_as_root(box_avail, window, cx);
+            bg.prepaint_at(bounds.origin, window, cx);
+        }
+        let mut list = self.children.borrow_mut();
+        let mut sizes = Vec::with_capacity(list.len());
+        let mut prios = Vec::with_capacity(list.len());
+        let mut weights = Vec::with_capacity(list.len());
+        for (el, prio, weight, _) in list.iter_mut() {
+            let s = if *weight > 0.0 {
+                // Weighted children contribute 0 unweighted main-axis size during selection,
+                // then receive their proportional share of remaining space below.
+                let cross_avail = if self.is_row {
+                    Size {
+                        width: AvailableSpace::MinContent,
+                        height: AvailableSpace::Definite(bounds.size.height),
+                    }
+                } else {
+                    Size {
+                        width: AvailableSpace::Definite(bounds.size.width),
+                        height: AvailableSpace::MinContent,
+                    }
+                };
+                let raw = el.layout_as_root(cross_avail, window, cx);
+                if self.is_row {
+                    size(px(0.0), raw.height)
+                } else {
+                    size(raw.width, px(0.0))
+                }
+            } else {
+                el.layout_as_root(
+                    Size {
+                        width: AvailableSpace::MaxContent,
+                        height: AvailableSpace::MaxContent,
+                    },
+                    window,
+                    cx,
+                )
+            };
+            sizes.push(s);
+            prios.push(*prio);
+            weights.push(*weight);
+        }
+        let main_bound = if self.is_row {
+            bounds.size.width
+        } else {
+            bounds.size.height
+        };
+        let kept = if self.collapsible {
+            select_collapsible_indices(&sizes, &prios, self.is_row, self.gap, Some(main_bound))
+        } else {
+            (0..list.len()).collect()
+        };
+
+        // Distribute remaining main-axis space across retained weighted children.
+        // AndroidX non-collapsible RowLayout/ColumnLayout divides remaining space without
+        // subtracting `spacedBy` gaps first, then adds gaps when placing children.
+        let total_weight: f32 = kept.iter().map(|&idx| weights[idx].max(0.0)).sum();
+        if total_weight > 0.0 {
+            let mut used_unweighted = if self.collapsible {
+                self.gap * (kept.len().saturating_sub(1) as f32)
+            } else {
+                px(0.0)
+            };
+            for &idx in &kept {
+                if weights[idx] <= 0.0 {
+                    used_unweighted += if self.is_row {
+                        sizes[idx].width
+                    } else {
+                        sizes[idx].height
+                    };
+                }
+            }
+            let remaining = (main_bound - used_unweighted).max(px(0.0));
+            for &idx in &kept {
+                if weights[idx] > 0.0 {
+                    let share = remaining * (weights[idx] / total_weight);
+                    let w_avail = if self.is_row {
+                        Size {
+                            width: AvailableSpace::Definite(share),
+                            height: AvailableSpace::Definite(bounds.size.height),
+                        }
+                    } else {
+                        Size {
+                            width: AvailableSpace::Definite(bounds.size.width),
+                            height: AvailableSpace::Definite(share),
+                        }
+                    };
+                    let measured = list[idx].0.layout_as_root(w_avail, window, cx);
+                    sizes[idx] = if self.is_row {
+                        size(share, measured.height)
+                    } else {
+                        size(measured.width, share)
+                    };
+                }
+            }
+        }
+
+        // Collapse container itself to GONE when no visible child survives.
+        if self.collapsible {
+            let has_visible_kept = kept
+                .iter()
+                .any(|&idx| resolve_visibility(&list[idx].3, &self.snap) != visibility::GONE);
+            let frozen = self.snap.runtime.borrow().freeze_simulation;
+            if !has_visible_kept && !frozen {
+                self.snap
+                    .layout_tracker
+                    .borrow_mut()
+                    .set_visibility(self.component_id, RcVisibility::Gone);
+            }
+        }
+
+        let mut total_main = px(0.0);
+        for (k, &idx) in kept.iter().enumerate() {
+            if k > 0 {
+                total_main += self.gap;
+            }
+            total_main += if self.is_row {
+                sizes[idx].width
+            } else {
+                sizes[idx].height
+            };
+        }
+        let main_pos = if self.is_row { self.h_pos } else { self.v_pos };
+        let cross_pos = if self.is_row { self.v_pos } else { self.h_pos };
+        let mut cursor = align_offset(main_bound, total_main, main_pos);
+
+        for (idx, (el, _, _, node)) in list.iter_mut().enumerate() {
+            if kept.contains(&idx) {
+                let s = sizes[idx];
+                let (dx, dy) = if self.is_row {
+                    let cy = align_offset(bounds.size.height, s.height, cross_pos);
+                    let x = cursor;
+                    cursor += s.width + self.gap;
+                    (x, cy)
+                } else {
+                    let cx_off = align_offset(bounds.size.width, s.width, cross_pos);
+                    let y = cursor;
+                    cursor += s.height + self.gap;
+                    (cx_off, y)
+                };
+                el.prepaint_at(
+                    point(bounds.origin.x + dx, bounds.origin.y + dy),
+                    window,
+                    cx,
+                );
+            } else {
+                record_gone_subtree_now(node, &self.snap);
+            }
+        }
+        kept
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if prepaint.is_empty() {
+            return;
+        }
+        if let Some(bg) = self.bg_overlay.as_mut() {
+            bg.paint(window, cx);
+        }
+        let mut list = self.children.borrow_mut();
+        for &idx in prepaint.iter() {
+            if let Some((el, _, _, _)) = list.get_mut(idx) {
+                el.paint(window, cx);
+            }
+        }
+    }
+}
+
+fn select_collapsible_indices(
+    sizes: &[Size<Pixels>],
+    priorities: &[f32],
+    is_row: bool,
+    gap: Pixels,
+    max_main: Option<Pixels>,
+) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    // Higher priority kept first; ties preserve original wire order.
+    order.sort_by(|&a, &b| {
+        priorities[b]
+            .total_cmp(&priorities[a])
+            .then_with(|| a.cmp(&b))
+    });
+    let mut kept = Vec::new();
+    let mut used = px(0.0);
+    for idx in order {
+        let item_main = if is_row {
+            sizes[idx].width
+        } else {
+            sizes[idx].height
+        };
+        let extra = if kept.is_empty() {
+            item_main
+        } else {
+            item_main + gap
+        };
+        if let Some(limit) = max_main
+            && used + extra > limit + px(0.5)
+        {
+            continue;
+        }
+        used += extra;
+        kept.push(idx);
+    }
+    // Restore original wire order for placement.
+    kept.sort_unstable();
+    kept
+}
+
+// ---------------------------------------------------------------------------
+// Custom GPUI Element: FlowLayout (row-wrapping without CSS align-content stretch)
+// ---------------------------------------------------------------------------
+
+struct RcFlowElement {
+    style: Style,
+    h_pos: i32,
+    v_pos: i32,
+    gap: Pixels,
+    max_items: usize,
+    max_lines: usize,
+    bg_overlay: Option<AnyElement>,
+    children: Rc<RefCell<Vec<AnyElement>>>,
+}
+
+impl Element for RcFlowElement {
+    type RequestLayoutState = ();
+    type PrepaintState = usize;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = self.style.clone();
+        if style.size.width == Length::Auto || style.size.height == Length::Auto {
+            let mut total_w = px(0.0);
+            let mut max_h = px(0.0);
+            let avail = Size {
+                width: AvailableSpace::MaxContent,
+                height: AvailableSpace::MaxContent,
+            };
+            for (k, child) in self.children.borrow_mut().iter_mut().enumerate() {
+                let s = child.layout_as_root(avail, window, cx);
+                if k > 0 {
+                    total_w += self.gap;
+                }
+                total_w += s.width;
+                max_h = max_h.max(s.height);
+            }
+            if style.size.width == Length::Auto {
+                style.size.width = total_w.into();
+            }
+            if style.size.height == Length::Auto {
+                style.size.height = max_h.into();
+            }
+        }
+        let layout_id = window.request_layout(style, [], cx);
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let box_avail = Size {
+            width: AvailableSpace::Definite(bounds.size.width),
+            height: AvailableSpace::Definite(bounds.size.height),
+        };
+        if let Some(bg) = self.bg_overlay.as_mut() {
+            bg.layout_as_root(box_avail, window, cx);
+            bg.prepaint_at(bounds.origin, window, cx);
+        }
+        let mut list = self.children.borrow_mut();
+        let mut sizes = Vec::with_capacity(list.len());
+        for el in list.iter_mut() {
+            let s = el.layout_as_root(
+                Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                },
+                window,
+                cx,
+            );
+            sizes.push(s);
+        }
+
+        // Partition children into wrapped rows respecting container width, gap, max_items, and max_lines.
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        let mut cur_row: Vec<usize> = Vec::new();
+        let mut cur_w = px(0.0);
+        for (idx, s) in sizes.iter().enumerate() {
+            let needed = if cur_row.is_empty() {
+                s.width
+            } else {
+                cur_w + self.gap + s.width
+            };
+            let exceeds_width = !cur_row.is_empty() && needed > bounds.size.width + px(0.5);
+            let exceeds_items = !cur_row.is_empty() && cur_row.len() >= self.max_items;
+            if exceeds_width || exceeds_items {
+                rows.push(std::mem::take(&mut cur_row));
+                if rows.len() >= self.max_lines {
+                    break;
+                }
+                cur_w = s.width;
+                cur_row.push(idx);
+            } else {
+                cur_w = needed;
+                cur_row.push(idx);
+            }
+        }
+        if !cur_row.is_empty() && rows.len() < self.max_lines {
+            rows.push(cur_row);
+        }
+
+        let mut row_heights = Vec::with_capacity(rows.len());
+        let mut row_widths = Vec::with_capacity(rows.len());
+        let mut total_h = px(0.0);
+        for row in &rows {
+            let mut rw = px(0.0);
+            let mut rh = px(0.0);
+            for (k, &idx) in row.iter().enumerate() {
+                if k > 0 {
+                    rw += self.gap;
+                }
+                rw += sizes[idx].width;
+                rh = rh.max(sizes[idx].height);
+            }
+            total_h += rh;
+            row_widths.push(rw);
+            row_heights.push(rh);
+        }
+
+        let mut y_cursor = align_offset(bounds.size.height, total_h, self.v_pos);
+        let mut placed = 0usize;
+        for (r_idx, row) in rows.iter().enumerate() {
+            let rw = row_widths[r_idx];
+            let rh = row_heights[r_idx];
+            let mut x_cursor = align_offset(bounds.size.width, rw, self.h_pos);
+            for &idx in row {
+                let s = sizes[idx];
+                let dy = align_offset(rh, s.height, self.v_pos);
+                list[idx].prepaint_at(
+                    point(bounds.origin.x + x_cursor, bounds.origin.y + y_cursor + dy),
+                    window,
+                    cx,
+                );
+                x_cursor += s.width + self.gap;
+                placed += 1;
+            }
+            y_cursor += rh;
+        }
+        placed
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(bg) = self.bg_overlay.as_mut() {
+            bg.paint(window, cx);
+        }
+        let mut list = self.children.borrow_mut();
+        for el in list.iter_mut().take(*prepaint) {
+            el.paint(window, cx);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Custom GPUI Element: StateLayout (measures all branches, paints only active)
+// ---------------------------------------------------------------------------
+
+struct RcStateElement {
+    h_pos: i32,
+    v_pos: i32,
+    active_idx: Option<usize>,
+    /// `(element, root_component_id)`
+    branches: Rc<RefCell<Vec<(AnyElement, i32)>>>,
+    snap: Arc<RcFrameSnapshot>,
+}
+
+impl Element for RcStateElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<usize>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        if let Some(idx) = self.active_idx
+            && let Some((el, _)) = self.branches.borrow_mut().get_mut(idx)
+        {
+            let s = el.layout_as_root(
+                Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                },
+                window,
+                cx,
+            );
+            style.size.width = s.width.into();
+            style.size.height = s.height.into();
+        }
+        let layout_id = window.request_layout(style, [], cx);
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let mut list = self.branches.borrow_mut();
+        let frozen = self.snap.runtime.borrow().freeze_simulation;
+        let branch_avail = Size {
+            width: if f32::from(bounds.size.width) > 0.0 {
+                AvailableSpace::Definite(bounds.size.width)
+            } else {
+                AvailableSpace::MaxContent
+            },
+            height: if f32::from(bounds.size.height) > 0.0 {
+                AvailableSpace::Definite(bounds.size.height)
+            } else {
+                AvailableSpace::MaxContent
+            },
+        };
+        for (idx, (el, root_id)) in list.iter_mut().enumerate() {
+            let s = el.layout_as_root(branch_avail, window, cx);
+            if Some(idx) == self.active_idx {
+                let dx = align_offset(bounds.size.width, s.width, self.h_pos);
+                let dy = align_offset(bounds.size.height, s.height, self.v_pos);
+                el.prepaint_at(
+                    point(bounds.origin.x + dx, bounds.origin.y + dy),
+                    window,
+                    cx,
+                );
+            } else {
+                // Measure & record inactive branch subtree with its real dimensions so grandchildren
+                // preserve their geometry & VISIBLE status, while marking ONLY the branch root GONE.
+                el.prepaint_at(bounds.origin, window, cx);
+                if !frozen && *root_id != 0 {
+                    self.snap
+                        .layout_tracker
+                        .borrow_mut()
+                        .set_visibility(*root_id, RcVisibility::Gone);
+                }
+            }
+        }
+        self.active_idx
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(idx) = *prepaint
+            && let Some((el, _)) = self.branches.borrow_mut().get_mut(idx)
+        {
+            el.paint(window, cx);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Custom Leaf GPUI Element: CoreText / TextLayout (constrained wrapping + autosize)
+// ---------------------------------------------------------------------------
+
+struct RcTextElement {
+    text: String,
+    color: Hsla,
+    background: Option<(Hsla, bool)>,
+    font_size: f32,
+    font_weight: f32,
+    font_family: SharedString,
+    italic: bool,
+    underline: bool,
+    strikethrough: bool,
+    text_align: i32,
+    max_lines: usize,
+    overflow: i32,
+    autosize: bool,
+    min_font_size: f32,
+    max_font_size: f32,
+    line_height_mult: f32,
+    line_height_add: f32,
+    ahem_metrics: bool,
+}
+
+#[derive(Clone)]
+struct RcTextLayoutCache {
+    chosen_size: f32,
+    line_height: f32,
+    lines: Vec<String>,
+}
+
+fn ahem_wrap_with_ellipsis(
+    text: &str,
+    font_size: f32,
+    max_width: Option<f32>,
+    max_lines: usize,
+    overflow: i32,
+    lh_add: f32,
+    lh_mult: f32,
+) -> (f32, f32, Vec<String>) {
+    let (_, _, all_lines) = wrap_ahem_text(text, font_size, max_width, usize::MAX, lh_add, lh_mult);
+    let truncated = all_lines.len() > max_lines;
+    let mut lines: Vec<String> = all_lines.into_iter().take(max_lines.max(1)).collect();
+    if truncated
+        && overflow == 3
+        && let Some(last) = lines.last_mut()
+    {
+        let cap = max_width
+            .filter(|mw| mw.is_finite() && *mw > 0.0)
+            .map(|mw| ((mw / font_size).floor() as usize).max(1));
+        if let Some(cap) = cap {
+            let chars: Vec<char> = last.chars().collect();
+            if chars.len() + 3 <= cap {
+                last.push_str("...");
+            } else if cap >= 3 {
+                let keep = cap - 3;
+                let prefix: String = chars.into_iter().take(keep).collect();
+                *last = format!("{prefix}...");
+            } else {
+                *last = ".".repeat(cap);
+            }
+        } else {
+            last.push_str("...");
+        }
+    }
+    let line_h = (font_size * lh_mult + lh_add).max(1.0);
+    let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    let w = max_chars as f32 * font_size;
+    let h = lines.len().max(1) as f32 * line_h;
+    (w, h, lines)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_ahem_autosize(
+    text: &str,
+    avail_w: f32,
+    avail_h: f32,
+    min_px: f32,
+    max_px: f32,
+    max_lines: usize,
+    lh_add: f32,
+    lh_mult: f32,
+) -> f32 {
+    let step = 0.5f32;
+    let min_px = min_px.max(1.0);
+    let max_px = max_px.max(min_px);
+    let fits = |sz: f32| -> bool {
+        let (_, _, wrapped) = wrap_ahem_text(text, sz, Some(avail_w), usize::MAX, lh_add, lh_mult);
+        let used_lines = wrapped.len().min(max_lines.max(1));
+        let line_h = sz * lh_mult + lh_add;
+        (used_lines as f32) * line_h < avail_h
+    };
+    let mut low = min_px;
+    let mut high = max_px;
+    while high - low >= step {
+        let mid = (low + high) * 0.5;
+        if fits(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    let mut sz = ((low - min_px) / step).floor() * step + min_px;
+    if sz + step < max_px && fits(sz + step) {
+        sz += step;
+    }
+    sz.max(min_px)
+}
+
+impl Element for RcTextElement {
+    type RequestLayoutState = Rc<RefCell<RcTextLayoutCache>>;
+    type PrepaintState = Vec<(ShapedLine, Point<Pixels>, Pixels)>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let cache = Rc::new(RefCell::new(RcTextLayoutCache {
+            chosen_size: self.font_size,
+            line_height: (self.font_size * self.line_height_mult + self.line_height_add).max(1.0),
+            lines: vec![self.text.clone()],
+        }));
+        let cache_for_measure = cache.clone();
+        let text = self.text.clone();
+        let font_size = self.font_size;
+        let max_lines = self.max_lines;
+        let overflow = self.overflow;
+        let autosize = self.autosize;
+        let min_fs = self.min_font_size;
+        let max_fs = self.max_font_size;
+        let lh_mult = self.line_height_mult;
+        let lh_add = self.line_height_add;
+        let ahem = self.ahem_metrics;
+        let family = self.font_family.clone();
+        let weight = FontWeight(self.font_weight);
+        let style_enum = if self.italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        };
+        let color = self.color;
+
+        // Safe leaf element (zero children) so `request_measured_layout` never re-enters Taffy!
+        let layout_id = window.request_measured_layout(
+            Style {
+                display: gpui::Display::Flex,
+                ..Style::default()
+            },
+            move |known_dims, avail_space, window, _cx| {
+                let avail_w = known_dims
+                    .width
+                    .map(f32::from)
+                    .or_else(|| match avail_space.width {
+                        AvailableSpace::Definite(w) => Some(f32::from(w)),
+                        _ => None,
+                    });
+                let avail_h =
+                    known_dims
+                        .height
+                        .map(f32::from)
+                        .or_else(|| match avail_space.height {
+                            AvailableSpace::Definite(h) => Some(f32::from(h)),
+                            _ => None,
+                        });
+
+                if ahem {
+                    let chosen = if autosize
+                        && let (Some(aw), Some(ah)) = (avail_w, avail_h)
+                        && aw > 0.0
+                        && ah > 0.0
+                    {
+                        solve_ahem_autosize(
+                            &text, aw, ah, min_fs, max_fs, max_lines, lh_add, lh_mult,
+                        )
+                    } else {
+                        font_size
+                    };
+                    let (w, h, lines) = ahem_wrap_with_ellipsis(
+                        &text, chosen, avail_w, max_lines, overflow, lh_add, lh_mult,
+                    );
+                    let line_h = (chosen * lh_mult + lh_add).max(1.0);
+                    *cache_for_measure.borrow_mut() = RcTextLayoutCache {
+                        chosen_size: chosen,
+                        line_height: line_h,
+                        lines,
+                    };
+                    return size(px(w), px(h));
+                }
+
+                // Non-Ahem path: measure using GPUI's native text system.
+                let chosen = font_size;
+                let line_h = (chosen * lh_mult + lh_add).max(4.0);
+                let run = TextRun {
+                    len: text.len(),
+                    font: Font {
+                        family: family.clone(),
+                        weight,
+                        style: style_enum,
+                        ..Default::default()
+                    },
+                    color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped = window.text_system().shape_line(
+                    SharedString::from(text.clone()),
+                    px(chosen),
+                    &[run],
+                    None,
+                );
+                let nat_w = f32::from(shaped.width);
+                let w = avail_w.map(|aw| nat_w.min(aw)).unwrap_or(nat_w);
+                *cache_for_measure.borrow_mut() = RcTextLayoutCache {
+                    chosen_size: chosen,
+                    line_height: line_h,
+                    lines: vec![text.clone()],
+                };
+                size(
+                    px(known_dims.width.map(f32::from).unwrap_or(w)),
+                    px(known_dims.height.map(f32::from).unwrap_or(line_h)),
+                )
+            },
+        );
+        let _ = cx;
+        (layout_id, cache)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+        let cached = request_layout.borrow().clone();
+        let mut out = Vec::with_capacity(cached.lines.len());
+        let underline = self.underline.then_some(UnderlineStyle {
+            thickness: px(1.0),
+            color: Some(self.color),
+            wavy: false,
+        });
+        let strikethrough = self.strikethrough.then_some(StrikethroughStyle {
+            thickness: px(1.0),
+            color: Some(self.color),
+        });
+        let style_enum = if self.italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        };
+        let mut y = bounds.origin.y;
+        for line_str in cached.lines {
+            let run = TextRun {
+                len: line_str.len(),
+                font: Font {
+                    family: self.font_family.clone(),
+                    weight: FontWeight(self.font_weight),
+                    style: style_enum,
+                    ..Default::default()
+                },
+                color: self.color,
+                background_color: None,
+                underline,
+                strikethrough,
+            };
+            let shaped = window.text_system().shape_line(
+                SharedString::from(line_str),
+                px(cached.chosen_size),
+                &[run],
+                None,
+            );
+            let x_off = match self.text_align {
+                2 | 6 => (bounds.size.width - shaped.width).max(px(0.0)),
+                3 => ((bounds.size.width - shaped.width) * 0.5).max(px(0.0)),
+                _ => px(0.0),
+            };
+            out.push((
+                shaped,
+                point(bounds.origin.x + x_off, y),
+                px(cached.line_height),
+            ));
+            y += px(cached.line_height);
+        }
+        out
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some((bg, is_circle)) = self.background {
+            let mut quad = gpui::fill(bounds, bg);
+            if is_circle {
+                let r = bounds.size.width.min(bounds.size.height) * 0.5;
+                quad = quad.corner_radii(gpui::Corners::all(r));
+            }
+            window.paint_quad(quad);
+        }
+        for (shaped, origin, lh) in prepaint.iter() {
+            let _ = shaped.paint(*origin, *lh, gpui::TextAlign::Left, None, window, cx);
+        }
+    }
+}
+
+fn align_offset(container: Pixels, child: Pixels, pos: i32) -> Pixels {
+    let rem = container - child;
+    match pos {
+        positioning::CENTER => rem * 0.5,
+        positioning::END | positioning::BOTTOM => rem,
+        _ => px(0.0),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Node rendering
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
 fn render_node(
     node: &RcNode,
     snap: &Arc<RcFrameSnapshot>,
     state: &Entity<RcDocumentState>,
+    scroll_handles: &mut HashMap<i32, ScrollHandle>,
     counter: &mut usize,
     parent_axis: ParentAxis,
+    inherited_vis: RcVisibility,
+    is_root: bool,
+    ignore_own_visibility: bool,
 ) -> AnyElement {
     if !snap.theme_matches(node.theme_filter) {
         return div().into_any_element();
     }
 
-    let vis = resolve_visibility(node, snap);
-    if vis == visibility::GONE {
-        return div().into_any_element();
+    if let Some((uid, cond_type, left, right)) = node.conditional_guard {
+        let ok = snap
+            .runtime
+            .borrow_mut()
+            .evaluate_conditional(uid, cond_type, left, right);
+        if !ok {
+            let mut entries = Vec::new();
+            collect_subtree_ids(node, 0, &mut entries);
+            return RcGoneMarker {
+                entries,
+                snap: snap.clone(),
+            }
+            .into_any_element();
+        }
+    }
+
+    // Execute any node-level eval_ops (state ops nested directly inside a layout component).
+    if !node.eval_ops.is_empty() && !snap.runtime.borrow().freeze_simulation {
+        let mut rt = snap.runtime.borrow_mut();
+        let mut tf = -1;
+        for op in &node.eval_ops {
+            rt.execute_eval_op(
+                op,
+                &snap.doc,
+                snap.theme,
+                &mut tf,
+                snap.animations_enabled,
+                0,
+            );
+        }
+    }
+
+    let own_vis = if ignore_own_visibility {
+        RcVisibility::Visible
+    } else {
+        RcVisibility::from_int(resolve_visibility(node, snap))
+    };
+    let effective_vis = match (inherited_vis, own_vis) {
+        (RcVisibility::Gone, _) | (_, RcVisibility::Gone) => RcVisibility::Gone,
+        (RcVisibility::Invisible, _) | (_, RcVisibility::Invisible) => RcVisibility::Invisible,
+        _ => RcVisibility::Visible,
+    };
+
+    if effective_vis == RcVisibility::Gone {
+        let mut entries = Vec::new();
+        collect_subtree_ids(node, 0, &mut entries);
+        return RcGoneMarker {
+            entries,
+            snap: snap.clone(),
+        }
+        .into_any_element();
     }
 
     // Flatten bare `LayoutContent` wrappers that have no visual/layout modifiers or draw commands.
-    if matches!(node.kind, RcNodeKind::Content)
+    if !is_root
+        && matches!(node.kind, RcNodeKind::Content)
         && node.modifiers.is_empty()
         && node.draw_commands.is_empty()
         && node.children.len() == 1
     {
-        return render_node(&node.children[0], snap, state, counter, parent_axis);
+        return render_node(
+            &node.children[0],
+            snap,
+            state,
+            scroll_handles,
+            counter,
+            parent_axis,
+            effective_vis,
+            false,
+            ignore_own_visibility,
+        );
     }
 
-    let has_explicit_w = node
-        .modifiers
-        .iter()
-        .any(|m| matches!(m, RcModifier::Width { .. }));
-    let has_explicit_h = node
-        .modifiers
-        .iter()
-        .any(|m| matches!(m, RcModifier::Height { .. }));
+    let has_explicit_w = node.modifiers.iter().any(|m| {
+        matches!(
+            m,
+            RcModifier::Width { dim_type, .. } if *dim_type != dim_type::WRAP
+        )
+    });
+    let has_explicit_h = node.modifiers.iter().any(|m| {
+        matches!(
+            m,
+            RcModifier::Height { dim_type, .. } if *dim_type != dim_type::WRAP
+        )
+    });
     let needs_fill_w = has_explicit_w || (!has_explicit_w && children_request_fill_width(node));
     let needs_fill_h = has_explicit_h || (!has_explicit_h && children_request_fill_height(node));
 
-    // Collect any draw commands directly attached to this container or its transparent `Content`
-    // wrapper (e.g., Remote Compose Box/Row/Column background canvas draws such as capsule pills).
     let (bg_draws, owner_ids) = collect_container_draws(node);
 
-    // Build the inner content element for this node kind.
     let inner = match &node.kind {
         RcNodeKind::Root => {
-            let mut el = div().flex().flex_col().size_full();
+            let mut el = div()
+                .relative()
+                .flex()
+                .flex_col()
+                .items_start()
+                .justify_start()
+                .size_full();
+            if !bg_draws.is_empty() {
+                el = el.child(make_overlay_canvas(
+                    node.component_id,
+                    owner_ids,
+                    bg_draws,
+                    snap,
+                    counter,
+                ));
+            }
             for child in flattened_children(node) {
-                el = el.child(render_node(child, snap, state, counter, ParentAxis::Column));
+                el = el.child(render_node(
+                    child,
+                    snap,
+                    state,
+                    scroll_handles,
+                    counter,
+                    ParentAxis::Column,
+                    effective_vis,
+                    false,
+                    false,
+                ));
             }
             el.into_any_element()
         }
@@ -208,117 +1934,332 @@ fn render_node(
                 ));
             }
             for child in flattened_children(node) {
-                el = el.child(render_node(child, snap, state, counter, ParentAxis::Column));
+                el = el.child(render_node(
+                    child,
+                    snap,
+                    state,
+                    scroll_handles,
+                    counter,
+                    ParentAxis::Column,
+                    effective_vis,
+                    false,
+                    false,
+                ));
             }
             el.into_any_element()
         }
 
-        RcNodeKind::Box { h_pos, v_pos } | RcNodeKind::FitBox { h_pos, v_pos } => {
-            render_box_container(
-                node,
-                *h_pos,
-                *v_pos,
-                needs_fill_w,
-                needs_fill_h,
-                bg_draws,
-                owner_ids,
-                snap,
-                state,
-                counter,
-            )
+        RcNodeKind::Box { h_pos, v_pos } => render_box_container(
+            node,
+            *h_pos,
+            *v_pos,
+            needs_fill_w,
+            needs_fill_h,
+            bg_draws,
+            owner_ids,
+            snap,
+            state,
+            scroll_handles,
+            counter,
+            effective_vis,
+        ),
+
+        RcNodeKind::FitBox { h_pos, v_pos } => {
+            let children = flattened_children(node);
+            let mut style = Style::default();
+            if needs_fill_w {
+                style.size.width = Length::Definite(relative(1.0));
+            }
+            if needs_fill_h {
+                style.size.height = Length::Definite(relative(1.0));
+            }
+            let bg_overlay = if !bg_draws.is_empty() {
+                Some(
+                    make_overlay_canvas(node.component_id, owner_ids, bg_draws, snap, counter)
+                        .into_any_element(),
+                )
+            } else {
+                None
+            };
+            let pairs: Vec<(AnyElement, RcNode)> = children
+                .into_iter()
+                .map(|c| {
+                    let el = render_node(
+                        c,
+                        snap,
+                        state,
+                        scroll_handles,
+                        counter,
+                        ParentAxis::BoxOverlay,
+                        effective_vis,
+                        false,
+                        true,
+                    );
+                    (el, c.clone())
+                })
+                .collect();
+            RcFitBoxElement {
+                component_id: node.component_id,
+                style,
+                h_pos: *h_pos,
+                v_pos: *v_pos,
+                bg_overlay,
+                children: Rc::new(RefCell::new(pairs)),
+                snap: snap.clone(),
+            }
+            .into_any_element()
         }
 
         RcNodeKind::Row {
             h_pos,
             v_pos,
             spaced_by,
-            ..
+            collapsible: true,
+        } => render_collapsible_container(
+            node,
+            true,
+            true,
+            *h_pos,
+            *v_pos,
+            *spaced_by,
+            needs_fill_w,
+            needs_fill_h,
+            bg_draws,
+            owner_ids,
+            snap,
+            state,
+            scroll_handles,
+            counter,
+            effective_vis,
+        ),
+
+        RcNodeKind::Column {
+            h_pos,
+            v_pos,
+            spaced_by,
+            collapsible: true,
+        } => render_collapsible_container(
+            node,
+            false,
+            true,
+            *h_pos,
+            *v_pos,
+            *spaced_by,
+            needs_fill_w,
+            needs_fill_h,
+            bg_draws,
+            owner_ids,
+            snap,
+            state,
+            scroll_handles,
+            counter,
+            effective_vis,
+        ),
+
+        RcNodeKind::Row {
+            h_pos,
+            v_pos,
+            spaced_by,
+            collapsible: false,
         } => {
             let gap = snap.coord(*spaced_by).max(0.0);
-            let mut el = div().relative().flex().flex_row().gap(px(gap));
-            if needs_fill_w {
-                el = el.w_full();
-            }
-            if needs_fill_h {
-                el = el.h_full();
-            }
-            el = apply_main_axis_alignment(el, *h_pos);
-            el = apply_cross_axis_alignment(el, *v_pos);
-            if !bg_draws.is_empty() {
-                el = el.child(make_overlay_canvas(
-                    node.component_id,
-                    owner_ids,
+            let has_weighted_child = gap > 0.0
+                && flattened_children(node).iter().any(|c| {
+                    c.modifiers.iter().any(|m| {
+                        matches!(
+                            m,
+                            RcModifier::Width {
+                                dim_type: dim_type::WEIGHT,
+                                ..
+                            }
+                        )
+                    })
+                });
+            if has_weighted_child {
+                render_collapsible_container(
+                    node,
+                    true,
+                    false,
+                    *h_pos,
+                    *v_pos,
+                    *spaced_by,
+                    needs_fill_w,
+                    needs_fill_h,
                     bg_draws,
+                    owner_ids,
                     snap,
+                    state,
+                    scroll_handles,
                     counter,
-                ));
+                    effective_vis,
+                )
+            } else {
+                let mut el = div().relative().flex().flex_row().gap(px(gap));
+                if needs_fill_w {
+                    el = el.w_full();
+                }
+                if needs_fill_h {
+                    el = el.h_full();
+                }
+                el = apply_main_axis_alignment(el, *h_pos);
+                el = apply_cross_axis_alignment(el, *v_pos);
+                if !bg_draws.is_empty() {
+                    el = el.child(make_overlay_canvas(
+                        node.component_id,
+                        owner_ids,
+                        bg_draws,
+                        snap,
+                        counter,
+                    ));
+                }
+                for child in flattened_children(node) {
+                    el = el.child(render_node(
+                        child,
+                        snap,
+                        state,
+                        scroll_handles,
+                        counter,
+                        ParentAxis::Row,
+                        effective_vis,
+                        false,
+                        false,
+                    ));
+                }
+                el.into_any_element()
             }
-            for child in flattened_children(node) {
-                el = el.child(render_node(child, snap, state, counter, ParentAxis::Row));
-            }
-            el.into_any_element()
         }
 
         RcNodeKind::Column {
             h_pos,
             v_pos,
             spaced_by,
-            ..
+            collapsible: false,
         } => {
             let gap = snap.coord(*spaced_by).max(0.0);
-            let mut el = div().relative().flex().flex_col().gap(px(gap));
-            if needs_fill_w {
-                el = el.w_full();
-            }
-            if needs_fill_h {
-                el = el.h_full();
-            }
-            el = apply_main_axis_alignment(el, *v_pos);
-            el = apply_cross_axis_alignment(el, *h_pos);
-            if !bg_draws.is_empty() {
-                el = el.child(make_overlay_canvas(
-                    node.component_id,
-                    owner_ids,
+            let has_weighted_child = gap > 0.0
+                && flattened_children(node).iter().any(|c| {
+                    c.modifiers.iter().any(|m| {
+                        matches!(
+                            m,
+                            RcModifier::Height {
+                                dim_type: dim_type::WEIGHT,
+                                ..
+                            }
+                        )
+                    })
+                });
+            if has_weighted_child {
+                render_collapsible_container(
+                    node,
+                    false,
+                    false,
+                    *h_pos,
+                    *v_pos,
+                    *spaced_by,
+                    needs_fill_w,
+                    needs_fill_h,
                     bg_draws,
+                    owner_ids,
                     snap,
+                    state,
+                    scroll_handles,
                     counter,
-                ));
+                    effective_vis,
+                )
+            } else {
+                let mut el = div().relative().flex().flex_col().gap(px(gap));
+                if needs_fill_w {
+                    el = el.w_full();
+                }
+                if needs_fill_h {
+                    el = el.h_full();
+                }
+                el = apply_main_axis_alignment(el, *v_pos);
+                el = apply_cross_axis_alignment(el, *h_pos);
+                if !bg_draws.is_empty() {
+                    el = el.child(make_overlay_canvas(
+                        node.component_id,
+                        owner_ids,
+                        bg_draws,
+                        snap,
+                        counter,
+                    ));
+                }
+                for child in flattened_children(node) {
+                    el = el.child(render_node(
+                        child,
+                        snap,
+                        state,
+                        scroll_handles,
+                        counter,
+                        ParentAxis::Column,
+                        effective_vis,
+                        false,
+                        false,
+                    ));
+                }
+                el.into_any_element()
             }
-            for child in flattened_children(node) {
-                el = el.child(render_node(child, snap, state, counter, ParentAxis::Column));
-            }
-            el.into_any_element()
         }
 
         RcNodeKind::Flow {
             h_pos,
             v_pos,
             spaced_by,
-            ..
+            max_items_per_row,
+            max_lines,
         } => {
-            let gap = snap.coord(*spaced_by).max(0.0);
-            let mut el = div().relative().flex().flex_row().flex_wrap().gap(px(gap));
-            if has_explicit_w {
-                el = el.w_full();
+            let gap = px(snap.coord(*spaced_by).max(0.0));
+            let mut style = Style::default();
+            if needs_fill_w {
+                style.size.width = Length::Definite(relative(1.0));
             }
-            if has_explicit_h {
-                el = el.h_full();
+            if needs_fill_h {
+                style.size.height = Length::Definite(relative(1.0));
             }
-            el = apply_main_axis_alignment(el, *h_pos);
-            el = apply_cross_axis_alignment(el, *v_pos);
-            if !bg_draws.is_empty() {
-                el = el.child(make_overlay_canvas(
-                    node.component_id,
-                    owner_ids,
-                    bg_draws,
-                    snap,
-                    counter,
-                ));
+            let bg_overlay = if !bg_draws.is_empty() {
+                Some(
+                    make_overlay_canvas(node.component_id, owner_ids, bg_draws, snap, counter)
+                        .into_any_element(),
+                )
+            } else {
+                None
+            };
+            let rendered_children: Vec<AnyElement> = flattened_children(node)
+                .into_iter()
+                .map(|child| {
+                    render_node(
+                        child,
+                        snap,
+                        state,
+                        scroll_handles,
+                        counter,
+                        ParentAxis::Row,
+                        effective_vis,
+                        false,
+                        false,
+                    )
+                })
+                .collect();
+            RcFlowElement {
+                style,
+                h_pos: *h_pos,
+                v_pos: *v_pos,
+                gap,
+                max_items: if *max_items_per_row > 0 {
+                    *max_items_per_row as usize
+                } else {
+                    usize::MAX
+                },
+                max_lines: if *max_lines > 0 {
+                    *max_lines as usize
+                } else {
+                    usize::MAX
+                },
+                bg_overlay,
+                children: Rc::new(RefCell::new(rendered_children)),
             }
-            for child in flattened_children(node) {
-                el = el.child(render_node(child, snap, state, counter, ParentAxis::Row));
-            }
-            el.into_any_element()
+            .into_any_element()
         }
 
         RcNodeKind::State {
@@ -328,38 +2269,63 @@ fn render_node(
         } => {
             let children = flattened_children(node);
             let raw_idx = snap.int_value(*index_id);
-            let active = if children.is_empty() {
+            let active_idx = if children.is_empty() {
                 None
             } else {
-                let idx = (raw_idx.max(0) as usize).min(children.len() - 1);
-                Some(children[idx])
+                Some((raw_idx.max(0) as usize).min(children.len() - 1))
             };
-            let mut el = div().relative().flex().flex_col();
-            if has_explicit_w {
-                el = el.w_full();
+            let branches: Vec<(AnyElement, i32)> = children
+                .into_iter()
+                .map(|child| {
+                    let el = render_node(
+                        child,
+                        snap,
+                        state,
+                        scroll_handles,
+                        counter,
+                        ParentAxis::Column,
+                        effective_vis,
+                        false,
+                        true,
+                    );
+                    (el, child.component_id)
+                })
+                .collect();
+            RcStateElement {
+                h_pos: *h_pos,
+                v_pos: *v_pos,
+                active_idx,
+                branches: Rc::new(RefCell::new(branches)),
+                snap: snap.clone(),
             }
-            if has_explicit_h {
-                el = el.h_full();
-            }
-            el = apply_cross_axis_alignment(el, *h_pos);
-            el = apply_main_axis_alignment(el, *v_pos);
-            if let Some(child) = active {
-                el = el.child(render_node(child, snap, state, counter, ParentAxis::Column));
-            }
-            el.into_any_element()
+            .into_any_element()
         }
 
         RcNodeKind::Canvas | RcNodeKind::CanvasContent => {
-            render_canvas_node(node, snap, state, counter)
+            render_canvas_node(node, snap, state, scroll_handles, counter, effective_vis)
         }
 
-        RcNodeKind::Text(props) => render_text_node(props, snap),
+        RcNodeKind::Text(props) => {
+            let inline_bg = extract_inline_text_bg(node, snap);
+            render_text_node(props, inline_bg, snap)
+        }
 
         RcNodeKind::Image {
             bitmap_id,
             scale_type,
             alpha,
-        } => render_image_node(*bitmap_id, *scale_type, *alpha, snap),
+        } => render_image_node(
+            *bitmap_id,
+            *scale_type,
+            *alpha,
+            has_explicit_w,
+            has_explicit_h,
+            snap,
+        ),
+
+        RcNodeKind::RcDoc { url_id } => {
+            render_embedded_rc_doc(*url_id, snap, state, scroll_handles, counter)
+        }
 
         RcNodeKind::Custom { config_id } => div()
             .px_2()
@@ -374,12 +2340,98 @@ fn render_node(
             .into_any_element(),
     };
 
-    let wrapped = apply_modifier_chain(inner, node, snap, state, counter, parent_axis);
-    if vis == visibility::INVISIBLE {
+    let skip_mod_wrapper = matches!(node.kind, RcNodeKind::Text(_))
+        && !node.modifiers.is_empty()
+        && is_inline_text_modifiers_only(&node.modifiers);
+    let (wrapped, meta_summary) = if skip_mod_wrapper {
+        (inner, ModifierSummary::default())
+    } else {
+        apply_modifier_chain(
+            inner,
+            node,
+            snap,
+            state,
+            scroll_handles,
+            counter,
+            parent_axis,
+        )
+    };
+    let visible_el = if effective_vis == RcVisibility::Invisible {
         div().opacity(0.0).child(wrapped).into_any_element()
     } else {
         wrapped
+    };
+
+    if is_root || node.component_id != 0 {
+        let (anim_enabled, anim_duration_ms, anim_easing) = match &node.animation_spec {
+            Some(spec) => (
+                spec.is_enabled(),
+                snap.float(spec.motion_duration).max(0.0),
+                spec.motion_easing_type,
+            ),
+            None => (true, 300.0, 1),
+        };
+        RcTrackedComponent {
+            meta: RcTrackedComponentMeta {
+                component_id: node.component_id,
+                kind: node.androidx_kind(),
+                is_root,
+                visibility: effective_vis,
+                content_inset_x: meta_summary.pad_left_doc,
+                content_inset_y: meta_summary.pad_top_doc,
+                offset_x: meta_summary.offset_x_doc,
+                offset_y: meta_summary.offset_y_doc,
+                scroll_x: meta_summary.scroll_x_doc,
+                scroll_y: meta_summary.scroll_y_doc,
+                scroll_axis: meta_summary.scroll_axis,
+                scroll_var_id: meta_summary.scroll_var_id,
+                marquee: meta_summary.marquee,
+                anim_enabled,
+                anim_duration_ms,
+                anim_easing,
+                click_actions: meta_summary.click_actions,
+                long_click_actions: meta_summary.long_click_actions,
+                double_click_actions: meta_summary.double_click_actions,
+                touch_down_actions: meta_summary.touch_down_actions,
+                touch_up_actions: meta_summary.touch_up_actions,
+                touch_cancel_actions: meta_summary.touch_cancel_actions,
+                layout_computes: node.layout_computes.clone(),
+            },
+            snap: snap.clone(),
+            child: visible_el,
+        }
+        .into_any_element()
+    } else {
+        visible_el
     }
+}
+
+fn render_embedded_rc_doc(
+    url_id: i32,
+    snap: &Arc<RcFrameSnapshot>,
+    state: &Entity<RcDocumentState>,
+    scroll_handles: &mut HashMap<i32, ScrollHandle>,
+    counter: &mut usize,
+) -> AnyElement {
+    if let Some(bin) = snap.doc.binary_data.get(&url_id)
+        && let Ok(sub_doc) = decode_document(&bin.data)
+    {
+        let sub_state = RcDocumentState::new(Arc::new(sub_doc));
+        #[allow(clippy::arc_with_non_send_sync)]
+        let sub_snap = Arc::new(sub_state.evaluate_snapshot());
+        return render_node(
+            &sub_snap.doc.root,
+            &sub_snap,
+            state,
+            scroll_handles,
+            counter,
+            ParentAxis::Column,
+            RcVisibility::Visible,
+            false,
+            false,
+        );
+    }
+    div().into_any_element()
 }
 
 /// Collects direct canvas draw commands and owning component IDs from a container and its
@@ -428,67 +2480,199 @@ fn render_box_container(
     owner_ids: Vec<i32>,
     snap: &Arc<RcFrameSnapshot>,
     state: &Entity<RcDocumentState>,
+    scroll_handles: &mut HashMap<i32, ScrollHandle>,
     counter: &mut usize,
+    effective_vis: RcVisibility,
 ) -> AnyElement {
     let children = flattened_children(node);
-    let mut el = div().relative().flex().flex_col();
-    if has_explicit_w {
-        el = el.w_full();
-    }
-    if has_explicit_h {
-        el = el.h_full();
-    }
-    el = apply_cross_axis_alignment(el, h_pos);
-    el = apply_main_axis_alignment(el, v_pos);
-
-    if !bg_draws.is_empty() {
-        el = el.child(make_overlay_canvas(
-            node.component_id,
-            owner_ids,
-            bg_draws,
-            snap,
-            counter,
-        ));
-    }
-
-    if children.len() <= 1 {
+    let has_autosize_child = children
+        .iter()
+        .any(|c| matches!(&c.kind, RcNodeKind::Text(p) if p.autosize));
+    if children.len() <= 1 && !has_autosize_child {
+        let mut el = div().relative().flex().flex_col();
+        if has_explicit_w {
+            el = el.w_full();
+        }
+        if has_explicit_h {
+            el = el.h_full();
+        }
+        el = apply_cross_axis_alignment(el, h_pos);
+        el = apply_main_axis_alignment(el, v_pos);
+        if !bg_draws.is_empty() {
+            el = el.child(make_overlay_canvas(
+                node.component_id,
+                owner_ids,
+                bg_draws,
+                snap,
+                counter,
+            ));
+        }
         if let Some(child) = children.first() {
-            el = el.child(render_node(child, snap, state, counter, ParentAxis::Column));
+            el = el.child(render_node(
+                child,
+                snap,
+                state,
+                scroll_handles,
+                counter,
+                ParentAxis::Column,
+                effective_vis,
+                false,
+                false,
+            ));
         }
         return el.into_any_element();
     }
 
-    // Multi-child `BoxLayout` (ZStack): first child sits in normal flow to drive intrinsic size
-    // when wrapping; subsequent children overlay inside the same box aligned by (h_pos, v_pos).
-    for (idx, child) in children.iter().enumerate() {
-        let rendered = render_node(
-            child,
-            snap,
-            state,
-            counter,
-            if idx == 0 {
-                ParentAxis::Column
-            } else {
-                ParentAxis::BoxOverlay
-            },
-        );
-        if idx == 0 {
-            el = el.child(rendered);
-        } else {
-            let mut layer = div().absolute().inset_0().flex().flex_col();
-            layer = apply_cross_axis_alignment(layer, h_pos);
-            layer = apply_main_axis_alignment(layer, v_pos);
-            el = el.child(layer.child(rendered));
-        }
+    // Multi-child `BoxLayout` (ZStack): use `RcBoxElement` so wrapping boxes measure ALL children
+    // and wrap to `(max_w, max_h)`, while aligning every overlay child by `(h_pos, v_pos)`.
+    let mut style = Style::default();
+    if has_explicit_w {
+        style.size.width = Length::Definite(relative(1.0));
     }
-    el.into_any_element()
+    if has_explicit_h {
+        style.size.height = Length::Definite(relative(1.0));
+    }
+    let bg_overlay = if !bg_draws.is_empty() {
+        Some(
+            make_overlay_canvas(node.component_id, owner_ids, bg_draws, snap, counter)
+                .into_any_element(),
+        )
+    } else {
+        None
+    };
+    let rendered_children: Vec<AnyElement> = children
+        .into_iter()
+        .map(|child| {
+            render_node(
+                child,
+                snap,
+                state,
+                scroll_handles,
+                counter,
+                ParentAxis::BoxOverlay,
+                effective_vis,
+                false,
+                false,
+            )
+        })
+        .collect();
+    RcBoxElement {
+        style,
+        h_pos,
+        v_pos,
+        bg_overlay,
+        children: Rc::new(RefCell::new(rendered_children)),
+    }
+    .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_collapsible_container(
+    node: &RcNode,
+    is_row: bool,
+    collapsible: bool,
+    h_pos: i32,
+    v_pos: i32,
+    spaced_by: crate::wire::FloatWord,
+    has_explicit_w: bool,
+    has_explicit_h: bool,
+    bg_draws: Vec<RcDrawCommand>,
+    owner_ids: Vec<i32>,
+    snap: &Arc<RcFrameSnapshot>,
+    state: &Entity<RcDocumentState>,
+    scroll_handles: &mut HashMap<i32, ScrollHandle>,
+    counter: &mut usize,
+    effective_vis: RcVisibility,
+) -> AnyElement {
+    let gap = px(snap.coord(spaced_by).max(0.0));
+    let mut style = Style::default();
+    if has_explicit_w {
+        style.size.width = Length::Definite(relative(1.0));
+    }
+    if has_explicit_h {
+        style.size.height = Length::Definite(relative(1.0));
+    }
+    let bg_overlay = if !bg_draws.is_empty() {
+        Some(
+            make_overlay_canvas(node.component_id, owner_ids, bg_draws, snap, counter)
+                .into_any_element(),
+        )
+    } else {
+        None
+    };
+    let axis = if is_row {
+        ParentAxis::CollapsibleRow
+    } else {
+        ParentAxis::CollapsibleColumn
+    };
+    let children: Vec<(AnyElement, f32, f32, RcNode)> = flattened_children(node)
+        .into_iter()
+        .map(|child| {
+            let prio = child
+                .modifiers
+                .iter()
+                .find_map(|m| match m {
+                    RcModifier::CollapsiblePriority { priority, .. } => Some(snap.float(*priority)),
+                    _ => None,
+                })
+                .unwrap_or(0.0);
+            let weight = child
+                .modifiers
+                .iter()
+                .find_map(|m| match (is_row, m) {
+                    (
+                        true,
+                        RcModifier::Width {
+                            dim_type: dim_type::WEIGHT,
+                            value,
+                        },
+                    )
+                    | (
+                        false,
+                        RcModifier::Height {
+                            dim_type: dim_type::WEIGHT,
+                            value,
+                        },
+                    ) => Some(snap.float(*value).max(0.0)),
+                    _ => None,
+                })
+                .unwrap_or(0.0);
+            let el = render_node(
+                child,
+                snap,
+                state,
+                scroll_handles,
+                counter,
+                axis,
+                effective_vis,
+                false,
+                false,
+            );
+            (el, prio, weight, child.clone())
+        })
+        .collect();
+    RcCollapsibleElement {
+        component_id: node.component_id,
+        collapsible,
+        style,
+        is_row,
+        h_pos,
+        v_pos,
+        gap,
+        bg_overlay,
+        children: Rc::new(RefCell::new(children)),
+        snap: snap.clone(),
+    }
+    .into_any_element()
 }
 
 fn render_canvas_node(
     node: &RcNode,
     snap: &Arc<RcFrameSnapshot>,
     state: &Entity<RcDocumentState>,
+    scroll_handles: &mut HashMap<i32, ScrollHandle>,
     counter: &mut usize,
+    effective_vis: RcVisibility,
 ) -> AnyElement {
     let mut commands = node.draw_commands.clone();
     let mut owner_ids = vec![node.component_id];
@@ -531,14 +2715,66 @@ fn render_canvas_node(
                 .inset_0()
                 .flex()
                 .flex_col()
-                .child(render_node(child, snap, state, counter, ParentAxis::Column));
+                .child(render_node(
+                    child,
+                    snap,
+                    state,
+                    scroll_handles,
+                    counter,
+                    ParentAxis::Column,
+                    effective_vis,
+                    false,
+                    false,
+                ));
             container = container.child(overlay);
         }
         container.into_any_element()
     }
 }
 
-fn render_text_node(props: &RcTextProps, snap: &RcFrameSnapshot) -> AnyElement {
+fn is_inline_text_modifiers_only(modifiers: &[RcModifier]) -> bool {
+    modifiers.iter().all(|m| {
+        matches!(
+            m,
+            RcModifier::Background { .. }
+                | RcModifier::Visibility { .. }
+                | RcModifier::ZIndex { .. }
+                | RcModifier::CollapsiblePriority { .. }
+                | RcModifier::AlignBy { .. }
+                | RcModifier::Ripple
+        )
+    })
+}
+
+fn extract_inline_text_bg(node: &RcNode, snap: &RcFrameSnapshot) -> Option<(Hsla, bool)> {
+    if node.modifiers.is_empty() || !is_inline_text_modifiers_only(&node.modifiers) {
+        return None;
+    }
+    let mut bg = None;
+    for m in &node.modifiers {
+        if let RcModifier::Background {
+            flags,
+            color_id,
+            red,
+            green,
+            blue,
+            alpha,
+            shape_type,
+        } = m
+        {
+            let color =
+                resolve_modifier_color(*flags, *color_id, *red, *green, *blue, *alpha, snap);
+            bg = Some((color, *shape_type == 1));
+        }
+    }
+    bg
+}
+
+fn render_text_node(
+    props: &RcTextProps,
+    background: Option<(Hsla, bool)>,
+    snap: &RcFrameSnapshot,
+) -> AnyElement {
     let text = snap.text(props.text_id).to_string();
     let argb = match props.color_id {
         Some(id) => snap.color_argb(id),
@@ -547,73 +2783,84 @@ fn render_text_node(props: &RcTextProps, snap: &RcFrameSnapshot) -> AnyElement {
     let font_size = snap.coord(props.font_size).max(4.0);
     let weight_val = snap.float(props.font_weight).clamp(100.0, 900.0);
 
-    let mut el = div()
-        .text_size(px(font_size))
-        .text_color(argb_to_hsla(argb))
-        .font_weight(FontWeight(weight_val));
-
-    // Resolve generic font families cleanly on Linux/macOS/Windows.
-    if props.font_family_id >= 0 {
+    // In conformance mode (forced Ahem font), override all font families so metrics match Ahem.
+    let font_family: SharedString = if let Some(forced) = &snap.forced_font_family {
+        forced.clone().into()
+    } else if props.font_family_id >= 0 {
         let fam = snap.text(props.font_family_id);
         match fam {
-            "monospace" => el = el.font_family("DejaVu Sans Mono"),
-            "serif" => el = el.font_family("DejaVu Serif"),
-            "sans-serif" | "default" | "" => el = el.font_family("DejaVu Sans"),
+            "monospace" => "DejaVu Sans Mono".into(),
+            "serif" => "DejaVu Serif".into(),
+            "sans-serif" | "default" | "" => "DejaVu Sans".into(),
             other if !other.starts_with("apple:") && !other.starts_with("google:") => {
-                el = el.font_family(other.to_string());
+                other.to_string().into()
             }
-            _ => el = el.font_family("DejaVu Sans"),
+            _ => "DejaVu Sans".into(),
         }
     } else {
-        el = el.font_family("DejaVu Sans");
-    }
+        "DejaVu Sans".into()
+    };
 
-    if props.font_style == 1 {
-        el = el.italic();
-    }
-    if props.underline {
-        el = el.underline();
-    }
-    if props.strikethrough {
-        el = el.line_through();
-    }
-    match props.text_align {
-        2 | 6 => el = el.text_right(),
-        3 => el = el.text_center(),
-        _ => el = el.text_left(),
-    }
-
-    if let Some(lh_mult) = props.line_height_mult {
-        let m = snap.float(lh_mult);
-        if m > 0.1 {
-            el = el.line_height(px(font_size * m));
-        }
-    } else if let Some(lh_add) = props.line_height_add {
-        let add = snap.coord(lh_add);
-        if font_size + add > 4.0 {
-            el = el.line_height(px(font_size + add));
-        }
+    let lh_mult = props
+        .line_height_mult
+        .map(|w| snap.float(w))
+        .filter(|&m| m > 0.1)
+        .unwrap_or(if snap.ahem_text_metrics { 1.0 } else { 1.25 });
+    let lh_add = props.line_height_add.map(|w| snap.coord(w)).unwrap_or(0.0);
+    let max_lines = if props.max_lines > 0 {
+        props.max_lines as usize
     } else {
-        el = el.line_height(px(font_size * 1.25));
-    }
+        usize::MAX
+    };
+    let max_font_size = props
+        .max_font_size
+        .map(|w| snap.coord(w))
+        .filter(|&v| v > 0.0)
+        .unwrap_or(400.0);
+    let min_font_size = props
+        .min_font_size
+        .map(|w| snap.coord(w))
+        .filter(|&v| v > 0.0)
+        .unwrap_or(4.0)
+        .min(max_font_size);
 
-    if props.max_lines == 1 {
-        el = el.whitespace_nowrap().overflow_hidden();
-        if props.overflow == 3 {
-            el = el.text_ellipsis();
-        }
+    RcTextElement {
+        text,
+        color: argb_to_hsla(argb),
+        background,
+        font_size,
+        font_weight: weight_val,
+        font_family,
+        italic: props.font_style == 1,
+        underline: props.underline,
+        strikethrough: props.strikethrough,
+        text_align: props.text_align,
+        max_lines,
+        overflow: props.overflow,
+        autosize: props.autosize,
+        min_font_size,
+        max_font_size,
+        line_height_mult: lh_mult,
+        line_height_add: lh_add,
+        ahem_metrics: snap.ahem_text_metrics,
     }
-
-    el.child(text).into_any_element()
+    .into_any_element()
 }
 
 fn render_image_node(
     bitmap_id: i32,
     scale_type: i32,
     alpha: crate::wire::FloatWord,
+    has_explicit_w: bool,
+    has_explicit_h: bool,
     snap: &RcFrameSnapshot,
 ) -> AnyElement {
     let opacity = snap.float(alpha).clamp(0.0, 1.0);
+    let intrinsic = snap
+        .doc
+        .bitmaps
+        .get(&bitmap_id)
+        .map(|bm| (bm.width as f32, bm.height as f32));
     if let Some(render_image) = snap.images.get(&bitmap_id) {
         let fit = match scale_type {
             0 => ObjectFit::None,
@@ -623,23 +2870,66 @@ fn render_image_node(
             6 => ObjectFit::Fill,
             _ => ObjectFit::Contain,
         };
-        img(render_image.clone())
-            .object_fit(fit)
-            .size_full()
-            .opacity(opacity)
-            .into_any_element()
+        let (nat_w, nat_h) = intrinsic.unwrap_or_else(|| {
+            let sz = render_image.size(0);
+            (sz.width.0 as f32, sz.height.0 as f32)
+        });
+        let mut el = img(render_image.clone()).object_fit(fit).opacity(opacity);
+        if has_explicit_w {
+            el = el.w_full();
+        } else {
+            el = el.w(px(nat_w * snap.unit_scale));
+        }
+        if has_explicit_h {
+            el = el.h_full();
+        } else {
+            el = el.h(px(nat_h * snap.unit_scale));
+        }
+        el.into_any_element()
     } else {
-        div()
-            .size_full()
+        let mut el = div()
             .bg(argb_to_hsla(0x2264_748b))
             .flex()
             .items_center()
             .justify_center()
             .text_xs()
             .text_color(argb_to_hsla(0xff64_748b))
-            .child(format!("[Img #{bitmap_id}]"))
-            .into_any_element()
+            .child(format!("[Img #{bitmap_id}]"));
+        if let Some((nat_w, nat_h)) = intrinsic {
+            el = if has_explicit_w {
+                el.w_full()
+            } else {
+                el.w(px(nat_w * snap.unit_scale))
+            };
+            el = if has_explicit_h {
+                el.h_full()
+            } else {
+                el.h(px(nat_h * snap.unit_scale))
+            };
+        } else {
+            el = el.size_full();
+        }
+        el.into_any_element()
     }
+}
+
+#[derive(Default)]
+struct ModifierSummary {
+    pad_left_doc: f32,
+    pad_top_doc: f32,
+    offset_x_doc: f32,
+    offset_y_doc: f32,
+    scroll_x_doc: f32,
+    scroll_y_doc: f32,
+    scroll_axis: Option<i32>,
+    scroll_var_id: Option<i32>,
+    marquee: Option<(f32, f32)>,
+    click_actions: Vec<RcAction>,
+    long_click_actions: Vec<RcAction>,
+    double_click_actions: Vec<RcAction>,
+    touch_down_actions: Vec<RcAction>,
+    touch_up_actions: Vec<RcAction>,
+    touch_cancel_actions: Vec<RcAction>,
 }
 
 /// Applies Remote Compose's ordered modifier chain around `inner` using composable GPUI `div()`
@@ -649,22 +2939,45 @@ fn apply_modifier_chain(
     node: &RcNode,
     snap: &Arc<RcFrameSnapshot>,
     state: &Entity<RcDocumentState>,
+    scroll_handles: &mut HashMap<i32, ScrollHandle>,
     counter: &mut usize,
     parent_axis: ParentAxis,
-) -> AnyElement {
+) -> (AnyElement, ModifierSummary) {
+    let mut summary = ModifierSummary::default();
     if node.modifiers.is_empty() {
-        return inner;
+        return (inner, summary);
     }
+
+    let is_state_layout = matches!(node.kind, RcNodeKind::State { .. });
+    let has_explicit_w = node
+        .modifiers
+        .iter()
+        .any(|m| matches!(m, RcModifier::Width { .. }));
+    let has_explicit_h = node
+        .modifiers
+        .iter()
+        .any(|m| matches!(m, RcModifier::Height { .. }));
 
     let mut layers: Vec<Vec<&RcModifier>> = vec![Vec::new()];
     let mut current_has_padding = false;
 
     for m in &node.modifiers {
+        // AndroidX `StateLayout.measure` ignores its own Width/Height/Padding modifiers and wraps
+        // its active branch directly.
+        if is_state_layout
+            && matches!(
+                m,
+                RcModifier::Width { .. } | RcModifier::Height { .. } | RcModifier::Padding { .. }
+            )
+        {
+            continue;
+        }
         let is_visual = matches!(
             m,
             RcModifier::Background { .. }
                 | RcModifier::Border { .. }
                 | RcModifier::ClipRect
+                | RcModifier::ClipPath { .. }
                 | RcModifier::RoundedClipRect { .. }
                 | RcModifier::Scroll { .. }
         );
@@ -685,9 +2998,16 @@ fn apply_modifier_chain(
         let is_outermost = layer_idx == 0;
         let is_innermost = layer_idx + 1 == total_layers;
 
-        let mut layer_div = div().flex().flex_col();
+        let mut layer_div = div().flex().flex_col().items_start();
         if !is_outermost {
             layer_div = layer_div.size_full();
+        } else if let RcNodeKind::Text(props) = &node.kind {
+            if !has_explicit_w {
+                layer_div = layer_div.max_w_full();
+            }
+            if props.autosize && !has_explicit_h {
+                layer_div = layer_div.max_h_full();
+            }
         }
 
         let mut pad_l = 0.0f32;
@@ -695,11 +3015,12 @@ fn apply_modifier_chain(
         let mut pad_r = 0.0f32;
         let mut pad_b = 0.0f32;
         let mut has_pad = false;
+        let mut border_overlays: Vec<Div> = Vec::new();
 
         let mut click_actions: Vec<RcAction> = Vec::new();
         let mut touch_down_actions: Vec<RcAction> = Vec::new();
         let mut touch_up_actions: Vec<RcAction> = Vec::new();
-        let mut scroll_spec: Option<(i32, f32)> = None;
+        let mut scroll_spec: Option<(i32, f32, Option<i32>)> = None;
 
         for m in mods {
             match m {
@@ -773,14 +3094,45 @@ fn apply_modifier_chain(
                         layer_div = layer_div.max_h(px(max_v));
                     }
                 }
+                RcModifier::DimensionConstraints {
+                    constraint_type,
+                    min,
+                    max,
+                } => {
+                    let min_v = snap.coord(*min);
+                    let max_v = snap.coord(*max);
+                    match *constraint_type {
+                        0 | 2 => {
+                            if min_v > 0.0 {
+                                layer_div = layer_div.min_w(px(min_v));
+                            }
+                            if max_v > 0.0 && max_v < 100_000.0 {
+                                layer_div = layer_div.max_w(px(max_v));
+                            }
+                        }
+                        1 | 3 => {
+                            if min_v > 0.0 {
+                                layer_div = layer_div.min_h(px(min_v));
+                            }
+                            if max_v > 0.0 && max_v < 100_000.0 {
+                                layer_div = layer_div.max_h(px(max_v));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 RcModifier::Padding {
                     left,
                     top,
                     right,
                     bottom,
                 } => {
-                    pad_l += snap.coord(*left).max(0.0);
-                    pad_t += snap.coord(*top).max(0.0);
+                    let l_doc = snap.float(*left).max(0.0);
+                    let t_doc = snap.float(*top).max(0.0);
+                    summary.pad_left_doc += l_doc;
+                    summary.pad_top_doc += t_doc;
+                    pad_l += l_doc * snap.unit_scale;
+                    pad_t += t_doc * snap.unit_scale;
                     pad_r += snap.coord(*right).max(0.0);
                     pad_b += snap.coord(*bottom).max(0.0);
                     has_pad = true;
@@ -813,19 +3165,26 @@ fn apply_modifier_chain(
                     alpha,
                     shape_type,
                 } => {
+                    // Paint Compose borders as an absolute perimeter overlay so they never consume
+                    // Taffy content inset or shift child (x, y) positions.
                     let color = resolve_modifier_color(
                         *flags, *color_id, *red, *green, *blue, *alpha, snap,
                     );
                     let bw = snap.coord(*width).max(0.5);
                     let rad = snap.coord(*rounded_corner).max(0.0);
-                    layer_div = layer_div.border(px(bw)).border_color(color);
+                    let mut border_el = div()
+                        .absolute()
+                        .inset_0()
+                        .border(px(bw))
+                        .border_color(color);
                     if *shape_type == 1 {
-                        layer_div = layer_div.rounded_full();
+                        border_el = border_el.rounded_full();
                     } else if rad > 0.0 {
-                        layer_div = layer_div.rounded(px(rad));
+                        border_el = border_el.rounded(px(rad));
                     }
+                    border_overlays.push(border_el);
                 }
-                RcModifier::ClipRect => {
+                RcModifier::ClipRect | RcModifier::ClipPath { .. } => {
                     layer_div = layer_div.overflow_hidden();
                 }
                 RcModifier::RoundedClipRect {
@@ -842,8 +3201,12 @@ fn apply_modifier_chain(
                         .rounded_br(px(snap.coord(*bottom_end).max(0.0)));
                 }
                 RcModifier::Offset { x, y } => {
-                    let dx = snap.coord(*x);
-                    let dy = snap.coord(*y);
+                    let dx_doc = snap.float(*x);
+                    let dy_doc = snap.float(*y);
+                    summary.offset_x_doc += dx_doc;
+                    summary.offset_y_doc += dy_doc;
+                    let dx = dx_doc * snap.unit_scale;
+                    let dy = dy_doc * snap.unit_scale;
                     if dx != 0.0 || dy != 0.0 {
                         layer_div = layer_div.relative().left(px(dx)).top(px(dy));
                     }
@@ -860,8 +3223,12 @@ fn apply_modifier_chain(
                     if let Some(a) = alpha {
                         layer_div = layer_div.opacity(snap.float(*a).clamp(0.0, 1.0));
                     }
-                    let tx = translation_x.map(|w| snap.coord(w)).unwrap_or(0.0);
-                    let ty = translation_y.map(|w| snap.coord(w)).unwrap_or(0.0);
+                    let tx_doc = translation_x.map(|w| snap.float(w)).unwrap_or(0.0);
+                    let ty_doc = translation_y.map(|w| snap.float(w)).unwrap_or(0.0);
+                    summary.offset_x_doc += tx_doc;
+                    summary.offset_y_doc += ty_doc;
+                    let tx = tx_doc * snap.unit_scale;
+                    let ty = ty_doc * snap.unit_scale;
                     if tx != 0.0 || ty != 0.0 {
                         layer_div = layer_div.relative().left(px(tx)).top(px(ty));
                     }
@@ -891,15 +3258,64 @@ fn apply_modifier_chain(
                     position,
                     ..
                 } => {
-                    let offset = snap.coord(*position);
-                    scroll_spec = Some((*direction, offset));
+                    let live_offset = snap
+                        .runtime
+                        .borrow()
+                        .scroll_offsets
+                        .get(&node.component_id)
+                        .copied();
+                    let pos_doc = live_offset.unwrap_or_else(|| snap.float(*position));
+                    let pos_px = pos_doc * snap.unit_scale;
+                    if *direction == 0 {
+                        summary.scroll_y_doc = pos_doc;
+                    } else {
+                        summary.scroll_x_doc = pos_doc;
+                    }
+                    summary.scroll_axis = Some(*direction);
+                    summary.scroll_var_id = position.reference_id();
+                    scroll_spec = Some((*direction, pos_px, position.reference_id()));
                 }
-                RcModifier::Click { actions } => click_actions.extend(actions.iter().cloned()),
+                RcModifier::Click { actions } => {
+                    click_actions.extend(actions.iter().cloned());
+                    summary.click_actions.extend(actions.iter().cloned());
+                }
+                RcModifier::MultiClick {
+                    click_type: ctype,
+                    actions,
+                } => match *ctype {
+                    click_type::LONG_PRESS => {
+                        summary.long_click_actions.extend(actions.iter().cloned());
+                    }
+                    click_type::DOUBLE_CLICK => {
+                        summary.double_click_actions.extend(actions.iter().cloned());
+                    }
+                    _ => {
+                        click_actions.extend(actions.iter().cloned());
+                        summary.click_actions.extend(actions.iter().cloned());
+                    }
+                },
                 RcModifier::TouchDown { actions } => {
-                    touch_down_actions.extend(actions.iter().cloned())
+                    touch_down_actions.extend(actions.iter().cloned());
+                    summary.touch_down_actions.extend(actions.iter().cloned());
                 }
-                RcModifier::TouchUp { actions } => touch_up_actions.extend(actions.iter().cloned()),
-                RcModifier::Visibility { .. }
+                RcModifier::TouchUp { actions } => {
+                    touch_up_actions.extend(actions.iter().cloned());
+                    summary.touch_up_actions.extend(actions.iter().cloned());
+                }
+                RcModifier::TouchCancel { actions } => {
+                    summary.touch_cancel_actions.extend(actions.iter().cloned());
+                }
+                RcModifier::Marquee {
+                    initial_delay_ms,
+                    velocity,
+                    ..
+                } => {
+                    layer_div = layer_div.overflow_hidden();
+                    summary.marquee = Some((snap.float(*initial_delay_ms), snap.float(*velocity)));
+                }
+                RcModifier::Ripple
+                | RcModifier::AlignBy { .. }
+                | RcModifier::Visibility { .. }
                 | RcModifier::ZIndex { .. }
                 | RcModifier::CollapsiblePriority { .. } => {}
             }
@@ -913,29 +3329,9 @@ fn apply_modifier_chain(
                 .pb(px(pad_b));
         }
 
-        let child_to_mount = if let Some((dir, offset)) = scroll_spec {
-            if offset.abs() > 0.1 {
-                if dir == 0 {
-                    div()
-                        .relative()
-                        .top(px(-offset))
-                        .w_full()
-                        .child(current)
-                        .into_any_element()
-                } else {
-                    div()
-                        .relative()
-                        .left(px(-offset))
-                        .h_full()
-                        .child(current)
-                        .into_any_element()
-                }
-            } else {
-                current
-            }
-        } else {
-            current
-        };
+        if !border_overlays.is_empty() {
+            layer_div = layer_div.relative();
+        }
 
         let needs_stateful = scroll_spec.is_some()
             || !click_actions.is_empty()
@@ -946,12 +3342,43 @@ fn apply_modifier_chain(
             let el_id = next_id("rc-mod", node.component_id, counter);
             let mut stateful = layer_div.id(el_id);
 
-            if let Some((dir, _)) = scroll_spec {
-                stateful = if dir == 0 {
-                    stateful.overflow_y_scroll()
+            if let Some((dir, offset_px, pos_var_id)) = scroll_spec {
+                let handle = scroll_handles.entry(node.component_id).or_default().clone();
+                let desired = if dir == 0 {
+                    point(px(0.0), px(-offset_px))
                 } else {
-                    stateful.overflow_x_scroll()
+                    point(px(-offset_px), px(0.0))
                 };
+                if (f32::from(handle.offset().x - desired.x)).abs() > 0.5
+                    || (f32::from(handle.offset().y - desired.y)).abs() > 0.5
+                {
+                    handle.set_offset(desired);
+                }
+                stateful = if dir == 0 {
+                    stateful.overflow_y_scroll().track_scroll(&handle)
+                } else {
+                    stateful.overflow_x_scroll().track_scroll(&handle)
+                };
+                let st = state.clone();
+                let comp_id = node.component_id;
+                let unit_scale = snap.unit_scale;
+                let h_for_cb = handle.clone();
+                stateful = stateful.on_scroll(move |ev: &ScrollEvent, _window, cx: &mut App| {
+                    let delta = match ev.delta {
+                        ScrollDelta::Lines(p) => point(px(p.x * 20.0), px(p.y * 20.0)),
+                        ScrollDelta::Pixels(p) => p,
+                    };
+                    let cur = h_for_cb.offset();
+                    let new_px = if dir == 0 {
+                        -(f32::from(cur.y) + f32::from(delta.y)).min(0.0)
+                    } else {
+                        -(f32::from(cur.x) + f32::from(delta.x)).min(0.0)
+                    };
+                    let new_doc = new_px / unit_scale;
+                    st.update(cx, |s, cx| {
+                        s.set_scroll_offset(comp_id, pos_var_id, new_doc, cx);
+                    });
+                });
             }
 
             if !click_actions.is_empty() {
@@ -984,16 +3411,24 @@ fn apply_modifier_chain(
                 );
             }
 
-            current = stateful.child(child_to_mount).into_any_element();
+            stateful = stateful.child(current);
+            for b in border_overlays {
+                stateful = stateful.child(b);
+            }
+            current = stateful.into_any_element();
         } else {
             if is_innermost && matches!(node.kind, RcNodeKind::Canvas | RcNodeKind::Image { .. }) {
                 layer_div = layer_div.overflow_hidden();
             }
-            current = layer_div.child(child_to_mount).into_any_element();
+            layer_div = layer_div.child(current);
+            for b in border_overlays {
+                layer_div = layer_div.child(b);
+            }
+            current = layer_div.into_any_element();
         }
     }
 
-    current
+    (current, summary)
 }
 
 fn children_request_fill_width(node: &RcNode) -> bool {
@@ -1049,11 +3484,18 @@ fn resolve_visibility(node: &RcNode, snap: &RcFrameSnapshot) -> i32 {
     for m in &node.modifiers {
         if let RcModifier::Visibility { visibility_id } = m {
             let raw = snap.int_value(*visibility_id);
-            let low = raw & 0x0f;
-            result = match low {
-                visibility::VISIBLE => visibility::VISIBLE,
-                visibility::INVISIBLE => visibility::INVISIBLE,
-                _ => visibility::GONE,
+            result = if (raw & 32) == 32 {
+                visibility::VISIBLE
+            } else if (raw & 16) == 16 {
+                visibility::GONE
+            } else if (raw & 64) == 64 {
+                visibility::INVISIBLE
+            } else if raw == visibility::VISIBLE {
+                visibility::VISIBLE
+            } else if raw == visibility::INVISIBLE {
+                visibility::INVISIBLE
+            } else {
+                visibility::GONE
             };
         }
     }

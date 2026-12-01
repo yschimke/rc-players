@@ -1,10 +1,12 @@
 //! Experimental Remote Compose (`.rc`) player built natively on Zed's GPUI framework.
 
 pub mod canvas;
+pub mod conformance;
 pub mod decoder;
 pub mod dump;
 pub mod expr;
 pub mod model;
+pub mod runtime;
 pub mod state;
 pub mod three_d;
 pub mod view;
