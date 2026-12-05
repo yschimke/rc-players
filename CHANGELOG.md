@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.5.3](https://github.com/yschimke/rc-players/compare/v4.5.2...v4.5.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **compose:** cap remote sizes before Compose Constraints ([#1035](https://github.com/yschimke/rc-players/issues/1035)) ([d4dba09](https://github.com/yschimke/rc-players/commit/d4dba09b8e5685d9860ed5943335fd520e0a2b08))
+* **runtime:** accept non-finite float-array elements and keep signed-zero float semantics ([#1040](https://github.com/yschimke/rc-players/issues/1040)) ([fa27acc](https://github.com/yschimke/rc-players/commit/fa27acce663375260cdfa46dcc6a1621c7c0ff34))
+
 ## [4.5.2](https://github.com/yschimke/rc-players/compare/v4.5.1...v4.5.2) (2026-12-04)
 
 
