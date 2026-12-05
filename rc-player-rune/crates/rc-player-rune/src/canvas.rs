@@ -22,63 +22,7 @@ use rune::shape::Gradient as ShapeGradient;
 use rune::tok::TextStyle;
 use rune::{Color, El, FillRule, LineCap, Path, Pixels, Shape, SurfaceFit, canvas, el, text};
 
-use crate::state::{RcPlayerState, RcRuntimeStore, argb_to_color};
-
-/// 2D affine transform matrix `[a, b, c, d, tx, ty]`:
-/// `x' = a*x + c*y + tx`, `y' = b*x + d*y + ty`.
-#[derive(Debug, Clone, Copy)]
-struct Affine2D([f32; 6]);
-
-impl Affine2D {
-    const IDENTITY: Self = Self([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-
-    fn multiply(self, rhs: Self) -> Self {
-        let [a1, b1, c1, d1, tx1, ty1] = self.0;
-        let [a2, b2, c2, d2, tx2, ty2] = rhs.0;
-        Self([
-            a1 * a2 + c1 * b2,
-            b1 * a2 + d1 * b2,
-            a1 * c2 + c1 * d2,
-            b1 * c2 + d1 * d2,
-            a1 * tx2 + c1 * ty2 + tx1,
-            b1 * tx2 + d1 * ty2 + ty1,
-        ])
-    }
-
-    fn translate(self, dx: f32, dy: f32) -> Self {
-        self.multiply(Self([1.0, 0.0, 0.0, 1.0, dx, dy]))
-    }
-
-    fn scale(self, sx: f32, sy: f32, px: f32, py: f32) -> Self {
-        self.translate(px, py)
-            .multiply(Self([sx, 0.0, 0.0, sy, 0.0, 0.0]))
-            .translate(-px, -py)
-    }
-
-    fn rotate_deg(self, deg: f32, px: f32, py: f32) -> Self {
-        let rad = deg.to_radians();
-        let (s, c) = rad.sin_cos();
-        self.translate(px, py)
-            .multiply(Self([c, s, -s, c, 0.0, 0.0]))
-            .translate(-px, -py)
-    }
-
-    fn skew(self, kx: f32, ky: f32) -> Self {
-        self.multiply(Self([1.0, ky, kx, 1.0, 0.0, 0.0]))
-    }
-
-    fn map_point(self, x: f32, y: f32) -> [f32; 2] {
-        let [a, b, c, d, tx, ty] = self.0;
-        [a * x + c * y + tx, b * x + d * y + ty]
-    }
-
-    fn approx_scale(self) -> f32 {
-        let [a, b, c, d, _, _] = self.0;
-        let sx = (a * a + b * b).sqrt();
-        let sy = (c * c + d * d).sqrt();
-        ((sx + sy) * 0.5).max(1e-3)
-    }
-}
+use crate::state::{Affine2D, RcPlayerState, RcRuntimeStore, argb_to_color};
 
 /// Renders a list of `RcDrawCommand`s into a layered Rune `El`.
 ///
@@ -1179,7 +1123,7 @@ impl<'a> CanvasBuilder<'a> {
                 }
             }
             RcDrawCommand::AddMesh2D(spec) => {
-                self.store.ensure_mesh_2d(spec, &self.player.doc);
+                self.store.expand_mesh2d(spec, &self.player.doc);
             }
             RcDrawCommand::DrawMesh2D { mesh_id, paint, .. } => {
                 if let Some(geom) = self.store.computed_meshes_2d.get(mesh_id).cloned() {
