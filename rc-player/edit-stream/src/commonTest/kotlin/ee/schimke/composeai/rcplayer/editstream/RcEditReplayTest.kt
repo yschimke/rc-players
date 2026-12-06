@@ -153,6 +153,31 @@ class RcEditReplayTest {
     assertTrue(failure.message!!.contains("${Int.MAX_VALUE} bytes"), failure.message)
   }
 
+  /** A remap step count read off the packet must fit the bytes left, before it sizes arrays. */
+  @Test
+  fun aRemapStepCountPastThePacketFailsBeforeAllocating() {
+    val previous = RcWireIndex.of(before)
+    val edits =
+      byteArrayOf(RcEdits.EDITS.toByte()) +
+        varint(previous.operationCount) +
+        byteArrayOf(0, 0, 0, 0) +
+        varint(before.size) +
+        varint(0x0fffffff)
+    val failure = assertFailsWith<IllegalArgumentException> { previous.applyEdits(edits) }
+    assertTrue(failure.message!!.contains("remap steps"), failure.message)
+  }
+
+  private fun varint(value: Int): ByteArray {
+    val out = ArrayList<Byte>()
+    var v = value
+    while (v ushr 7 != 0) {
+      out += ((v and 0x7f) or 0x80).toByte()
+      v = v ushr 7
+    }
+    out += v.toByte()
+    return out.toByteArray()
+  }
+
   @Test
   fun aWholeDocumentIsOneByteMore() {
     val whole = RcEdits.whole(before)

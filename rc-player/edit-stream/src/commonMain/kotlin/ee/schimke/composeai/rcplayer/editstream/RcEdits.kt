@@ -193,6 +193,7 @@ public fun RcWireIndex.applyEdits(edits: ByteArray, verify: Boolean = true): RcW
         cursor += n
       }
       RcEdits.INSERT -> {
+        require(n <= r.remaining() && position + n <= nextLength) { "Insert past the edits' end" }
         edits.copyInto(out, position, r.position, r.position + n)
         r.position += n
         builder.scan(position, position + n)
@@ -203,8 +204,12 @@ public fun RcWireIndex.applyEdits(edits: ByteArray, verify: Boolean = true): RcW
         val prefix = r.varint()
         val suffix = r.varint()
         val length = r.varint()
+        require(prefix >= 0 && suffix >= 0 && length in 0..r.remaining()) { "Malformed patch" }
         val base = operationBytes(cursor, if (n and RcEdits.PATCH_REMAPPED != 0) remap else null)
         require(prefix + suffix <= base.size) { "Patch keeps more than the operation has" }
+        require(position + prefix + length + suffix <= nextLength) {
+          "Patch past the next document's end"
+        }
         base.copyInto(out, position, 0, prefix)
         edits.copyInto(out, position + prefix, r.position, r.position + length)
         base.copyInto(out, position + prefix + length, base.size - suffix, base.size)
@@ -262,9 +267,15 @@ internal class RcEditReader(private val bytes: ByteArray, var position: Int) {
 
   fun int32(): Int = (u8() shl 24) or (u8() shl 16) or (u8() shl 8) or u8()
 
+  /** Bytes left to read: what any length read off the packet must fit in before it sizes a copy. */
+  fun remaining(): Int = bytes.size - position
+
   fun remap(): RcIdRemap {
     val steps = varint()
     if (steps == 0) return RcIdRemap.Identity
+    // Each step is two varints, so at least two bytes: a count past that is malformed, and is
+    // refused before it sizes an allocation.
+    require(steps in 1..remaining() / 2) { "Edits name $steps remap steps in ${remaining()} bytes" }
     val starts = IntArray(steps)
     val deltas = IntArray(steps)
     var start = 0
