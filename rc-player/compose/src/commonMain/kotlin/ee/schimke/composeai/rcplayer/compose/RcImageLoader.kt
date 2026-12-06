@@ -143,36 +143,32 @@ internal fun rememberRcImages(
     remember(document, linked, externalBitmaps) {
       externalBitmaps ?: rcExternalBitmaps(document, linked)
     }
-  // The images the last document drew, so a replacement keeps them while its own load, and the
-  // bitmaps it declared, so an image the next document names by the same URL is taken over loaded
-  // whatever id it now has: ids follow write order, so one bitmap added early renumbers the rest.
+  // The images the last document drew, kept as placeholders while a replacement loads.
   val previous = remember { arrayOf<Map<Int, ImageBitmap>>(emptyMap()) }
-  val previousExternal = remember { arrayOf<List<RcBitmapData>>(emptyList()) }
+  // Images this loader actually supplied, by declaration without its id: an image the next
+  // document names by the same URL is taken over loaded whatever id it now has (ids follow write
+  // order, so one bitmap added early renumbers the rest). Only completed loads go in, never a
+  // carried-over placeholder, and a new loader starts empty.
+  val completed = remember(loader) { HashMap<RcBitmapData, ImageBitmap>() }
   val seeded =
     remember(document, loader) {
       val images = inlineImages.toMutableMap()
       val fromHost = HashSet<Int>()
-      val loadedBefore: Map<RcBitmapData, ImageBitmap> by lazy {
-        previousExternal[0]
-          .mapNotNull { bitmap ->
-            previous[0][bitmap.imageId]?.let { bitmap.copy(imageId = 0) to it }
-          }
-          .toMap()
-      }
       for (bitmap in external) {
-        val cached = loader.cached(bitmap)
-        val same = if (cached == null) loadedBefore[bitmap.copy(imageId = 0)] else null
+        val key = bitmap.copy(imageId = 0)
+        val cached = loader.cached(bitmap)?.also { completed[key] = it }
+        val same = if (cached == null) completed[key] else null
         // Loaded already, by the host or for the last document: drawn now and not loaded again.
         if (cached != null || same != null) fromHost += bitmap.imageId
         (cached ?: same ?: previous[0][bitmap.imageId])?.let { images[bitmap.imageId] = it }
       }
+      // Forget what this document no longer names.
+      val named = external.mapTo(HashSet()) { it.copy(imageId = 0) }
+      completed.keys.retainAll(named)
       SeededImages(images, fromHost)
     }
   val images = seeded.images
-  SideEffect {
-    previous[0] = images
-    previousExternal[0] = external
-  }
+  SideEffect { previous[0] = images }
   LaunchedEffect(document, loader) {
     external
       .filter { it.imageId !in seeded.fromHost }
@@ -180,6 +176,7 @@ internal fun rememberRcImages(
         launch {
           val loaded = loader.load(bitmap)
           if (loaded != null) {
+            completed[bitmap.copy(imageId = 0)] = loaded
             images[bitmap.imageId] = loaded
             notifyLoaded()
           } else if (images.remove(bitmap.imageId) != null) {
