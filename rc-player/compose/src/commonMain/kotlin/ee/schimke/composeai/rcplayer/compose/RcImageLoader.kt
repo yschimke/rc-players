@@ -143,21 +143,36 @@ internal fun rememberRcImages(
     remember(document, linked, externalBitmaps) {
       externalBitmaps ?: rcExternalBitmaps(document, linked)
     }
-  // The images the last document drew, so a replacement keeps them while its own load.
+  // The images the last document drew, so a replacement keeps them while its own load, and the
+  // bitmaps it declared, so an image the next document names by the same URL is taken over loaded
+  // whatever id it now has: ids follow write order, so one bitmap added early renumbers the rest.
   val previous = remember { arrayOf<Map<Int, ImageBitmap>>(emptyMap()) }
+  val previousExternal = remember { arrayOf<List<RcBitmapData>>(emptyList()) }
   val seeded =
     remember(document, loader) {
       val images = inlineImages.toMutableMap()
       val fromHost = HashSet<Int>()
+      val loadedBefore: Map<RcBitmapData, ImageBitmap> by lazy {
+        previousExternal[0]
+          .mapNotNull { bitmap ->
+            previous[0][bitmap.imageId]?.let { bitmap.copy(imageId = 0) to it }
+          }
+          .toMap()
+      }
       for (bitmap in external) {
         val cached = loader.cached(bitmap)
-        if (cached != null) fromHost += bitmap.imageId
-        (cached ?: previous[0][bitmap.imageId])?.let { images[bitmap.imageId] = it }
+        val same = if (cached == null) loadedBefore[bitmap.copy(imageId = 0)] else null
+        // Loaded already, by the host or for the last document: drawn now and not loaded again.
+        if (cached != null || same != null) fromHost += bitmap.imageId
+        (cached ?: same ?: previous[0][bitmap.imageId])?.let { images[bitmap.imageId] = it }
       }
       SeededImages(images, fromHost)
     }
   val images = seeded.images
-  SideEffect { previous[0] = images }
+  SideEffect {
+    previous[0] = images
+    previousExternal[0] = external
+  }
   LaunchedEffect(document, loader) {
     external
       .filter { it.imageId !in seeded.fromHost }
