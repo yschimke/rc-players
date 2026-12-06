@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.6.1](https://github.com/yschimke/rc-players/compare/v4.6.0...v4.6.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deps:** update rune digest to 2bf132a ([#1063](https://github.com/yschimke/rc-players/issues/1063)) ([92a7cb8](https://github.com/yschimke/rc-players/commit/92a7cb8a76cd95a2831f16a61137aab4440366a5))
+* **deps:** update rune digest to ac29a92 ([#1065](https://github.com/yschimke/rc-players/issues/1065)) ([3838960](https://github.com/yschimke/rc-players/commit/383896025e96618155d3043192b5695cec400368))
+
 ## [4.6.0](https://github.com/yschimke/rc-players/compare/v4.5.2...v4.6.0) (2026-12-06)
 
 
