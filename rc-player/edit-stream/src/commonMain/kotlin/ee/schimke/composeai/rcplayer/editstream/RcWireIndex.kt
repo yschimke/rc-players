@@ -197,7 +197,15 @@ internal constructor(
   }
 
   /** Appends operations, copied from another index or scanned from new bytes, into a new index. */
-  internal class Builder(val bytes: ByteArray, expectedOperations: Int) {
+  internal class Builder(
+    val bytes: ByteArray,
+    expectedOperations: Int,
+    /**
+     * The most operations the whole index may hold, copied and scanned together: what a document
+     * decoded in one piece is held to, however many runs an edit list makes it from.
+     */
+    private val maxOperations: Int = RcWireLimits().maxOperations,
+  ) {
     private var starts = IntArray(expectedOperations + 1)
     private var idStarts = IntArray(expectedOperations + 1)
     private var idFields = IntArray(expectedOperations * 2 + 8)
@@ -209,8 +217,9 @@ internal constructor(
 
     private fun ensureOperations(extra: Int) {
       val need = count + extra
+      require(need <= maxOperations) { "More than $maxOperations operations" }
       if (need + 1 > starts.size) {
-        val size = maxOf(need + 1, starts.size * 2)
+        val size = minOf(maxOf(need + 1, starts.size * 2), maxOperations + 1)
         starts = starts.copyOf(size)
         idStarts = idStarts.copyOf(size)
         decoded = decoded.copyOf(size)

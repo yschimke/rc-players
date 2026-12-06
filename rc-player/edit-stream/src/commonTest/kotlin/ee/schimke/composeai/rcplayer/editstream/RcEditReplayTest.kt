@@ -167,6 +167,16 @@ class RcEditReplayTest {
     assertTrue(failure.message!!.contains("remap steps"), failure.message)
   }
 
+  /** Runs that each fit the limit are still held to it together, copied and scanned alike. */
+  @Test
+  fun theOperationLimitCoversEveryRunTogether() {
+    val previous = RcWireIndex.of(before)
+    val builder = RcWireIndex.Builder(ByteArray(0), 4, maxOperations = 10)
+    builder.copyRun(previous, 0, 7, 0)
+    val failure = assertFailsWith<IllegalArgumentException> { builder.copyRun(previous, 0, 7, 0) }
+    assertTrue(failure.message!!.contains("More than 10 operations"), failure.message)
+  }
+
   private fun varint(value: Int): ByteArray {
     val out = ArrayList<Byte>()
     var v = value
