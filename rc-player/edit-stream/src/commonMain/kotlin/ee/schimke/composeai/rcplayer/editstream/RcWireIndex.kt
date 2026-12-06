@@ -37,6 +37,11 @@ internal constructor(
   private var shapes: LongArray?,
   /** [contentHash] of [bytes], when already known. */
   private var hash: Int?,
+  /**
+   * The limits the document was scanned under, kept for what comes after: operations decoded later
+   * and the operations an edit list inserts or patches are held to the same ones.
+   */
+  internal val limits: RcWireLimits,
 ) {
   /** The first byte of operation [index]: its opcode. */
   public fun start(index: Int): Int = starts[index]
@@ -83,6 +88,7 @@ internal constructor(
       },
       start = starts[index],
       end = starts[index + 1],
+      limits = limits,
     )
     return checkNotNull(result).also { decoded[index] = it }
   }
@@ -152,8 +158,8 @@ internal constructor(
   public companion object {
     /** Scans [bytes], a whole document, once. */
     public fun of(bytes: ByteArray, limits: RcWireLimits = RcWireLimits()): RcWireIndex {
-      val builder = Builder(bytes, expectedOperations = bytes.size / 16 + 8)
-      builder.scan(0, bytes.size, limits)
+      val builder = Builder(bytes, expectedOperations = bytes.size / 16 + 8, limits)
+      builder.scan(0, bytes.size)
       return builder.build(hash = null)
     }
 
@@ -201,11 +207,14 @@ internal constructor(
     val bytes: ByteArray,
     expectedOperations: Int,
     /**
-     * The most operations the whole index may hold, copied and scanned together: what a document
-     * decoded in one piece is held to, however many runs an edit list makes it from.
+     * What every scanned run is held to; its [RcWireLimits.maxOperations] counts the whole index,
+     * copied and scanned runs together, as a document decoded in one piece is counted, however many
+     * runs an edit list makes it from.
      */
-    private val maxOperations: Int = RcWireLimits().maxOperations,
+    private val limits: RcWireLimits = RcWireLimits(),
   ) {
+    private val maxOperations: Int = limits.maxOperations
+
     private var starts = IntArray(expectedOperations + 1)
     private var idStarts = IntArray(expectedOperations + 1)
     private var idFields = IntArray(expectedOperations * 2 + 8)
@@ -273,7 +282,7 @@ internal constructor(
     }
 
     /** Scans `bytes[from until to]`, whole operations, appending each. */
-    fun scan(from: Int, to: Int, limits: RcWireLimits = RcWireLimits()) {
+    fun scan(from: Int, to: Int) {
       var opStart = from
       RcDocumentCodec.scan(
         bytes,
@@ -315,6 +324,7 @@ internal constructor(
         decoded,
         if (anyShape) shapes else null,
         hash,
+        limits,
       )
     }
   }

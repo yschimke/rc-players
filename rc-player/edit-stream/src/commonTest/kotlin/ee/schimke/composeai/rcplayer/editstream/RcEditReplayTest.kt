@@ -9,6 +9,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWireIdField
+import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -171,10 +172,42 @@ class RcEditReplayTest {
   @Test
   fun theOperationLimitCoversEveryRunTogether() {
     val previous = RcWireIndex.of(before)
-    val builder = RcWireIndex.Builder(ByteArray(0), 4, maxOperations = 10)
+    val builder =
+      RcWireIndex.Builder(ByteArray(0), 4, RcWireLimits(maxDocumentBytes = 1, maxOperations = 10))
     builder.copyRun(previous, 0, 7, 0)
     val failure = assertFailsWith<IllegalArgumentException> { builder.copyRun(previous, 0, 7, 0) }
     assertTrue(failure.message!!.contains("More than 10 operations"), failure.message)
+  }
+
+  /** A host's own limits hold for the edits after the first scan, stricter or looser. */
+  @Test
+  fun anIndexKeepsTheLimitsItWasScannedUnder() {
+    // Stricter: edits naming a document past the host's bound fail as one decoded whole would.
+    val strict = RcWireIndex.of(before, RcWireLimits(maxDocumentBytes = before.size))
+    val after =
+      bytes(label(42, "Wi-Fi", 10f) + label(43, "Bluetooth", 20f) + label(44, "10:41:30", 30f))
+    val edits =
+      RcEditListWriter(strict.operationCount, 0, after.size, RcIdRemap.Identity)
+        .apply { copy(1) }
+        .toByteArray()
+    assertFailsWith<IllegalArgumentException> { strict.applyEdits(edits) }
+
+    // Looser: a string past the default 4,000 bytes, allowed by the host, still decodes later.
+    // Its ids moved, so replay decodes it again: under the host's limits, not the defaults.
+    val long = "x".repeat(5_000)
+    val wide = RcWireLimits(maxStringBytes = 10_000)
+    val first = bytes(label(42, long, 10f))
+    val moved = bytes(label(43, long, 10f))
+    val index = RcWireIndex.of(first, wide)
+    val remap = RcIdRemap.of(intArrayOf(42), intArrayOf(43))
+    val next = RcWireIndex.of(moved, wide)
+    val remapped =
+      RcEditListWriter(index.operationCount, next.contentHash, moved.size, remap)
+        .apply { copyRemapped(index.operationCount) }
+        .toByteArray()
+    val replayed = index.applyEdits(remapped)
+    assertContentEquals(moved, replayed.bytes)
+    assertEquals(RcTextData(43, long), replayed.operation(1))
   }
 
   private fun varint(value: Int): ByteArray {

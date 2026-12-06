@@ -1,7 +1,6 @@
 package ee.schimke.composeai.rcplayer.editstream
 
 import ee.schimke.composeai.rcplayer.protocol.RcWireIdField
-import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
 
 /**
  * The edit list's wire encoding: how to make the next version of a document from the previous one.
@@ -137,7 +136,7 @@ public data class RcEditSummary(
  */
 public fun RcWireIndex.applyEdits(edits: ByteArray, verify: Boolean = true): RcWireIndex {
   require(edits.isNotEmpty()) { "Empty edit list" }
-  if (RcEdits.isWhole(edits)) return RcWireIndex.of(edits.copyOfRange(1, edits.size))
+  if (RcEdits.isWhole(edits)) return RcWireIndex.of(edits.copyOfRange(1, edits.size), limits)
   val r = RcEditReader(edits, 0)
   val kind = r.u8()
   require(kind == RcEdits.EDITS) { "Unknown edit list kind $kind" }
@@ -148,12 +147,12 @@ public fun RcWireIndex.applyEdits(edits: ByteArray, verify: Boolean = true): RcW
   val nextHash = r.int32()
   val nextLength = r.varint()
   // Read off the packet: bounded as a decoded document is, before it sizes an allocation.
-  require(nextLength in 0..RcWireLimits().maxDocumentBytes) {
+  require(nextLength in 0..limits.maxDocumentBytes) {
     "Edits name a document of $nextLength bytes"
   }
   val remap = r.remap()
   val out = ByteArray(nextLength)
-  val builder = RcWireIndex.Builder(out, operationCount + 8)
+  val builder = RcWireIndex.Builder(out, operationCount + 8, limits)
   var position = 0
   var cursor = 0
   while (r.position < edits.size) {
