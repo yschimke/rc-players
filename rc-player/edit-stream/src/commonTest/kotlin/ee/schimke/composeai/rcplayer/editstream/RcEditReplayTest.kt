@@ -141,6 +141,18 @@ class RcEditReplayTest {
     assertFailsWith<IllegalStateException> { other.applyEdits(edits) }
   }
 
+  /** A length read off the packet is bounded as a decoded document is, before it is allocated. */
+  @Test
+  fun anAdvertisedLengthPastTheLimitFailsBeforeAllocating() {
+    val previous = RcWireIndex.of(before)
+    val edits =
+      RcEditListWriter(previous.operationCount, 0, Int.MAX_VALUE, RcIdRemap.Identity)
+        .apply { copy(1) }
+        .toByteArray()
+    val failure = assertFailsWith<IllegalArgumentException> { previous.applyEdits(edits) }
+    assertTrue(failure.message!!.contains("${Int.MAX_VALUE} bytes"), failure.message)
+  }
+
   @Test
   fun aWholeDocumentIsOneByteMore() {
     val whole = RcEdits.whole(before)
