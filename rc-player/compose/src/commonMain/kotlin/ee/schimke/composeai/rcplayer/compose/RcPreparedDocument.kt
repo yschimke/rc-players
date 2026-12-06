@@ -134,25 +134,26 @@ internal constructor(
         it.encoding == RcBitmapData.ENCODING_INLINE
       }
     if (inline.isEmpty()) return emptyMap()
+    // Only the declaration that produced each of [previous]'s images: of two under one id, the
+    // last one decoded wins, so an earlier one's bytes are not what that id's image shows.
     val old =
-      previous.document.operations.filterIsInstance<RcBitmapData>().filter {
-        it.encoding == RcBitmapData.ENCODING_INLINE
-      }
+      previous.document.operations
+        .filterIsInstance<RcBitmapData>()
+        .filter { it.encoding == RcBitmapData.ENCODING_INLINE }
+        .associateBy { it.imageId }
+        .values
     val images = HashMap<Int, ImageBitmap>()
-    val toDecode = ArrayList<RcBitmapData>()
+    // In declaration order, so that here too the last declaration of an id wins.
     for (bitmap in inline) {
       val same =
         old.firstOrNull { it === bitmap }
           ?: old.firstOrNull { it.copy(imageId = bitmap.imageId) == bitmap }
-      val image = same?.let { previous.decodedImages[it.imageId] }
-      if (image != null) {
-        images[bitmap.imageId] = image
-        reusedImageCount++
-      } else {
-        toDecode += bitmap
-      }
+      val reused = same?.let { previous.decodedImages[it.imageId] }
+      if (reused != null) reusedImageCount++
+      val image =
+        reused ?: decodeInlineImages(RcDocument(document.header, listOf(bitmap)))[bitmap.imageId]
+      if (image != null) images[bitmap.imageId] = image
     }
-    if (toDecode.isNotEmpty()) images += decodeInlineImages(RcDocument(document.header, toDecode))
     return images
   }
 
