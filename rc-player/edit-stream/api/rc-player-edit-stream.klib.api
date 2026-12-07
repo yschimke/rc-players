@@ -164,8 +164,10 @@ final class ee.schimke.composeai.rcplayer.editstream/RcSlotTable { // ee.schimke
 
     final fun apply(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcChangesetResult // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.apply|apply(kotlin.ByteArray){}[0]
     final fun bytes(): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.bytes|bytes(){}[0]
+    final fun index(): ee.schimke.composeai.rcplayer.editstream/RcWireIndex // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.index|index(){}[0]
 
     final object Companion { // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.Companion|null[0]
+        final fun of(ee.schimke.composeai.rcplayer.editstream/RcWireIndex): ee.schimke.composeai.rcplayer.editstream/RcSlotTable // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.Companion.of|of(ee.schimke.composeai.rcplayer.editstream.RcWireIndex){}[0]
         final fun of(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcSlotTable // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.Companion.of|of(kotlin.ByteArray){}[0]
     }
 }

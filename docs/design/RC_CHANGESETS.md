@@ -70,18 +70,20 @@ below). Bytes per step:
 
 Every step's remap is the identity: no id moved.
 
-**The edit stream's canvas scenarios** (`RcChangesetScenarioTest`, 40 frames each; replay is the
-median of the whole sequence on a JVM):
+**The edit stream's canvas scenarios** (`RcChangesetScenarioTest`, 40 frames each). Operations
+decoded counts the operations of each version that are not the previous version's decoded
+instances, summed over the frames. Replay is the median of the whole sequence on a JVM, to an index
+a player can read with its hash checked, as a stream's receiver does:
 
-| scenario | byte edits B | changeset B | byte edits µs | changeset µs |
-|---|---:|---:|---:|---:|
-| clock | 705 | 588 | 501 | 349 |
-| toggle | 1,483 | 11,780 | 352 | 1,369 |
-| scroll | 7,524 | 11,248 | 391 | 1,770 |
-| insert-row | 11,652 | 12,013 | 349 | 1,021 |
-| typing | 2,309 | 2,273 | 203 | 401 |
-| mixed | 3,929 | 7,651 | 240 | 972 |
-| unrelated | 170,254 | 178,301 | 705 | 1,721 |
+| scenario | byte edits B | changeset B | operations | byte edits decode | changeset decodes | byte edits µs | changeset µs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| clock | 705 | 588 | 10,023 | 39 | 39 | 495 | 637 |
+| toggle | 1,483 | 11,780 | 9,977 | 126 | 106 | 403 | 1,604 |
+| scroll | 7,524 | 11,248 | 10,193 | 1,344 | 1,325 | 631 | 1,404 |
+| insert-row | 11,652 | 12,013 | 9,928 | 1,058 | 897 | 383 | 921 |
+| typing | 2,309 | 2,273 | 10,061 | 140 | 140 | 289 | 341 |
+| mixed | 3,929 | 7,651 | 10,278 | 423 | 398 | 292 | 891 |
+| unrelated | 170,254 | 178,301 | 7,363 | 5,959 | 5,959 | 858 | 2,278 |
 
 ## What it shows
 
@@ -94,9 +96,12 @@ median of the whole sequence on a JVM):
   When one draw changes and an equal shape occurs later, keyed matching moves the later one rather
   than finding the longest common run, which Myers does. Toggle is eight times larger. Compose has
   the same property: unkeyed children are positional, and a key is what makes a move cheap.
-- **Replay is slower as built: two to four times.** Each apply writes the whole document out to
-  check its hash, and a renumbering rescans it. Neither is inherent. A player that kept the table
-  as its document would not need the bytes, and keyed ids that do not move would need no rescan.
+- **Decoding is no longer what costs.** A changeset decodes only the operations it inserts or
+  rewrites (the table's index copies every other one from the last index, decoded instance and
+  all), which is the same as the byte edits or fewer. Replay is still one to four times slower. What
+  is left is applying the changeset: each `MOVE` shifts the gap buffer across the distance moved,
+  and the greedy reconciliation makes many (toggle's changesets are mostly moves). That is step 5's
+  cost, not the table's.
 - **Positional data ids were the cost both models paid, and keys removed it.** Before data ids
   were keyed, most of the move and reverse bytes were operations whose text ids moved, and every
   moved row was reported changed. Both encodings carry a remap for a shift, but not for a
@@ -125,9 +130,9 @@ whether the version came as byte edits or as a changeset. What held the player b
 built afresh for every version, and keeping one state across versions is independent of the
 encoding too.
 
-So the changeset's list of changed groups is now a fast path at most. It could let the player
-skip comparing the subtrees it does not name, and decode only the groups it names (step 2's
-remaining half).
+So the changeset's list of changed groups is now a fast path at most: it could let the player
+skip comparing the subtrees it does not name. Decoding only what changed is done (step 2), and it
+needed the slots' origins, not the list.
 
 ## If it is adopted
 
@@ -137,12 +142,15 @@ remaining half).
    and `RcStreamPlayer` advertise it by default), and a creator that chose changesets sends byte
    edits to a player without it. A changeset larger than the whole document is sent as a whole
    document, as byte edits are.
-2. **Done: the player keeps an `RcSlotTable`.** `RcStreamReceiver` applies each changeset to the
-   table it kept from the last one (built from the held bytes when it has none), checks the result
-   against the version's hash and length, and reports the groups it changed in
-   `Update.changes`. A changeset that does not apply drops the table and asks for a resync. The
-   table still writes the whole document out to decode it; decoding only the named groups is
-   next.
+2. **Done: the player keeps an `RcSlotTable`, and decodes only what a changeset wrote.**
+   `RcStreamReceiver` applies each changeset to the table it kept from the last one (built from the
+   held index when it has none), checks the result against the version's hash and length, and
+   reports the groups it changed in `Update.changes`. A changeset that does not apply drops the
+   table and asks for a resync. Each slot remembers where it sat in the last index the table made;
+   `RcSlotTable.index` copies those operations from it, decoded forms included, and scans only the
+   slots a changeset inserted or rewrote. A renumbering copies every operation whose ids did not
+   move, as the byte edits' `COPY_REMAPPED` does. The document's hash is worked out once per
+   version and handed to the index.
 3. **Done, without the changeset: the player reuses unchanged nodes.** See `RC_STREAM.md` step 4
    and "Architecturally" above. Byte edits and changesets recompose the same nodes.
 4. **Done: declarations are keyed from composition keys** in the creation fork (above).

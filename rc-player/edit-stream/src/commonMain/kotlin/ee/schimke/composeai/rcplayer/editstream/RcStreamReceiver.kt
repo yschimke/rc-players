@@ -156,11 +156,12 @@ public class RcStreamReceiver(
 
   /** [message]'s changeset, applied to the table [base] is held as. */
   private fun changeset(message: Edits, base: RcWireIndex): Update {
-    val held = table ?: RcSlotTable.of(base.bytes)
+    val held = table ?: RcSlotTable.of(base)
     val applied =
       try {
         val changes = held.apply(message.edits)
-        val next = RcWireIndex.of(held.bytes(), limits).also { it.document() }
+        // Only what the changeset wrote is decoded: every other operation is [base]'s instance.
+        val next = held.index().also { it.document() }
         if (next.contentHash64 == message.to) next to changes else null
       } catch (e: RuntimeException) {
         null

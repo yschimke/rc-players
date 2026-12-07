@@ -158,7 +158,8 @@ internal constructor(
   public val contentHash64: Long
     get() = hash64Cache ?: hash64(bytes, 0, bytes.size).also { hash64Cache = it }
 
-  private var hash64Cache: Long? = null
+  /** [contentHash64], once worked out: here, or by whoever made the bytes ([RcSlotTable]). */
+  internal var hash64Cache: Long? = null
 
   /** [contentHash] of [bytes]; what an edit list names the document it makes by. */
   public val contentHash: Int
