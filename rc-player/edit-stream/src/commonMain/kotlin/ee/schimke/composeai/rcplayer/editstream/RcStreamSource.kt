@@ -22,7 +22,22 @@ public data class RcStreamOptions(
   val editCacheSize: Int = 16,
   /** [editsTo]'s give-up point for one derivation. */
   val maxEditDistance: Int = 2_000,
+  /**
+   * How versions after the first are encoded: a creator's deliberate choice, never switched per
+   * version. [RcStreamEncoding.CHANGESETS] suits a layout document whose components and values keep
+   * keyed ids (`rcDocumentStream`'s); a player that cannot apply them gets byte edits.
+   */
+  val encoding: RcStreamEncoding = RcStreamEncoding.EDITS,
 )
+
+/** How a stream encodes a version against the one a player holds (docs/design/RC_CHANGESETS.md). */
+public enum class RcStreamEncoding {
+  /** Byte edits ([RcEdits]): a flat diff of operations; any document. */
+  EDITS,
+
+  /** Changesets ([RcChangeset]): keyed group edits, naming the groups they change. */
+  CHANGESETS,
+}
 
 /**
  * The creator's end of a stream, shared by every player of it: the newest version, the last few
@@ -79,20 +94,34 @@ public class RcStreamSource(
   public fun version(hash: Long): RcWireIndex? = if (hash == 0L) null else ring[hash]
 
   /** The edits that make [to] from [from], derived once per pair while the pair is cached. */
-  internal fun edits(from: RcWireIndex, to: RcWireIndex, remap: Boolean): ByteArray {
-    val key = EditKey(from.contentHash64, to.contentHash64, remap)
+  internal fun edits(
+    from: RcWireIndex,
+    to: RcWireIndex,
+    remap: Boolean,
+    changeset: Boolean = false,
+  ): ByteArray {
+    val key = EditKey(from.contentHash64, to.contentHash64, remap, changeset)
     editCache[key]?.let {
       editCache.remove(key)
       editCache[key] = it
       return it
     }
-    val edits = from.editsTo(to, options.maxEditDistance, remap)
+    val edits =
+      if (changeset)
+        RcChangeset.derive(from, to, remap).takeIf { it.size <= to.bytes.size }
+          ?: RcEdits.whole(to.bytes)
+      else from.editsTo(to, options.maxEditDistance, remap)
     editCache[key] = edits
     while (editCache.size > options.editCacheSize) editCache.remove(editCache.keys.first())
     return edits
   }
 
-  private data class EditKey(val from: Long, val to: Long, val remap: Boolean)
+  private data class EditKey(
+    val from: Long,
+    val to: Long,
+    val remap: Boolean,
+    val changeset: Boolean,
+  )
 }
 
 /**
@@ -174,7 +203,10 @@ internal constructor(
           editBytesSinceKeyframe >= next.bytes.size)
     if (base != null && !keyframeDue) {
       val remap = features and RcStreamMessage.FEATURE_REMAP != 0
-      val edits = source.edits(base, next, remap)
+      val changeset =
+        source.options.encoding == RcStreamEncoding.CHANGESETS &&
+          features and RcStreamMessage.FEATURE_CHANGESET != 0
+      val edits = source.edits(base, next, remap, changeset)
       if (!RcEdits.isWhole(edits)) {
         sinceKeyframe++
         editBytesSinceKeyframe += edits.size

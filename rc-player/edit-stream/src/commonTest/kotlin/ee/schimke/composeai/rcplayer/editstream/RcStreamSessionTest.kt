@@ -1,6 +1,8 @@
 package ee.schimke.composeai.rcplayer.editstream
 
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Ack
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Companion.FEATURE_CHANGESET
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Companion.FEATURE_REMAP
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Display
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Document
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Downstream
@@ -119,7 +121,45 @@ class RcStreamSessionTest {
     assertTrue(s.received.drop(2).all { it is Edits }, "${s.received}")
     assertTrue(s.received.drop(2).all { (it as Edits).edits.size < 64 }, "${s.received}")
     val hello = s.upstream.first()
-    assertEquals(Hello(s.source.stream, held = 0L), hello)
+    assertEquals(
+      Hello(s.source.stream, held = 0L, features = FEATURE_REMAP or FEATURE_CHANGESET),
+      hello,
+    )
+  }
+
+  /**
+   * A creator that chose changesets sends them over the wire to a player that applies them, which
+   * holds every version and says which groups changed; one that did not choose them sends byte
+   * edits to the same player.
+   */
+  @Test
+  fun aCreatorThatChoseChangesetsSendsThemToAPlayerThatAppliesThem() {
+    val versions = listOf(screen(3, "10:42"), screen(4, "10:42"), screen(4, "10:43"), screen(2))
+    val chose =
+      Session(
+        RcStreamSource(RcStreamOptions(maxInFlight = 100, encoding = RcStreamEncoding.CHANGESETS)),
+      )
+    chose.publish(screen(3))
+    chose.start()
+    for (version in versions) {
+      chose.publish(version)
+      chose.assertHolds(version)
+    }
+    val sent = chose.received.filterIsInstance<Edits>()
+    assertEquals(versions.size, sent.size)
+    assertTrue(sent.all { RcChangeset.isChangeset(it.edits) }, "$sent")
+    assertTrue(chose.updates.drop(1).all { it.changes != null })
+    // The document has no groups: every change is at the top level.
+    assertTrue(chose.updates.drop(1).all { it.changes!!.topLevelChanged })
+    assertTrue(chose.upstream.none { it is Resync }, "${chose.upstream}")
+
+    val edits = Session()
+    edits.publish(screen(3))
+    edits.start()
+    for (version in versions) edits.publish(version)
+    edits.assertHolds(versions.last())
+    assertTrue(edits.received.filterIsInstance<Edits>().none { RcChangeset.isChangeset(it.edits) })
+    assertTrue(edits.updates.all { it.changes == null })
   }
 
   @Test
@@ -194,7 +234,10 @@ class RcStreamSessionTest {
     restarted.publish(screen(3, "10:42"))
     restarted.start()
     restarted.assertHolds(screen(3, "10:42"))
-    assertEquals(Hello(restarted.source.stream, held = 0L), restarted.upstream.first())
+    assertEquals(
+      Hello(restarted.source.stream, held = 0L, features = FEATURE_REMAP or FEATURE_CHANGESET),
+      restarted.upstream.first(),
+    )
     assertIs<Document>(restarted.received.last())
   }
 

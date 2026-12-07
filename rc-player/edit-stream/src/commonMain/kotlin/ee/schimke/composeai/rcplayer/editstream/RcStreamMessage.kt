@@ -98,7 +98,8 @@ public sealed class RcStreamMessage {
 
   /**
    * A player's first message on a stream, and its answer to every [Start]: what it can apply
-   * ([features], [FEATURE_REMAP]) and the version [held] from [stream] it still has, or 0.
+   * ([features]: [FEATURE_REMAP], [FEATURE_CHANGESET]) and the version [held] from [stream] it
+   * still has, or 0.
    */
   public data class Hello(
     val stream: Long,
@@ -170,6 +171,12 @@ public sealed class RcStreamMessage {
 
     /** [Hello.features]: the player rewrites id fields, so edits may move ids. */
     public const val FEATURE_REMAP: Int = 1
+
+    /**
+     * The player applies changesets ([RcChangeset]) as well as byte edits: a creator that chose
+     * [RcStreamEncoding.CHANGESETS] sends them to it, and byte edits to a player without it.
+     */
+    public const val FEATURE_CHANGESET: Int = 2
 
     public const val END_DONE: Int = 0
     public const val END_ERROR: Int = 1

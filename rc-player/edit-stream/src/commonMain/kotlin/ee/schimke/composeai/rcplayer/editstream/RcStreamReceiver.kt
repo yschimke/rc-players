@@ -22,8 +22,11 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
  * Not thread-safe: one receiver per stream, driven by one consumer.
  */
 public class RcStreamReceiver(
-  /** What this player can apply ([RcStreamMessage.FEATURE_REMAP]). */
-  public val features: Int = RcStreamMessage.FEATURE_REMAP,
+  /**
+   * What this player can apply: [RcStreamMessage.FEATURE_REMAP] and
+   * [RcStreamMessage.FEATURE_CHANGESET]. Which of them the creator uses is its own choice.
+   */
+  public val features: Int = RcStreamMessage.FEATURE_REMAP or RcStreamMessage.FEATURE_CHANGESET,
   private val limits: RcWireLimits = RcWireLimits(),
 ) {
   /** What one message did. */
@@ -43,6 +46,12 @@ public class RcStreamReceiver(
      * stream's first version), so a player starts its runtime state afresh rather than carrying it.
      */
     public val remap: RcIdRemap? = null,
+    /**
+     * For a version a changeset made: the keys of the groups it changed ([RcSlotTable.apply]),
+     * innermost first. Every other group is as it was. Null when the version came another way
+     * (whole, or byte edits), which says nothing about what changed.
+     */
+    public val changes: RcChangesetResult? = null,
   )
 
   /** The version this player holds, or null. */
@@ -54,6 +63,9 @@ public class RcStreamReceiver(
     private set
 
   private var oneWay = false
+
+  /** [current] as a slot table, kept while changesets arrive; null until one does. */
+  private var table: RcSlotTable? = null
   private var lastSeq = 0L
   /** The `held` of the last [Resync] sent: further misses send no more until something lands. */
   private var resyncSentFor: Long? = null
@@ -74,6 +86,7 @@ public class RcStreamReceiver(
   /** Drops the version held, and returns what to tell the creator so it sends a whole one. */
   public fun forget(): List<Upstream> {
     current = null
+    table = null
     return resync(RcStreamMessage.RESYNC_LOST_STATE)
   }
 
@@ -119,6 +132,7 @@ public class RcStreamReceiver(
       lastSeq = message.seq
       return Update(null, 0, resync(RcStreamMessage.RESYNC_UNKNOWN_FROM))
     }
+    if (RcChangeset.isChangeset(message.edits)) return changeset(message, base)
     val next =
       try {
         // Decoded here, where a failure is answered, rather than where the player shows it. The
@@ -140,7 +154,36 @@ public class RcStreamReceiver(
     return landed(next, message.seq, RcEdits.remapOf(message.edits))
   }
 
+  /** [message]'s changeset, applied to the table [base] is held as. */
+  private fun changeset(message: Edits, base: RcWireIndex): Update {
+    val held = table ?: RcSlotTable.of(base.bytes)
+    val applied =
+      try {
+        val changes = held.apply(message.edits)
+        val next = RcWireIndex.of(held.bytes(), limits).also { it.document() }
+        if (next.contentHash64 == message.to) next to changes else null
+      } catch (e: RuntimeException) {
+        null
+      }
+    if (applied == null) {
+      // Part applied, perhaps: the table is no longer [base].
+      table = null
+      lastSeq = message.seq
+      return Update(null, 0, resync(RcStreamMessage.RESYNC_REPLAY_FAILED))
+    }
+    val update = landed(applied.first, message.seq, RcChangeset.remapOf(message.edits))
+    table = held
+    return Update(
+      update.version,
+      update.seq,
+      update.upstream,
+      remap = update.remap,
+      changes = applied.second,
+    )
+  }
+
   private fun landed(next: RcWireIndex, seq: Long, remap: RcIdRemap?): Update {
+    table = null
     current = next
     heldFromStream = true
     lastSeq = seq

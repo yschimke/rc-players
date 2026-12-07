@@ -86,7 +86,14 @@ class RcStreamPlayerTest {
         reload.close()
       }
       val hello = creator.upstream.first()
-      assertEquals(RcStreamMessage.Hello(creator.source.stream, held = 0L), hello)
+      assertEquals(
+        RcStreamMessage.Hello(
+          creator.source.stream,
+          held = 0L,
+          features = RcStreamMessage.FEATURE_REMAP or RcStreamMessage.FEATURE_CHANGESET,
+        ),
+        hello,
+      )
       val display = creator.upstream.filterIsInstance<RcStreamMessage.Display>().last()
       assertEquals(
         RcStreamMessage.Display(540, 1200, 1f, 1f, dark = false, display.locale),

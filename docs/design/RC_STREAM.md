@@ -128,8 +128,12 @@ Player to creator (**upstream**):
 - bit 0, `REMAP`: `COPY_REMAPPED` and remapped `PATCH`. A player without it receives renumbered
   operations as plain patches or inserts. This is how the browser and Swift players start before
   their id tables exist (see [Swift](#swift)).
+- bit 1, `CHANGESET`: `Edits` whose list is a changeset ([RC_CHANGESETS.md](RC_CHANGESETS.md)), a
+  cursor over the document's keyed group tree that names the groups it changed. A creator sends
+  them only when its developer chose them (`RcStreamOptions.encoding = CHANGESETS`), and byte
+  edits to a player without this bit.
 
-That is the only negotiation. The creator never offers a choice of starting version and the player
+That is all the negotiation there is. The creator never offers a choice of starting version and the player
 never keeps a history: a player holds one version, so there is one candidate.
 
 ### The creator's end

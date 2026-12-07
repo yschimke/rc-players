@@ -52,9 +52,10 @@ public object RcChangeset {
     edits.isNotEmpty() && edits[0].toInt() == CHANGESET
 
   /** The changeset that makes [next] from [previous]. */
-  public fun derive(previous: RcWireIndex, next: RcWireIndex): ByteArray {
-    // The trial takes the byte derivation's remap: the same ids move in both encodings.
-    val remap = RcEdits.remapOf(previous.editsTo(next))
+  public fun derive(previous: RcWireIndex, next: RcWireIndex, remap: Boolean = true): ByteArray {
+    // The trial takes the byte derivation's remap: the same ids move in both encodings. Without
+    // [remap] (a player that cannot move ids) a renumbered operation is rewritten instead.
+    val remap = if (remap) RcEdits.remapOf(previous.editsTo(next)) else RcIdRemap.Identity
     return RcChangesetDerivation(RcGroupTree(previous, remap = remap), RcGroupTree(next), remap)
       .derive()
   }
@@ -66,6 +67,15 @@ public object RcChangeset {
   /** The next document's bytes: [changeset] applied to [previous]. */
   public fun apply(previous: ByteArray, changeset: ByteArray): ByteArray =
     RcSlotTable.of(previous).also { it.apply(changeset) }.bytes()
+
+  /** How [changeset] moves the previous document's ids, as [RcEdits.remapOf]. */
+  public fun remapOf(changeset: ByteArray): RcIdRemap {
+    val r = RcEditReader(changeset, 1)
+    r.varint()
+    r.int32()
+    r.varint()
+    return r.remap()
+  }
 
   /** [changeset]'s operations, one a line, with each literal's operations decoded. */
   public fun describe(changeset: ByteArray): String = buildString {

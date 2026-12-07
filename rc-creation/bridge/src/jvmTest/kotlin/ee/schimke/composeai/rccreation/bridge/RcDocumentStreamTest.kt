@@ -14,11 +14,16 @@ import ee.schimke.composeai.rccreation.compose.modifier.width
 import ee.schimke.composeai.rccreation.compose.state.DeclaredRemoteColor
 import ee.schimke.composeai.rccreation.compose.state.DeclaredRemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.rs
+import ee.schimke.composeai.rcplayer.editstream.RcChangeset
+import ee.schimke.composeai.rcplayer.editstream.RcChangesetResult
 import ee.schimke.composeai.rcplayer.editstream.RcEditSummary
 import ee.schimke.composeai.rcplayer.editstream.RcEdits
+import ee.schimke.composeai.rcplayer.editstream.RcStreamEncoding
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
+import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
+import ee.schimke.composeai.rcplayer.editstream.rcComponentIdOfKey
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
@@ -133,6 +138,80 @@ class RcDocumentStreamTest {
       changed.map { it::class },
       "$changed",
     )
+  }
+
+  /**
+   * A creator that chose changesets ([RcStreamEncoding.CHANGESETS]) sends them to a player that
+   * applies them, each naming only the column whose rows moved, and byte edits to one that does
+   * not; a creator that chose byte edits sends byte edits to both.
+   */
+  @Test
+  fun theCreatorChoosesTheEncodingAndThePlayerSaysWhatItApplies() {
+    val changesets = RcStreamOptions(encoding = RcStreamEncoding.CHANGESETS)
+    val both = RcStreamMessage.FEATURE_REMAP or RcStreamMessage.FEATURE_CHANGESET
+    val listed = reorder(changesets, both)
+    assertTrue(listed.edits.isNotEmpty())
+    assertTrue(listed.edits.all { RcChangeset.isChangeset(it.edits) }, "${listed.edits}")
+    // Every version after the first changed the column alone: its rows moved or went.
+    for (changes in listed.changes) {
+      val ids = changes!!.changedGroups.map { rcComponentIdOfKey(it) }
+      assertEquals(1, ids.size, "$ids")
+      assertTrue(!changes.topLevelChanged)
+    }
+    val older = reorder(changesets, RcStreamMessage.FEATURE_REMAP)
+    assertTrue(older.edits.none { RcChangeset.isChangeset(it.edits) })
+    assertTrue(older.changes.all { it == null })
+    val chosenEdits = reorder(RcStreamOptions(), both)
+    assertTrue(chosenEdits.edits.none { RcChangeset.isChangeset(it.edits) })
+  }
+
+  private class Followed(
+    val edits: List<RcStreamMessage.Edits>,
+    val changes: List<RcChangesetResult?>,
+  )
+
+  /** A keyed list followed through moves and a removal, by a player with [features]. */
+  private fun reorder(options: RcStreamOptions, features: Int): Followed = runBlocking {
+    val items = mutableStateListOf("Apples", "Bread", "Cheese", "Dates", "Eggs")
+    val upstream = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)
+    val player = RcStreamReceiver(features)
+    val stream =
+      rcDocumentStream(
+        RemoteCreationDisplayInfo(400, 300, 160),
+        upstream = upstream.receiveAsFlow(),
+        options = options,
+      ) {
+        RemoteColumn {
+          for (item in items) key(item) { RemoteBox { RemoteText(item.rs) } }
+        }
+      }
+    val edits = ArrayList<RcStreamMessage.Edits>()
+    val changes = ArrayList<RcChangesetResult?>()
+    withTimeout(30_000) {
+      val job = launch {
+        stream.collect { message ->
+          val update = player.receive(message)
+          if (message is RcStreamMessage.Edits && update.version != null) {
+            edits += message
+            changes += update.changes
+          }
+          update.upstream.forEach { upstream.send(it) }
+          player.ack(update)?.let { upstream.send(it) }
+        }
+      }
+      suspend fun awaitTexts(expected: List<String>) {
+        while (player.current?.texts() != expected) delay(5)
+      }
+      awaitTexts(items.toList())
+      items.add(0, items.removeAt(4))
+      awaitTexts(items.toList())
+      items.reverse()
+      awaitTexts(items.toList())
+      items.removeAt(2)
+      awaitTexts(items.toList())
+      job.cancel()
+    }
+    Followed(edits, changes)
   }
 
   private fun ee.schimke.composeai.rcplayer.editstream.RcWireIndex.texts(): List<String> =

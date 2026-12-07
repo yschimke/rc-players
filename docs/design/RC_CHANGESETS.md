@@ -57,15 +57,18 @@ result.
 Every changeset below replays to the next document byte for byte, on one table edited in place.
 
 **A keyed list from the creator** (`RcChangesetTrialTest`): five rows, each a box with a title and
-a detail text, under `LocalKeyedComponentIds`. Bytes per step:
+a detail text, under `LocalKeyedComponentIds`, which also keys each component's data ids (see
+below). Bytes per step:
 
 | step | byte edits | changeset | groups the changeset reports changed |
 |---|---:|---:|---|
 | edit one row's detail | 18 | 28 | that row |
-| insert a row at the top | 160 | 170 | the column (and a row whose detail changed back) |
-| remove a middle row | 17 | 21 | the column |
-| move the last row to the top | 153 | 103 | the column, and two rows whose text ids the move shifted |
-| reverse the rows | 229 | 326 | the column and four rows |
+| insert a row at the top | 158 | 168 | the column (and the row whose detail changed back) |
+| remove a middle row | 15 | 19 | the column |
+| move the last row to the top | 151 | 19 | the column |
+| reverse the rows | 304 | 163 | the column |
+
+Every step's remap is the identity: no id moved.
 
 **The edit stream's canvas scenarios** (`RcChangesetScenarioTest`, 40 frames each; replay is the
 median of the whole sequence on a JVM):
@@ -94,10 +97,12 @@ median of the whole sequence on a JVM):
 - **Replay is slower as built: two to four times.** Each apply writes the whole document out to
   check its hash, and a renumbering rescans it. Neither is inherent. A player that kept the table
   as its document would not need the bytes, and keyed ids that do not move would need no rescan.
-- **Positional data ids are the cost both models pay.** Most of the move and reverse bytes are
-  operations whose text ids moved. Both encodings carry a remap for a shift, but not for a
-  permutation. Keying declarations by their composition key, as component ids are, would remove
-  them from every list edit.
+- **Positional data ids were the cost both models paid, and keys removed it.** Before data ids
+  were keyed, most of the move and reverse bytes were operations whose text ids moved, and every
+  moved row was reported changed. Both encodings carry a remap for a shift, but not for a
+  permutation. The creation fork now takes a keyed component's data ids from its composition key
+  (`dataIdScope`, in 0x8000 up to 0x10000), so a move is one `MOVE` of 19 bytes, against 151 of
+  byte edits that resend the row, and only the column is reported changed.
 
 ## Architecturally
 
@@ -118,12 +123,21 @@ difference is directness, not capability.
 
 ## If it is adopted
 
-1. Choose per document, not per stream. The source derives both and sends the smaller. A
-   `CHANGESET` feature bit in `Hello` lets a player opt in, as `REMAP` does.
-2. Keep the player's document as an `RcSlotTable`, so a changeset applies without writing bytes,
-   and decode only the groups it names.
-3. Rebuild the layout tree reusing unchanged subtrees by component id (step 4), then measure
-   recomposition against the value-only and stable-key paths that already exist.
-4. Key declarations from composition keys in the creation fork, so list edits stop rewriting the
-   texts after them, and measure both encodings again.
+1. **Done: the encoding is the creator's choice.** `RcStreamOptions.encoding` is
+   `RcStreamEncoding.EDITS` (the default) or `CHANGESETS`; a source never picks one by size. A
+   player that applies changesets says so with `FEATURE_CHANGESET` in `Hello` (`RcStreamReceiver`
+   and `RcStreamPlayer` advertise it by default), and a creator that chose changesets sends byte
+   edits to a player without it. A changeset larger than the whole document is sent as a whole
+   document, as byte edits are.
+2. **Done: the player keeps an `RcSlotTable`.** `RcStreamReceiver` applies each changeset to the
+   table it kept from the last one (built from the held bytes when it has none), checks the result
+   against the version's hash and length, and reports the groups it changed in
+   `Update.changes`. A changeset that does not apply drops the table and asks for a resync. The
+   table still writes the whole document out to decode it; decoding only the named groups is
+   next.
+3. Rebuild the layout tree reusing unchanged subtrees by component id (step 4), driven by
+   `Update.changes`, then measure recomposition against the value-only and stable-key paths that
+   already exist. This needs a player state that persists across versions whose remap is the
+   identity, since layout nodes take the per-version `RcPlayerState`.
+4. **Done: declarations are keyed from composition keys** in the creation fork (above).
 5. Replace the greedy reconciliation with Compose's own, which also keeps a run of moves short.

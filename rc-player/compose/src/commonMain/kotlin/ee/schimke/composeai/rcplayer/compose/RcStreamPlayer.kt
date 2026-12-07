@@ -38,6 +38,9 @@ import kotlinx.coroutines.withContext
  * [RcLiveDocument]: what the versions share is carried from one to the next. Until the first
  * version arrives nothing is drawn, at whatever size [modifier] gives.
  *
+ * [features] says what this player can apply: by default both remapped byte edits and changesets.
+ * Which one each version arrives as is the creator's choice (`RcStreamOptions.encoding`).
+ *
  * [onUpstream] is called on the main thread; hand each message to the transport.
  */
 @Composable
@@ -52,7 +55,7 @@ public fun RcStreamPlayer(
   typefaces: RcTypefaceLoader = RcTypefaceLoader.Default,
   systemColors: (name: String) -> Color? = rememberRcPlatformSystemColors(),
   customComponents: RcCustomComponentRegistry = RcCustomComponentRegistry.Empty,
-  features: Int = RcStreamMessage.FEATURE_REMAP,
+  features: Int = RcStreamMessage.FEATURE_REMAP or RcStreamMessage.FEATURE_CHANGESET,
 ) {
   val receiver = remember(downstream, features) { RcStreamReceiver(features) }
   var document by remember(downstream) { mutableStateOf<RcLiveDocument?>(null) }
