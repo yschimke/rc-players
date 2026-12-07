@@ -16,7 +16,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
  *   DOWN       enter the group at the cursor: the cursor moves to its first child
  *   UP         leave the current group: the rest of its children are kept
  *   REMOVE n   drop the next n items
- *   MOVE n     bring the item n items ahead to the cursor
+ *   MOVE n     varint(count): bring the count items n items ahead to the cursor
  *   INSERT n   n literal bytes, whole items, before the cursor
  *   UPDATE n   n literal bytes, one operation, in place of the operation at the cursor (a group's
  *              head keeps its children); the cursor does not move
@@ -96,6 +96,8 @@ public object RcChangeset {
         append(" keep ").append(r.varint()).append("+").append(r.varint())
         append(" with ").append(n).append(" bytes")
         r.position += n
+      } else if (op == MOVE) {
+        append(" ").append(n).append(" x").append(r.varint())
       } else if (op == INSERT || op == UPDATE) {
         val fragment = changeset.copyOfRange(r.position, r.position + n)
         r.position += n
@@ -124,6 +126,7 @@ public object RcChangeset {
       val op = word and 7
       val n = word ushr 3
       counts[op]++
+      if (op == MOVE) r.varint()
       if (op == PATCH) {
         r.varint()
         r.varint()
@@ -181,7 +184,11 @@ public object RcChangeset {
       val id = remap.map(index.idFieldValue(operation, 0))
       return (opcode.toLong() shl 32) or (id.toLong() and 0xffffffffL)
     }
-    // A shape is any 64 bits; keep it off the keyed values' space by setting the top bit.
+    // Compose keys a child with no key of its own by its call site, so such children match by
+    // position and a changed one is updated in place. Keyed by opcode that way, a canvas's draws
+    // were larger in every scenario but one (RC_CHANGESETS.md): a changed draw rewrote every later
+    // draw of its kind. Its shape keeps the ones that did not change matched. A shape is any 64
+    // bits; keep it off the keyed values' space by setting the top bit.
     return index.shapeHash(operation) or Long.MIN_VALUE
   }
 
@@ -309,48 +316,66 @@ private class RcChangesetDerivation(
   }
 
   /**
-   * Edits the previous siblings [previous] into [next], as Compose's composer does a group's
-   * children: in the next order, an item with the key at the cursor is kept (and reconciled), one
-   * further on is moved to the cursor, a key the previous siblings lack is inserted, and a previous
-   * item whose key the rest of the next siblings lack is removed.
+   * Edits the previous siblings [previous] into [next] as Compose's composer reconciles a group's
+   * children (its `Pending`): each next sibling takes the first previous sibling left with its key,
+   * wherever that is; one the cursor is at is kept (and reconciled), one further on is moved to the
+   * cursor, a next sibling no previous one has is inserted, and a previous sibling no next one took
+   * is removed. Where consecutive next siblings take consecutive previous ones, they move as one
+   * run, as Compose's applier moves a run of nodes.
    */
   private fun reconcile(previous: IntArray, next: IntArray, topLevel: Boolean) {
-    val working = previous.toMutableList()
-    val wanted = HashMap<Long, Int>()
-    for (j in next) wanted[b.key(j)] = (wanted[b.key(j)] ?: 0) + 1
-    var c = 0
-    fun leaving(at: Int) = (wanted[a.key(working[at])] ?: 0) == 0
-    for (j in next) {
-      val k = b.key(j)
-      val matched = (c until working.size).any { a.key(working[it]) == k }
-      // An operation with no match takes the place of a leaving one of the same kind: rewritten
-      // in place, as a recomposition rewrites a node's properties, rather than removed and sent.
+    val m = previous.size
+    val byKey = HashMap<Long, ArrayDeque<Int>>()
+    for (p in 0 until m) byKey.getOrPut(a.key(previous[p])) { ArrayDeque() }.addLast(p)
+    val pair = IntArray(next.size) { byKey[b.key(next[it])]?.removeFirstOrNull() ?: -1 }
+    val used = BooleanArray(m)
+    for (q in pair) if (q >= 0) used[q] = true
+    // The previous siblings still ahead of the cursor are those not yet taken or removed, in their
+    // previous order: a move's distance is how many of them come before the one it moves.
+    val ahead = RcPositionCounter(m)
+    val gone = BooleanArray(m)
+    var front = 0
+    fun take(p: Int) {
+      gone[p] = true
+      ahead.remove(p)
+      while (front < m && gone[front]) front++
+    }
+    var j = 0
+    while (j < next.size) {
+      val q = pair[j]
+      // A previous sibling no next one took is removed when the cursor reaches it, unless an
+      // operation no previous one has takes its place: rewritten in place, as a recomposition
+      // rewrites a node's properties, rather than removed and sent.
       var removed = 0
-      while (c < working.size && leaving(c) && (matched || !replaces(working[c], j))) {
-        working.removeAt(c)
+      while (front < m && !used[front] && (q >= 0 || !replaces(previous[front], next[j]))) {
+        take(front)
         removed++
       }
       if (removed > 0) op(RcChangeset.REMOVE, removed)
-      wanted[k] = wanted.getValue(k) - 1
-      val p = if (matched) (c until working.size).first { a.key(working[it]) == k } else null
-      if (p == null) {
-        if (c < working.size && leaving(c) && replaces(working[c], j)) {
-          rewrite(working[c], j)
+      if (q < 0) {
+        if (front < m && !used[front]) {
+          rewrite(previous[front], next[j])
           pendingSkips++
-          c++
+          take(front)
         } else {
-          literal(RcChangeset.INSERT, b.index.bytes, b.start(j), b.end(b.itemEnd[j]))
+          literal(RcChangeset.INSERT, b.index.bytes, b.start(next[j]), b.end(b.itemEnd[next[j]]))
         }
+        j++
         continue
       }
-      if (p > c) {
-        op(RcChangeset.MOVE, p - c)
-        working.add(c, working.removeAt(p))
+      var count = 1
+      if (q != front) {
+        while (j + count < next.size && q + count < m && pair[j + count] == q + count) count++
+        op(RcChangeset.MOVE, ahead.before(q))
+        out.varint(count)
       }
-      match(working[c], j)
-      c++
+      for (k in 0 until count) {
+        take(q + k)
+        match(previous[q + k], next[j + k])
+      }
+      j += count
     }
-    if (c < working.size) op(RcChangeset.REMOVE, working.size - c)
+    if (ahead.size > 0) op(RcChangeset.REMOVE, ahead.size)
     if (!topLevel) op(RcChangeset.UP, 0)
   }
 
@@ -445,5 +470,44 @@ private class RcChangesetDerivation(
     flushSkips()
     out.varint((to - from) shl 3 or code)
     out.bytes(bytes, from, to)
+  }
+}
+
+/**
+ * Which of `size` positions are still present, counting those before a position in log time (a
+ * Fenwick tree): what a move's distance is measured in, as the previous siblings ahead of the
+ * cursor are taken out of order.
+ */
+private class RcPositionCounter(private val n: Int) {
+  private val tree = IntArray(n + 1)
+  var size: Int = n
+    private set
+
+  init {
+    for (i in 1..n) {
+      tree[i]++
+      val parent = i + (i and -i)
+      if (parent <= n) tree[parent] += tree[i]
+    }
+  }
+
+  fun remove(position: Int) {
+    var i = position + 1
+    while (i <= n) {
+      tree[i]--
+      i += i and -i
+    }
+    size--
+  }
+
+  /** How many present positions come before [position]. */
+  fun before(position: Int): Int {
+    var i = position
+    var count = 0
+    while (i > 0) {
+      count += tree[i]
+      i -= i and -i
+    }
+    return count
   }
 }

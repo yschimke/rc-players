@@ -40,15 +40,18 @@ result.
   | `SKIP n` | keep the next n items (operations or whole groups) |
   | `DOWN` / `UP` | enter the group at the cursor, or leave the current one keeping the rest |
   | `REMOVE n` | drop the next n items |
-  | `MOVE n` | bring the item n ahead to the cursor |
+  | `MOVE n count` | bring the `count` items that sit n items ahead to the cursor |
   | `INSERT` | literal whole items |
   | `UPDATE` / `PATCH` | rewrite the operation at the cursor, whole or as a patch of its bytes |
 
-- **Derivation** is Compose's reconciliation, run per group: in the next order, keep the item at
-  the cursor if it has the key, move one found further on, insert a key the group lacks, and remove
-  a previous item whose key the rest of the group lacks. An unmatched operation takes the place of
-  a leaving one of the same kind, as a recomposition updates a node. A changed group is entered,
-  not resent.
+- **Derivation** is Compose's reconciliation (`Pending`), run per group: each next item takes the
+  first previous item left with its key, through a key map. In the next order it keeps the item at
+  the cursor if that is its pair, moves its pair to the cursor otherwise, and inserts an item with
+  no pair; a previous item nothing paired with is removed. A run of next items whose pairs are
+  consecutive moves as one `MOVE`, and a Fenwick tree gives each move's distance in the items still
+  ahead. An unmatched operation takes the place of a leaving one of the same kind, as a
+  recomposition updates a node. A changed group is entered, not resent. Unkeyed operations are
+  keyed by their shape; Compose keys them by call site, which measured worse here (below).
 - **Apply** (`RcSlotTable.apply`) checks the next hash and returns the keys of the groups it changed
   (`rcComponentIdOfKey` reads a component id out of one).
 
@@ -65,8 +68,8 @@ below). Bytes per step:
 | edit one row's detail | 18 | 28 | that row |
 | insert a row at the top | 158 | 168 | the column (and the row whose detail changed back) |
 | remove a middle row | 15 | 19 | the column |
-| move the last row to the top | 151 | 19 | the column |
-| reverse the rows | 304 | 163 | the column |
+| move the last row to the top | 151 | 20 | the column |
+| reverse the rows | 304 | 165 | the column |
 
 Every step's remap is the identity: no id moved.
 
@@ -77,31 +80,36 @@ a player can read with its hash checked, as a stream's receiver does:
 
 | scenario | byte edits B | changeset B | operations | byte edits decode | changeset decodes | byte edits µs | changeset µs |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| clock | 705 | 588 | 10,023 | 39 | 39 | 495 | 637 |
-| toggle | 1,483 | 11,780 | 9,977 | 126 | 106 | 403 | 1,604 |
-| scroll | 7,524 | 11,248 | 10,193 | 1,344 | 1,325 | 631 | 1,404 |
-| insert-row | 11,652 | 12,013 | 9,928 | 1,058 | 897 | 383 | 921 |
-| typing | 2,309 | 2,273 | 10,061 | 140 | 140 | 289 | 341 |
-| mixed | 3,929 | 7,651 | 10,278 | 423 | 398 | 292 | 891 |
-| unrelated | 170,254 | 178,301 | 7,363 | 5,959 | 5,959 | 858 | 2,278 |
+| clock | 705 | 588 | 10,023 | 39 | 39 | 556 | 828 |
+| toggle | 1,483 | 6,919 | 9,977 | 126 | 106 | 459 | 1,048 |
+| scroll | 7,524 | 10,746 | 10,193 | 1,344 | 1,325 | 559 | 1,719 |
+| insert-row | 11,652 | 11,186 | 9,928 | 1,058 | 897 | 603 | 1,337 |
+| typing | 2,309 | 2,229 | 10,061 | 140 | 140 | 307 | 508 |
+| mixed | 3,929 | 6,148 | 10,278 | 423 | 398 | 337 | 790 |
+| unrelated | 170,254 | 178,771 | 7,363 | 5,959 | 5,959 | 743 | 2,653 |
 
 ## What it shows
 
 - **With keys, the two are close in size, and the changeset knows what changed.** On the keyed
   list it is within a few bytes for edits, inserts and removes. It is smaller for a move, which it
-  says as one `MOVE` where the byte edits resend the moved row. It is larger for a full reverse,
-  because the greedy reconciliation moves rows one at a time. Every changeset names the groups it
-  touched, and they are the right ones: editing one row changes that row alone.
+  says as one `MOVE` where the byte edits resend the moved row. A full reverse is still one
+  `MOVE` per row, as in Compose, at about half the bytes of the byte edits. Every changeset names
+  the groups it touched, and they are the right ones: editing one row changes that row alone.
 - **Without keys, the byte edits win.** A canvas is one group of unkeyed draws, matched by shape.
   When one draw changes and an equal shape occurs later, keyed matching moves the later one rather
-  than finding the longest common run, which Myers does. Toggle is eight times larger. Compose has
-  the same property: unkeyed children are positional, and a key is what makes a move cheap.
+  than finding the longest common run, which Myers does. Compose has the same property: unkeyed
+  children are positional, and a key is what makes a move cheap. Compose's pairing (the first
+  previous item with the key) cut toggle's changeset by two fifths against the greedy one (11,780
+  to 6,919 bytes) and mixed from 7,651 to 6,148, but toggle is still nearly five times the byte
+  edits. Keying unkeyed draws by opcode alone, as Compose keys by call site, made every scenario but
+  typing larger (toggle 12,904, scroll 14,608) and decoded nine times more for toggle, so shapes
+  stay the key.
 - **Decoding is no longer what costs.** A changeset decodes only the operations it inserts or
   rewrites (the table's index copies every other one from the last index, decoded instance and
   all), which is the same as the byte edits or fewer. Replay is still one to four times slower. What
   is left is applying the changeset: each `MOVE` shifts the gap buffer across the distance moved,
-  and the greedy reconciliation makes many (toggle's changesets are mostly moves). That is step 5's
-  cost, not the table's.
+  and unkeyed canvases still make many. That is the cost of matching without keys, not the
+  table's.
 - **Positional data ids were the cost both models paid, and keys removed it.** Before data ids
   were keyed, most of the move and reverse bytes were operations whose text ids moved, and every
   moved row was reported changed. Both encodings carry a remap for a shift, but not for a
@@ -154,4 +162,6 @@ needed the slots' origins, not the list.
 3. **Done, without the changeset: the player reuses unchanged nodes.** See `RC_STREAM.md` step 4
    and "Architecturally" above. Byte edits and changesets recompose the same nodes.
 4. **Done: declarations are keyed from composition keys** in the creation fork (above).
-5. Replace the greedy reconciliation with Compose's own, which also keeps a run of moves short.
+5. **Done: derivation pairs as Compose does** (above): the first previous item with the key, runs
+   of consecutive pairs moved as one `MOVE n count`, distances from a Fenwick tree. Keying unkeyed
+   operations by call site, as Compose does, measured worse than by shape, so shapes stay.

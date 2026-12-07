@@ -113,13 +113,18 @@ public class RcSlotTable private constructor(arena: ByteArray, capacity: Int) {
           touched()
         }
         RcChangeset.MOVE -> {
+          val count = r.varint()
+          require(count > 0) { "A move of no items" }
           var from = c
           repeat(n) {
             require(from < parentEnd()) { "Move from past the group's end" }
             from += size(from)
           }
-          require(from < parentEnd()) { "Move from past the group's end" }
-          val span = size(from)
+          var span = 0
+          repeat(count) {
+            require(from + span < parentEnd()) { "Move from past the group's end" }
+            span += size(from + span)
+          }
           val moved =
             (from until from + span).map { physical(it) }.let { at -> at.map { slot(it) } }
           remove(from, span)
