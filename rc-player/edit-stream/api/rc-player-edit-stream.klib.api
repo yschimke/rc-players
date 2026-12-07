@@ -6,6 +6,56 @@
 // - Show declarations: true
 
 // Library unique name: <ee.schimke.composeai:rc-player-edit-stream>
+final class ee.schimke.composeai.rcplayer.editstream/RcChangesetResult { // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult|null[0]
+    constructor <init>(kotlin.collections/List<kotlin/Long>, kotlin/Boolean) // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.<init>|<init>(kotlin.collections.List<kotlin.Long>;kotlin.Boolean){}[0]
+
+    final val changedGroups // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.changedGroups|{}changedGroups[0]
+        final fun <get-changedGroups>(): kotlin.collections/List<kotlin/Long> // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.changedGroups.<get-changedGroups>|<get-changedGroups>(){}[0]
+    final val topLevelChanged // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.topLevelChanged|{}topLevelChanged[0]
+        final fun <get-topLevelChanged>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.topLevelChanged.<get-topLevelChanged>|<get-topLevelChanged>(){}[0]
+
+    final fun component1(): kotlin.collections/List<kotlin/Long> // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.component1|component1(){}[0]
+    final fun component2(): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.component2|component2(){}[0]
+    final fun copy(kotlin.collections/List<kotlin/Long> = ..., kotlin/Boolean = ...): ee.schimke.composeai.rcplayer.editstream/RcChangesetResult // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.copy|copy(kotlin.collections.List<kotlin.Long>;kotlin.Boolean){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.toString|toString(){}[0]
+}
+
+final class ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary { // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary|null[0]
+    constructor <init>(kotlin/Int, kotlin/Int, kotlin/Int, kotlin/Int, kotlin/Int, kotlin/Int, kotlin/Int, kotlin/Int) // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.<init>|<init>(kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int){}[0]
+
+    final val bytes // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.bytes|{}bytes[0]
+        final fun <get-bytes>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.bytes.<get-bytes>|<get-bytes>(){}[0]
+    final val downs // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.downs|{}downs[0]
+        final fun <get-downs>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.downs.<get-downs>|<get-downs>(){}[0]
+    final val inserts // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.inserts|{}inserts[0]
+        final fun <get-inserts>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.inserts.<get-inserts>|<get-inserts>(){}[0]
+    final val literalBytes // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.literalBytes|{}literalBytes[0]
+        final fun <get-literalBytes>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.literalBytes.<get-literalBytes>|<get-literalBytes>(){}[0]
+    final val moves // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.moves|{}moves[0]
+        final fun <get-moves>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.moves.<get-moves>|<get-moves>(){}[0]
+    final val removes // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.removes|{}removes[0]
+        final fun <get-removes>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.removes.<get-removes>|<get-removes>(){}[0]
+    final val skips // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.skips|{}skips[0]
+        final fun <get-skips>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.skips.<get-skips>|<get-skips>(){}[0]
+    final val updates // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.updates|{}updates[0]
+        final fun <get-updates>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.updates.<get-updates>|<get-updates>(){}[0]
+
+    final fun component1(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.component1|component1(){}[0]
+    final fun component2(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.component2|component2(){}[0]
+    final fun component3(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.component3|component3(){}[0]
+    final fun component4(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.component4|component4(){}[0]
+    final fun component5(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.component5|component5(){}[0]
+    final fun component6(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.component6|component6(){}[0]
+    final fun component7(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.component7|component7(){}[0]
+    final fun component8(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.component8|component8(){}[0]
+    final fun copy(kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ...): ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.copy|copy(kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary.toString|toString(){}[0]
+}
+
 final class ee.schimke.composeai.rcplayer.editstream/RcEditEncoder { // ee.schimke.composeai.rcplayer.editstream/RcEditEncoder|null[0]
     constructor <init>(kotlin/Int = ...) // ee.schimke.composeai.rcplayer.editstream/RcEditEncoder.<init>|<init>(kotlin.Int){}[0]
 
@@ -94,6 +144,18 @@ final class ee.schimke.composeai.rcplayer.editstream/RcIdRemap { // ee.schimke.c
             final fun <get-Identity>(): ee.schimke.composeai.rcplayer.editstream/RcIdRemap // ee.schimke.composeai.rcplayer.editstream/RcIdRemap.Companion.Identity.<get-Identity>|<get-Identity>(){}[0]
 
         final fun of(kotlin/IntArray, kotlin/IntArray): ee.schimke.composeai.rcplayer.editstream/RcIdRemap // ee.schimke.composeai.rcplayer.editstream/RcIdRemap.Companion.of|of(kotlin.IntArray;kotlin.IntArray){}[0]
+    }
+}
+
+final class ee.schimke.composeai.rcplayer.editstream/RcSlotTable { // ee.schimke.composeai.rcplayer.editstream/RcSlotTable|null[0]
+    final val operationCount // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.operationCount|{}operationCount[0]
+        final fun <get-operationCount>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.operationCount.<get-operationCount>|<get-operationCount>(){}[0]
+
+    final fun apply(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcChangesetResult // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.apply|apply(kotlin.ByteArray){}[0]
+    final fun bytes(): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.bytes|bytes(){}[0]
+
+    final object Companion { // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.Companion|null[0]
+        final fun of(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcSlotTable // ee.schimke.composeai.rcplayer.editstream/RcSlotTable.Companion.of|of(kotlin.ByteArray){}[0]
     }
 }
 
@@ -505,6 +567,18 @@ sealed class ee.schimke.composeai.rcplayer.editstream/RcStreamValue { // ee.schi
     }
 }
 
+final object ee.schimke.composeai.rcplayer.editstream/RcChangeset { // ee.schimke.composeai.rcplayer.editstream/RcChangeset|null[0]
+    final const val CHANGESET // ee.schimke.composeai.rcplayer.editstream/RcChangeset.CHANGESET|{}CHANGESET[0]
+        final fun <get-CHANGESET>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcChangeset.CHANGESET.<get-CHANGESET>|<get-CHANGESET>(){}[0]
+
+    final fun apply(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcChangeset.apply|apply(kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun derive(ee.schimke.composeai.rcplayer.editstream/RcWireIndex, ee.schimke.composeai.rcplayer.editstream/RcWireIndex): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcChangeset.derive|derive(ee.schimke.composeai.rcplayer.editstream.RcWireIndex;ee.schimke.composeai.rcplayer.editstream.RcWireIndex){}[0]
+    final fun derive(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcChangeset.derive|derive(kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun describe(kotlin/ByteArray): kotlin/String // ee.schimke.composeai.rcplayer.editstream/RcChangeset.describe|describe(kotlin.ByteArray){}[0]
+    final fun isChangeset(kotlin/ByteArray): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcChangeset.isChangeset|isChangeset(kotlin.ByteArray){}[0]
+    final fun summarize(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcChangesetSummary // ee.schimke.composeai.rcplayer.editstream/RcChangeset.summarize|summarize(kotlin.ByteArray){}[0]
+}
+
 final object ee.schimke.composeai.rcplayer.editstream/RcEdits { // ee.schimke.composeai.rcplayer.editstream/RcEdits|null[0]
     final const val EDITS // ee.schimke.composeai.rcplayer.editstream/RcEdits.EDITS|{}EDITS[0]
         final fun <get-EDITS>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcEdits.EDITS.<get-EDITS>|<get-EDITS>(){}[0]
@@ -521,4 +595,5 @@ final object ee.schimke.composeai.rcplayer.editstream/RcEdits { // ee.schimke.co
 final fun (ee.schimke.composeai.rcplayer.editstream/RcWireIndex).ee.schimke.composeai.rcplayer.editstream/applyEdits(kotlin/ByteArray, kotlin/Boolean = ...): ee.schimke.composeai.rcplayer.editstream/RcWireIndex // ee.schimke.composeai.rcplayer.editstream/applyEdits|applyEdits@ee.schimke.composeai.rcplayer.editstream.RcWireIndex(kotlin.ByteArray;kotlin.Boolean){}[0]
 final fun (ee.schimke.composeai.rcplayer.editstream/RcWireIndex).ee.schimke.composeai.rcplayer.editstream/editsTo(ee.schimke.composeai.rcplayer.editstream/RcWireIndex, kotlin/Int = ..., kotlin/Boolean = ...): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/editsTo|editsTo@ee.schimke.composeai.rcplayer.editstream.RcWireIndex(ee.schimke.composeai.rcplayer.editstream.RcWireIndex;kotlin.Int;kotlin.Boolean){}[0]
 final fun (ee.schimke.composeai.rcplayer.editstream/RcWireIndex).ee.schimke.composeai.rcplayer.editstream/operationBytes(kotlin/Int, ee.schimke.composeai.rcplayer.editstream/RcIdRemap? = ...): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/operationBytes|operationBytes@ee.schimke.composeai.rcplayer.editstream.RcWireIndex(kotlin.Int;ee.schimke.composeai.rcplayer.editstream.RcIdRemap?){}[0]
+final fun ee.schimke.composeai.rcplayer.editstream/rcComponentIdOfKey(kotlin/Long): kotlin/Int? // ee.schimke.composeai.rcplayer.editstream/rcComponentIdOfKey|rcComponentIdOfKey(kotlin.Long){}[0]
 final fun ee.schimke.composeai.rcplayer.editstream/rcEdits(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/rcEdits|rcEdits(kotlin.ByteArray;kotlin.ByteArray){}[0]
