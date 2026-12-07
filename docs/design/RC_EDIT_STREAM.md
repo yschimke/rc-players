@@ -108,6 +108,25 @@ wrote (checked against the content hash), and its index, ready for the next edit
 copied unchanged is decoded again, and `RcWireIndex.operation(i)` hands back the previous index's
 instance for it, so a consumer can tell by identity what changed.
 
+### In the browser
+
+The TypeScript player has no replay of its own: porting it means porting the wire scanner the replay
+stands on. Instead `rc-player/edit-stream-js` builds this replay to a Wasm module (`rcEdits.mjs` and
+`rcEdits.wasm`, about 210 KB after Binaryen), published as the zip `rc-player-edit-stream-js-dist`.
+A page keeps one stream per document it shows:
+
+```js
+import { rcEditsApply, rcEditsLastError, rcEditsClose } from "./rcEdits.mjs";
+const next = rcEditsApply("screen", new Uint8Array(packet)); // whole or edits; null on failure
+if (next) player.load(next); else requestWholeDocument(rcEditsLastError());
+```
+
+The stream keeps the index between calls, so each replay costs what it does on the JVM plus one copy
+of the edit list in and the document out (Kotlin/Wasm's arrays are not in linear memory, so the
+copies go a byte at a time). A failed replay drops the stream: only a whole document can follow it.
+`scripts/rc-edit-stream/replay.test.mjs` replays every scenario `RcEditStreamTest` uses and checks
+each document byte for byte; under Node 22 a frame takes 60-240 µs, warm-up included.
+
 ## The CMP player
 
 How a document reached the screen before: `RcComposePlayer(bytes)` → `RcPreparedDocument`

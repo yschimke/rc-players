@@ -225,6 +225,16 @@ include(":rc-player-edit-stream")
 
 project(":rc-player-edit-stream").projectDir = file("rc-player/edit-stream")
 
+// The edit stream's replay as a browser Wasm module, for pages that play with the TypeScript
+// player. Not a Maven library: `:remote-compose-edits-js-dist` publishes its files.
+include(":rc-player-edit-stream-js")
+
+project(":rc-player-edit-stream-js").projectDir = file("rc-player/edit-stream-js")
+
+include(":rc-player-edit-stream-js-dist")
+
+project(":rc-player-edit-stream-js-dist").projectDir = file("rc-player/edit-stream-js-dist")
+
 include(":rc-widget-core")
 
 project(":rc-widget-core").projectDir = file("rc-widget/core")

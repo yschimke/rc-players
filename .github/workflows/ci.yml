@@ -497,6 +497,13 @@ jobs:
 
       # The XR sample: an Android app, so its build and lint are skipped on pull requests that
       # cannot affect it (see `three-d` above).
+      # The browser's half of the edit stream: `:rc-player-edit:jvmTest` (above) writes every
+      # scenario's edits and documents, and the Wasm build of the replay must turn the one into the
+      # other byte for byte, as a page beside the TypeScript player runs it.
+      - name: Replay the edit stream with its Wasm build
+        run: |
+          ./gradlew :rc-player-edit-stream-js:wasmEditsDist
+          node --test scripts/rc-edit-stream/replay.test.mjs
       - name: Build and lint the XR sample
         if: needs.apple-changes.outputs.three-d != 'false'
         run: |
