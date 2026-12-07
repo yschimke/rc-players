@@ -11,8 +11,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.unit.Density
-import ee.schimke.composeai.rcplayer.edit.RcEditEncoder
 import ee.schimke.composeai.rcplayer.edit.RcEditStreamScenarios
+import ee.schimke.composeai.rcplayer.editstream.RcEditEncoder
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.editstream.applyEdits
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData

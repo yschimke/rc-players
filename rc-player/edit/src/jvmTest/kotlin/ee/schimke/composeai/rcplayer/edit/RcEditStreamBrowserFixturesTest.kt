@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcplayer.edit
 
+import ee.schimke.composeai.rcplayer.editstream.RcEditEncoder
 import java.io.File
 import kotlin.test.Test
 

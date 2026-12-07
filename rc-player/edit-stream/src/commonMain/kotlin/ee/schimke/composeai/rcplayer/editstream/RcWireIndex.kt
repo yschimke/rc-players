@@ -151,6 +151,15 @@ internal constructor(
     return if (h == UNKNOWN_SHAPE) h + 1 else h
   }
 
+  /**
+   * [hash64] of the whole document: what a stream names a version by (`from`, `to`, `held`; see
+   * docs/design/RC_STREAM.md). [contentHash] is its two halves xored.
+   */
+  public val contentHash64: Long
+    get() = hash64Cache ?: hash64(bytes, 0, bytes.size).also { hash64Cache = it }
+
+  private var hash64Cache: Long? = null
+
   /** [contentHash] of [bytes]; what an edit list names the document it makes by. */
   public val contentHash: Int
     get() = hash ?: contentHash(bytes, 0, bytes.size).also { hash = it }

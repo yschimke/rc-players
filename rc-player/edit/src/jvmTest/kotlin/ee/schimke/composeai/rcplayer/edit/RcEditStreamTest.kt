@@ -1,8 +1,11 @@
 package ee.schimke.composeai.rcplayer.edit
 
+import ee.schimke.composeai.rcplayer.editstream.RcEditEncoder
 import ee.schimke.composeai.rcplayer.editstream.RcEdits
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.editstream.applyEdits
+import ee.schimke.composeai.rcplayer.editstream.editsTo
+import ee.schimke.composeai.rcplayer.editstream.rcEdits
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import java.io.File
 import java.util.zip.Deflater

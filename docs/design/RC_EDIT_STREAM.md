@@ -1,7 +1,6 @@
 # Edit streams: a document as edits from the one before it
 
-**Status:** implemented in `rc-player-edit-stream` (encoding and replay), `rc-player-edit`
-(derivation) and `rc-player-compose` (`RcLiveDocument`). The `.rc` format is unchanged: every
+**Status:** implemented in `rc-player-edit-stream` (encoding, replay and derivation) and `rc-player-compose` (`RcLiveDocument`). The `.rc` format is unchanged: every
 version a stream makes is an ordinary document, byte for byte the one the sender wrote.
 
 ## Why
@@ -25,13 +24,11 @@ are, and solves the renumbering in the diff.
 | Module | What | Depends on |
 | --- | --- | --- |
 | `rc-player-protocol` | `RcDocumentCodec.scan`: decodes a run of top-level operations and reports each one's byte span and the position and kind of every id field inside it (`RcWireScanSink`, `RcWireIdField`). | — |
-| `rc-player-edit-stream` (new) | `RcWireIndex` (a document's bytes with its operations' spans, id fields, shapes and lazily decoded operations), the edit list's encoding (`RcEdits`, `RcEditListWriter`, `RcIdRemap`) and its replay (`RcWireIndex.applyEdits`). Common Kotlin, no Compose, ~35 KB. | protocol |
-| `rc-player-edit` | Derivation: `RcWireIndex.editsTo(next)`, `rcEdits(previous, next)`, and `RcEditEncoder`, a sender's end that keeps the last document's index. | edit-stream |
+| `rc-player-edit-stream` (new) | `RcWireIndex` (a document's bytes with its operations' spans, id fields, shapes and lazily decoded operations), the edit list's encoding (`RcEdits`, `RcEditListWriter`, `RcIdRemap`), its replay (`RcWireIndex.applyEdits`) and its derivation (`RcWireIndex.editsTo(next)`, `rcEdits(previous, next)`, and `RcEditEncoder`, a sender's end that keeps the last document's index). The session protocol on top is in [RC_STREAM.md](RC_STREAM.md). Common Kotlin, no Compose. | protocol |
 | `rc-player-compose` | `RcLiveDocument` and `RcComposePlayer(RcLiveDocument)`. | edit-stream |
 
-Replay is its own module because the players need it and must not pull in `rc-player-edit` (which
-depends on the runtime and carries the decompilers). Derivation is server-side work and sits with
-the other document rewrites.
+Replay and derivation are their own module because players and creators both need them and must
+not pull in `rc-player-edit`, which depends on the runtime and carries the decompilers.
 
 ### Finding ids without decoding twice
 

@@ -1,11 +1,4 @@
-package ee.schimke.composeai.rcplayer.edit
-
-import ee.schimke.composeai.rcplayer.editstream.RcEditListWriter
-import ee.schimke.composeai.rcplayer.editstream.RcEdits
-import ee.schimke.composeai.rcplayer.editstream.RcIdRemap
-import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
-import ee.schimke.composeai.rcplayer.editstream.applyEdits
-import ee.schimke.composeai.rcplayer.editstream.operationBytes
+package ee.schimke.composeai.rcplayer.editstream
 
 /**
  * The edits that make [next] from this document, in `rc-player-edit-stream`'s encoding ([RcEdits]):
@@ -21,9 +14,16 @@ import ee.schimke.composeai.rcplayer.editstream.operationBytes
  *
  * Every decision compares bytes, so the replay is exact whatever the matching found: a wrong match
  * costs bytes, never correctness.
+ *
+ * With [remap] false the edits move no ids (no `COPY_REMAPPED`, no remapped `PATCH`), for a player
+ * that cannot rewrite id fields (the session protocol's `REMAP` feature, docs/design/RC_STREAM.md):
+ * a renumbered operation is then patched or sent instead.
  */
-public fun RcWireIndex.editsTo(next: RcWireIndex, maxEditDistance: Int = 2_000): ByteArray =
-  RcEditDerivation(this, next, maxEditDistance).derive()
+public fun RcWireIndex.editsTo(
+  next: RcWireIndex,
+  maxEditDistance: Int = 2_000,
+  remap: Boolean = true,
+): ByteArray = RcEditDerivation(this, next, maxEditDistance, remap).derive()
 
 /** [RcWireIndex.editsTo], for two documents' bytes. */
 public fun rcEdits(previous: ByteArray, next: ByteArray): ByteArray =
@@ -59,6 +59,7 @@ private class RcEditDerivation(
   private val a: RcWireIndex,
   private val b: RcWireIndex,
   private val maxEditDistance: Int,
+  private val allowRemap: Boolean,
 ) {
   private val n = a.operationCount
   private val m = b.operationCount
@@ -72,7 +73,7 @@ private class RcEditDerivation(
         .toByteArray()
     }
     align()
-    val remap = remap()
+    val remap = if (allowRemap) remap() else RcIdRemap.Identity
     val writer = RcEditListWriter(n, b.contentHash, b.bytes.size, remap)
     emit(writer, remap)
     val edits = writer.toByteArray()
