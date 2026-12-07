@@ -20,10 +20,18 @@ import androidx.annotation.RestrictTo
 import androidx.collection.MutableObjectIntMap
 import ee.schimke.composeai.rccreation.common.Utils
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComponentToken
+import ee.schimke.composeai.rccreation.compose.state.BaseRemoteStateCacheKey
 import ee.schimke.composeai.rccreation.compose.state.MeshExpressionLowering
+import ee.schimke.composeai.rccreation.compose.state.MutableRemoteFloat
+import ee.schimke.composeai.rccreation.compose.state.MutableRemoteInt
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteValue
+import ee.schimke.composeai.rccreation.compose.state.RemoteConstantCacheKey
+import ee.schimke.composeai.rccreation.compose.state.RemoteFloat
+import ee.schimke.composeai.rccreation.compose.state.RemoteInt
 import ee.schimke.composeai.rccreation.compose.state.RemoteNamedCacheKey
+import ee.schimke.composeai.rccreation.compose.state.RemoteOperationCacheKey
 import ee.schimke.composeai.rccreation.compose.state.RemoteStateCacheKey
+import ee.schimke.composeai.rccreation.compose.state.RemoteStateIdKey
 import ee.schimke.composeai.rccreation.compose.state.RemoteValue
 import ee.schimke.composeai.rccreation.compose.state.nanIdContentEquals
 import ee.schimke.composeai.rccreation.compose.state.nanIdContentHashCode
@@ -356,6 +364,7 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         recordNamedVariable(key)
         val computed = compute()
         floatArrayCache[key] = computed
+        recordScopedFloatArrayKey(key)
         return computed
     }
 
@@ -374,6 +383,7 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         recordNamedVariable(key)
         val computed = compute()
         longArrayCache[key] = computed
+        recordScopedLongArrayKey(key)
         return computed
     }
 
@@ -392,6 +402,7 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         if (existing != -1 && !document.isRetired(existing)) return existing
         val id = write().id
         floatExpressionIds.put(key, id)
+        recordScopedFloatExpressionKey(key)
         return id
     }
 
@@ -409,6 +420,7 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         if (existing != -1 && !document.isRetired(existing)) return existing
         val id = write().id
         intExpressionIds.put(key, id)
+        recordScopedIntExpressionKey(key)
         return id
     }
 
@@ -443,24 +455,111 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         return false
     }
 
-    // LOCAL PATCH (rc-players): for what has to know whether it is written as drawing or among a
-    // layout's operations (`RemoteTextMeasurer`). alpha25 dropped upstream's canvas scope frames
-    // (which also evicted paint-only cache entries); only the depth is kept, for that question.
-    @PublishedApi internal var canvasOperationsDepth: Int = 0
+    // LOCAL PATCH (rc-players): alpha25 dropped upstream's canvas scope frames; the fork keeps
+    // them. Its writer declares an expression where it is first asked for, so one first asked for
+    // in a canvas's drawing is evaluated only when that canvas paints. Evicting what a canvas
+    // cached
+    // when it ends keeps a later layout, modifier or canvas from reading that paint-only id: it
+    // declares the expression again where it is. Named variables are not evicted; they stay
+    // document-wide, declared once.
+    private class CanvasOperationsScopeFrame {
+        val floatExpressionKeys: ArrayList<LoweredFloatExpressionKey> = ArrayList()
+        val intExpressionKeys: ArrayList<LoweredIntExpressionKey> = ArrayList()
+        val variableKeys: ArrayList<RemoteStateCacheKey> = ArrayList()
+        val floatArrayKeys: ArrayList<RemoteStateCacheKey> = ArrayList()
+        val longArrayKeys: ArrayList<RemoteStateCacheKey> = ArrayList()
+    }
 
+    private val canvasOperationsScopes: ArrayList<CanvasOperationsScopeFrame> = ArrayList()
+
+    // LOCAL PATCH (rc-players): for what has to know whether it is written as drawing or among a
+    // layout's operations (`RemoteTextMeasurer`).
     /** Whether a canvas's drawing (`CanvasOperations` or `CanvasContent`) is being written. */
     @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public val isInCanvasOperationsScope: Boolean
-        get() = canvasOperationsDepth > 0
+        get() = canvasOperationsScopes.isNotEmpty()
 
-    /** Runs [block] as a canvas's drawing; see [isInCanvasOperationsScope]. */
+    /**
+     * Enters a paint-scoped canvas block (`CanvasOperations` or `CanvasContent`).
+     *
+     * Expressions emitted into [document] while a canvas block is active live inside that canvas
+     * container's operation list and are only re-evaluated during `paint()`, not during
+     * `measure()`. Tracking and evicting newly cached computed expressions when the block exits
+     * preserves common subexpression elimination within the canvas block while preventing
+     * subsequent sibling or child layout/modifier expressions from referencing paint-only
+     * expression IDs.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun enterCanvasOperationsScope() {
+        canvasOperationsScopes.add(CanvasOperationsScopeFrame())
+    }
+
+    /** Exits the current paint-scoped canvas block and evicts computed expressions added in it. */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun exitCanvasOperationsScope() {
+        val frame = canvasOperationsScopes.removeAt(canvasOperationsScopes.lastIndex)
+        for (i in 0 until frame.floatExpressionKeys.size) {
+            floatExpressionIds.remove(frame.floatExpressionKeys[i])
+        }
+        for (i in 0 until frame.intExpressionKeys.size) {
+            intExpressionIds.remove(frame.intExpressionKeys[i])
+        }
+        for (i in 0 until frame.variableKeys.size) {
+            remoteVariableToId.remove(frame.variableKeys[i])
+        }
+        for (i in 0 until frame.floatArrayKeys.size) {
+            floatArrayCache.remove(frame.floatArrayKeys[i])
+        }
+        for (i in 0 until frame.longArrayKeys.size) {
+            longArrayCache.remove(frame.longArrayKeys[i])
+        }
+    }
+
+    /**
+     * Runs [block] inside a paint-scoped canvas expression cache frame.
+     *
+     * @see enterCanvasOperationsScope
+     */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public inline fun <T> withCanvasOperationsScope(block: () -> T): T {
-        canvasOperationsDepth++
+        enterCanvasOperationsScope()
         try {
             return block()
         } finally {
-            canvasOperationsDepth--
+            exitCanvasOperationsScope()
+        }
+    }
+
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun recordScopedFloatArrayKey(key: RemoteStateCacheKey) {
+        if (canvasOperationsScopes.isNotEmpty() && key !is RemoteNamedCacheKey) {
+            canvasOperationsScopes[canvasOperationsScopes.lastIndex].floatArrayKeys.add(key)
+        }
+    }
+
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun recordScopedLongArrayKey(key: RemoteStateCacheKey) {
+        if (canvasOperationsScopes.isNotEmpty() && key !is RemoteNamedCacheKey) {
+            canvasOperationsScopes[canvasOperationsScopes.lastIndex].longArrayKeys.add(key)
+        }
+    }
+
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun recordScopedVariableKey(key: RemoteStateCacheKey) {
+        if (canvasOperationsScopes.isNotEmpty() && key.isCanvasScopedExpressionKey()) {
+            canvasOperationsScopes[canvasOperationsScopes.lastIndex].variableKeys.add(key)
+        }
+    }
+
+    internal fun recordScopedFloatExpressionKey(key: LoweredFloatExpressionKey) {
+        if (canvasOperationsScopes.isNotEmpty()) {
+            canvasOperationsScopes[canvasOperationsScopes.lastIndex].floatExpressionKeys.add(key)
+        }
+    }
+
+    internal fun recordScopedIntExpressionKey(key: LoweredIntExpressionKey) {
+        if (canvasOperationsScopes.isNotEmpty()) {
+            canvasOperationsScopes[canvasOperationsScopes.lastIndex].intExpressionKeys.add(key)
         }
     }
 
@@ -474,7 +573,7 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         longArrayCache.clear()
         emittedNamedVariables.clear()
         tokenComponentStates.clear()
-        canvasOperationsDepth = 0
+        canvasOperationsScopes.clear()
         currentRenderingNode = null
     }
 
@@ -496,6 +595,7 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
                 recordNamedVariable(key)
             }
             remoteVariableToId.put(key, nextId)
+            recordScopedVariableKey(key)
             return nextId
         }
         return id
@@ -591,3 +691,15 @@ internal class LoweredIntExpressionKey(private val array: LongArray) {
 
 // LOCAL PATCH (rc-players): where an integer expression's ids start; see `readsRetiredId`.
 @PublishedApi internal const val INTEGER_ID_OFFSET: Long = 0x100000000L
+
+// LOCAL PATCH (rc-players): what a canvas scope evicts; see [CanvasOperationsScopeFrame]. A named
+// variable stays document-wide.
+private fun RemoteStateCacheKey.isCanvasScopedExpressionKey(): Boolean {
+    if (this is RemoteOperationCacheKey) return true
+    if (this is RemoteConstantCacheKey || this is RemoteStateIdKey || this is RemoteNamedCacheKey) {
+        return false
+    }
+    val state = (this as? BaseRemoteStateCacheKey)?.getState() ?: return false
+    return (state is RemoteFloat && state !is MutableRemoteFloat) ||
+        (state is RemoteInt && state !is MutableRemoteInt)
+}

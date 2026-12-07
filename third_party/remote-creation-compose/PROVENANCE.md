@@ -762,6 +762,13 @@ Kept as the fork had it:
   applied by hand.
 - `toRemoteFontVariationSettings` stays public (local patch below): the fork's Wear Material 3
   typography calls it from another module.
+- `RemoteComposeCreationState`'s canvas scope frames (`enterCanvasOperationsScope`,
+  `exitCanvasOperationsScope` and the `recordScoped*Key` calls). alpha25 drops them and keeps only
+  whether a canvas is being drawn; the fork's writer declares an expression where it is first asked
+  for, so without them an expression first asked for in a canvas's drawing, evaluated only when
+  that canvas paints, would be answered from the cache to a later layout, modifier or canvas
+  (`CanvasScopedExpressionsTest`). A named value is not evicted: it stays one variable for the
+  document, as alpha25 checks with its duplicate-name guard.
 
 Also:
 

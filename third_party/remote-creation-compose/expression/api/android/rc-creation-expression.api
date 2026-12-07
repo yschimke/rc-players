@@ -16,7 +16,8 @@ public class ee/schimke/composeai/rccreation/compose/capture/RemoteComposeCreati
 	public final fun clearDocumentCaches ()V
 	public final fun disableDirectComponentEmission (Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken;)V
 	public final fun endComponentContent (Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken;)V
-	public final fun getCanvasOperationsDepth ()I
+	public final fun enterCanvasOperationsScope ()V
+	public final fun exitCanvasOperationsScope ()V
 	public final fun getCreationStateFloatId (Lee/schimke/composeai/rccreation/compose/state/RemoteValue;)F
 	public final fun getCreationStateId (Lee/schimke/composeai/rccreation/compose/state/RemoteValue;)I
 	public final fun getCreationStateLongId (Lee/schimke/composeai/rccreation/compose/state/RemoteValue;)J
@@ -37,9 +38,11 @@ public class ee/schimke/composeai/rccreation/compose/capture/RemoteComposeCreati
 	public final fun readsRetiredId ([F)Z
 	public final fun readsRetiredId ([J)Z
 	public final fun recordNamedVariable (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)V
+	public final fun recordScopedFloatArrayKey (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)V
+	public final fun recordScopedLongArrayKey (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)V
+	public final fun recordScopedVariableKey (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)V
 	public final fun resetComponentIds ()V
 	public fun resolveComponentToken ()Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken;
-	public final fun setCanvasOperationsDepth (I)V
 	public final fun setCurrentRenderingNode (Lee/schimke/composeai/rccreation/compose/capture/RemoteComponentTokenProvider;)V
 	public fun setDocument (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;)V
 	public final fun setLastComponentId (I)V
