@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCreationState
 import ee.schimke.composeai.rccreation.compose.capture.WriterOp
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
+import ee.schimke.composeai.rccreation.compose.modifier.dataIdScope
 import ee.schimke.composeai.rccreation.compose.modifier.drawWithContent
 
 internal class RemoteCanvasNode : RemoteComposeNode() {
@@ -35,6 +36,8 @@ internal class RemoteCanvasNode : RemoteComposeNode() {
 
         val previousNode = creationState.currentRenderingNode
         creationState.currentRenderingNode = this
+        // LOCAL PATCH (rc-players): what this canvas declares is keyed by it.
+        creationState.dataIdScope(compositeKey)
         componentToken?.let { creationState.beginComponentContent(it, canvasComponentId) }
         try {
             creationState.withCanvasOperationsScope {
@@ -52,6 +55,7 @@ internal class RemoteCanvasNode : RemoteComposeNode() {
         } finally {
             componentToken?.let { creationState.endComponentContent(it) }
             creationState.currentRenderingNode = previousNode
+            creationState.dataIdScope((previousNode as? RemoteComposeNode)?.compositeKey ?: 0L)
         }
 
         // KMP (rc-players): written through a `WriterOp`, where upstream calls `document` here.

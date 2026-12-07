@@ -100,3 +100,16 @@ internal inline fun keyedComponentId(key: Long, claim: (Int) -> Boolean): Int? {
     }
     return null
 }
+
+/**
+ * LOCAL PATCH (rc-players): the data ids allocated from here on are keyed by [key] (a component's
+ * composition key, 0 for none): see `RemoteWriter.dataIdScope`. Only with `LocalKeyedComponentIds`,
+ * whose keys are the only non-zero ones.
+ */
+internal fun ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCreationState.dataIdScope(
+    key: Long,
+) {
+    (document as? ee.schimke.composeai.rccreation.compose.capture.RemoteComposeWriterAdapter)
+        ?.delegate
+        ?.dataIdScope(key)
+}

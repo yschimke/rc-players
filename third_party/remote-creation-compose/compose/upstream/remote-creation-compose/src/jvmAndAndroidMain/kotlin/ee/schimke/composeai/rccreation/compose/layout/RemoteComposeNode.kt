@@ -32,6 +32,7 @@ import ee.schimke.composeai.rccreation.compose.capture.RemoteDensity
 import ee.schimke.composeai.rccreation.compose.capture.WriterOp
 import ee.schimke.composeai.rccreation.compose.modifier.LocalKeyedComponentIds
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
+import ee.schimke.composeai.rccreation.compose.modifier.dataIdScope
 import ee.schimke.composeai.rccreation.compose.modifier.drawWithContent
 import ee.schimke.composeai.rccreation.compose.modifier.hasDrawWithContent
 import ee.schimke.composeai.rccreation.compose.modifier.keyedComponentId
@@ -144,6 +145,8 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
         if (supportsComponentToken) {
             creationState.currentRenderingNode = this
         }
+        // LOCAL PATCH (rc-players): what this node's children declare is keyed by this node.
+        creationState.dataIdScope(compositeKey)
         componentToken?.let { creationState.beginComponentContent(it, renderedComponentId) }
         try {
             if (modifier.hasDrawWithContent()) {
@@ -173,6 +176,7 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
         } finally {
             componentToken?.let { creationState.endComponentContent(it) }
             creationState.currentRenderingNode = previousNode
+            creationState.dataIdScope((previousNode as? RemoteComposeNode)?.compositeKey ?: 0L)
         }
     }
 }

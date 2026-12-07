@@ -9,6 +9,13 @@ package ee.schimke.composeai.rccreation.common
  * common encoder will implement the same surface directly.
  */
 public interface RemoteWriter {
+  /**
+   * LOCAL PATCH (rc-players): gives the ids allocated from here on from [scope] (a component's
+   * composition key) and their order within it, rather than from the document's counter; 0 goes
+   * back to the counter. A writer that does not key ids ignores it. See `RemoteDocumentWriter`.
+   */
+  public fun dataIdScope(scope: Long) {}
+
   public companion object {
     /** A header property, as `RemoteComposeWriter.hTag`. */
     public fun hTag(tag: Short, value: Any): HTag = HTag(tag, value)
