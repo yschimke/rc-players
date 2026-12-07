@@ -369,17 +369,37 @@ is lost on every version.
    `DeclaredRemoteFloat` and `DeclaredRemoteInt` (the creation fork) declare it under an id of its
    own instead, read by reference. Measured end to end, `rcDocumentStream` into `RcStreamPlayer`
    (`RcStreamRecompositionTest`): a state change of a swatch's colour and width above five labels
-   recomposes no layout node when they are declared, and nine when they are literals.
+   recomposes no layout node when they are declared. Written as literals, they recomposed nine
+   before step 4, and recompose three with it: the swatch and what encloses it, never a label.
 4. **Shared subtrees.** The tree for the next version reuses a node instance from the previous one
    when every operation under it was reused and none of its ids moved. Nodes are `@Immutable`, so
    Compose skips them. Only the path to a change recomposes, and a parent only when its own list
    of children changed.
 
-   **Deferred.** Reusing a node needs the state it reads to be the same object across versions,
-   and the state is still built per version (step 1 carries into it instead). With step 3 taking
-   value-only versions and step 2 keeping each component's composition, a structural edit already
-   costs one recomposition of the tree, not a new composition. Step 4 waits for a measurement
-   that shows that recomposition matters.
+   **Landed.** Two parts:
+
+   - **One state across versions.** A version with the identity remap that changed only layout
+     and plain value declarations (constants, colours, texts added, changed or removed) gets the
+     state base of the version before it: `RcPlayerStateSeed.continuesInPlace` holds when the
+     header, the system ids claimed and every operation the state indexes (expressions, touch
+     expressions, component values, images, paths, lists, named variables, sound, particles,
+     computed texts, themes) are unchanged, and the plain values differ only at the document's own
+     ids. The player keeps its `RcPlayerState`, and what it built over it (images, offscreen
+     targets, visibility functions), across a run of versions with one base, and takes each in
+     place with `RcPlayerState.absorb`, which applies the value differences as `redeclare` does
+     and forgets values no longer declared. What a component reads of the version through a
+     composition local (its stable key, whether it is plain) goes through one `RcVersionView`, so
+     a new version does not provide new values.
+   - **Reused nodes.** `RcPreparedDocument` builds the next tree from the previous one
+     (`rcReuseLayout`): bottom up, each node rebuilt with its reused children, then replaced by the
+     previous version's node of the same component id when the two are equal. Comparing a parent
+     then compares its children by identity, so the walk costs one comparison per node.
+
+   Measured end to end (`RcStreamRecompositionTest.aStructuralChangeRecomposesOnlyWhatItChanged`,
+   eight keyed rows): inserting a row recomposes 4 layout nodes and widening one recomposes 3, the
+   row and what encloses it, never another row; both were 20 before. The numbers are the same
+   for byte edits and changesets: reuse compares nodes, so it needs neither the changeset's list
+   of changed groups nor any help from the encoding.
 
 The tests are:
 

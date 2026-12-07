@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.InternalComposeTracingApi
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -31,7 +34,9 @@ import ee.schimke.composeai.rccreation.compose.state.RemoteColor
 import ee.schimke.composeai.rccreation.compose.state.rf
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
+import ee.schimke.composeai.rcplayer.editstream.RcStreamEncoding
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
+import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -42,16 +47,77 @@ import kotlinx.coroutines.flow.receiveAsFlow
  * What a creator's recomposition costs a player that follows it as a stream (`RC_STREAM.md`): a
  * colour and a size that come from state, declared with [DeclaredRemoteColor] and
  * [DeclaredRemoteFloat], change only their declarations, so the player takes the version in place
- * and recomposes none of the layout; written as literals, they change the layout's operations and
- * the player recomposes every component.
+ * and recomposes none of the layout; written as literals, they change the swatch's operations, and
+ * the player recomposes the swatch and the components around it, and reuses every label.
  */
 @OptIn(ExperimentalTestApi::class)
 class RcStreamRecompositionTest {
   @Test
   fun declaredValuesFromStateRecomposeNoLayout() {
     val (declared, literal) = recompositions(declared = true) to recompositions(declared = false)
-    assertTrue(literal >= LABELS, "literal values recomposed only $literal layout nodes")
     assertEquals(0, declared, "declared values recomposed $declared layout nodes")
+    // The root, the column, its content and the swatch: never a label.
+    assertTrue(literal in 1..SPINE + 1, "literal values recomposed $literal layout nodes")
+  }
+
+  /**
+   * A structural change in one place of a keyed list: an inserted row, and one row's literal width.
+   * The player keeps its state and reuses every layout node the version did not change, so it
+   * recomposes the row that changed and the components around it (the root, the column and its
+   * content), whichever encoding the creator chose: never another row.
+   */
+  @Test
+  fun aStructuralChangeRecomposesOnlyWhatItChanged() {
+    for (encoding in RcStreamEncoding.entries) {
+      val (inserted, widened) = structural(encoding)
+      println("$encoding: insert $inserted, widen $widened")
+      assertTrue(inserted <= SPINE + 1, "$encoding: an inserted row recomposed $inserted nodes")
+      assertTrue(widened <= SPINE + 1, "$encoding: a widened row recomposed $widened nodes")
+    }
+  }
+
+  private fun structural(encoding: RcStreamEncoding): Pair<Int, Int> {
+    var result = -1 to -1
+    runSkikoComposeUiTest(Size(200f, 400f), Density(1f)) {
+      val rows = mutableStateListOf(*Array(ROWS) { "Row $it" })
+      val wide = mutableStateOf("")
+      val upstream = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)
+      val stream =
+        rcDocumentStream(
+          RemoteCreationDisplayInfo(200, 400, 160),
+          upstream.receiveAsFlow(),
+          options = RcStreamOptions(encoding = encoding),
+        ) {
+          RemoteColumn {
+            for (row in rows) {
+              key(row) {
+                RemoteBox(
+                  RemoteModifier.width(if (row == wide.value) 150.rf else 50.rf)
+                    .height(20.rf)
+                    .background(RemoteColor(Color.Red.toArgb())),
+                ) {}
+              }
+            }
+          }
+        }
+      setContent {
+        RcStreamPlayer(stream, onUpstream = { upstream.trySend(it) }, Modifier.fillMaxSize())
+      }
+      awaitPixel(10, 10, Color.Red)
+      settle()
+      val inserted = countingLayoutNodes {
+        rows.add(0, "New")
+        awaitPixel(10, 20 * ROWS + 10, Color.Red)
+        settle()
+      }
+      val widened = countingLayoutNodes {
+        wide.value = "Row 3"
+        awaitPixel(100, 20 * 4 + 10, Color.Red)
+        settle()
+      }
+      result = inserted to widened
+    }
+    return result
   }
 
   /** Layout nodes the player recomposed for a change of the swatch's colour and width. */
@@ -134,6 +200,10 @@ class RcStreamRecompositionTest {
 
   private companion object {
     const val LABELS = 5
+    const val ROWS = 8
+
+    /** The root, the column and the column's content: what encloses every row. */
+    const val SPINE = 3
     const val RENDER_LAYOUT_NODE = "ee.schimke.composeai.rcplayer.compose.RenderLayoutNode"
   }
 }

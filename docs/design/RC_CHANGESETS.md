@@ -115,11 +115,19 @@ median of the whole sequence on a JVM):
 | fits | canvas documents, any producer | layout documents from a keyed creator |
 | Swift / Wasm cost | done (`RcEdits` replay) | a second replay, a gap buffer |
 
-The changeset's value is not bytes. It is that a player can rebuild only the subtrees it names and
-reuse every other node as it was: the shared subtrees of `RC_STREAM.md`'s step 4, without diffing
-two layout trees. The byte edits could be made to say the same thing by mapping each patched or
-inserted operation to its enclosing group after replay (one pass over the structure), so the
-difference is directness, not capability.
+The changeset was expected to be worth more than its bytes: a player could rebuild only the
+subtrees it names and reuse every other node, the shared subtrees of `RC_STREAM.md`'s step 4,
+without diffing two layout trees. Step 4 landed, and measured otherwise. Comparing the next layout
+tree with the last one, bottom up, costs one comparison per node, because each parent's children
+are already the reused instances. That reuse is exact and needs no list of changed groups: a
+structural change recomposes the same 4 layout nodes of 20 (the changed row and what encloses it)
+whether the version came as byte edits or as a changeset. What held the player back was its state,
+built afresh for every version, and keeping one state across versions is independent of the
+encoding too.
+
+So the changeset's list of changed groups is now a fast path at most. It could let the player
+skip comparing the subtrees it does not name, and decode only the groups it names (step 2's
+remaining half).
 
 ## If it is adopted
 
@@ -135,9 +143,7 @@ difference is directness, not capability.
    `Update.changes`. A changeset that does not apply drops the table and asks for a resync. The
    table still writes the whole document out to decode it; decoding only the named groups is
    next.
-3. Rebuild the layout tree reusing unchanged subtrees by component id (step 4), driven by
-   `Update.changes`, then measure recomposition against the value-only and stable-key paths that
-   already exist. This needs a player state that persists across versions whose remap is the
-   identity, since layout nodes take the per-version `RcPlayerState`.
+3. **Done, without the changeset: the player reuses unchanged nodes.** See `RC_STREAM.md` step 4
+   and "Architecturally" above. Byte edits and changesets recompose the same nodes.
 4. **Done: declarations are keyed from composition keys** in the creation fork (above).
 5. Replace the greedy reconciliation with Compose's own, which also keeps a run of moves short.

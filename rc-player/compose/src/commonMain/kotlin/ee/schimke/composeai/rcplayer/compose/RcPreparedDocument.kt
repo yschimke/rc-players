@@ -60,6 +60,15 @@ internal constructor(
   internal var lineage: RcLineage = RcLineage()
 
   /**
+   * The version whose player state this one is played with: itself, or, for a next version that
+   * changed only layout and plain values ([RcPlayerStateSeed.continuesInPlace]), the state base of
+   * the version before it. A player keeps one [RcPlayerState] across a run of versions with the
+   * same base, taking each in place ([RcPlayerState.absorb]), and with it everything it built over
+   * that state, so a component the version did not change is not composed again.
+   */
+  internal var stateBase: RcPreparedDocument = this
+
+  /**
    * The key each component is composed under, by component id: what a child keeps its composition
    * (its scroll position, what a custom component remembered) by. A document that continues none
    * keys each component by its id. A stream's next version keeps the previous one's key for each
@@ -98,7 +107,15 @@ internal constructor(
   }
 
   internal val linked: RcLinkedDocument = RcDocumentLinker.link(document)
-  internal val layout: RcLayoutNode.Root? = RcLayoutTree.build(linked)
+  /**
+   * The layout tree. A next version ([previous]) takes over each of [previous]'s nodes it holds
+   * unchanged, so a player composes again only the components the version changed
+   * ([rcReuseLayout]).
+   */
+  internal val layout: RcLayoutNode.Root? =
+    RcLayoutTree.build(linked)?.let { built ->
+      previous?.layout?.let { rcReuseLayout(built, it) } ?: built
+    }
   internal val touchExpressions: Map<Int?, List<RcTouchExpression>> =
     rcTouchExpressions(linked.operations)
   internal val declaresFloatAnimation: Boolean =

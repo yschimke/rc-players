@@ -131,6 +131,9 @@ public class RcLiveDocument internal constructor(private var index: RcWireIndex)
         if (continues != null) {
           it.lineage = previous.lineage
           it.inheritKeys(previous, continues)
+          if (continues.isIdentity && previous.stateSeed.continuesInPlace(it.stateSeed)) {
+            it.stateBase = previous.stateBase
+          }
         }
       }
     values = null

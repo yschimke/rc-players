@@ -587,22 +587,26 @@ internal fun RcComposePlayerResolved(
   valueChanges: RcValueChanges? = null,
 ) {
   val document = prepared.document
+  // The version the player state belongs to: what the state, and everything built over it, is
+  // remembered on. A stream's next version that changed only layout and plain values keeps it, and
+  // the state takes the version in place below ([RcPreparedDocument.stateBase]).
+  val base = prepared.stateBase
   val latestEventSink by rememberUpdatedState(onEvent)
   val latestSystemColors by rememberUpdatedState(systemColors)
   val latestOnStateChanged by rememberUpdatedState(onStateChanged)
   val latestTimeSource by rememberUpdatedState(LocalRcTimeSource.current)
   val latestHapticFeedback by rememberUpdatedState(LocalHapticFeedback.current)
   val soundHost = LocalRcSoundHost.current
-  val soundDispatcher = remember(document) { RcSoundHostDispatcher(soundHost) }
+  val soundDispatcher = remember(base) { RcSoundHostDispatcher(soundHost) }
   SideEffect { soundDispatcher.updateHost(soundHost) }
   var invalidationVersion by remember { mutableIntStateOf(0) }
   // Per-value invalidation (see [RcValueVersions]): a document laid out as a tree recomposes,
   // measures and draws only what read a value that moved. A canvas document invalidates the whole
   // player, as before.
   val perValueInvalidation = RcValueVersions.enabled && prepared.layout != null
-  val valueVersions = remember(document) { RcValueVersions() }
-  var wakeIntervalSeconds by remember(document) { mutableStateOf<Float?>(null) }
-  var nextFrameRequestVersion by remember(document) { mutableIntStateOf(0) }
+  val valueVersions = remember(base) { RcValueVersions() }
+  var wakeIntervalSeconds by remember(base) { mutableStateOf<Float?>(null) }
+  var nextFrameRequestVersion by remember(base) { mutableIntStateOf(0) }
   // Keyed on the document alone. `namedValues` is deliberately *not* in the key: a host rebuilding
   // an equal map in a parent recomposition would otherwise construct a fresh `RcPlayerState` and
   // discard running animation timelines, mid-drag touch state and every variable a document action
@@ -612,14 +616,14 @@ internal fun RcComposePlayerResolved(
   // The exact map handed to the constructor, kept so the bridge below knows what the state
   // actually holds rather than re-reading the holder. Computed in its own `remember` immediately
   // before the state's, so both see the same snapshot of `namedValues`.
-  val seededNamedValues = remember(document) { namedValues.toMap() }
+  val seededNamedValues = remember(base) { namedValues.toMap() }
   // The state of the version last shown, unkeyed, for the next version of a stream to carry from.
   val keptState = remember { arrayOfNulls<RcPlayerState>(1) }
   val state =
-    remember(document) {
+    remember(base) {
       RcPlayerState(
           // Copied from what the prepared document scanned once, rather than scanned per player.
-          prepared.stateSeed,
+          base.stateSeed,
           // Seeded once, from whatever the map holds when this document is first composed.
           seededNamedValues,
           eventSink = { latestEventSink(it) },
@@ -668,6 +672,15 @@ internal fun RcComposePlayerResolved(
         }
     }
   SideEffect { keptState[0] = state }
+  // A later version with the same state base: the state takes it in place, before anything reads
+  // it below, and keeps everything it holds. What reads a value the version changed is invalidated
+  // in this composition, as for [valueChanges].
+  val absorbed = remember(state) { arrayOf(base) }
+  if (absorbed[0] !== prepared) {
+    check(state.absorb(prepared.stateSeed)) { "Not a version the state can take in place" }
+    absorbed[0] = prepared
+    if (!perValueInvalidation) SideEffect { invalidationVersion += 1 }
+  }
   // Versions of a stream that changed only values ([RcLiveDocument.values]): written into this
   // state as the document's own declarations, before the top level evaluates below, so what reads
   // them is invalidated in this same composition and nothing else is rebuilt.
@@ -1067,23 +1080,32 @@ internal fun RcComposePlayerResolved(
       }
     }
   }
-  val inlineImages = remember(prepared) { prepared.inlineImagesForPlayer() }
+  // A version taken in place declares the same images as its state base (they are among what
+  // [RcPlayerStateSeed.continuesInPlace] compares), so it keeps the base's: the same map, which
+  // every component is composed with.
+  val inlineImages = remember(base) { base.inlineImagesForPlayer() }
   val images =
-    rememberRcImages(document, linkedDocument, inlineImages, prepared.externalBitmaps) {
+    rememberRcImages(base.document, base.linked, inlineImages, base.externalBitmaps) {
       invalidationVersion += 1
     }
   val touchExpressions = prepared.touchExpressions
   val offscreenTargets =
-    remember(document, drawOperationLimit) {
+    remember(base, drawOperationLimit) {
       RcOffscreenTargetPool(
-        componentBuffers = prepared.componentOffscreenBuffers,
+        componentBuffers = base.componentOffscreenBuffers,
         drawOperationLimit = drawOperationLimit,
       )
     }
   DisposableEffect(offscreenTargets) { onDispose { offscreenTargets.dispose() } }
   val playerExtensions = LocalRcPlayerExtensions.current
   val extensionSessions =
-    remember(document, state, playerExtensions) {
+    // Extensions may read anything in the document, so a version taken in place keeps its
+    // sessions only when there are none.
+    remember(
+      if (playerExtensions.extensions.isEmpty()) base else prepared,
+      state,
+      playerExtensions,
+    ) {
       RcExtensionSessions.create(playerExtensions, document, state)
     }
   DisposableEffect(extensionSessions) { onDispose { extensionSessions?.dispose() } }
@@ -1184,7 +1206,7 @@ internal fun RcComposePlayerResolved(
       }
     val visibilityFunctions =
       remember(
-        linkedDocument,
+        base,
         state,
         textMeasurer,
         images,
@@ -1209,16 +1231,24 @@ internal fun RcComposePlayerResolved(
           extensionSessions,
         )
       }
+    // Kept across versions taken in place: the functions are looked up in the version shown.
+    visibilityFunctions.retarget(linkedDocument.operations)
     val invalidate: () -> Unit = remember(state) { { invalidationVersion += 1 } }
+    // Embedded documents are binary data, the same in every version taken in place.
     val embeddedHost =
-      remember(prepared, drawOperationLimit) {
+      remember(base, drawOperationLimit) {
         RcEmbeddedHostContext(
-          prepared = prepared,
+          prepared = base,
           systemColors = { latestSystemColors(it) },
           onEvent = { latestEventSink(it) },
           drawOperationLimit = drawOperationLimit,
         )
       }
+    // What a component reads of the version through a composition local, through one object kept
+    // across the versions taken in place: a new value would compose every component again. A
+    // component the version did not change reads the same answers from either version.
+    val versionView = remember(base) { RcVersionView() }
+    versionView.prepared = prepared
     if (latestOnStateChanged != null) {
       SideEffect { latestOnStateChanged?.invoke(state) }
     }
@@ -1226,7 +1256,7 @@ internal fun RcComposePlayerResolved(
       { scope, probe ->
         CompositionLocalProvider(
           LocalRcLookaheadScope provides scope,
-          LocalRcPlainComponents provides prepared.plainComponents,
+          LocalRcPlainComponents provides versionView.plainComponents,
           LocalRcLayoutVersion provides version,
           LocalRcFrameTime provides frameTime,
           LocalRcLayoutAnimationActivity provides layoutAnimationActivity,
@@ -1243,7 +1273,7 @@ internal fun RcComposePlayerResolved(
           LocalRcOffscreenTargets provides offscreenTargets,
           LocalRcTouchExpressions provides touchExpressions,
           LocalRcVisibilityFunctions provides visibilityFunctions,
-          LocalRcStableKeys provides remember(prepared) { prepared::stableKey },
+          LocalRcStableKeys provides versionView.stableKey,
           LocalRcComponentCaptures provides captures,
           LocalRcExtensionSessions provides extensionSessions,
           LocalRcEmbeddedHost provides embeddedHost,
@@ -6128,7 +6158,7 @@ private class RcFloatFunctionRuntime(
  * runs in an offscreen-buffer scope of its own, as core's `AnimateMeasure` does.
  */
 internal class RcVisibilityFunctions(
-  private val operations: List<RcLinkedNode>,
+  private var operations: List<RcLinkedNode>,
   private val state: RcPlayerState,
   private val textMeasurer: TextMeasurer,
   private val images: MutableMap<Int, ImageBitmap>,
@@ -6141,18 +6171,31 @@ internal class RcVisibilityFunctions(
   private val documentFonts: RcDocumentFonts = RcDocumentFonts.Empty,
   private val extensionSessions: RcExtensionSessions? = null,
 ) {
+  private var definitionsCache: Map<Int, RcLinkedNode.Container>? = null
+
+  /**
+   * Looks functions up in [next] from now on: a version the player took in place (see
+   * [RcPreparedDocument.stateBase]).
+   */
+  fun retarget(next: List<RcLinkedNode>) {
+    if (next === operations) return
+    operations = next
+    definitionsCache = null
+  }
+
   /** Every function the document defines, wherever it sits; found on first use. */
-  val definitions: Map<Int, RcLinkedNode.Container> by lazy {
-    buildMap {
-      fun collect(nodes: List<RcLinkedNode>) {
-        for (node in nodes) {
-          if (node !is RcLinkedNode.Container) continue
-          (node.operation as? RcFloatFunctionDefine)?.let { put(it.id, node) }
-          collect(node.children)
-        }
+  val definitions: Map<Int, RcLinkedNode.Container>
+    get() = definitionsCache ?: definitionsOf().also { definitionsCache = it }
+
+  private fun definitionsOf(): Map<Int, RcLinkedNode.Container> = buildMap {
+    fun collect(nodes: List<RcLinkedNode>) {
+      for (node in nodes) {
+        if (node !is RcLinkedNode.Container) continue
+        (node.operation as? RcFloatFunctionDefine)?.let { put(it.id, node) }
+        collect(node.children)
       }
-      collect(operations)
     }
+    collect(operations)
   }
 
   /** How deep each function is running: a nested component can animate with the same one. */

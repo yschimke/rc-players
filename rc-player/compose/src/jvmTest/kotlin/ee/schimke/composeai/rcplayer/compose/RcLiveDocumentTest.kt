@@ -204,6 +204,35 @@ class RcLiveDocumentTest {
     }
   }
 
+  /**
+   * A version that adds a row and changes nothing the player state indexes keeps the state, and
+   * every layout node it did not change: the same instances, which the player does not compose
+   * again. A version that renumbers ids starts a state of its own.
+   */
+  @Test
+  fun aVersionThatAddsARowKeepsTheStateAndEveryOtherNode() {
+    val v1 = probeColumn(listOf(100 to "one", 101 to "two"), probeId = 102)
+    val v2 = probeColumn(listOf(100 to "one", 101 to "two", 103 to "three"), probeId = 102)
+    val live = RcLiveDocument.fromEdits(RcEdits.whole(v1))
+    val first = live.prepared
+    live.show(RcWireIndex.of(v2), RcIdRemap.Identity)
+    val second = live.prepared
+    assertTrue(second !== first)
+    assertTrue(second.stateBase === first, "the state is kept")
+    fun nodes(prepared: RcPreparedDocument) =
+      HashMap<Int, ee.schimke.composeai.rcplayer.runtime.RcLayoutNode>().also { nodes ->
+        rcVisitLayout(prepared.layout!!) { nodes[it.componentId] = it }
+      }
+    val before = nodes(first)
+    val after = nodes(second)
+    for (id in listOf(100, 101, 102)) assertTrue(after[id] === before[id], "component $id")
+    assertTrue(after[3] !== before[3], "the column changed")
+
+    val renumbered = probeColumn(listOf(100 to "one", 101 to "two"), probeId = 104)
+    live.show(RcWireIndex.of(renumbered), RcIdRemap.of(intArrayOf(102), intArrayOf(104)))
+    assertTrue(live.prepared.stateBase === live.prepared, "a renumbering needs a state of its own")
+  }
+
   private fun probeColumn(texts: List<Pair<Int, String>>, probeId: Int): ByteArray {
     val end = RcNoArg(RcOpcodes.CONTAINER_END)
     val operations = ArrayList<RcOperation>()
