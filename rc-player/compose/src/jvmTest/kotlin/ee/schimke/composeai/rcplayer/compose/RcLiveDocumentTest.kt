@@ -233,7 +233,7 @@ class RcLiveDocumentTest {
 
   private fun time(block: () -> Unit): Double = median(block = block)
 
-  private companion object {
+  internal companion object {
     const val FRAME_NANOS = 16_666_667L
 
     fun solid(color: Color): ImageBitmap =

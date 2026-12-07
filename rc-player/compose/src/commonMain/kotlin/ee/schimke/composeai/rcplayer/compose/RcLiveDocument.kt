@@ -32,8 +32,8 @@ import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
  */
 @Stable
 @ExperimentalRcPlayerApi
-public class RcLiveDocument(bytes: ByteArray) {
-  private var index: RcWireIndex = RcWireIndex.of(bytes)
+public class RcLiveDocument internal constructor(private var index: RcWireIndex) {
+  public constructor(bytes: ByteArray) : this(RcWireIndex.of(bytes))
 
   /** The current version, prepared. */
   public var prepared: RcPreparedDocument by
@@ -61,6 +61,11 @@ public class RcLiveDocument(bytes: ByteArray) {
   /** Replaces the current version by [bytes], still reusing whatever images and fonts it can. */
   public fun replace(bytes: ByteArray) {
     update(RcWireIndex.of(bytes))
+  }
+
+  /** Shows [next], a version already replayed (a stream's receiver did it). */
+  internal fun show(next: RcWireIndex) {
+    update(next)
   }
 
   private fun update(next: RcWireIndex) {
