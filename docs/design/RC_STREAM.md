@@ -301,6 +301,19 @@ is lost on every version.
    the stream's lifetime. The commit is one `Snapshot.withMutableSnapshot { … }` covering the new
    prepared document, the rebase and the value writes. A frame therefore sees the old version or
    the new one, never a mix. This step alone stops runtime state being lost.
+
+   **Landed, first half.** The state is still built per version, but it takes over what the
+   previous one's actions changed: `RcPlayerState.carryFrom(previous, remap::map)`. A value an
+   action set (`ValueIntegerChange`, `ValueFloatChange`, `ValueStringChange` and their expression
+   forms) carries to its remapped id while its declaration is unchanged: the same constant, or
+   still an expression. A version that changed the declaration means the new value. Only document
+   ids carry, the range an edit list renumbers (42 up to the NaN-boxed operators at `0x300000`,
+   less the system variables); a system variable or operator word is never the document's to keep.
+   The receiver says how each version continues the last (`Update.remap`): the edits' remap,
+   identity for a resent document, and null for a stream's first version or one after `forget()`,
+   which start afresh. `RcLiveDocument.replace` starts afresh too. Not carried yet: animation
+   timelines, touch-expression positions and the Compose-side holders (scroll, typed text); those
+   need the state to live as long as the stream, the second half of this step.
 2. **Keys that survive renumbering.** Each component gets a stable key:
    - a component id copied through the remap keeps the previous version's key;
    - a new id gets a new key.

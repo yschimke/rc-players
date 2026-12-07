@@ -194,6 +194,61 @@ private constructor(
     particleLimits = RcParticleExecutionLimits(),
   )
 
+  /** What this state was seeded from, for [carryFrom]; null when it scanned its own document. */
+  private val seed: RcPlayerStateSeed? = seed
+
+  /**
+   * Takes over what [previous], a state of the version before this one, was changed to at run time,
+   * so a document that changes by edits keeps it (docs/design/RC_STREAM.md, "Keep the player's
+   * state"). [mapId] moves an id of [previous]'s document to this one's, as the edits renumbered
+   * it.
+   *
+   * What carries is what the player owns: a value a document action set (`ValueIntegerChange`,
+   * `ValueFloatChange`, `ValueStringChange` and their expression forms). Each carries only while
+   * its declaration is unchanged: the same constant, or still an expression. A version that changed
+   * a value's declaration means the new one, so that value starts from it. Both states must have
+   * been built from seeds ([RcPlayerStateSeed]); otherwise nothing carries.
+   *
+   * Call it right after construction, before the state is first read.
+   */
+  public fun carryFrom(previous: RcPlayerState, mapId: (Int) -> Int) {
+    // Only a document's own ids, the range an edit list renumbers: below it are the player's
+    // system variables, above it NaN-boxed expression operators. Neither is the document's to keep.
+    fun carriable(id: Int): Boolean =
+      id in RcFirstDocumentId until RcFirstOperatorId && id !in RcSystemVariables.ALL
+    val before = previous.seed?.values ?: return
+    val after = seed?.values ?: return
+    fun declaredAlike(id: Int, next: Int, old: Map<Int, *>, new: Map<Int, *>): Boolean =
+      when {
+        !carriable(id) || !carriable(next) -> false
+        old.containsKey(id) -> new.containsKey(next) && old[id] == new[next]
+        else -> !new.containsKey(next)
+      }
+    for (id in previous.overriddenIntegers) {
+      val next = mapId(id)
+      val value = previous.integers.peek(id) ?: continue
+      if (!declaredAlike(id, next, before.integers, after.integers)) continue
+      if ((id in previous.integerExpressions) != (next in integerExpressions)) continue
+      overriddenIntegers.add(next)
+      integers[next] = value
+      floats[next] = value.toFloat()
+    }
+    for (id in previous.overriddenFloats) {
+      val next = mapId(id)
+      val value = previous.floats.peek(id) ?: continue
+      if (!declaredAlike(id, next, before.floats, after.floats)) continue
+      if ((id in previous.floatExpressions) != (next in floatExpressions)) continue
+      setFloatOverride(next, enabled = true)
+      floats[next] = value
+    }
+    for ((id, value) in previous.textOverrides) {
+      val next = mapId(id)
+      if (!declaredAlike(id, next, before.baseTexts, after.baseTexts)) continue
+      textOverrides[next] = value
+      texts[next] = value
+    }
+  }
+
   /**
    * Called with the id of every value the player reads ([valueReadObserver]): through an accessor,
    * or while it evaluates an operation (a canvas computing a text as it draws reads its inputs
@@ -2732,3 +2787,9 @@ private const val UNSET_INPUT = 0x7fc0dead
 
 /** Random (39, 40, 42), registers (56–63), commands (64–69) and loop variables (70–72). */
 private val UNMEMOIZABLE_OPERATORS: Set<Int> = setOf(39, 40, 42) + (56..72)
+
+/** The first id a document allocates; below it are the player's system variables. */
+private const val RcFirstDocumentId = 42
+
+/** NaN-boxed words from here up are expression operators, not ids. */
+private const val RcFirstOperatorId = 0x300000

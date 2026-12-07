@@ -960,6 +960,7 @@ public final class ee/schimke/composeai/rcplayer/runtime/RcPlayerState {
 	public final fun beginPaint ()V
 	public final fun binaryData (I)Lee/schimke/composeai/rcplayer/protocol/RcBinaryData;
 	public final fun boolean (I)Ljava/lang/Boolean;
+	public final fun carryFrom (Lee/schimke/composeai/rcplayer/runtime/RcPlayerState;Lkotlin/jvm/functions/Function1;)V
 	public final fun clearNamedValue (Ljava/lang/String;)V
 	public final fun color (I)I
 	public final fun compareParticles (Lee/schimke/composeai/rcplayer/protocol/RcParticleCompare;Lkotlin/jvm/functions/Function0;)V

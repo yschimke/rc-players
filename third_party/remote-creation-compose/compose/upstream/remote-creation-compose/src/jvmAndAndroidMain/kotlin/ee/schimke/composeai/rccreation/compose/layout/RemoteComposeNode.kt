@@ -226,7 +226,8 @@ internal inline fun <T : RemoteComposeNode> RemoteComposeNode(
     // LOCAL PATCH (rc-players): the node's composition key, for keyed component ids.
     val compositeKey =
         if (LocalKeyedComponentIds.current)
-            currentCompositeKeyHashCode.let { if (it == 0L) 1L else it }
+            // A platform type (a `Long` on the JVM): its hash is enough for a probed slot.
+            currentCompositeKeyHashCode.hashCode().toLong().let { if (it == 0L) 1L else it }
         else 0L
     ComposeNode<T, RemoteComposeApplier>(factory) {
         update()
@@ -246,7 +247,8 @@ internal inline fun <T : RemoteComposeNode> RemoteComposeNode(
     // LOCAL PATCH (rc-players): the node's composition key, for keyed component ids.
     val compositeKey =
         if (LocalKeyedComponentIds.current)
-            currentCompositeKeyHashCode.let { if (it == 0L) 1L else it }
+            // A platform type (a `Long` on the JVM): its hash is enough for a probed slot.
+            currentCompositeKeyHashCode.hashCode().toLong().let { if (it == 0L) 1L else it }
         else 0L
     ComposeNode<T, RemoteComposeApplier>(
         factory,

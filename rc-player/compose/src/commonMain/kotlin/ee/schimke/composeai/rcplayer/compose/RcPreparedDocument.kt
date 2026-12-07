@@ -1,6 +1,7 @@
 package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.ui.graphics.ImageBitmap
+import ee.schimke.composeai.rcplayer.editstream.RcIdRemap
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDrawToBitmap
@@ -11,6 +12,7 @@ import ee.schimke.composeai.rcplayer.runtime.RcDocumentLinker
 import ee.schimke.composeai.rcplayer.runtime.RcLayoutNode
 import ee.schimke.composeai.rcplayer.runtime.RcLayoutTree
 import ee.schimke.composeai.rcplayer.runtime.RcLinkedDocument
+import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerStateSeed
 
 /**
@@ -41,6 +43,13 @@ internal constructor(
   previous: RcPreparedDocument?,
 ) {
   public constructor(document: RcDocument) : this(document, null)
+
+  /**
+   * How this version renumbered the ids of the version before it, when a stream made it from that
+   * one ([RcLiveDocument]): a player takes the state it kept over through it
+   * ([RcPlayerState.carryFrom]). Null for a document that continues nothing.
+   */
+  internal var continues: RcIdRemap? = null
 
   internal val linked: RcLinkedDocument = RcDocumentLinker.link(document)
   internal val layout: RcLayoutNode.Root? = RcLayoutTree.build(linked)

@@ -65,6 +65,7 @@ class RcStreamSessionTest {
     var sender = source.connect(oneWay)
     val received = ArrayList<Downstream>()
     val upstream = ArrayList<Upstream>()
+    val updates = ArrayList<RcStreamReceiver.Update>()
 
     fun start() = toPlayer(sender.start())
 
@@ -83,6 +84,7 @@ class RcStreamSessionTest {
         received += frame
         if (!deliver(frame)) continue
         val update = player.receive(frame)
+        if (update.version != null) updates += update
         val back = update.upstream + listOfNotNull(if (autoAck) player.ack(update) else null)
         toCreator(back)
       }
@@ -118,6 +120,21 @@ class RcStreamSessionTest {
     assertTrue(s.received.drop(2).all { (it as Edits).edits.size < 64 }, "${s.received}")
     val hello = s.upstream.first()
     assertEquals(Hello(s.source.stream, held = 0L), hello)
+  }
+
+  @Test
+  fun eachVersionSaysHowItContinuesTheOneBefore() {
+    val s = Session()
+    s.publish(screen(3))
+    s.start()
+    // An inserted row moves the clock's id up by one.
+    s.publish(screen(4))
+    s.player.forget().let(s::toCreator)
+    val (first, inserted, resent) = s.updates
+    assertEquals(null, first.remap, "the stream's first version continues nothing")
+    assertEquals(42 + 4, inserted.remap!!.map(42 + 3), "the clock's label moved")
+    assertEquals(42, inserted.remap!!.map(42))
+    assertEquals(null, resent.remap, "a player that lost its version starts afresh")
   }
 
   @Test

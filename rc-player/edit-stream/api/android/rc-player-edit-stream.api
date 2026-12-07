@@ -66,6 +66,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcEdits {
 	public static final field WHOLE I
 	public final fun apply ([B[B)[B
 	public final fun isWhole ([B)Z
+	public final fun remapOf ([B)Lee/schimke/composeai/rcplayer/editstream/RcIdRemap;
 	public final fun summarize ([B)Lee/schimke/composeai/rcplayer/editstream/RcEditSummary;
 	public final fun whole ([B)[B
 }
@@ -321,6 +322,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamReceiver {
 
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamReceiver$Update {
 	public final fun getEnded ()Z
+	public final fun getRemap ()Lee/schimke/composeai/rcplayer/editstream/RcIdRemap;
 	public final fun getSeq ()J
 	public final fun getUpstream ()Ljava/util/List;
 	public final fun getVersion ()Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;

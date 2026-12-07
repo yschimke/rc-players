@@ -47,7 +47,7 @@ public class RcPlayerStateSeed(public val document: RcDocument) {
   internal val docVariableMappings: Map<Int, List<RcMapRcDocVariables>> =
     rcDocVariableMappingsOf(document)
 
-  private val values = RcSeedValues().also { it.load(document) }
+  internal val values = RcSeedValues().also { it.load(document) }
 
   internal fun copyInto(target: RcSeedValues) {
     target.floats.putAll(values.floats)

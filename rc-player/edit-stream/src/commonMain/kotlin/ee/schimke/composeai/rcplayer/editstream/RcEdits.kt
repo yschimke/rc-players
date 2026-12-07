@@ -54,6 +54,19 @@ public object RcEdits {
     if (isWhole(edits)) edits.copyOfRange(1, edits.size)
     else RcWireIndex.of(previous).applyEdits(edits).bytes
 
+  /**
+   * How [edits] move the previous document's ids: what a player re-keys the state it keeps across
+   * versions by. A whole document names no move ([RcIdRemap.Identity]).
+   */
+  public fun remapOf(edits: ByteArray): RcIdRemap {
+    if (isWhole(edits)) return RcIdRemap.Identity
+    val r = RcEditReader(edits, 1)
+    r.varint()
+    r.int32()
+    r.varint()
+    return r.remap()
+  }
+
   /** What [edits] does, counted, for logs and measurements. */
   public fun summarize(edits: ByteArray): RcEditSummary {
     if (isWhole(edits)) return RcEditSummary(whole = true, insertedBytes = edits.size - 1)

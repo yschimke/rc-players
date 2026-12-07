@@ -37,6 +37,12 @@ public class RcStreamReceiver(
     public val upstream: List<Upstream>,
     /** True when the creator ended the stream. */
     public val ended: Boolean = false,
+    /**
+     * How [version] continues the version before it in the same stream: the edits' id moves, or
+     * [RcIdRemap.Identity] for a whole document resent. Null when it continues nothing (the
+     * stream's first version), so a player starts its runtime state afresh rather than carrying it.
+     */
+    public val remap: RcIdRemap? = null,
   )
 
   /** The version this player holds, or null. */
@@ -100,8 +106,11 @@ public class RcStreamReceiver(
     if (next.contentHash64 != message.to) {
       return Update(null, 0, resync(RcStreamMessage.RESYNC_DOCUMENT_REJECTED))
     }
-    return landed(next, message.seq)
+    return landed(next, message.seq, if (continues()) RcIdRemap.Identity else null)
   }
+
+  /** Whether the version held is one of this stream's, so the next one continues it. */
+  private fun continues(): Boolean = heldFromStream && current != null
 
   private fun edits(message: Edits): Update {
     if (message.seq <= lastSeq) return Update(null, 0, emptyList())
@@ -121,15 +130,15 @@ public class RcStreamReceiver(
       lastSeq = message.seq
       return Update(null, 0, resync(RcStreamMessage.RESYNC_REPLAY_FAILED))
     }
-    return landed(next, message.seq)
+    return landed(next, message.seq, RcEdits.remapOf(message.edits))
   }
 
-  private fun landed(next: RcWireIndex, seq: Long): Update {
+  private fun landed(next: RcWireIndex, seq: Long, remap: RcIdRemap?): Update {
     current = next
     heldFromStream = true
     lastSeq = seq
     resyncSentFor = null
-    return Update(next, seq, emptyList())
+    return Update(next, seq, emptyList(), remap = remap)
   }
 
   private fun resync(reason: Int): List<Upstream> {

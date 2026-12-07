@@ -140,6 +140,8 @@ final class ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver { // ee.sc
     final class Update { // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update|null[0]
         final val ended // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update.ended|{}ended[0]
             final fun <get-ended>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update.ended.<get-ended>|<get-ended>(){}[0]
+        final val remap // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update.remap|{}remap[0]
+            final fun <get-remap>(): ee.schimke.composeai.rcplayer.editstream/RcIdRemap? // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update.remap.<get-remap>|<get-remap>(){}[0]
         final val seq // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update.seq|{}seq[0]
             final fun <get-seq>(): kotlin/Long // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update.seq.<get-seq>|<get-seq>(){}[0]
         final val upstream // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update.upstream|{}upstream[0]
@@ -511,6 +513,7 @@ final object ee.schimke.composeai.rcplayer.editstream/RcEdits { // ee.schimke.co
 
     final fun apply(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcEdits.apply|apply(kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun isWhole(kotlin/ByteArray): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcEdits.isWhole|isWhole(kotlin.ByteArray){}[0]
+    final fun remapOf(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcIdRemap // ee.schimke.composeai.rcplayer.editstream/RcEdits.remapOf|remapOf(kotlin.ByteArray){}[0]
     final fun summarize(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcEditSummary // ee.schimke.composeai.rcplayer.editstream/RcEdits.summarize|summarize(kotlin.ByteArray){}[0]
     final fun whole(kotlin/ByteArray): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcEdits.whole|whole(kotlin.ByteArray){}[0]
 }

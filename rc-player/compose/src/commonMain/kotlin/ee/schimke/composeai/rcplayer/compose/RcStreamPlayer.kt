@@ -84,7 +84,7 @@ public fun RcStreamPlayer(
       if (message is RcStreamMessage.Start) greetings++
       val version = update.version ?: return@collect
       val live = document
-      if (live == null) document = RcLiveDocument(version) else live.show(version)
+      if (live == null) document = RcLiveDocument(version) else live.show(version, update.remap)
       // Acknowledged once drawn: the frame that composes it, then the one after.
       withFrameNanos {}
       withFrameNanos {}

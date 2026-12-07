@@ -9,10 +9,12 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import ee.schimke.composeai.rcplayer.editstream.RcEdits
+import ee.schimke.composeai.rcplayer.editstream.RcIdRemap
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.editstream.applyEdits
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
+import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 
 /**
  * A document that changes: the first version's bytes, then edit lists (`rc-player-edit-stream`'s
@@ -55,22 +57,29 @@ public class RcLiveDocument internal constructor(private var index: RcWireIndex)
    */
   public fun applyEdits(edits: ByteArray) {
     val next = index.applyEdits(edits)
-    update(next)
+    update(next, RcEdits.remapOf(edits))
   }
 
   /** Replaces the current version by [bytes], still reusing whatever images and fonts it can. */
   public fun replace(bytes: ByteArray) {
-    update(RcWireIndex.of(bytes))
+    update(RcWireIndex.of(bytes), continues = null)
   }
 
-  /** Shows [next], a version already replayed (a stream's receiver did it). */
-  internal fun show(next: RcWireIndex) {
-    update(next)
+  /**
+   * Shows [next], a version already replayed (a stream's receiver did it). [continues] is how it
+   * renumbered the current version's ids, or null when it is not a version of the same stream.
+   */
+  internal fun show(next: RcWireIndex, continues: RcIdRemap?) {
+    update(next, continues)
   }
 
-  private fun update(next: RcWireIndex) {
+  /**
+   * Each version the edits make continues the one before: the player keeps what the document's
+   * actions changed (see [RcPlayerState.carryFrom]). A [replace] starts afresh.
+   */
+  private fun update(next: RcWireIndex, continues: RcIdRemap?) {
     val document = next.document()
-    prepared = RcPreparedDocument(document, previous = prepared)
+    prepared = RcPreparedDocument(document, previous = prepared).also { it.continues = continues }
     index = next
   }
 

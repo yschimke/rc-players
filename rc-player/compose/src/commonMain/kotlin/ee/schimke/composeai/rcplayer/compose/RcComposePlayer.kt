@@ -610,49 +610,61 @@ internal fun RcComposePlayerResolved(
   // actually holds rather than re-reading the holder. Computed in its own `remember` immediately
   // before the state's, so both see the same snapshot of `namedValues`.
   val seededNamedValues = remember(document) { namedValues.toMap() }
+  // The state of the version last shown, unkeyed, for the next version of a stream to carry from.
+  val keptState = remember { arrayOfNulls<RcPlayerState>(1) }
   val state =
     remember(document) {
       RcPlayerState(
-        // Copied from what the prepared document scanned once, rather than scanned per player.
-        prepared.stateSeed,
-        // Seeded once, from whatever the map holds when this document is first composed.
-        seededNamedValues,
-        eventSink = { latestEventSink(it) },
-        // A value the top level's own evaluation moved reaches what read it through
-        // [RcValueVersions.publish], and geometry through `onValuesChanged`: the whole player is
-        // invalidated only for a change outside both (an action).
-        onInvalidated = {
-          if (!(perValueInvalidation && valueVersions.suppressed)) invalidationVersion += 1
-        },
-        effectSink = { effect ->
-          when (effect) {
-            is RcPlayerEffect.HapticFeedback ->
-              latestHapticFeedback.performAndroidXHaptic(effect.type)
-            is RcPlayerEffect.WakeIn -> {
-              val current = wakeIntervalSeconds
-              if (!effect.seconds.isNaN() && (current == null || effect.seconds < current)) {
-                wakeIntervalSeconds = effect.seconds
+          // Copied from what the prepared document scanned once, rather than scanned per player.
+          prepared.stateSeed,
+          // Seeded once, from whatever the map holds when this document is first composed.
+          seededNamedValues,
+          eventSink = { latestEventSink(it) },
+          // A value the top level's own evaluation moved reaches what read it through
+          // [RcValueVersions.publish], and geometry through `onValuesChanged`: the whole player is
+          // invalidated only for a change outside both (an action).
+          onInvalidated = {
+            if (!(perValueInvalidation && valueVersions.suppressed)) invalidationVersion += 1
+          },
+          effectSink = { effect ->
+            when (effect) {
+              is RcPlayerEffect.HapticFeedback ->
+                latestHapticFeedback.performAndroidXHaptic(effect.type)
+              is RcPlayerEffect.WakeIn -> {
+                val current = wakeIntervalSeconds
+                if (!effect.seconds.isNaN() && (current == null || effect.seconds < current)) {
+                  wakeIntervalSeconds = effect.seconds
+                }
               }
+              RcPlayerEffect.NextFrame -> nextFrameRequestVersion += 1
             }
-            RcPlayerEffect.NextFrame -> nextFrameRequestVersion += 1
-          }
-        },
-        // Read through `latestTimeSource` for the reason `systemColorLookup` is below: a host that
-        // provides a new source must not discard the running document's state.
-        timeSource = RcForwardingTimeSource { latestTimeSource },
-        soundSink = soundDispatcher::dispatch,
-        // Read through `latestSystemColors`, never captured directly: a host's lookup is usually a
-        // capturing lambda, so a parent recomposition hands us a fresh instance. Keying the state
-        // on it would rebuild `RcPlayerState` — discarding variables an action changed,
-        // touch-expression state and running animation timelines — because a colour callback that
-        // resolves the same palette happened to be reallocated.
-        //
-        // The `Color` -> ARGB conversion happens here, at the module boundary: `RcPlayerState`
-        // lives in `:rc-player-runtime`, which has no Compose UI dependency, and packed ARGB really
-        // is the wire value there. See [toRcArgb].
-        systemColorLookup = { name -> latestSystemColors(name)?.toRcArgb() },
-      )
+          },
+          // Read through `latestTimeSource` for the reason `systemColorLookup` is below: a host
+          // that
+          // provides a new source must not discard the running document's state.
+          timeSource = RcForwardingTimeSource { latestTimeSource },
+          soundSink = soundDispatcher::dispatch,
+          // Read through `latestSystemColors`, never captured directly: a host's lookup is usually
+          // a
+          // capturing lambda, so a parent recomposition hands us a fresh instance. Keying the state
+          // on it would rebuild `RcPlayerState` — discarding variables an action changed,
+          // touch-expression state and running animation timelines — because a colour callback that
+          // resolves the same palette happened to be reallocated.
+          //
+          // The `Color` -> ARGB conversion happens here, at the module boundary: `RcPlayerState`
+          // lives in `:rc-player-runtime`, which has no Compose UI dependency, and packed ARGB
+          // really
+          // is the wire value there. See [toRcArgb].
+          systemColorLookup = { name -> latestSystemColors(name)?.toRcArgb() },
+        )
+        .also { next ->
+          // The next version of a stream's document keeps what the last one's actions changed.
+          val continues = prepared.continues
+          val last = keptState[0]
+          if (continues != null && last != null) next.carryFrom(last, continues::map)
+        }
     }
+  SideEffect { keptState[0] = state }
   var hostValueVersion by remember(state) { mutableIntStateOf(0) }
   remember(state) {
     valueVersions.state = state
