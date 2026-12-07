@@ -243,6 +243,28 @@ public fun rcDocumentStream(
 A creator without Compose (the simulator's transcoder, a server writing with `RemoteComposeWriter`)
 uses `RcStreamSource(documents: Flow<ByteArray>)` directly.
 
+### Keyed component ids
+
+A producer has to structure its documents so that a change stays local. Two things matter:
+
+- **Data ids.** The edit list's remap handles these, whatever moves.
+- **Component ids.** The creation fork numbers components from a counter. So without help,
+  removing a list's third item gives every later component a new id. Every one of their operations
+  is then patched, and no player can tell which component is which.
+
+`rcDocumentStream` turns on `LocalKeyedComponentIds` (a local patch in the fork, off by default).
+With it, a component's id comes from its composition key (`currentCompositeKeyHashCode`), hashed
+into its own range between the counter's ids and explicit ones. Siblings that share a key, such as
+a loop without `key`, take the next free ids in order.
+
+So a list keyed by item, `key(item.id)`, gives each item the same id in every version. Removing the
+third of five is a `SKIP` of its operations, with every other component copied. In
+`RcDocumentStreamTest` it inserts and patches nothing, against patches for positional ids. A
+player can also key its own per-component state on the id.
+
+No new document operations are needed. The ids are ordinary component ids, so every player reads
+the document as before.
+
 ### Player: applying updates inside a live composition
 
 ```kotlin

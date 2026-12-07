@@ -2,6 +2,7 @@ package ee.schimke.composeai.rccreation.bridge
 
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.ImageBitmap
@@ -13,6 +14,7 @@ import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
 import ee.schimke.composeai.rccreation.compose.capture.RemoteDocumentSession
 import ee.schimke.composeai.rccreation.compose.capture.wireValue
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
+import ee.schimke.composeai.rccreation.compose.modifier.LocalKeyedComponentIds
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
@@ -46,6 +48,11 @@ import kotlinx.coroutines.withContext
  *
  * Without an upstream, pass [oneWay]: the player recovers at keyframes instead.
  *
+ * With [keyedComponentIds] (the default), components take their ids from their composition keys
+ * (`LocalKeyedComponentIds`), so a component keeps its id from one version to the next wherever its
+ * key does: key list items by identity (`key(item.id)`) and removing one is a skip of its
+ * operations, not a rewrite of every component after it, and a player keeps each item's state.
+ *
  * The content runs as `RcEmbeddedPlayer`'s does (docs/design/RC_CREATION_BRIDGE.md): on a
  * recomposer, single thread and frame clock of its own, so it never waits on a UI frame. Snapshot
  * writes made anywhere are noticed: the flow sends apply notifications while it is collected.
@@ -59,8 +66,12 @@ public fun rcDocumentStream(
   profile: Profile = RcPlatformProfiles.ANDROIDX,
   encodePng: ((ImageBitmap) -> ByteArray?)? = null,
   onPlayerEvent: (RcStreamEvent) -> Unit = {},
+  keyedComponentIds: Boolean = true,
   content: @Composable @RemoteComposable () -> Unit,
 ): Flow<RcStreamMessage.Downstream> = channelFlow {
+  val keyedContent: @Composable @RemoteComposable () -> Unit = {
+    CompositionLocalProvider(LocalKeyedComponentIds provides keyedComponentIds, content = content)
+  }
   val thread = Dispatchers.Default.limitedParallelism(1)
   withContext(thread) {
     val source = RcStreamSource(options)
@@ -91,7 +102,7 @@ public fun rcDocumentStream(
 
     try {
       displays.collectLatest { current ->
-        compose(current, profile, encodePng, content) { bytes ->
+        compose(current, profile, encodePng, keyedContent) { bytes ->
           sendAll(source.publish(bytes)[sender].orEmpty())
         }
       }

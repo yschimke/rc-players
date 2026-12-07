@@ -948,6 +948,7 @@ public final class ee/schimke/composeai/rccreation/compose/modifier/CombinedClic
 public final class ee/schimke/composeai/rccreation/compose/modifier/ComponentIdModifierKt {
 	public static final field MaxExplicitComponentId I
 	public static final fun componentId (Lee/schimke/composeai/rccreation/compose/modifier/RemoteModifier;I)Lee/schimke/composeai/rccreation/compose/modifier/RemoteModifier;
+	public static final fun getLocalKeyedComponentIds ()Landroidx/compose/runtime/ProvidableCompositionLocal;
 }
 
 public final class ee/schimke/composeai/rccreation/compose/modifier/DefaultMinSizeModifierKt {
