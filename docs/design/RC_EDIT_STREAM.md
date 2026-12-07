@@ -13,7 +13,8 @@ canvas operations (matrix, clip, paint, rect, path, text run, bitmap by URL), wr
 scroll step, a row. The player then decodes and prepares the whole document again, and throws away
 what it had built for the last one.
 
-An earlier design on the simulator side (`SIMULATOR_RC_STREAMING.md`, option C) rejected diffing
+An earlier design on the simulator side (`SIMULATOR_RC_STREAMING.md`, option C, now replaced by
+[RC_STREAM.md](RC_STREAM.md)) rejected diffing
 successive documents by operation, for one reason: RC allocates ids in write order, so one value
 declared early renumbers every id after it and "the diff blows up". It proposed changing what the
 writer emits (groups with stable ids) instead. This design keeps the format and the writer as they
@@ -219,6 +220,6 @@ text paragraph layout most of the rest.
 - The remap is one step function per frame; a frame whose ids move in many independent directions
   pays a few bytes a step.
 - Replay must start from the exact previous bytes. A receiver that missed an edit list must be sent
-  a whole document (`RcEditEncoder.reset()`); framing, sequence numbers and resync belong to the
-  transport.
+  a whole document (`RcEditEncoder.reset()`). Framing, sequence numbers, resync and the upstream
+  channel are the session protocol's job: see [RC_STREAM.md](RC_STREAM.md).
 - The player still rebuilds `RcPlayerState` and redraws the whole canvas per version (above).
