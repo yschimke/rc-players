@@ -408,6 +408,7 @@ public final class ee/schimke/composeai/rccreation/compose/state/RemoteColorCons
 }
 
 public final class ee/schimke/composeai/rccreation/compose/state/RemoteColorKt {
+	public static final fun DeclaredRemoteColor (I)Lee/schimke/composeai/rccreation/compose/state/RemoteColor;
 	public static final fun RemoteColor (I)Lee/schimke/composeai/rccreation/compose/state/RemoteColor;
 	public static final fun RemoteColor (Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;)Lee/schimke/composeai/rccreation/compose/state/RemoteColor;
 	public static synthetic fun RemoteColor$default (Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;ILjava/lang/Object;)Lee/schimke/composeai/rccreation/compose/state/RemoteColor;
@@ -650,6 +651,7 @@ public final class ee/schimke/composeai/rccreation/compose/state/RemoteFloatKt {
 	public static final field EASE_OUT_BOUNCE I
 	public static final field EASE_OUT_ELASTIC I
 	public static final field SPLINE_CUSTOM I
+	public static final fun DeclaredRemoteFloat (F)Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;
 	public static final fun MutableRemoteFloat (F)Lee/schimke/composeai/rccreation/compose/state/MutableRemoteFloat;
 	public static final fun MutableRemoteFloat (Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;)Lee/schimke/composeai/rccreation/compose/state/MutableRemoteFloat;
 	public static final fun RemoteFloat (F)Lee/schimke/composeai/rccreation/compose/state/RemoteFloat;
@@ -823,6 +825,7 @@ public final class ee/schimke/composeai/rccreation/compose/state/RemoteIntArrayK
 }
 
 public final class ee/schimke/composeai/rccreation/compose/state/RemoteIntKt {
+	public static final fun DeclaredRemoteInt (I)Lee/schimke/composeai/rccreation/compose/state/RemoteInt;
 	public static final fun MutableRemoteInt (I)Lee/schimke/composeai/rccreation/compose/state/MutableRemoteInt;
 	public static final fun RemoteInt (I)Lee/schimke/composeai/rccreation/compose/state/RemoteInt;
 	public static final fun arrayForCreationState (Lee/schimke/composeai/rccreation/compose/state/RemoteInt;Lee/schimke/composeai/rccreation/compose/capture/RemoteComposeCreationState;)[J

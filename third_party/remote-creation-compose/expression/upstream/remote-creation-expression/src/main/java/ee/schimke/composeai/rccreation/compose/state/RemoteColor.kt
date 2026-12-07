@@ -678,6 +678,23 @@ internal fun RemoteColor(
 ): RemoteColor = RemoteColorImpl(cacheKey, idProvider)
 
 /**
+ * A [color] declared under an id of its own (`COLOR_CONSTANT`) and read by reference, where
+ * `RemoteColor(color)` is written into each operation that reads it.
+ *
+ * For a document that changes by edits (rc-players' `RC_STREAM.md`): when [color] comes from state,
+ * a new colour changes only this declaration, so a player can take the version in place and update
+ * only what reads it. Each call declares a new one: call it where the colour is read, not in a
+ * `remember`.
+ *
+ * @param color The ARGB integer color value.
+ * @return A [RemoteColor] reading the declaration.
+ */
+public fun DeclaredRemoteColor(@ColorInt color: Int): RemoteColor =
+    RemoteColor(RemoteStateInstanceKey()) { creationState ->
+        creationState.document.addColorConstant(color).id
+    }
+
+/**
  * Creates a [RemoteColor] from a packed ARGB integer [color] value.
  *
  * @param color The ARGB integer color value.

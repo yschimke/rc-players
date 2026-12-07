@@ -3,16 +3,26 @@ package ee.schimke.composeai.rccreation.bridge
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
 import ee.schimke.composeai.rccreation.compose.layout.RemoteBox
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
+import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
+import ee.schimke.composeai.rccreation.compose.modifier.background
+import ee.schimke.composeai.rccreation.compose.modifier.width
+import ee.schimke.composeai.rccreation.compose.state.DeclaredRemoteColor
+import ee.schimke.composeai.rccreation.compose.state.DeclaredRemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.editstream.RcEditSummary
 import ee.schimke.composeai.rcplayer.editstream.RcEdits
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
+import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -77,6 +87,52 @@ class RcDocumentStreamTest {
     val versions = received.drop(2)
     assertTrue(versions.any { it is RcStreamMessage.Edits }, "$versions")
     assertEquals(listOf("Title", "Count 2"), texts.last())
+  }
+
+  /**
+   * A text, a colour and a width that come from state, the colour and width declared
+   * ([DeclaredRemoteColor], [DeclaredRemoteFloat]): a change of state is a version whose only
+   * changed operations are those declarations, at the ids they had, which a player takes in place.
+   */
+  @Test
+  fun aValueDeclaredFromStateChangesOnlyItsDeclaration() = runBlocking {
+    val on = mutableStateOf(false)
+    val upstream = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)
+    val player = RcStreamReceiver()
+    val stream =
+      rcDocumentStream(RemoteCreationDisplayInfo(400, 300, 160), upstream.receiveAsFlow()) {
+        RemoteColumn {
+          RemoteText(if (on.value) "On".rs else "Off".rs)
+          RemoteBox(
+            RemoteModifier.width(DeclaredRemoteFloat(if (on.value) 20f else 10f))
+              .background(DeclaredRemoteColor(if (on.value) 0xff0000ff.toInt() else -1)),
+          ) {}
+        }
+      }
+    val versions = ArrayList<List<RcOperation>>()
+    withTimeout(30_000) {
+      val job = launch {
+        stream.collect { message ->
+          val update = player.receive(message)
+          update.upstream.forEach { upstream.send(it) }
+          player.ack(update)?.let { upstream.send(it) }
+          update.version?.let { versions += it.document().operations }
+        }
+      }
+      while (versions.isEmpty()) delay(5)
+      on.value = true
+      while (versions.last().none { it is RcTextData && it.text == "On" }) delay(5)
+      job.cancel()
+    }
+    val before = versions[versions.size - 2]
+    val after = versions.last()
+    assertEquals(before.size, after.size)
+    val changed = before.indices.filter { before[it] != after[it] }.map { after[it] }
+    assertEquals(
+      listOf(RcTextData::class, RcFloatConstant::class, RcColorConstant::class),
+      changed.map { it::class },
+      "$changed",
+    )
   }
 
   private fun ee.schimke.composeai.rcplayer.editstream.RcWireIndex.texts(): List<String> =

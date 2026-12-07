@@ -358,6 +358,14 @@ is lost on every version.
    their readers are invalidated (a canvas document redraws). A value an action had overridden takes
    the new declaration. Measured: a version that changes one text of five recomposes no layout
    node, where a reload composes all eight.
+
+   The creator has to write values as declarations for this to apply. A text is one already. A
+   colour or number is written as a literal into the operation that reads it (a `background`'s
+   colour, a `width`'s value), so a change of it is a change of structure. `DeclaredRemoteColor`,
+   `DeclaredRemoteFloat` and `DeclaredRemoteInt` (the creation fork) declare it under an id of its
+   own instead, read by reference. Measured end to end, `rcDocumentStream` into `RcStreamPlayer`
+   (`RcStreamRecompositionTest`): a state change of a swatch's colour and width above five labels
+   recomposes no layout node when they are declared, and nine when they are literals.
 4. **Shared subtrees.** The tree for the next version reuses a node instance from the previous one
    when every operation under it was reused and none of its ids moved. Nodes are `@Immutable`, so
    Compose skips them. Only the path to a change recomposes, and a parent only when its own list

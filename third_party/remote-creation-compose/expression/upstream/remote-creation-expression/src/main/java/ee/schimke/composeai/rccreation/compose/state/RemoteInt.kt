@@ -943,6 +943,28 @@ public fun RemoteInt(value: Int): RemoteInt =
     )
 
 /**
+ * A [value] declared under an id of its own (`DATA_INT`) and read by reference, where `value.ri` is
+ * written into each operation that reads it.
+ *
+ * For a document that changes by edits (rc-players' `RC_STREAM.md`): when [value] comes from state,
+ * a new value changes only this declaration, so a player can take the version in place and update
+ * only what reads it. Each call declares a new one: call it where the value is read, not in a
+ * `remember`.
+ *
+ * @param value The value.
+ * @return A [RemoteInt] reading the declaration.
+ */
+@Suppress("RememberInCompositionDetector")
+public fun DeclaredRemoteInt(value: Int): RemoteInt =
+    MutableRemoteIntImpl(
+        constantValueOrNull = null,
+        cacheKey = RemoteStateInstanceKey(),
+        idProvider = { creationState ->
+            creationState.document.addIntConstant(value).toLongEncodedId()
+        },
+    )
+
+/**
  * Creates a [MutableRemoteInt] initialized with [initialValue].
  *
  * @param initialValue The initial [Int] value.

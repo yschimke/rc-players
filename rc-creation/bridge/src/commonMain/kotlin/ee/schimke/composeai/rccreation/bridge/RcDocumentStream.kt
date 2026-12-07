@@ -55,6 +55,13 @@ import kotlinx.coroutines.withContext
  * key does: key list items by identity (`key(item.id)`) and removing one is a skip of its
  * operations, not a rewrite of every component after it, and a player keeps each item's state.
  *
+ * A player takes a version in place, recomposing only what reads a changed value, when the version
+ * changes only value declarations. A text from state is one already (`"Count $n".rs`). A colour or
+ * number from state is written as a literal into the operation that reads it unless it is declared:
+ * read it through `DeclaredRemoteColor(argb)`, `DeclaredRemoteFloat(value)` or
+ * `DeclaredRemoteInt(value)`, where it changes, and the stream sends a change of that state as a
+ * change of the declaration alone.
+ *
  * The content runs as `RcEmbeddedPlayer`'s does (docs/design/RC_CREATION_BRIDGE.md): on a
  * recomposer, single thread and frame clock of its own, so it never waits on a UI frame. Snapshot
  * writes made anywhere are noticed: the flow sends apply notifications while it is collected.
