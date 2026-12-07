@@ -2,8 +2,10 @@ package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -30,6 +32,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
+import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcValueIntegerChangeAction
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
@@ -123,5 +126,59 @@ class RcLiveDocumentStateTest {
   fun aReplacedDocumentStartsAfresh() {
     val alpha = hiddenThen { live, _, v2 -> live.replace(v2) }
     assertTrue(alpha > .95f, "a replaced document kept the last one's state")
+  }
+
+  /** A bar as wide as the animation clock, in seconds; [label] is a text nothing draws. */
+  private fun clockBar(label: String): ByteArray =
+    RcDocumentCodec.encode(
+      RcDocument(
+        RcHeader(RcVersion(1, 0, 0), legacyWidth = 40, legacyHeight = 10, modern = false),
+        listOf(
+          RcTextData(200, label),
+          RcPaintData(listOf(4, 0xffff0000.toInt())),
+          RcDraw4(
+            RcOpcodes.DRAW_RECT,
+            RcFloatWord.literal(0f),
+            RcFloatWord.literal(0f),
+            RcFloatWord(0x7fc00000 or RcSystemVariables.ANIMATION_TIME),
+            RcFloatWord.literal(10f),
+          ),
+        ),
+      ),
+    )
+
+  @Test
+  fun anEditKeepsTheAnimationClockGoing() {
+    val v1 = clockBar("one")
+    val v2 = clockBar("two")
+    val encoder = RcEditEncoder()
+    encoder.encode(v1)
+    val edits = encoder.encode(v2)
+    val kept = RcLiveDocument(v1)
+    val edited = RcLiveDocument(v1)
+    val plain = ImageComposeScene(40, 10, Density(1f)) { RcComposePlayer(kept) }
+    val live = ImageComposeScene(40, 10, Density(1f)) { RcComposePlayer(edited) }
+    try {
+      for (scene in listOf(plain, live)) {
+        scene.render(0)
+        scene.render(10 * SECOND)
+      }
+      edited.applyEdits(edits)
+      live.render(10 * SECOND + FRAME)
+      val expected = plain.render(20 * SECOND).toComposeImageBitmap().toPixelMap()
+      val actual = live.render(20 * SECOND).toComposeImageBitmap().toPixelMap()
+      // Twenty seconds in, both bars are 20 px: the edit did not restart the clock at zero.
+      assertTrue(expected[19, 5].alpha > .95f && expected[21, 5].alpha < .05f, "the clock ran")
+      assertTrue(actual[19, 5].alpha > .95f, "the edited document's clock restarted")
+      assertTrue(actual[21, 5].alpha < .05f, "the edited document's clock ran ahead")
+    } finally {
+      plain.close()
+      live.close()
+    }
+  }
+
+  private companion object {
+    const val SECOND = 1_000_000_000L
+    const val FRAME = 16_000_000L
   }
 }

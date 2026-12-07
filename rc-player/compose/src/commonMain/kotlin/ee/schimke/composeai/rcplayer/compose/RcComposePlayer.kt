@@ -56,6 +56,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
@@ -583,6 +584,7 @@ internal fun RcComposePlayerResolved(
   onStateChanged: ((RcPlayerState) -> Unit)? = null,
   observeNamedValues: Boolean = true,
   drawOperationLimit: IntState? = null,
+  valueChanges: RcValueChanges? = null,
 ) {
   val document = prepared.document
   val latestEventSink by rememberUpdatedState(onEvent)
@@ -666,6 +668,20 @@ internal fun RcComposePlayerResolved(
         }
     }
   SideEffect { keptState[0] = state }
+  // Versions of a stream that changed only values ([RcLiveDocument.values]): written into this
+  // state as the document's own declarations, before the top level evaluates below, so what reads
+  // them is invalidated in this same composition and nothing else is rebuilt.
+  val appliedValues = remember(state) { arrayOfNulls<RcValueChanges>(1) }
+  if (valueChanges !== appliedValues[0]) {
+    val before = appliedValues[0]?.declarations.orEmpty()
+    val changed =
+      valueChanges?.declarations.orEmpty().filter { (key, operation) -> before[key] !== operation }
+    appliedValues[0] = valueChanges
+    if (changed.isNotEmpty()) {
+      check(state.redeclare(changed.values.toList())) { "Not only values: ${changed.values}" }
+      if (!perValueInvalidation) SideEffect { invalidationVersion += 1 }
+    }
+  }
   var hostValueVersion by remember(state) { mutableIntStateOf(0) }
   remember(state) {
     valueVersions.state = state
@@ -874,7 +890,7 @@ internal fun RcComposePlayerResolved(
   // after [QUIET_FRAMES_BEFORE_IDLE] frames, or [QUIET_TICKS_BEFORE_IDLE] seconds, in which nothing
   // drawn read the clock. An animation that has ended (a "live" badge that is gone) then stops
   // asking for frames, and a branch that shows again reads the clock again and raises it.
-  var clockReads by remember(document) { mutableIntStateOf(CLOCK_READS_NONE) }
+  var clockReads by remember(prepared.lineage) { mutableIntStateOf(CLOCK_READS_NONE) }
   val noteClockReads: () -> Unit = {
     val reads =
       when {
@@ -902,16 +918,19 @@ internal fun RcComposePlayerResolved(
     remember(state) {
       mutableIntStateOf(0).also { version -> state.onRepaint = { version.intValue += 1 } }
     }
-  var frameOriginNanos by remember(document) { mutableLongStateOf(Long.MIN_VALUE) }
+  // The clock's holders are kept for as long as a stream plays (`prepared.lineage`): its next
+  // version carries on at the time the last one reached, as its state does (`carryFrom`).
+  var frameOriginNanos by remember(prepared.lineage) { mutableLongStateOf(Long.MIN_VALUE) }
   // The latest frame time any loop below was handed, un-rebased, so a restarted animation loop can
   // tell how long the player sat idle.
-  val lastFrameNanos = remember(document) { longArrayOf(Long.MIN_VALUE) }
+  val lastFrameNanos = remember(prepared.lineage) { longArrayOf(Long.MIN_VALUE) }
   // The wall clock as of the last frame the player was granted, as Compose samples time once per
   // frame: every pass over the document reads this one value, rather than the clock again. A pass
   // that is not a frame (a host value landing, a component's geometry) then moves nothing the clock
   // drives, and a document held by its animation policy (`LocalRcInfiniteAnimationPolicy`), which
   // is granted no frames, stays exactly where it is.
-  val frameEpochMillis = remember(document) { longArrayOf(latestTimeSource.currentTimeMillis()) }
+  val frameEpochMillis =
+    remember(prepared.lineage) { longArrayOf(latestTimeSource.currentTimeMillis()) }
   val recordFrame: (Long) -> Unit = { nanos ->
     if (frameOriginNanos == Long.MIN_VALUE) frameOriginNanos = nanos
     lastFrameNanos[0] = nanos
@@ -958,7 +977,7 @@ internal fun RcComposePlayerResolved(
   // animation is running. Whatever moves a target later — an action, a host value, a clock tick —
   // re-evaluates the expression during composition or draw, and [wakeFloatAnimations] restarts the
   // loop from there.
-  val floatAnimationLoop = remember(document) { RcFloatAnimationLoop() }
+  val floatAnimationLoop = remember(prepared.lineage) { RcFloatAnimationLoop() }
   val wakeFloatAnimations: () -> Unit = {
     if (
       documentDeclaresFloatAnimation &&
@@ -1224,6 +1243,7 @@ internal fun RcComposePlayerResolved(
           LocalRcOffscreenTargets provides offscreenTargets,
           LocalRcTouchExpressions provides touchExpressions,
           LocalRcVisibilityFunctions provides visibilityFunctions,
+          LocalRcStableKeys provides remember(prepared) { prepared::stableKey },
           LocalRcComponentCaptures provides captures,
           LocalRcExtensionSessions provides extensionSessions,
           LocalRcEmbeddedHost provides embeddedHost,
@@ -1723,25 +1743,29 @@ private fun RenderLayoutNodeContent(
             ),
           ) {
             node.children.forEach {
-              RenderLayoutNode(
-                it,
-                state = state,
-                textMeasurer = textMeasurer,
-                images = images,
-                theme = theme,
-              )
+              key(rcStableKey(it.componentId)) {
+                RenderLayoutNode(
+                  it,
+                  state = state,
+                  textMeasurer = textMeasurer,
+                  images = images,
+                  theme = theme,
+                )
+              }
             }
           }
         is RcLayoutNode.Content -> {
           val content: @Composable () -> Unit = {
             node.children.forEach {
-              RenderLayoutNode(
-                it,
-                state = state,
-                textMeasurer = textMeasurer,
-                images = images,
-                theme = theme,
-              )
+              key(rcStableKey(it.componentId)) {
+                RenderLayoutNode(
+                  it,
+                  state = state,
+                  textMeasurer = textMeasurer,
+                  images = images,
+                  theme = theme,
+                )
+              }
             }
           }
           if (visibility == 2) Box(effectiveModifier) { content() } else content()
@@ -1954,17 +1978,19 @@ private fun RenderLayoutNodeContent(
             verticalAlignment = rowAlignment(node.operation.verticalPositioning),
           ) {
             node.content.children.forEachIndexed { index, child ->
-              RenderLayoutNode(
-                child,
-                modifier =
-                  rowWeightModifier(child, state).let { weight ->
-                    alignedRow?.let { weight.then(rcRowAnchorModifier(it, index)) } ?: weight
-                  },
-                state = state,
-                textMeasurer = textMeasurer,
-                images = images,
-                theme = theme,
-              )
+              key(rcStableKey(child.componentId)) {
+                RenderLayoutNode(
+                  child,
+                  modifier =
+                    rowWeightModifier(child, state).let { weight ->
+                      alignedRow?.let { weight.then(rcRowAnchorModifier(it, index)) } ?: weight
+                    },
+                  state = state,
+                  textMeasurer = textMeasurer,
+                  images = images,
+                  theme = theme,
+                )
+              }
             }
           }
         }
@@ -1991,14 +2017,16 @@ private fun RenderLayoutNodeContent(
             horizontalAlignment = columnAlignment(node.operation.horizontalPositioning),
           ) {
             node.content.children.forEach { child ->
-              RenderLayoutNode(
-                child,
-                modifier = columnWeightModifier(child, state),
-                state = state,
-                textMeasurer = textMeasurer,
-                images = images,
-                theme = theme,
-              )
+              key(rcStableKey(child.componentId)) {
+                RenderLayoutNode(
+                  child,
+                  modifier = columnWeightModifier(child, state),
+                  state = state,
+                  textMeasurer = textMeasurer,
+                  images = images,
+                  theme = theme,
+                )
+              }
             }
           }
         }
@@ -2079,15 +2107,17 @@ private fun RenderLayoutNodeContent(
               // and
               // that was true before the switch animated too.
               children.forEachIndexed { index, child ->
-                if (index != target || contentVisibility == 0) {
-                  RenderLayoutNode(
-                    child,
-                    forceGone = true,
-                    state = state,
-                    textMeasurer = textMeasurer,
-                    images = images,
-                    theme = theme,
-                  )
+                key(rcStableKey(child.componentId)) {
+                  if (index != target || contentVisibility == 0) {
+                    RenderLayoutNode(
+                      child,
+                      forceGone = true,
+                      state = state,
+                      textMeasurer = textMeasurer,
+                      images = images,
+                      theme = theme,
+                    )
+                  }
                 }
               }
               if (contentVisibility != 0 && children.isNotEmpty()) {
@@ -2107,7 +2137,7 @@ private fun RenderLayoutNodeContent(
                     },
                 ) { index ->
                   val child = children[index]
-                  key(child.componentId) {
+                  key(rcStableKey(child.componentId)) {
                     RenderLayoutNode(
                       child,
                       ignoreOwnVisibility = true,
@@ -2547,7 +2577,7 @@ private fun RenderLayoutNodeContent(
                 remember(children) { children.any { it.sharedElementComponents().isNotEmpty() } },
             ) { index ->
               val child = children[index]
-              key(child.componentId) {
+              key(rcStableKey(child.componentId)) {
                 RenderLayoutNode(
                   child,
                   ignoreOwnVisibility = true,
@@ -2940,9 +2970,12 @@ private fun RcCollapsibleLayout(
   Layout(
     content = {
       children.forEachIndexed { index, child ->
-        CompositionLocalProvider(LocalRcPlacementGate provides gates[index]) {
-          // Keep one measurable per wire child even when its visibility modifier resolves to gone.
-          RcLayoutChild(child, state, textMeasurer, images, theme)
+        key(rcStableKey(child.componentId)) {
+          CompositionLocalProvider(LocalRcPlacementGate provides gates[index]) {
+            // Keep one measurable per wire child even when its visibility modifier resolves to
+            // gone.
+            RcLayoutChild(child, state, textMeasurer, images, theme)
+          }
         }
       }
     },
@@ -9884,3 +9917,13 @@ private fun rcHasComposedDescendant(
       )
     }
 }
+
+/**
+ * The key a child is composed under, by component id: [RcPreparedDocument.stableKey] of the
+ * document being played, so a stream's edit that renumbers a component keeps its composition.
+ */
+internal val LocalRcStableKeys = staticCompositionLocalOf<(Int) -> Long> { { it.toLong() } }
+
+@Composable
+@ReadOnlyComposable
+private fun rcStableKey(componentId: Int): Long = LocalRcStableKeys.current(componentId)

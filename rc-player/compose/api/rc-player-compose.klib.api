@@ -404,8 +404,7 @@ final class ee.schimke.composeai.rcplayer.compose/RcLiveDocument { // ee.schimke
         final fun <get-bytes>(): kotlin/ByteArray // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.bytes.<get-bytes>|<get-bytes>(){}[0]
     final val contentHash // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.contentHash|{}contentHash[0]
         final fun <get-contentHash>(): kotlin/Int // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.contentHash.<get-contentHash>|<get-contentHash>(){}[0]
-
-    final var prepared // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.prepared|{}prepared[0]
+    final val prepared // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.prepared|{}prepared[0]
         final fun <get-prepared>(): ee.schimke.composeai.rcplayer.compose/RcPreparedDocument // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.prepared.<get-prepared>|<get-prepared>(){}[0]
 
     final fun applyEdits(kotlin/ByteArray) // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.applyEdits|applyEdits(kotlin.ByteArray){}[0]

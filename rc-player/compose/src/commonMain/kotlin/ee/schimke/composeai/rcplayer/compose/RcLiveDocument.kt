@@ -12,9 +12,18 @@ import ee.schimke.composeai.rcplayer.editstream.RcEdits
 import ee.schimke.composeai.rcplayer.editstream.RcIdRemap
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.editstream.applyEdits
+import ee.schimke.composeai.rcplayer.protocol.RcBooleanConstant
+import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcLongConstant
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
+import kotlin.reflect.KClass
 
 /**
  * A document that changes: the first version's bytes, then edit lists (`rc-player-edit-stream`'s
@@ -37,10 +46,31 @@ import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 public class RcLiveDocument internal constructor(private var index: RcWireIndex) {
   public constructor(bytes: ByteArray) : this(RcWireIndex.of(bytes))
 
-  /** The current version, prepared. */
-  public var prepared: RcPreparedDocument by
+  /**
+   * The structure the player shows: the current version, or the last version before a run of
+   * versions that changed only values ([values]).
+   */
+  internal var shown: RcPreparedDocument by
     mutableStateOf(RcPreparedDocument(index.document(), previous = null))
     private set
+
+  /**
+   * The value declarations the versions since [shown] changed, the latest of each, or null when
+   * [shown] is the current version. The player writes them into the state it already has
+   * ([RcPlayerState.redeclare]), so only what reads them recomposes.
+   */
+  internal var values: RcValueChanges? by mutableStateOf(null)
+    private set
+
+  /** [shown] with [values] applied: built on first read, for a caller that wants the document. */
+  private var current: RcPreparedDocument? = null
+
+  /** The current version, prepared. */
+  public val prepared: RcPreparedDocument
+    get() {
+      if (values == null) return shown
+      return current ?: RcPreparedDocument(index.document(), previous = shown).also { current = it }
+    }
 
   /** The current version's bytes, exactly as the sender wrote them. */
   public val bytes: ByteArray
@@ -79,7 +109,31 @@ public class RcLiveDocument internal constructor(private var index: RcWireIndex)
    */
   private fun update(next: RcWireIndex, continues: RcIdRemap?) {
     val document = next.document()
-    prepared = RcPreparedDocument(document, previous = prepared).also { it.continues = continues }
+    val changed =
+      if (continues?.isIdentity == true) {
+        valueOnlyChanges(index, next) { id ->
+          id in RcIdRemap.FIRST_ID until RcIdRemap.FIRST_OPERATOR &&
+            id !in RcSystemVariables.ALL &&
+            id !in shown.namedVariableIds
+        }
+      } else null
+    current = null
+    if (changed != null) {
+      // Only values: the player keeps its structure and state and takes the new values.
+      if (changed.isNotEmpty()) values = (values ?: RcValueChanges(emptyMap())).plus(changed)
+      index = next
+      return
+    }
+    val previous = shown
+    shown =
+      RcPreparedDocument(document, previous = previous).also {
+        it.continues = continues
+        if (continues != null) {
+          it.lineage = previous.lineage
+          it.inheritKeys(previous, continues)
+        }
+      }
+    values = null
     index = next
   }
 
@@ -109,14 +163,66 @@ public fun RcComposePlayer(
   systemColors: (name: String) -> Color? = rememberRcPlatformSystemColors(),
   customComponents: RcCustomComponentRegistry = RcCustomComponentRegistry.Empty,
 ) {
-  RcComposePlayer(
-    document.prepared,
+  RcComposePlayerResolved(
+    document.shown,
     modifier,
-    theme,
+    theme.resolve(),
     namedValues,
     onEvent,
     typefaces,
     systemColors,
     customComponents,
+    valueChanges = document.values,
   )
 }
+
+/** Value declarations a run of versions changed, the latest of each by its id and kind. */
+internal class RcValueChanges(val declarations: Map<Pair<KClass<*>, Int>, RcOperation>) {
+  fun plus(more: List<RcOperation>): RcValueChanges =
+    RcValueChanges(declarations + more.associateBy { it::class to valueId(it)!! })
+}
+
+/**
+ * The value declarations [next] changes, when they are all it changes: the same operations in the
+ * same order, each differing one a value declaration ([valueId]) of the same id and kind. Null when
+ * anything else changed, or a changed id is one [redeclarable] refuses.
+ */
+internal fun valueOnlyChanges(
+  previous: RcWireIndex,
+  next: RcWireIndex,
+  redeclarable: (id: Int) -> Boolean,
+): List<RcOperation>? {
+  if (previous.operationCount != next.operationCount) return null
+  val changed = ArrayList<RcOperation>()
+  for (i in 0 until next.operationCount) {
+    if (sameBytes(previous, next, i)) continue
+    if (i == 0) return null
+    val before = previous.operation(i)
+    val after = next.operation(i)
+    val id = valueId(after) ?: return null
+    if (before::class != after::class || valueId(before) != id || !redeclarable(id)) return null
+    changed += after
+  }
+  return changed
+}
+
+private fun sameBytes(a: RcWireIndex, b: RcWireIndex, i: Int): Boolean {
+  val from = a.start(i)
+  val length = a.end(i) - from
+  if (b.end(i) - b.start(i) != length) return false
+  val to = b.start(i)
+  for (k in 0 until length) if (a.bytes[from + k] != b.bytes[to + k]) return false
+  return true
+}
+
+/** The id a value declaration declares, or null for any other operation. */
+internal fun valueId(operation: RcOperation): Int? =
+  when (operation) {
+    is RcFloatConstant -> operation.id
+    is RcIntegerConstant -> operation.id
+    is RcColorConstant -> operation.id
+    is RcTextData -> operation.id
+    is RcBooleanConstant -> operation.id
+    is RcLongConstant -> operation.id
+    else -> null
+  }

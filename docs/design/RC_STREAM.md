@@ -318,23 +318,56 @@ is lost on every version.
    less the system variables); a system variable or operator word is never the document's to keep.
    The receiver says how each version continues the last (`Update.remap`): the edits' remap,
    identity for a resent document, and null for a stream's first version or one after `forget()`,
-   which start afresh. `RcLiveDocument.replace` starts afresh too. Not carried yet: animation
-   timelines, touch-expression positions and the Compose-side holders (scroll, typed text); those
-   need the state to live as long as the stream, the second half of this step.
+   which start afresh. `RcLiveDocument.replace` starts afresh too.
+
+   **Landed, second half, without one state.** Rather than one state that lives for the stream,
+   each version's state takes over the rest of what moves at runtime:
+   - the clock (load time, frame time, last animation time), so `ANIMATION_TIME` and its kin run
+     on through an edit instead of restarting at 0;
+   - an animated float expression's tween or spring, when the expression is the previous one with
+     its id remapped: it continues from where it was, not from its initial value;
+   - a touch expression's position, when the expression is unchanged.
+
+   The Compose-side clock holders are keyed on `RcPreparedDocument.lineage`, which a version that
+   continues the last inherits, so the frame loop is not restarted either. Not checked yet:
+   scroll positions and typed text, which live in the Compose holders below the root; with the
+   stable keys of step 2 their nodes survive, but no test covers them.
 2. **Keys that survive renumbering.** Each component gets a stable key:
    - a component id copied through the remap keeps the previous version's key;
    - a new id gets a new key.
 
    `key(child.componentId)` becomes `key(child.stableKey)`. An inserted row then moves the rows
    below it instead of recreating them.
+
+   **Landed.** `RcPreparedDocument.inheritKeys(previous, remap)` takes the previous version's key
+   for each component the remap moved here. A new component keeps its id as its key unless a moved
+   one already holds that key, and then takes a fresh one above 2³² from the stream's lineage. Rows,
+   columns, boxes, flows, state layouts and fit boxes compose each child under
+   `key(stableKey(componentId))` (`LocalRcStableKeys`); before, rows and columns were positional.
 3. **Values apart from structure.** A version whose changes are all patches of data operations
    (a text, a float, a colour) does not rebuild the layout tree. It writes the new values into the
    per-id snapshot state (`RcValueVersions` already holds some), so only the readers are
    invalidated. A value read only in drawing redraws, with no recomposition or layout.
+
+   **Landed.** A version qualifies when it has the same operation count, the identity remap, and
+   every operation that differs is a value declaration (float, integer, colour, text, boolean,
+   long) with the same id and kind, in the document range, not a system variable and not a named
+   variable (a host may have set those). `RcLiveDocument` then keeps the prepared document it shows
+   and adds the declarations to `values`. The player hands the changed ones to
+   `RcPlayerState.redeclare` in composition, before the frame publishes its value versions, so only
+   their readers are invalidated (a canvas document redraws). A value an action had overridden takes
+   the new declaration. Measured: a version that changes one text of five recomposes no layout
+   node, where a reload composes all eight.
 4. **Shared subtrees.** The tree for the next version reuses a node instance from the previous one
    when every operation under it was reused and none of its ids moved. Nodes are `@Immutable`, so
    Compose skips them. Only the path to a change recomposes, and a parent only when its own list
    of children changed.
+
+   **Deferred.** Reusing a node needs the state it reads to be the same object across versions,
+   and the state is still built per version (step 1 carries into it instead). With step 3 taking
+   value-only versions and step 2 keeping each component's composition, a structural edit already
+   costs one recomposition of the tree, not a new composition. Step 4 waits for a measurement
+   that shows that recomposition matters.
 
 The tests are:
 

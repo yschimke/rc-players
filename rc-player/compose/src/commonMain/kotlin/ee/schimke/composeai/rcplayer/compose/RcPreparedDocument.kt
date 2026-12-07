@@ -7,6 +7,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDrawToBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFontData
+import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcTouchExpression
 import ee.schimke.composeai.rcplayer.runtime.RcDocumentLinker
 import ee.schimke.composeai.rcplayer.runtime.RcLayoutNode
@@ -50,6 +51,51 @@ internal constructor(
    * ([RcPlayerState.carryFrom]). Null for a document that continues nothing.
    */
   internal var continues: RcIdRemap? = null
+
+  /**
+   * The stream this version belongs to: itself, or the lineage of the version it [continues]. What
+   * the player keeps for as long as a stream plays (its animation clock) is keyed on it rather than
+   * on the document.
+   */
+  internal var lineage: RcLineage = RcLineage()
+
+  /**
+   * The key each component is composed under, by component id: what a child keeps its composition
+   * (its scroll position, what a custom component remembered) by. A document that continues none
+   * keys each component by its id. A stream's next version keeps the previous one's key for each
+   * component the edits only renumbered ([inheritKeys]), so an inserted row moves the rows after it
+   * instead of handing each the composition of the one before.
+   */
+  private var stableKeys: Map<Int, Long>? = null
+
+  internal fun stableKey(componentId: Int): Long =
+    stableKeys?.get(componentId) ?: componentId.toLong()
+
+  /** Takes [previous]'s keys for the components [remap] moved here; see [stableKey]. */
+  internal fun inheritKeys(previous: RcPreparedDocument, remap: RcIdRemap) {
+    val ids = layout?.let(::rcComponentIds) ?: return
+    val before = previous.layout?.let(::rcComponentIds) ?: return
+    val keys = HashMap<Int, Long>(ids.size * 2)
+    for (id in before) {
+      val next = remap.map(id)
+      if (next in ids) keys[next] = previous.stableKey(id)
+    }
+    val taken = HashSet(keys.values)
+    for (id in ids) {
+      if (id in keys) continue
+      // A component of its own: its id, unless a moved component already holds that key.
+      keys[id] = if (id.toLong() in taken) lineage.freshKey() else id.toLong()
+    }
+    stableKeys = keys
+  }
+
+  /**
+   * The ids of the document's named variables: a host may set them, so a stream never redeclares
+   * them in place ([RcLiveDocument.values]).
+   */
+  internal val namedVariableIds: Set<Int> by lazy {
+    document.operations.filterIsInstance<RcNamedVariable>().mapTo(HashSet()) { it.id }
+  }
 
   internal val linked: RcLinkedDocument = RcDocumentLinker.link(document)
   internal val layout: RcLayoutNode.Root? = RcLayoutTree.build(linked)
@@ -258,6 +304,31 @@ private fun sameFonts(a: RcDocument, b: RcDocument): Boolean {
   val after = b.operations.filterIsInstance<RcFontData>()
   return before.size == after.size &&
     before.indices.all { before[it] === after[it] || before[it] == after[it] }
+}
+
+/** A stream's own: what its versions share ([RcPreparedDocument.lineage]). */
+internal class RcLineage {
+  private var nextKey = 1L shl 32
+
+  /** A key no component id is: ids are 32-bit. */
+  fun freshKey(): Long = nextKey++
+}
+
+/** Every component id under [root], as the player renders them. */
+internal fun rcComponentIds(root: RcLayoutNode): Set<Int> {
+  val ids = HashSet<Int>()
+  val pending = ArrayDeque<RcLayoutNode>().apply { add(root) }
+  while (pending.isNotEmpty()) {
+    val node = pending.removeLast()
+    ids += node.componentId
+    pending.addAll(node.layoutChildren())
+    when (node) {
+      is RcLayoutNode.Canvas -> node.content?.let(pending::add)
+      is RcLayoutNode.Custom -> pending.addAll(node.children)
+      else -> Unit
+    }
+  }
+  return ids
 }
 
 /**

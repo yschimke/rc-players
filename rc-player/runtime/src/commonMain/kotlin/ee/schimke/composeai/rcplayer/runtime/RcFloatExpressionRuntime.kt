@@ -43,6 +43,21 @@ internal class RcFloatExpressionRuntime(
     return tween?.value(timeSeconds - lastChange) ?: spring!!.value(timeSeconds)
   }
 
+  /**
+   * Takes over [previous]'s animation, a runtime of the version before this one whose expression is
+   * this one's: a tween or spring under way carries on from where it was rather than restarting.
+   */
+  fun adopt(previous: RcFloatExpressionRuntime) {
+    lastTarget = previous.lastTarget
+    lastChange = previous.lastChange
+    val tween = tween
+    val before = previous.tween
+    if (tween != null && before != null) tween.adopt(before)
+    val spring = spring
+    val springBefore = previous.spring
+    if (spring != null && springBefore != null) spring.adopt(springBefore)
+  }
+
   val hasAnimation: Boolean
     get() = tween != null || spring != null
 
