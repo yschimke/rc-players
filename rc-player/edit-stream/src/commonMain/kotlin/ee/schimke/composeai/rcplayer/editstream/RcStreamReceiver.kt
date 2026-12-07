@@ -99,7 +99,7 @@ public class RcStreamReceiver(
     if (message.seq <= lastSeq) return Update(null, 0, emptyList())
     val next =
       try {
-        RcWireIndex.of(message.bytes, limits)
+        RcWireIndex.of(message.bytes, limits).also { it.document() }
       } catch (e: RuntimeException) {
         return Update(null, 0, resync(RcStreamMessage.RESYNC_DOCUMENT_REJECTED))
       }
@@ -121,7 +121,14 @@ public class RcStreamReceiver(
     }
     val next =
       try {
-        base.applyEdits(message.edits).takeIf { it.contentHash64 == message.to }
+        // Decoded here, where a failure is answered, rather than where the player shows it. The
+        // index keeps what it decoded, so the player decodes nothing twice.
+        base
+          .applyEdits(message.edits)
+          .takeIf { it.contentHash64 == message.to }
+          ?.also {
+            it.document()
+          }
       } catch (e: RuntimeException) {
         // A malformed list throws whatever the reader hit first; any of it means "not `to`".
         null

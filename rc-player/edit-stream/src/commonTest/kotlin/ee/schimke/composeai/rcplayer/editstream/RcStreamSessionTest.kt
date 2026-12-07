@@ -337,4 +337,37 @@ class RcStreamSessionTest {
       RcStreamMessage.decode(byteArrayOf(0x02, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0xff.toByte(), 0x7f))
     }
   }
+
+  @Test
+  fun aCountPastTheFrameIsRefusedBeforeItSizesAnAllocation() {
+    // A named action whose float list claims 2^61 + 2^30 items: times four, the size overflowed.
+    val frame = "45030004808080808480808020".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    assertFailsWith<IllegalArgumentException> { RcStreamMessage.decode(frame) }
+  }
+
+  @Test
+  fun aDocumentWithoutAHeaderIsRefusedAndTheVersionHeldKept() {
+    val s = Session()
+    s.publish(screen(3))
+    s.start()
+    // Its hash matches, but it is operations without the header a document starts with.
+    val whole = screen(4)
+    val index = RcWireIndex.of(whole)
+    val headless = whole.copyOfRange(index.end(0), whole.size)
+    val update =
+      s.player.receive(
+        Document(seq = 99, to = RcWireIndex.of(headless).contentHash64, bytes = headless),
+      )
+    assertEquals(null, update.version)
+    assertEquals(
+      listOf<Upstream>(
+        Resync(
+          screen(3).let(RcWireIndex::of).contentHash64,
+          RcStreamMessage.RESYNC_DOCUMENT_REJECTED,
+        ),
+      ),
+      update.upstream,
+    )
+    s.assertHolds(screen(3))
+  }
 }

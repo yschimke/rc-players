@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -76,10 +78,13 @@ public fun rcDocumentStream(
   withContext(thread) {
     val source = RcStreamSource(options)
     val sender = source.connect(oneWay)
-    fun ProducerScope<RcStreamMessage.Downstream>.sendAll(
-      messages: List<RcStreamMessage.Downstream>,
-    ) = messages.forEach { trySend(it).getOrThrow() }
-    sendAll(sender.start())
+    // Each batch is made and sent under one lock, so messages leave in the order the sender
+    // numbered them, and a full buffer suspends the composition rather than ending the stream.
+    val outbound = Mutex()
+    suspend fun ProducerScope<RcStreamMessage.Downstream>.sendAll(
+      messages: () -> List<RcStreamMessage.Downstream>,
+    ) = outbound.withLock { messages().forEach { send(it) } }
+    sendAll { sender.start() }
 
     // Snapshot writes from outside a composition (a callback, another thread) reach the recomposer
     // only once applied; nothing else in a headless process sends the notification.
@@ -94,7 +99,7 @@ public fun rcDocumentStream(
           when (message) {
             is RcStreamMessage.Display -> displays.value = message.toDisplayInfo(display)
             is RcStreamMessage.Event -> onPlayerEvent(message.event)
-            else -> sendAll(sender.onUpstream(message))
+            else -> sendAll { sender.onUpstream(message) }
           }
         }
       }
@@ -103,7 +108,7 @@ public fun rcDocumentStream(
     try {
       displays.collectLatest { current ->
         compose(current, profile, encodePng, keyedContent) { bytes ->
-          sendAll(source.publish(bytes)[sender].orEmpty())
+          sendAll { source.publish(bytes)[sender].orEmpty() }
         }
       }
     } catch (cancelled: CancellationException) {
@@ -129,7 +134,7 @@ private suspend fun compose(
   profile: Profile,
   encodePng: ((ImageBitmap) -> ByteArray?)?,
   content: @Composable @RemoteComposable () -> Unit,
-  publish: (ByteArray) -> Unit,
+  publish: suspend (ByteArray) -> Unit,
 ) {
   val scope = CoroutineScope(kotlin.coroutines.coroutineContext)
   var frameTime = 0L

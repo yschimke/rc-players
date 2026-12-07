@@ -428,7 +428,8 @@ internal class RcStreamReader(private val frame: ByteArray) {
   /** A count of items of at least [itemBytes] each, bounded by what is left of the frame. */
   fun count(itemBytes: Int): Int {
     val n = varint()
-    require(n >= 0 && n * itemBytes <= frame.size - position) { "Count $n past the message" }
+    // Divided, not multiplied: a count near the varint's limit would overflow the product and pass.
+    require(n >= 0 && n <= (frame.size - position) / itemBytes) { "Count $n past the message" }
     return n.toInt()
   }
 

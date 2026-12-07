@@ -155,7 +155,8 @@ Its rules:
 - **`Display`.** The version depends on the display, so render again for the new one and send it
   like any other new version.
 - **Fan-out.** Players on the same version need the same edits. Cache derived edit lists by
-  `(from, to)`.
+  `(from, to, remap)`: a player that did not advertise `FEATURE_REMAP` gets a list that moves no
+  ids, never one derived for a player that did.
 - **One-way.** With no upstream, send a `Document` keyframe every `keyframeEvery` versions
   (default 30). Also send one once the edit bytes since the last keyframe exceed the document's
   size. A late or broken player waits for the next keyframe.
@@ -167,9 +168,15 @@ The player keeps `stream`, `held` (the version it shows) and the last `seq` it a
 - **`Start`.** A different `stream` means the old version is from another creator: `held` becomes
   0, and the player sends `Hello(stream, held = 0)`.
 - **`Document`.** Always apply it.
-- **`Edits`.** Apply only if `seq` follows the last one and `from == held`. Otherwise drop it and
-  send `Resync`. While waiting for the answer, drop further `Edits`. Replay throws on a bad list or
-  a hash mismatch; then keep the version it has and send `Resync(held, 2)`.
+- **`Edits`.** Apply only if `seq` is above the last applied and `from == held`. A gap in `seq` is
+  not a miss: `from` names the base, so the creator's recovery answer (`Edits(from = held)`, with
+  a later `seq`) applies as any other. Otherwise drop it and send `Resync`, once per miss: the
+  edits already in flight behind the miss are dropped without asking again. Replay throws on a bad
+  list or a hash mismatch; then keep the version it has and send `Resync(held, 2)`.
+- **A version that does not decode.** A `Document`, or the result of `Edits`, that is not a whole
+  document (no header, an operation that does not decode) is refused like a bad hash: keep the
+  version held and send `Resync(held, 4)` or `Resync(held, 2)`. It is decoded before it is
+  accepted, and the player keeps what was decoded, so this costs nothing extra.
 - **Duplicates.** Ignore anything with a `seq` at or below the last applied, so a retransmission
   after a reconnect is harmless.
 - **`Ack`.** Send one after each version is on screen, not merely decoded. Acks are then the
