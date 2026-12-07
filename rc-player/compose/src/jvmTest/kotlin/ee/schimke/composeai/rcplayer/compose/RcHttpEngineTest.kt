@@ -198,5 +198,16 @@ class RcHttpEngineTest {
     assertNotNull(unbounded)
     assertEquals(6, unbounded.width)
     assertEquals(4, unbounded.height)
+
+    val placeholderUrl = "https://images.example/placeholder-${java.util.UUID.randomUUID()}.png"
+    val placeholder = runBlocking {
+      assertNotNull(loader)
+        .load(
+          RcBitmapData(3, 1, 1, 0, RcBitmapData.ENCODING_URL, placeholderUrl.encodeToByteArray()),
+        )
+    }
+    assertNotNull(placeholder)
+    assertEquals(6, placeholder.width)
+    assertEquals(4, placeholder.height)
   }
 }

@@ -117,11 +117,18 @@ private fun coilRcImageLoader(
 ): RcImageLoader = RcImageLoader { bitmap ->
   val source = bitmap.data.decodeToString()
   if (source.isBlank()) return@RcImageLoader null
+  val isPlaceholder =
+    bitmap.width <= 0 ||
+      bitmap.height <= 0 ||
+      (bitmap.width == 1 &&
+        bitmap.height == 1 &&
+        (bitmap.encoding == RcBitmapData.ENCODING_URL ||
+          bitmap.encoding == RcBitmapData.ENCODING_FILE))
   val request =
     ImageRequest.Builder(context)
       .data(source)
       .apply {
-        if (bitmap.width > 0 && bitmap.height > 0) {
+        if (!isPlaceholder) {
           size(bitmap.width, bitmap.height)
           precision(Precision.INEXACT)
         } else {
