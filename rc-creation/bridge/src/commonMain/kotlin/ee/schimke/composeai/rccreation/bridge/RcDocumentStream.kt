@@ -48,8 +48,9 @@ import kotlinx.coroutines.withContext
  * - `Ack`s pace the stream: while a player has [RcStreamOptions.maxInFlight] versions it has not
  *   acknowledged, changes are only noted, and the next message covers all of them;
  * - a `Display` composes [content] again for that display;
- * - each `Event` (a host action the player reported) goes to [onPlayerEvent], on the composition's
- *   own thread, which is how a click in the player changes state here.
+ * - each `Event` (a host action the player reported) runs, on the composition's own thread, the
+ *   handler the content declared for it through [LocalRcHostBridge] (`action(name) { … }`), or
+ *   otherwise goes to [onPlayerEvent]: that is how a click in the player changes state here.
  *
  * Without an upstream, pass [oneWay]: the player recovers at keyframes instead.
  *
@@ -102,12 +103,14 @@ public fun rcDocumentStream(
     // What the player last asked for; every change, of size, density, font scale, theme or
     // locale, composes the content again for it.
     val displays = MutableStateFlow<RcStreamMessage.Display?>(null)
+    val bridge = RcStreamBridge()
     if (!oneWay) {
       launch {
         upstream.collect { message ->
           when (message) {
             is RcStreamMessage.Display -> displays.value = message
-            is RcStreamMessage.Event -> onPlayerEvent(message.event)
+            is RcStreamMessage.Event ->
+              if (!bridge.dispatch(message.event)) onPlayerEvent(message.event)
             else -> sendAll { sender.onUpstream(message) }
           }
         }
@@ -117,7 +120,7 @@ public fun rcDocumentStream(
     try {
       displays.collectLatest { asked ->
         val current = asked?.toDisplayInfo(display) ?: display
-        val shown = streamContent(asked, keyedComponentIds, content)
+        val shown = streamContent(asked, keyedComponentIds, bridge, content)
         compose(current, profile, encodePng, shown, keyedComponentIds) { bytes, captured ->
           sendAll { source.publish(bytes, captured)[sender].orEmpty() }
         }
@@ -209,17 +212,20 @@ private fun writerFor(display: RemoteCreationDisplayInfo, profile: Profile): Rem
   )
 
 /**
- * [content] as a stream composes it: with keyed component ids as asked, and the display the player
- * asked for, if it has, as [LocalRcStreamDisplay].
+ * [content] as a stream composes it: with keyed component ids as asked, the display the player
+ * asked for, if it has, as [LocalRcStreamDisplay], and [bridge] as [LocalRcHostBridge], so an
+ * action's handler runs when a player reports it.
  */
 internal fun streamContent(
   display: RcStreamMessage.Display?,
   keyedComponentIds: Boolean,
+  bridge: RcStreamBridge,
   content: @Composable @RemoteComposable () -> Unit,
 ): @Composable @RemoteComposable () -> Unit = {
   CompositionLocalProvider(
     LocalKeyedComponentIds provides keyedComponentIds,
     LocalRcStreamDisplay provides display,
+    LocalRcHostBridge provides bridge,
     content = content,
   )
 }

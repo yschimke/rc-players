@@ -8,6 +8,7 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Hello
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Resync
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Start
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Upstream
+import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
 import kotlin.random.Random
 
 /** How a creator's end of a stream behaves; see docs/design/RC_STREAM.md. */
@@ -126,6 +127,31 @@ public class RcStreamSource(
     stepBytes += step.size
     trim()
     return true
+  }
+
+  /**
+   * What a restarted creator needs to continue this stream ([restore]): its id and the versions
+   * kept, the oldest whole and the rest as the changesets between them. Save it as the creator
+   * stops (or as it goes); a creator restored from it is the same stream, so each player that comes
+   * back gets a changeset from the version it holds, as after any gap.
+   */
+  public fun save(): ByteArray {
+    check(closed == null) { "A closed stream cannot be continued" }
+    val out = RcStreamWriter()
+    SAVED_MAGIC.forEach { out.u8(it.code) }
+    out.varint(SAVED_VERSION.toLong())
+    out.u64(stream)
+    val base = base
+    out.varint(if (base == null) 0 else 1)
+    if (base != null) {
+      out.bytes(base.bytes)
+      out.varint(steps.size.toLong())
+      for (step in steps) {
+        out.u64(step.hash)
+        out.bytes(step.changeset)
+      }
+    }
+    return out.toByteArray()
   }
 
   /** Keeps the newest version only: a player holding any other gets a whole document. */
@@ -295,8 +321,59 @@ public class RcStreamSource(
 
   private data class ChangesetKey(val from: Long, val to: Long, val remap: Boolean)
 
-  private companion object {
-    const val MATERIALIZED = 4
+  public companion object {
+    private const val MATERIALIZED = 4
+    private const val SAVED_MAGIC = "RCSS"
+    private const val SAVED_VERSION = 1
+
+    /**
+     * The stream [saved] ([save]) continued: the same [stream] id, and every version it kept that
+     * [options] allow, the newest last. Each version is checked to be the one it was saved as;
+     * throws [IllegalArgumentException] for bytes that are not a saved stream, or not whole.
+     */
+    public fun restore(
+      saved: ByteArray,
+      options: RcStreamOptions = RcStreamOptions(),
+      limits: RcWireLimits = RcWireLimits(),
+    ): RcStreamSource =
+      try {
+        restoreUnchecked(saved, options, limits)
+      } catch (e: IllegalArgumentException) {
+        throw e
+      } catch (e: RuntimeException) {
+        // A changeset that does not apply throws whatever the reader hit first.
+        throw IllegalArgumentException("Not a whole saved RC stream", e)
+      }
+
+    private fun restoreUnchecked(
+      saved: ByteArray,
+      options: RcStreamOptions,
+      limits: RcWireLimits,
+    ): RcStreamSource {
+      val r = RcStreamReader(saved)
+      require(SAVED_MAGIC.all { r.u8() == it.code }) { "Not a saved RC stream" }
+      val version = r.varint()
+      require(version == SAVED_VERSION.toLong()) { "Saved RC stream version $version" }
+      val source = RcStreamSource(options, stream = r.u64())
+      if (r.varint() == 0L) return source
+      val base = RcWireIndex.of(r.bytes(), limits)
+      source.restart(base)
+      source.latest = base
+      val table = RcSlotTable.of(base)
+      repeat(r.count(9)) {
+        val hash = r.u64()
+        val changeset = r.bytes()
+        table.apply(changeset)
+        val version = table.index()
+        require(version.contentHash64 == hash) { "A saved version is not the one it names" }
+        source.steps.addLast(Step(hash, changeset, captured = null))
+        source.stepBytes += changeset.size
+        source.latest = version
+      }
+      source.latest?.let(source::remember)
+      source.trim()
+      return source
+    }
   }
 }
 

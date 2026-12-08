@@ -42,12 +42,21 @@ import kotlinx.coroutines.withContext
  * it was away; one whose version is no longer kept gets a whole document. A player that reads
  * slowly skips versions rather than queueing them.
  *
+ * **Actions.** Content that declares an action through [LocalRcHostBridge] (`action(name) { … }`)
+ * has its handler called when a player reports it, on the composition's thread; any other event
+ * goes to `onPlayerEvent`.
+ *
  * **Displays.** A player's `Display` (size, density, font scale, theme, locale) is rendered for:
  * the content is composed once per distinct display players ask for, up to `maxDisplays` besides
  * the host's own, each read by its players as [LocalRcStreamDisplay]. A player whose display
  * changes moves to the composition for the new one within the same stream, and gets a changeset
  * from the version it holds to that composition's newest. A composition no player is on any more is
  * stopped, except the host's own. A player asking for a display past the limit stays where it is.
+ *
+ * **Restarts.** [save] what a restarted creator needs, and pass it to [rcDocumentHost] as `resume`:
+ * the new host is the same stream, holding the versions the old one kept, so a player that
+ * reconnects is sent a changeset from what it holds, or nothing when the restarted content renders
+ * what it showed. The content's own state is the creator's to restore.
  *
  * [close] ends the document for good: every connected player gets `End` and its flow completes, and
  * a player connecting later gets `Start` and `End` at once. When the scope is cancelled instead
@@ -62,11 +71,16 @@ internal constructor(
   private val options: RcStreamOptions,
   private val maxDisplays: Int,
   private val onPlayerEvent: (RcStreamEvent) -> Unit,
-  private val compose:
-    suspend (RcStreamMessage.Display?, publish: (ByteArray, RcCapturedChanges?) -> Unit) -> Unit,
+  resumed: RcStreamSource?,
+  private val render:
+    suspend (
+      RcStreamMessage.Display?,
+      RcStreamBridge,
+      publish: (ByteArray, RcCapturedChanges?) -> Unit,
+    ) -> Unit,
 ) {
   /** The stream every player of this document follows, whatever display it is rendered for. */
-  public val stream: Long = Random.nextLong().let { if (it == 0L) 1L else it }
+  public val stream: Long = resumed?.stream ?: Random.nextLong().let { if (it == 0L) 1L else it }
 
   /** Every composition's parent: cancelled, the document is gone. */
   internal val job: Job = Job(scope.coroutineContext[Job])
@@ -76,13 +90,17 @@ internal constructor(
   private var closed: Int? = null
 
   /** The content composed for one display; the host's own is `null`'s. Used on [thread]. */
-  private inner class Variant(val display: RcStreamMessage.Display?) {
-    val source = RcStreamSource(options, stream)
+  private inner class Variant(
+    val display: RcStreamMessage.Display?,
+    val source: RcStreamSource = RcStreamSource(options, stream),
+  ) {
     /** Per player on this display, the signal that it may have something to send. */
     val wakes = HashMap<RcStreamSender, Channel<Unit>>()
+    /** The handlers of the actions this composition declares, for its players' events. */
+    val bridge = RcStreamBridge()
     val composing: Job = scope.launch {
       try {
-        compose(display) { bytes, captured -> publish(bytes, captured) }
+        render(display, bridge) { bytes, captured -> publish(bytes, captured) }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Throwable) {
@@ -100,7 +118,7 @@ internal constructor(
   private val variants = LinkedHashMap<RcStreamMessage.Display?, Variant>()
 
   init {
-    variants[null] = Variant(null)
+    variants[null] = Variant(null, resumed ?: RcStreamSource(options, stream))
   }
 
   /**
@@ -154,7 +172,10 @@ internal constructor(
             launch {
               upstream.collect { message ->
                 when (message) {
-                  is RcStreamMessage.Event -> withContext(thread) { onPlayerEvent(message.event) }
+                  is RcStreamMessage.Event ->
+                    withContext(thread) {
+                      if (!on.bridge.dispatch(message.event)) onPlayerEvent(message.event)
+                    }
                   is RcStreamMessage.Display -> deliver { move(message) }
                   else -> deliver { sender.onUpstream(message) }
                 }
@@ -195,6 +216,15 @@ internal constructor(
   /** How many versions of the host's own display are kept, the newest included. */
   public suspend fun keptVersions(): Int =
     withContext(thread) { variants.getValue(null).source.keptVersions }
+
+  /**
+   * What a restarted creator passes as `resume` to [rcDocumentHost] to continue this document's
+   * stream: its id and the versions kept for the host's own display. Players that come back to the
+   * restarted creator get a changeset from the version they hold; a player on another display gets
+   * that display's document whole, once.
+   */
+  public suspend fun save(): ByteArray =
+    withContext(thread) { variants.getValue(null).source.save() }
 
   /** How many displays the content is composed for, the host's own included. */
   public suspend fun displays(): Int = withContext(thread) { variants.size }
@@ -242,12 +272,17 @@ public fun CoroutineScope.rcDocumentHost(
   onPlayerEvent: (RcStreamEvent) -> Unit = {},
   keyedComponentIds: Boolean = true,
   maxDisplays: Int = 4,
+  resume: ByteArray? = null,
   content: @Composable @RemoteComposable () -> Unit,
 ): RcDocumentHost {
+  val resumed = resume?.let { RcStreamSource.restore(it, options) }
   val thread = Dispatchers.Default.limitedParallelism(1)
   val host =
-    RcDocumentHost(this, thread, options, maxDisplays, onPlayerEvent) { asked, publish ->
-      val shown = streamContent(asked, keyedComponentIds, content)
+    RcDocumentHost(this, thread, options, maxDisplays, onPlayerEvent, resumed) {
+      asked,
+      bridge,
+      publish ->
+      val shown = streamContent(asked, keyedComponentIds, bridge, content)
       compose(
         asked?.toDisplayInfo(display) ?: display,
         profile,

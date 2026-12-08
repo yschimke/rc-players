@@ -342,6 +342,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSender {
 }
 
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource {
+	public static final field Companion Lee/schimke/composeai/rcplayer/editstream/RcStreamSource$Companion;
 	public fun <init> ()V
 	public fun <init> (Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;J)V
 	public synthetic fun <init> (Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -363,9 +364,15 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource {
 	public final fun publish (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Ljava/util/Map;
 	public final fun publish ([B)Ljava/util/Map;
 	public final fun publish ([BLee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Ljava/util/Map;
+	public final fun save ()[B
 	public final fun update (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Z
 	public static synthetic fun update$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;ILjava/lang/Object;)Z
 	public final fun version (J)Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource$Companion {
+	public final fun restore ([BLee/schimke/composeai/rcplayer/editstream/RcStreamOptions;Lee/schimke/composeai/rcplayer/protocol/RcWireLimits;)Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;
+	public static synthetic fun restore$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSource$Companion;[BLee/schimke/composeai/rcplayer/editstream/RcStreamOptions;Lee/schimke/composeai/rcplayer/protocol/RcWireLimits;ILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;
 }
 
 public abstract class ee/schimke/composeai/rcplayer/editstream/RcStreamValue {

@@ -303,6 +303,49 @@ class RcStreamSessionTest {
   }
 
   @Test
+  fun aRestoredCreatorIsTheSameStreamAndSendsOnlyWhatChanged() {
+    val s = Session()
+    s.publish(screen(3))
+    s.start()
+    s.publish(screen(3, "10:42"))
+    for (minute in 43..45) s.source.publish(
+      screen(3, "10:$minute"),
+    ) // Made while the player is away.
+    val saved = s.source.save()
+
+    // The creator restarts from what it saved, and renders on.
+    val restored = RcStreamSource.restore(saved, RcStreamOptions(maxInFlight = 100))
+    assertEquals(s.source.stream, restored.stream)
+    assertEquals(s.source.keptVersions, restored.keptVersions)
+    assertContentEquals(screen(3, "10:45"), restored.latest?.bytes)
+    restored.publish(screen(3, "10:46"))
+    val resumed = Session(source = restored, player = s.player)
+    resumed.start()
+    resumed.assertHolds(screen(3, "10:46"))
+    assertEquals(
+      Hello(restored.stream, held = RcWireIndex.of(screen(3, "10:42")).contentHash64),
+      resumed.upstream.first(),
+    )
+    assertEquals(0, resumed.received.count { it is Document }, "${resumed.received}")
+  }
+
+  @Test
+  fun aSavedStreamThatIsNotWholeIsRefused() {
+    val source = RcStreamSource()
+    source.publish(screen(3))
+    source.publish(screen(3, "10:42"))
+    val saved = source.save()
+    assertFailsWith<IllegalArgumentException> {
+      RcStreamSource.restore(saved.copyOf(saved.size - 3))
+    }
+    assertFailsWith<IllegalArgumentException> { RcStreamSource.restore(byteArrayOf(1, 2, 3)) }
+    // A changed byte in a kept changeset no longer makes the version it names.
+    val tampered = saved.copyOf().also { it[it.size - 2] = (it[it.size - 2] + 1).toByte() }
+    assertFailsWith<IllegalArgumentException> { RcStreamSource.restore(tampered) }
+    assertEquals(0, RcStreamSource.restore(RcStreamSource().save()).keptVersions)
+  }
+
+  @Test
   fun closingEndsTheStreamForGoodForEveryPlayer() {
     val s = Session()
     s.publish(screen(3))

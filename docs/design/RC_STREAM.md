@@ -241,6 +241,15 @@ between catching it up with an edit and sending the document again.
   gets `Start` and `End` at once; and every version kept is dropped. `End(3)` (gone) is also what a
   server answers for a document it no longer has.
 
+- **The creator restarts.** A restart is a new stream unless the creator carries the old one over:
+  `RcStreamSource.save()` (or `RcDocumentHost.save()`) is the stream's id and the versions it
+  kept, and `RcStreamSource.restore` (or `rcDocumentHost(resume = …)`) continues it. Its players'
+  connections drop without `End`; each reconnects, sees `Start` with the same `stream`, and sends
+  `Hello(held)`: the restored creator sends a changeset from that version, or nothing when the
+  content renders what it showed (versions are their bytes, and the same state renders the same
+  bytes). The saved versions are checked as they are restored, so a damaged file is refused, not
+  sent. What the content shows is the creator's own state, which it restores itself.
+
 In Kotlin, `CoroutineScope.rcDocumentHost(display) { content }` is a document that outlives its
 players: it composes in the scope whether or not anyone is connected, `connect(upstream)` is one
 player's stream of messages, and `close(reason)` ends it for every player. `rcDocumentStream` is
@@ -298,6 +307,10 @@ public fun rcDocumentStream(
   changes state in the creator's composition.
 - **Conflated.** Versions are rendered on demand. While the sender is blocked on back-pressure,
   changes only mark the session dirty, and the next render covers all of them.
+- **Actions run the creator's lambdas.** In a stream, `LocalRcHostBridge` keeps each
+  `action(name) { … }` handler, and a player's `Event` naming that action calls it on the
+  composition's thread; the state it changes renders a new version like any other change. Events no
+  handler claims go to `onPlayerEvent`.
 - **One player per collection.** A server with many players shares one `RcStreamSource` (the session, the ring and the changeset cache) and opens one `RcStreamSender` per player:
   `rcDocumentHost(display) { content }.connect(upstream): Flow<Downstream>`, which also keeps the
   document live with no player connected ([Gaps and closing](#gaps-and-closing)).
