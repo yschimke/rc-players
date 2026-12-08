@@ -41,6 +41,8 @@ public final class ee/schimke/composeai/rccreation/bridge/RcDocumentHost {
 	public final fun forgetHistory (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getStream ()J
 	public final fun keptVersions (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun latest (Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun latest$default (Lee/schimke/composeai/rccreation/bridge/RcDocumentHost;Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun save (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

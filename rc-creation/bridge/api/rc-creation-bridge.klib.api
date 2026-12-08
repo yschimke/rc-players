@@ -50,6 +50,7 @@ final class ee.schimke.composeai.rccreation.bridge/RcDocumentHost { // ee.schimk
     final suspend fun displays(): kotlin/Int // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.displays|displays(){}[0]
     final suspend fun forgetHistory() // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.forgetHistory|forgetHistory(){}[0]
     final suspend fun keptVersions(): kotlin/Int // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.keptVersions|keptVersions(){}[0]
+    final suspend fun latest(ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Display? = ...): kotlin/ByteArray? // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.latest|latest(ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Display?){}[0]
     final suspend fun save(): kotlin/ByteArray // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.save|save(){}[0]
 }
 

@@ -51,7 +51,9 @@ import kotlinx.coroutines.withContext
  * the host's own, each read by its players as [LocalRcStreamDisplay]. A player whose display
  * changes moves to the composition for the new one within the same stream, and gets a changeset
  * from the version it holds to that composition's newest. A composition no player is on any more is
- * stopped, except the host's own. A player asking for a display past the limit stays where it is.
+ * stopped, except the host's own; its versions are kept, for `maxDisplays` displays, so a player
+ * that comes back to it, or reconnects holding one of them, still gets a changeset. A player asking
+ * for a display past the limit stays where it is.
  *
  * **Restarts.** [save] what a restarted creator needs, and pass it to [rcDocumentHost] as `resume`:
  * the new host is the same stream, holding the versions the old one kept, so a player that
@@ -71,7 +73,8 @@ internal constructor(
   private val options: RcStreamOptions,
   private val maxDisplays: Int,
   private val onPlayerEvent: (RcStreamEvent) -> Unit,
-  resumed: RcStreamSource?,
+  /** A saved host's sources, its own display's first ([RcDocumentHostSaved]). */
+  resumed: List<Pair<RcStreamMessage.Display?, RcStreamSource>>,
   private val render:
     suspend (
       RcStreamMessage.Display?,
@@ -80,7 +83,8 @@ internal constructor(
     ) -> Unit,
 ) {
   /** The stream every player of this document follows, whatever display it is rendered for. */
-  public val stream: Long = resumed?.stream ?: Random.nextLong().let { if (it == 0L) 1L else it }
+  public val stream: Long =
+    resumed.firstOrNull()?.second?.stream ?: Random.nextLong().let { if (it == 0L) 1L else it }
 
   /** Every composition's parent: cancelled, the document is gone. */
   internal val job: Job = Job(scope.coroutineContext[Job])
@@ -94,6 +98,10 @@ internal constructor(
     val display: RcStreamMessage.Display?,
     val source: RcStreamSource = RcStreamSource(options, stream),
   ) {
+    init {
+      source.elsewhere = { hash -> versionElsewhere(source, hash) }
+    }
+
     /** Per player on this display, the signal that it may have something to send. */
     val wakes = HashMap<RcStreamSender, Channel<Unit>>()
     /** The handlers of the actions this composition declares, for its players' events. */
@@ -117,8 +125,36 @@ internal constructor(
 
   private val variants = LinkedHashMap<RcStreamMessage.Display?, Variant>()
 
+  /**
+   * The versions of displays no composition is on now (stopped, or saved before a restart), the
+   * least recently left first: a player that comes back to one, or reconnects holding one of its
+   * versions, gets a changeset. At most `maxDisplays`. Used on [thread].
+   */
+  private val idle = LinkedHashMap<RcStreamMessage.Display, RcStreamSource>()
+
   init {
-    variants[null] = Variant(null, resumed ?: RcStreamSource(options, stream))
+    variants[null] = Variant(null, resumed.firstOrNull()?.second ?: RcStreamSource(options, stream))
+    for ((display, source) in resumed.drop(1)) if (display != null) keepIdle(display, source)
+  }
+
+  private fun keepIdle(display: RcStreamMessage.Display, source: RcStreamSource) {
+    idle.remove(display)
+    idle[display] = source
+    while (idle.size > maxDisplays) idle.remove(idle.keys.first())
+  }
+
+  /** The version [hash] from any display's source but [asking]. */
+  private fun versionElsewhere(asking: RcStreamSource, hash: Long): RcWireIndex? {
+    for (variant in variants.values) {
+      if (variant.source !== asking)
+        variant.source.version(hash)?.let {
+          return it
+        }
+    }
+    for (source in idle.values) source.version(hash)?.let {
+      return it
+    }
+    return null
   }
 
   /**
@@ -205,12 +241,14 @@ internal constructor(
       return it
     }
     if (closed != null || display == null || variants.size - 1 >= maxDisplays) return current
-    return Variant(display).also { variants[display] = it }
+    val source = idle.remove(display) ?: RcStreamSource(options, stream)
+    return Variant(display, source).also { variants[display] = it }
   }
 
   private fun stop(variant: Variant) {
     variants.remove(variant.display)
     variant.composing.cancel()
+    variant.display?.let { keepIdle(it, variant.source) }
   }
 
   /** How many versions of the host's own display are kept, the newest included. */
@@ -219,12 +257,29 @@ internal constructor(
 
   /**
    * What a restarted creator passes as `resume` to [rcDocumentHost] to continue this document's
-   * stream: its id and the versions kept for the host's own display. Players that come back to the
-   * restarted creator get a changeset from the version they hold; a player on another display gets
-   * that display's document whole, once.
+   * stream: its id and the versions kept for each display, the host's own and up to `maxDisplays`
+   * others (those being composed for, then those left most recently). Players that come back to the
+   * restarted creator get a changeset from the version they hold, whichever display it was made
+   * for; one whose version was not kept gets a whole document. Throws if the document is closed.
    */
   public suspend fun save(): ByteArray =
-    withContext(thread) { variants.getValue(null).source.save() }
+    withContext(thread) {
+      val own = variants.getValue(null).source
+      val others =
+        (variants.values.mapNotNull { v -> v.display?.let { it to v.source } } +
+            idle.entries.reversed().map { it.key to it.value })
+          .distinctBy { it.first }
+          .take(maxDisplays)
+      RcDocumentHostSaved.write(listOf(null to own) + others)
+    }
+
+  /**
+   * The newest version rendered for [display] (null: the host's own), or null when it is not
+   * composed for that display or has not rendered yet. For a server that also answers a plain
+   * request for the document, and for checking what a player shows.
+   */
+  public suspend fun latest(display: RcStreamMessage.Display? = null): ByteArray? =
+    withContext(thread) { variants[display]?.source?.latest?.bytes }
 
   /** How many displays the content is composed for, the host's own included. */
   public suspend fun displays(): Int = withContext(thread) { variants.size }
@@ -275,7 +330,7 @@ public fun CoroutineScope.rcDocumentHost(
   resume: ByteArray? = null,
   content: @Composable @RemoteComposable () -> Unit,
 ): RcDocumentHost {
-  val resumed = resume?.let { RcStreamSource.restore(it, options) }
+  val resumed = resume?.let { RcDocumentHostSaved.read(it, options) }.orEmpty()
   val thread = Dispatchers.Default.limitedParallelism(1)
   val host =
     RcDocumentHost(this, thread, options, maxDisplays, onPlayerEvent, resumed) {

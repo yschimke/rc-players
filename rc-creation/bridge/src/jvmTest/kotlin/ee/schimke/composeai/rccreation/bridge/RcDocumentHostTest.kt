@@ -6,11 +6,13 @@ import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
+import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -143,6 +145,38 @@ class RcDocumentHostTest {
       french.job.join()
       while (host.displays() != 1) delay(5)
       english.job.cancel()
+      host.close()
+    }
+  }
+
+  @Test
+  fun aSavedHostKeepsEveryDisplaysVersions() = runBlocking {
+    withTimeout(60_000) {
+      val scope = CoroutineScope(coroutineContext)
+      val host =
+        scope.rcDocumentHost(RemoteCreationDisplayInfo(400, 300, 160)) {
+          val display = LocalRcStreamDisplay.current
+          RemoteText(if (display?.locale?.startsWith("fr") == true) "Bonjour".rs else "Hello".rs)
+        }
+      val french = Player(host, this)
+      french.awaitText("Hello")
+      val display = RcStreamMessage.Display(800, 600, 2f, locale = "fr-FR")
+      french.upstream.send(display)
+      french.awaitText("Bonjour")
+
+      val saved = RcDocumentHostSaved.read(host.save(), RcStreamOptions())
+      assertEquals(listOf(null, display), saved.map { it.first })
+      assertEquals(host.stream, saved[1].second.stream)
+      assertEquals(french.player.current!!.contentHash64, saved[1].second.latest!!.contentHash64)
+
+      val whole = host.save()
+      assertFailsWith<IllegalArgumentException> {
+        RcDocumentHostSaved.read(whole.copyOf(whole.size - 3), RcStreamOptions())
+      }
+      assertFailsWith<IllegalArgumentException> {
+        RcDocumentHostSaved.read("RCSS".encodeToByteArray(), RcStreamOptions())
+      }
+      french.job.cancel()
       host.close()
     }
   }

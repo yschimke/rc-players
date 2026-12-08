@@ -70,6 +70,13 @@ public class RcStreamSource(
   public var closed: Int? = null
     private set
 
+  /**
+   * Where else a version a player holds may be kept, by hash, when this source does not keep it: a
+   * creator that renders one stream as several sources (one per display) looks in the others, so a
+   * player that reconnects holding another display's version still gets a changeset.
+   */
+  public var elsewhere: ((hash: Long) -> RcWireIndex?)? = null
+
   /** How many versions are kept, the newest included. */
   public val keptVersions: Int
     get() = if (base == null) 0 else steps.size + 1
@@ -209,6 +216,10 @@ public class RcStreamSource(
       senders += it
     }
   }
+
+  /** The version [hash], kept here or [elsewhere]. */
+  internal fun held(hash: Long): RcWireIndex? =
+    version(hash) ?: if (hash == 0L) null else elsewhere?.invoke(hash)
 
   internal fun disconnect(sender: RcStreamSender) {
     senders -= sender
@@ -435,7 +446,7 @@ internal constructor(
       is Hello -> {
         greeted = true
         features = message.features
-        sent = if (message.stream == source.stream) source.version(message.held) else null
+        sent = if (message.stream == source.stream) source.held(message.held) else null
         ackedSeq = seq
       }
       is Ack -> if (message.seq > ackedSeq) ackedSeq = minOf(message.seq, seq)
@@ -444,7 +455,7 @@ internal constructor(
         // A failed replay may mean the version itself is bad on that player: send it whole.
         sent =
           if (message.reason == RcStreamMessage.RESYNC_REPLAY_FAILED) null
-          else source.version(message.held)
+          else source.held(message.held)
         ackedSeq = seq
       }
       else -> return emptyList()

@@ -164,7 +164,10 @@ Its rules:
   `maxDisplays` besides its own), all one stream: a player whose display changes moves to that
   display's composition, keeps its numbering (`RcStreamSource.adopt`), and gets a changeset from
   the version it holds, made for the old display, to the new display's newest. A composition no
-  player is on any more stops.
+  player is on any more stops; its versions are kept (`maxDisplays` displays' worth). Each
+  display's source looks for a version it does not keep in the others
+  (`RcStreamSource.elsewhere`), so a player that reconnects, and says `Hello` before its
+  `Display`, still gets a changeset from what it holds, whichever display it was made for.
 - **Fan-out.** Players on the same version need the same changeset. Cache derived changesets by
   `(from, to, remap)`: a player that did not advertise `FEATURE_REMAP` gets one that moves no ids,
   never one derived for a player that did.
@@ -242,13 +245,20 @@ between catching it up with an edit and sending the document again.
   server answers for a document it no longer has.
 
 - **The creator restarts.** A restart is a new stream unless the creator carries the old one over:
-  `RcStreamSource.save()` (or `RcDocumentHost.save()`) is the stream's id and the versions it
-  kept, and `RcStreamSource.restore` (or `rcDocumentHost(resume = …)`) continues it. Its players'
+  `RcStreamSource.save()` (or `RcDocumentHost.save()`, every display's) is the stream's id and the
+  versions it kept, and `RcStreamSource.restore` (or `rcDocumentHost(resume = …)`) continues it. Its players'
   connections drop without `End`; each reconnects, sees `Start` with the same `stream`, and sends
   `Hello(held)`: the restored creator sends a changeset from that version, or nothing when the
   content renders what it showed (versions are their bytes, and the same state renders the same
   bytes). The saved versions are checked as they are restored, so a damaged file is refused, not
   sent. What the content shows is the creator's own state, which it restores itself.
+
+`RcStreamInteractionTest` drives all of this at once: two players tap the document's actions
+(through the player runtime), change display, drop off and come back, while the creator edits its
+own state in bursts and restarts, 240 seeded steps, once directly and once through a Ktor WebSocket
+server and client. After every step each player holds the creator's newest version for its display,
+showing what the app's state says; each is sent one whole document, when it first connects, and
+`End` when the document closes.
 
 In Kotlin, `CoroutineScope.rcDocumentHost(display) { content }` is a document that outlives its
 players: it composes in the scope whether or not anyone is connected, `connect(upstream)` is one

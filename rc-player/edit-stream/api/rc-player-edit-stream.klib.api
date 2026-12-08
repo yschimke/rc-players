@@ -191,6 +191,9 @@ final class ee.schimke.composeai.rcplayer.editstream/RcStreamSource { // ee.schi
 
     final var closed // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.closed|{}closed[0]
         final fun <get-closed>(): kotlin/Int? // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.closed.<get-closed>|<get-closed>(){}[0]
+    final var elsewhere // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.elsewhere|{}elsewhere[0]
+        final fun <get-elsewhere>(): kotlin/Function1<kotlin/Long, ee.schimke.composeai.rcplayer.editstream/RcWireIndex?>? // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.elsewhere.<get-elsewhere>|<get-elsewhere>(){}[0]
+        final fun <set-elsewhere>(kotlin/Function1<kotlin/Long, ee.schimke.composeai.rcplayer.editstream/RcWireIndex?>?) // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.elsewhere.<set-elsewhere>|<set-elsewhere>(kotlin.Function1<kotlin.Long,ee.schimke.composeai.rcplayer.editstream.RcWireIndex?>?){}[0]
     final var latest // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.latest|{}latest[0]
         final fun <get-latest>(): ee.schimke.composeai.rcplayer.editstream/RcWireIndex? // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.latest.<get-latest>|<get-latest>(){}[0]
 

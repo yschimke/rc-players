@@ -355,6 +355,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource {
 	public static synthetic fun end$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;IILjava/lang/Object;)V
 	public final fun forgetHistory ()V
 	public final fun getClosed ()Ljava/lang/Integer;
+	public final fun getElsewhere ()Lkotlin/jvm/functions/Function1;
 	public final fun getKeptBytes ()J
 	public final fun getKeptVersions ()I
 	public final fun getLatest ()Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;
@@ -365,6 +366,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource {
 	public final fun publish ([B)Ljava/util/Map;
 	public final fun publish ([BLee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Ljava/util/Map;
 	public final fun save ()[B
+	public final fun setElsewhere (Lkotlin/jvm/functions/Function1;)V
 	public final fun update (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Z
 	public static synthetic fun update$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;ILjava/lang/Object;)Z
 	public final fun version (J)Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;
