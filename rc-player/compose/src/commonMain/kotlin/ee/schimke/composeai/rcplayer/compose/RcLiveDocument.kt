@@ -144,7 +144,13 @@ public class RcLiveDocument internal constructor(private var index: RcWireIndex)
         if (continues != null) {
           it.lineage = previous.lineage
           it.inheritKeys(previous, continues)
-          if (continues.isIdentity && previous.stateSeed.continuesInPlace(it.stateSeed)) {
+          // A version that gains or loses its layout tree changes how the player observes
+          // values (per value for a tree, whole for a canvas), so it takes a state of its own.
+          if (
+            continues.isIdentity &&
+              (previous.layout != null) == (it.layout != null) &&
+              previous.stateSeed.continuesInPlace(it.stateSeed)
+          ) {
             it.stateBase = previous.stateBase
           }
         }

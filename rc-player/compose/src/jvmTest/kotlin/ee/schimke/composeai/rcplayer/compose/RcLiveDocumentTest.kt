@@ -443,4 +443,23 @@ class RcLiveDocumentTest {
         override fun cached(bitmap: RcBitmapData): ImageBitmap = SOLID_IMAGE
       }
   }
+
+  /**
+   * A version that gains a layout tree keeps its values but not its state: the player observes a
+   * tree's values one by one and a canvas's as a whole, and sets that up with the state.
+   */
+  @Test
+  fun aVersionThatGainsALayoutTakesAStateOfItsOwn() {
+    val text = RcTextData(42, "Hello")
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    fun encode(operations: List<RcOperation>) =
+      RcDocumentCodec.encode(RcDocument(RcHeader(RcVersion(1, 1, 0)), operations))
+    val canvas = encode(listOf(text))
+    val layout = encode(listOf(text, RcRootLayout(1), RcLayoutContent(2), end, end))
+    val live = RcLiveDocument(canvas)
+    val before = live.shown
+    live.applyChangeset(RcChangeset.derive(canvas, layout))
+    assertTrue(live.shown.layout != null)
+    assertTrue(live.shown.stateBase !== before.stateBase)
+  }
 }
