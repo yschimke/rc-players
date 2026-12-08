@@ -440,6 +440,7 @@ public fun CoroutineScope.rcDocumentHost(
   keyedComponentIds: Boolean = true,
   maxDisplays: Int = 4,
   resume: ByteArray? = null,
+  applyNotifications: Boolean = true,
   content: @Composable @RemoteComposable () -> Unit,
 ): RcDocumentHost {
   val resumed = resume?.let { RcDocumentHostSaved.read(it, options) }.orEmpty()
@@ -463,14 +464,15 @@ public fun CoroutineScope.rcDocumentHost(
       }
     }
   // As in rcDocumentStream: writes from outside the composition reach it once applied.
-  launch(host.job + thread) {
-    val applies = Channel<Unit>(Channel.CONFLATED)
-    val writes = Snapshot.registerGlobalWriteObserver { applies.trySend(Unit) }
-    try {
-      for (apply in applies) Snapshot.sendApplyNotifications()
-    } finally {
-      writes.dispose()
+  if (applyNotifications)
+    launch(host.job + thread) {
+      val applies = Channel<Unit>(Channel.CONFLATED)
+      val writes = Snapshot.registerGlobalWriteObserver { applies.trySend(Unit) }
+      try {
+        for (apply in applies) Snapshot.sendApplyNotifications()
+      } finally {
+        writes.dispose()
+      }
     }
-  }
   return host
 }

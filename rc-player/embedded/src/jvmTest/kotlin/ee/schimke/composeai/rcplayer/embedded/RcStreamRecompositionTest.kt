@@ -82,6 +82,7 @@ class RcStreamRecompositionTest {
         rcDocumentStream(
           RemoteCreationDisplayInfo(200, 400, 160),
           upstream.receiveAsFlow(),
+          applyNotifications = false,
         ) {
           RemoteColumn {
             for (row in rows) {
@@ -122,7 +123,11 @@ class RcStreamRecompositionTest {
       val wide = mutableIntStateOf(0)
       val upstream = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)
       val stream =
-        rcDocumentStream(RemoteCreationDisplayInfo(200, 200, 160), upstream.receiveAsFlow()) {
+        rcDocumentStream(
+          RemoteCreationDisplayInfo(200, 200, 160),
+          upstream.receiveAsFlow(),
+          applyNotifications = false,
+        ) {
           val on = wide.intValue == 1
           val argb = (if (on) Color.Blue else Color.Red).toArgb()
           val width = if (on) 150f else 50f
