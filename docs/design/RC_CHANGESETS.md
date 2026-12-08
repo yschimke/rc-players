@@ -91,6 +91,12 @@ encode, and an operation's shape (its bytes with ids zeroed) survives a renumber
 
 ## Two ways to make one
 
+Either way, what a player receives is the same: one whole document to start (and after a resync or
+a one-way keyframe), then a changeset per version. A player never needs a second whole document to
+follow a stream, and applying the changesets in order reproduces every version byte for byte: each
+names the version it makes by hash, and the player checks it (`replay.test.mjs` and the session
+tests replay every scenario that way). The two ways differ in how the creator makes the changeset.
+
 ### Captured from the recomposition (next)
 
 The surgical path, and the one a Compose creator should take. A recomposition already knows what
@@ -111,6 +117,21 @@ What it needs from the creation fork:
 
 It falls back to deriving (below) whenever it cannot capture: the first version, a new display, a
 node that writes outside what it can address.
+
+How far it has come, a step at a time (each a PR on #1088):
+
+1. **Which components changed** (#1109). The session marks a node when it is new, its call site
+   recomposes, the applier changes its children, or a state its own render read changes, and
+   reports them after each render.
+2. **A clean component writes what it wrote** (#1110). Under keyed ids a constant is declared within
+   its component, so a component that did not change renders the same bytes wherever it is.
+3. **The changeset from what changed** (#1111). The source skips the components the session says
+   did not change without comparing them, and derives no remap. The creator still renders every
+   version whole to find the bytes of what did change; a changeset is checked against it before it
+   is sent.
+4. **Next: no whole document.** Each node keeps its operations' span and bytes, only changed nodes
+   render again, and the session writes the changeset itself, as above: the first version is the
+   only whole document the creator ever writes.
 
 ### Derived from two documents (today)
 
