@@ -20,7 +20,11 @@ import ee.schimke.composeai.rccreation.compose.modifier.LocalKeyedComponentIds
 import ee.schimke.composeai.rccreation.compose.state.RemoteColor
 import ee.schimke.composeai.rccreation.compose.state.RemotePaint
 import ee.schimke.composeai.rccreation.compose.state.rs
+import ee.schimke.composeai.rcplayer.editstream.RcCapturedChanges
+import ee.schimke.composeai.rcplayer.editstream.RcChangeset
+import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +88,58 @@ class RemoteDocumentSessionChangesTest {
     assertTrue(moved.single() !in label + canvas)
   }
 
+  /**
+   * What the session saw change, as [RcCapturedChanges], is right for every kind of change a keyed
+   * composition makes: the changeset that skips what it says did not change makes the next version,
+   * and is the changeset comparing makes.
+   */
+  @Test
+  fun whatTheSessionSawChangeMakesEachNextVersion() = runBlocking {
+    val labels = List(4) { mutableStateOf("Row $it") }
+    val order = mutableStateListOf(0, 1, 2, 3)
+    val tint = mutableStateOf(Color.Red)
+    val versions = ArrayList<Pair<ByteArray, RcCapturedChanges>>()
+    withTimeout(30_000) {
+      session { session, render ->
+        session.setContent {
+          CompositionLocalProvider(LocalKeyedComponentIds provides true) {
+            RemoteColumn {
+              for (row in order) key(row) { Row(labels[row]) }
+              RemoteCanvas { drawRect(RemotePaint { color = RemoteColor(tint.value) }) }
+            }
+          }
+        }
+        suspend fun version() {
+          render()
+          val captured = RcCapturedChanges(session.keyedComponentIds, session.changedComponentIds)
+          versions += session.lastBytes to captured
+        }
+        version()
+        change { labels[2].value = "Changed" }
+        version()
+        change { tint.value = Color.Blue }
+        version()
+        change { order.add(0, order.removeAt(3)) }
+        version()
+        change { labels[1].value = "Row 0" }
+        version()
+        change { order.removeAt(1) }
+        version()
+      }
+    }
+    // Each edit leaves some keyed components alone: the hints skip something.
+    for ((_, captured) in versions.drop(1)) {
+      assertTrue(captured.keyedComponents.any { it !in captured.changedComponents }, "$captured")
+    }
+    for (step in 1 until versions.size) {
+      val a = RcWireIndex.of(versions[step - 1].first)
+      val b = RcWireIndex.of(versions[step].first)
+      val hinted = RcChangeset.derive(a, b, remap = true, versions[step].second)
+      assertContentEquals(b.bytes, RcChangeset.apply(a.bytes, hinted), "step $step")
+      assertContentEquals(RcChangeset.derive(a, b, remap = false), hinted, "step $step")
+    }
+  }
+
   private fun change(block: () -> Unit) {
     Snapshot.withMutableSnapshot(block)
   }
@@ -107,7 +163,7 @@ class RemoteDocumentSessionChangesTest {
           clock.sendFrame(++frame)
           delay(5)
         }
-        session.render(RemoteDocumentWriter(200, 200))
+        session.lastBytes = session.render(RemoteDocumentWriter(200, 200)).encodeToByteArray()
         return session.changedGroups
       }
       try {
@@ -119,3 +175,12 @@ class RemoteDocumentSessionChangesTest {
       }
     }
 }
+
+/** The bytes of the last render [RemoteDocumentSessionChangesTest]'s helper made. */
+private val lastBytesOf = java.util.WeakHashMap<RemoteDocumentSession, ByteArray>()
+
+private var RemoteDocumentSession.lastBytes: ByteArray
+  get() = lastBytesOf.getValue(this)
+  set(value) {
+    lastBytesOf[this] = value
+  }

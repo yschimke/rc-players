@@ -143,6 +143,22 @@ public class RemoteDocumentSession(
     public var changedGroups: Set<Long> = emptySet()
         private set
 
+    /**
+     * LOCAL PATCH (rc-players): the component ids the last [render] wrote for components with a
+     * composition key (`LocalKeyedComponentIds`), which keep their id from one render to the next.
+     */
+    public var keyedComponentIds: Set<Int> = emptySet()
+        private set
+
+    /**
+     * LOCAL PATCH (rc-players): the component ids the last [render] wrote for each component in
+     * [changedGroups], and for each component that contains one. Any other keyed component
+     * ([keyedComponentIds]) rendered what it rendered the time before, unless what it wrote depends
+     * on what the others did.
+     */
+    public var changedComponentIds: Set<Int> = emptySet()
+        private set
+
     // Every change applied while a render records, held until it knows what it read: such a change
     // may be to a state the render is reading for the first time, which the previous render's reads
     // cannot show. Null outside a render. Only a change to a state the render read makes it stale;
@@ -255,19 +271,29 @@ public class RemoteDocumentSession(
         composition.dispose()
     }
 
-    /** Every changed node's key, clearing each node's flag for the next render. */
+    /**
+     * Every changed node's key, and the component ids of the keyed nodes and of the changed ones
+     * and those containing them, clearing each node's flag for the next render.
+     */
     private fun takeChangedGroups(): Set<Long> {
         val keys = HashSet<Long>()
-        val pending = ArrayDeque<RemoteComposeNode>()
-        pending.add(rootNode)
-        while (pending.isNotEmpty()) {
-            val node = pending.removeFirst()
-            if (node.changed && node !== rootNode && node.compositeKey != 0L) {
-                keys += node.compositeKey
-            }
+        val keyed = HashSet<Int>()
+        val changedIds = HashSet<Int>()
+        fun visit(node: RemoteComposeNode): Boolean {
+            var changed = node.changed
             node.changed = false
-            pending.addAll(node.children)
+            if (changed && node !== rootNode && node.compositeKey != 0L) keys += node.compositeKey
+            for (child in node.children) if (visit(child)) changed = true
+            if (node !== rootNode) {
+                val id = node.componentIdForToken
+                if (node.compositeKey != 0L) keyed += id
+                if (changed) changedIds += id
+            }
+            return changed
         }
+        visit(rootNode)
+        keyedComponentIds = keyed
+        changedComponentIds = changedIds
         return keys
     }
 

@@ -58,10 +58,28 @@ public object RcChangeset {
     bytes.isNotEmpty() && bytes[0].toInt() == CHANGESET
 
   /** The changeset that makes [next] from [previous]. */
-  public fun derive(previous: RcWireIndex, next: RcWireIndex, remap: Boolean = true): ByteArray {
+  public fun derive(previous: RcWireIndex, next: RcWireIndex, remap: Boolean = true): ByteArray =
+    derive(previous, next, remap, captured = null)
+
+  /**
+   * [derive], with what the creator saw change ([RcCapturedChanges]) from [previous] to [next]: a
+   * component it says did not change is skipped without comparing it.
+   */
+  public fun derive(
+    previous: RcWireIndex,
+    next: RcWireIndex,
+    remap: Boolean,
+    captured: RcCapturedChanges?,
+  ): ByteArray {
     // Without [remap] (a player that cannot move ids) a renumbered operation is rewritten instead.
-    val remap = if (remap) rcIdRemap(previous, next) else RcIdRemap.Identity
-    return RcChangesetDerivation(RcGroupTree(previous, remap = remap), RcGroupTree(next), remap)
+    val remap =
+      if (remap && captured?.stableIds != true) rcIdRemap(previous, next) else RcIdRemap.Identity
+    return RcChangesetDerivation(
+        RcGroupTree(previous, remap = remap),
+        RcGroupTree(next),
+        remap,
+        captured,
+      )
       .derive()
   }
 
@@ -296,6 +314,7 @@ private class RcChangesetDerivation(
   private val a: RcGroupTree,
   private val b: RcGroupTree,
   private val remap: RcIdRemap,
+  private val captured: RcCapturedChanges?,
 ) {
   private val out = RcByteBuffer(64)
   private var pendingSkips = 0
@@ -386,6 +405,10 @@ private class RcChangesetDerivation(
 
   /** Previous item [i] becomes next item [j], which has its key. */
   private fun match(i: Int, j: Int) {
+    if (capturedUnchanged(j) && a.itemEnd[i] - i == b.itemEnd[j] - j) {
+      pendingSkips++
+      return
+    }
     if (sameItem(i, j)) {
       pendingSkips++
       return
@@ -404,6 +427,13 @@ private class RcChangesetDerivation(
     }
     op(RcChangeset.DOWN, 0)
     reconcile(a.items(i + 1, a.childrenEnd(i)), b.items(j + 1, b.childrenEnd(j)), topLevel = false)
+  }
+
+  /** Whether the creator says next item [j] is a component that did not change. */
+  private fun capturedUnchanged(j: Int): Boolean {
+    val captured = captured ?: return false
+    val component = rcComponentIdOfKey(b.key(j)) ?: return false
+    return captured.unchanged(component)
   }
 
   /** Whether previous leaf [i] can be rewritten into next leaf [j]: the same kind of operation. */
