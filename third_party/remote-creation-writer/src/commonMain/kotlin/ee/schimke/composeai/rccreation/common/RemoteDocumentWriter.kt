@@ -118,10 +118,12 @@ private constructor(
   private var lastComponentId = -1
   private var nextDataId = FirstDataId
   private var paintResetPending = true
-  private val textIds = mutableMapOf<String, Int>()
-  private val pathIds = mutableMapOf<PathKey, Int>()
+  // LOCAL PATCH (rc-players): keyed by [scoped], so under a data id scope a value is shared only
+  // within its scope.
+  private val textIds = mutableMapOf<Any, Int>()
+  private val pathIds = mutableMapOf<Any, Int>()
   private val namedIds = mutableMapOf<NamedKey, Int>()
-  private val textFromFloatIds = mutableMapOf<TextFromFloatKey, Int>()
+  private val textFromFloatIds = mutableMapOf<Any, Int>()
   private val bitmapUrlIds = mutableMapOf<String, Int>()
   private val inlineBitmapIds = mutableMapOf<List<Byte>, Int>()
   private val componentValueIds = mutableMapOf<Long, Int>()
@@ -234,6 +236,16 @@ private constructor(
   override fun dataIdScope(scope: Long) {
     idScope = scope
   }
+
+  // LOCAL PATCH (rc-players): a text, path or formatted number is shared only within the scope
+  // that declared it. Shared between components, it would be declared by whichever wrote it
+  // first, and a component that did not change would write different bytes when another one
+  // before it started to use the same value. A document that changes by changesets needs a
+  // component that did not change to write what it wrote before (rc-players' RC_CHANGESETS.md).
+  // Outside a scope, as upstream's: shared across the document.
+  private fun scoped(key: Any): Any = if (idScope == 0L) key else ScopedKey(idScope, key)
+
+  private data class ScopedKey(val scope: Long, val key: Any)
 
   private fun allocateId(): Int {
     if (idScope != 0L) {
@@ -1399,7 +1411,7 @@ private constructor(
 
   override fun createTextFromFloat(value: Float, before: Short, after: Short, flags: Int): Int {
     val key = TextFromFloatKey(value.toRawBits(), before.toInt(), after.toInt(), flags)
-    return textFromFloatIds.getOrPut(key) {
+    return textFromFloatIds.getOrPut(scoped(key)) {
       val id = newId()
       declaration(TextFromFloat, id, inBody(value))
       wire.writeInt(id)
@@ -1694,7 +1706,7 @@ private constructor(
 
   override fun addPathData(pathData: FloatArray, winding: Int): Int {
     checkWinding(winding)
-    return pathIds.getOrPut(PathKey(pathData, winding)) {
+    return pathIds.getOrPut(scoped(PathKey(pathData, winding))) {
       val id = newId()
       declaration(DataPath, id, inBody(pathData))
       wire.writeInt(id or (winding shl 24))
@@ -2408,7 +2420,7 @@ private constructor(
     (first.toLong() shl 32) or (second.toLong() and 0xffffffffL)
 
   private fun textId(value: String): Int =
-    textIds.getOrPut(value) {
+    textIds.getOrPut(scoped(value)) {
       val id = newId()
       writeText(id, value)
       id

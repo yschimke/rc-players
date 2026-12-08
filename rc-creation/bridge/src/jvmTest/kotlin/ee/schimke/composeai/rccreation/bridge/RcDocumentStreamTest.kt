@@ -287,4 +287,41 @@ class RcDocumentStreamTest {
     }
     RcChangeset.summarize(changesets.single().changeset)
   }
+
+  /**
+   * A new item whose text an item after it already has: the new item declares the text for itself,
+   * and every other item writes what it wrote before. Shared, the text would move to the new item
+   * and the old item would be rewritten to read it there.
+   */
+  @Test
+  fun anInsertedItemSharingATextLeavesTheOtherItemsAlone() = runBlocking {
+    val items = mutableStateListOf(1 to "Apples", 2 to "Bread", 3 to "Cheese")
+    val upstream = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)
+    val player = RcStreamReceiver()
+    val stream =
+      rcDocumentStream(RemoteCreationDisplayInfo(400, 300, 160), upstream.receiveAsFlow()) {
+        RemoteColumn {
+          for ((id, label) in items) key(id) { RemoteBox { RemoteText(label.rs) } }
+        }
+      }
+    val changesets = ArrayList<RcStreamMessage.Changeset>()
+    withTimeout(30_000) {
+      val job = launch {
+        stream.collect { message ->
+          if (message is RcStreamMessage.Changeset) changesets += message
+          val update = player.receive(message)
+          update.upstream.forEach { upstream.send(it) }
+          player.ack(update)?.let { upstream.send(it) }
+        }
+      }
+      while (player.current?.texts()?.contains("Cheese") != true) delay(5)
+      items.add(0, 0 to "Bread")
+      while (player.current?.texts()?.size != 4) delay(5)
+      job.cancel()
+    }
+    assertEquals(listOf("Bread", "Apples", "Bread", "Cheese"), player.current?.texts())
+    val summary = RcChangeset.summarize(changesets.single().changeset)
+    assertTrue(summary.inserts > 0, "$summary")
+    assertEquals(0, summary.updates + summary.removes + summary.moves, "$summary")
+  }
 }

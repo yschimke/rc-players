@@ -23,6 +23,7 @@ public class ee/schimke/composeai/rccreation/compose/capture/RemoteComposeCreati
 	public final fun getCreationStateLongId (Lee/schimke/composeai/rccreation/compose/state/RemoteValue;)J
 	public final fun getCreationStateMaybeVariableFloat (Lee/schimke/composeai/rccreation/compose/state/RemoteValue;)I
 	public final fun getCurrentRenderingNode ()Lee/schimke/composeai/rccreation/compose/capture/RemoteComponentTokenProvider;
+	public final fun getDataIdScopeKey ()J
 	public fun getDocument ()Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;
 	public final fun getFloatArrayCache ()Ljava/util/HashMap;
 	public final fun getLastComponentId ()I
@@ -43,7 +44,9 @@ public class ee/schimke/composeai/rccreation/compose/capture/RemoteComposeCreati
 	public final fun recordScopedVariableKey (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)V
 	public final fun resetComponentIds ()V
 	public fun resolveComponentToken ()Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken;
+	public final fun scopedCacheKey (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;
 	public final fun setCurrentRenderingNode (Lee/schimke/composeai/rccreation/compose/capture/RemoteComponentTokenProvider;)V
+	public final fun setDataIdScopeKey (J)V
 	public fun setDocument (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;)V
 	public final fun setLastComponentId (I)V
 	public final fun setMeshExpressionLowering (Lee/schimke/composeai/rccreation/compose/state/MeshExpressionLowering;)V
