@@ -18,6 +18,7 @@ import ee.schimke.composeai.rccreation.common.RemoteWriter
 import ee.schimke.composeai.rccreation.compose.layout.RemoteCanvas
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposeApplier
+import ee.schimke.composeai.rccreation.compose.layout.RemoteComposeNode
 import ee.schimke.composeai.rccreation.compose.layout.RemoteLayoutDirection
 import ee.schimke.composeai.rccreation.compose.layout.RemoteRootNode
 import ee.schimke.composeai.rccreation.compose.state.RemoteBoolean
@@ -116,7 +117,31 @@ public class RemoteDocumentSession(
 
     // What the last render read, and while its own apply is notified, what it wrote. Replaced
     // whole, so the apply observer, on any thread, sees one render's sets or the next's.
-    @Volatile private var renderInputs = RenderInputs(emptySet(), emptySet())
+    @Volatile private var renderInputs = RenderInputs(emptySet(), emptySet(), emptyMap())
+
+    // Nodes a state their last render read has changed for, since: marked changed at the next
+    // render. Written from the apply observer, on any thread.
+    private val staleNodes = AtomicReference<Set<RemoteComposeNode>>(emptySet())
+
+    private fun markStale(nodes: Collection<RemoteComposeNode>) {
+        if (nodes.isEmpty()) return
+        while (true) {
+            val held = staleNodes.load()
+            if (staleNodes.compareAndSet(held, held + nodes)) return
+        }
+    }
+
+    /**
+     * LOCAL PATCH (rc-players): the composition keys of the components the last [render] may have
+     * written differently than the render before it, as Compose would recompose them: a component
+     * that is new, whose call site recomposed, whose children were inserted, removed or moved, or
+     * whose own render read a state that changed. Conservative: a component in it may have rendered
+     * the same. One outside it rendered the same, unless what it wrote depends on what the others
+     * did (ids shared between components). Keys are those of `LocalKeyedComponentIds`, so this is
+     * empty when it is off. The first render reports every component.
+     */
+    public var changedGroups: Set<Long> = emptySet()
+        private set
 
     // Every change applied while a render records, held until it knows what it read: such a change
     // may be to a state the render is reading for the first time, which the previous render's reads
@@ -131,7 +156,11 @@ public class RemoteDocumentSession(
                 return@registerApplyObserver
         }
         val inputs = renderInputs
-        if (changed.any { it in inputs.reads && it !in inputs.writes }) markRenderInputsChanged()
+        val stale = changed.filter { it in inputs.reads && it !in inputs.writes }
+        if (stale.isNotEmpty()) {
+            markStale(stale.flatMap { inputs.readers[it].orEmpty() })
+            markRenderInputsChanged()
+        }
     }
 
     private fun markRenderInputsChanged() {
@@ -178,28 +207,40 @@ public class RemoteDocumentSession(
         renderInputsChanged = false
         val reads = HashSet<Any>()
         val writes = HashSet<Any>()
+        // Which nodes read each state, for marking only those changed when it changes.
+        val readers = HashMap<Any, MutableSet<RemoteComposeNode>>()
+        for (node in staleNodes.exchange(emptySet())) node.changed = true
+        val remoteCanvas = RemoteCanvas(state)
+        remoteCanvas.renderingNode = rootNode
         val snapshot =
             Snapshot.takeMutableSnapshot(
-                readObserver = { reads += it },
+                readObserver = { value ->
+                    reads += value
+                    remoteCanvas.renderingNode?.let { readers.getOrPut(value) { HashSet() } += it }
+                },
                 writeObserver = { writes += it },
             )
         try {
             snapshot.enter {
-                val remoteCanvas = RemoteCanvas(state)
                 rootNode.render(state, remoteCanvas)
                 remoteCanvas.flush()
             }
+            changedGroups = takeChangedGroups()
             // The render's own writes are notified by its apply, below, and are no reason to
             // render again; a later change to one of them is.
-            renderInputs = RenderInputs(reads, writes)
+            renderInputs = RenderInputs(reads, writes, readers)
             val heldChanges = changedWhileRendering.exchange(null).orEmpty()
-            if (heldChanges.any { changed -> changed.any { it in reads && it !in writes } }) {
+            val stale = heldChanges.flatMap { changed ->
+                changed.filter { it in reads && it !in writes }
+            }
+            if (stale.isNotEmpty()) {
+                markStale(stale.flatMap { readers[it].orEmpty() })
                 markRenderInputsChanged()
             }
             // Only a render that wrote state applies. An apply also claims pending global writes,
             // and notifies them on this thread ahead of the recomposer that has to see them first.
             if (snapshot.hasPendingChanges()) snapshot.apply().check()
-            renderInputs = RenderInputs(reads, emptySet())
+            renderInputs = RenderInputs(reads, emptySet(), readers)
         } finally {
             changedWhileRendering.store(null)
             snapshot.dispose()
@@ -214,7 +255,27 @@ public class RemoteDocumentSession(
         composition.dispose()
     }
 
-    private class RenderInputs(val reads: Set<Any>, val writes: Set<Any>)
+    /** Every changed node's key, clearing each node's flag for the next render. */
+    private fun takeChangedGroups(): Set<Long> {
+        val keys = HashSet<Long>()
+        val pending = ArrayDeque<RemoteComposeNode>()
+        pending.add(rootNode)
+        while (pending.isNotEmpty()) {
+            val node = pending.removeFirst()
+            if (node.changed && node !== rootNode && node.compositeKey != 0L) {
+                keys += node.compositeKey
+            }
+            node.changed = false
+            pending.addAll(node.children)
+        }
+        return keys
+    }
+
+    private class RenderInputs(
+        val reads: Set<Any>,
+        val writes: Set<Any>,
+        val readers: Map<Any, Set<RemoteComposeNode>>,
+    )
 
     /**
      * Bitmaps written inline as PNG into whichever writer the current render uses, as

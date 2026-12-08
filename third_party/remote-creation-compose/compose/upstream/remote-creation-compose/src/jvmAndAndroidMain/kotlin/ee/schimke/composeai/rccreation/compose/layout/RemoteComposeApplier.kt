@@ -52,17 +52,22 @@ internal class RemoteComposeApplier(root: RemoteComposeNode) :
 
     override fun insertBottomUp(index: Int, instance: RemoteComposeNode) {
         current.children.add(index, instance)
+        // LOCAL PATCH (rc-players): a node whose children change renders differently.
+        current.changed = true
     }
 
     override fun remove(index: Int, count: Int) {
         current.children.remove(index, count)
+        current.changed = true
     }
 
     override fun move(from: Int, to: Int, count: Int) {
         current.children.move(from, to, count)
+        current.changed = true
     }
 
     override fun onClear() {
         root.children.clear()
+        root.changed = true
     }
 }
