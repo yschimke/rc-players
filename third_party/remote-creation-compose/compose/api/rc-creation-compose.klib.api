@@ -660,6 +660,8 @@ final class ee.schimke.composeai.rccreation.compose.capture/RemoteDocumentSessio
     final val profile // ee.schimke.composeai.rccreation.compose.capture/RemoteDocumentSession.profile|{}profile[0]
         final fun <get-profile>(): ee.schimke.composeai.rccreation.common/Profile // ee.schimke.composeai.rccreation.compose.capture/RemoteDocumentSession.profile.<get-profile>|<get-profile>(){}[0]
 
+    final var changedGroups // ee.schimke.composeai.rccreation.compose.capture/RemoteDocumentSession.changedGroups|{}changedGroups[0]
+        final fun <get-changedGroups>(): kotlin.collections/Set<kotlin/Long> // ee.schimke.composeai.rccreation.compose.capture/RemoteDocumentSession.changedGroups.<get-changedGroups>|<get-changedGroups>(){}[0]
     final var onChangesApplied // ee.schimke.composeai.rccreation.compose.capture/RemoteDocumentSession.onChangesApplied|{}onChangesApplied[0]
         final fun <get-onChangesApplied>(): kotlin/Function0<kotlin/Unit>? // ee.schimke.composeai.rccreation.compose.capture/RemoteDocumentSession.onChangesApplied.<get-onChangesApplied>|<get-onChangesApplied>(){}[0]
         final fun <set-onChangesApplied>(kotlin/Function0<kotlin/Unit>?) // ee.schimke.composeai.rccreation.compose.capture/RemoteDocumentSession.onChangesApplied.<set-onChangesApplied>|<set-onChangesApplied>(kotlin.Function0<kotlin.Unit>?){}[0]

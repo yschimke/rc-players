@@ -55,6 +55,12 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
     // 0 when it is off. See `keyedComponentId`.
     var compositeKey: Long = 0L
 
+    // LOCAL PATCH (rc-players): whether this node may render differently than at the last render:
+    // it is new, its call site recomposed, its children changed, or a state its own render read
+    // changed. A live session reports these ([RemoteDocumentSession.changedGroups]) and clears
+    // them after each render.
+    var changed: Boolean = true
+
     // LOCAL PATCH (rc-players): whether the writer follows this component with a content section
     // (`LayoutContent`); every layout does, an image does not.
     protected open val writesContentSection: Boolean = true
@@ -169,15 +175,30 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
             componentToken?.let { creationState.disableDirectComponentEmission(it) }
 
             if (!reversed) {
-                children.fastForEach { it.render(creationState, remoteCanvas) }
+                children.fastForEach { remoteCanvas.renderAs(it, creationState) }
             } else {
-                children.fastForEachReversed { it.render(creationState, remoteCanvas) }
+                children.fastForEachReversed { remoteCanvas.renderAs(it, creationState) }
             }
         } finally {
             componentToken?.let { creationState.endComponentContent(it) }
             creationState.currentRenderingNode = previousNode
             creationState.dataIdScope((previousNode as? RemoteComposeNode)?.compositeKey ?: 0L)
         }
+    }
+}
+
+// LOCAL PATCH (rc-players): renders [node] as the canvas's rendering node, so what its render reads
+// is its own.
+private fun RemoteCanvas.renderAs(
+    node: RemoteComposeNode,
+    creationState: RemoteComposeCreationState,
+) {
+    val owner = renderingNode
+    renderingNode = node
+    try {
+        node.render(creationState, this)
+    } finally {
+        renderingNode = owner
     }
 }
 
@@ -239,6 +260,8 @@ internal inline fun <T : RemoteComposeNode> RemoteComposeNode(
         set(remoteDensity) { this.remoteDensity = it }
         set(layoutDirection) { this.layoutDirection = it }
         set(compositeKey) { this.compositeKey = it }
+        // LOCAL PATCH (rc-players): runs whenever this call site recomposes.
+        reconcile { changed = true }
     }
 }
 
@@ -265,6 +288,8 @@ internal inline fun <T : RemoteComposeNode> RemoteComposeNode(
             set(layoutDirection) { this.layoutDirection = it }
             set(componentToken) { this.componentToken = it }
             set(compositeKey) { this.compositeKey = it }
+            // LOCAL PATCH (rc-players): runs whenever this call site recomposes.
+            reconcile { changed = true }
         },
     ) {
         CompositionLocalProvider(
