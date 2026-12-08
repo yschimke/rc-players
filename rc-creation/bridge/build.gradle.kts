@@ -48,6 +48,9 @@ kotlin {
       implementation(libs.ktor.server.cio)
       implementation(libs.ktor.server.websockets)
       implementation(libs.ktor.client.cio)
+      // `RcStreamInteractionTest` over gRPC (HTTP/2).
+      implementation(project(":rc-player-edit-stream-grpc"))
+      implementation(libs.grpc.netty.shaded)
     }
     commonMain.dependencies {
       api(project(":rc-creation-compose"))

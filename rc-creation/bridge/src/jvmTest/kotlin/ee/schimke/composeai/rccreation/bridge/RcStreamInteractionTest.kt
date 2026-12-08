@@ -22,12 +22,18 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
 import ee.schimke.composeai.rcplayer.editstream.RcStreamValue
+import ee.schimke.composeai.rcplayer.editstream.grpc.RcStreamGrpcService
+import ee.schimke.composeai.rcplayer.editstream.grpc.followRcStream
 import ee.schimke.composeai.rcplayer.protocol.RcHostNamedAction
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.runtime.RcClickActionBlock
 import ee.schimke.composeai.rcplayer.runtime.RcLinkedNode
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
+import io.grpc.Status
+import io.grpc.StatusException
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO as ClientCIO
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
@@ -42,6 +48,7 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
+import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
@@ -54,6 +61,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -69,14 +77,23 @@ import kotlinx.coroutines.withTimeoutOrNull
  * version the creator rendered last for its display, and that version shows exactly what the app's
  * state says.
  *
- * Run once with the players connected directly to the host and once through a WebSocket server and
- * client in between (docs/design/RC_STREAM.md, "Over a WebSocket").
+ * Run with the players connected directly to the host, through a WebSocket server and client in
+ * between (docs/design/RC_STREAM.md, "Over a WebSocket"), and through a gRPC server and channel
+ * over HTTP/2 (`:rc-player-edit-stream-grpc`).
  */
 @OptIn(ExperimentalRcCreationApi::class)
 class RcStreamInteractionTest {
-  @Test fun playersInteractDirectly() = interact(webSocket = false)
+  private enum class Transport {
+    DIRECT,
+    WEBSOCKET,
+    GRPC,
+  }
 
-  @Test fun playersInteractOverAWebSocket() = interact(webSocket = true)
+  @Test fun playersInteractDirectly() = interact(Transport.DIRECT)
+
+  @Test fun playersInteractOverAWebSocket() = interact(Transport.WEBSOCKET)
+
+  @Test fun playersInteractOverGrpc() = interact(Transport.GRPC)
 
   private class Task(val id: Int, name: String) {
     var name by mutableStateOf(name)
@@ -235,7 +252,8 @@ class RcStreamInteractionTest {
       RcStreamMessage.Display(400, 800, 1f, dark = true),
     )
 
-  private fun interact(webSocket: Boolean, steps: Int = 240, seed: Int = 11) = runBlocking {
+  private fun interact(via: Transport, steps: Int = 240, seed: Int = 11) = runBlocking {
+    val webSocket = via == Transport.WEBSOCKET
     val random = Random(seed)
     val app = App()
     repeat(3) { app.add() }
@@ -274,10 +292,34 @@ class RcStreamInteractionTest {
             }
           }
           .start(wait = false)
+    // Or a gRPC server (HTTP/2) and a channel to it, each message one `Frame`; a host that restarts
+    // fails its calls with UNAVAILABLE, and the player reconnects.
+    val grpcServer =
+      if (via != Transport.GRPC) null
+      else
+        NettyServerBuilder.forAddress(InetSocketAddress("127.0.0.1", 0))
+          .addService(
+            RcStreamGrpcService { name, upstream ->
+              if (name == "tasks") host.connect(upstream) else null
+            },
+          )
+          .build()
+          .start()
+    val grpcChannel = grpcServer?.let {
+      NettyChannelBuilder.forAddress("127.0.0.1", it.port).usePlaintext().build()
+    }
     val client = if (webSocket) HttpClient(ClientCIO) { install(ClientWebSockets) } else null
     val port = server?.engine?.resolvedConnectors()?.first()?.port
     val transport: (Flow<RcStreamMessage.Upstream>) -> Flow<RcStreamMessage.Downstream> =
-      if (!webSocket) { up -> host.connect(up) }
+      if (via == Transport.DIRECT) { up -> host.connect(up) }
+      else if (via == Transport.GRPC)
+        { up ->
+          grpcChannel!!.followRcStream("tasks", up).catch { failure ->
+            // A drop: the creator restarted. The player reconnects as it does after any drop.
+            if ((failure as? StatusException)?.status?.code != Status.Code.UNAVAILABLE)
+              throw failure
+          }
+        }
       else
         { up ->
           channelFlow {
@@ -397,6 +439,8 @@ class RcStreamInteractionTest {
       players.forEach { it.job?.join() }
     }
     client?.close()
+    grpcChannel?.shutdownNow()
+    grpcServer?.shutdownNow()
     server?.stop(100, 1_000)
     hostScope.cancel()
 
@@ -407,7 +451,7 @@ class RcStreamInteractionTest {
         "${player.name} was told the document ended",
       )
       println(
-        "INTERACTION ${if (webSocket) "websocket" else "direct"} ${player.name}: " +
+        "INTERACTION ${via.name.lowercase()} ${player.name}: " +
           "${player.changesets} changesets, ${player.documents} documents, ${restarts.get()} restarts",
       )
       // A player is sent the document whole when it first connects, and never after: not when

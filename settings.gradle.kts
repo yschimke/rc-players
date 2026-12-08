@@ -225,6 +225,12 @@ include(":rc-player-edit-stream")
 
 project(":rc-player-edit-stream").projectDir = file("rc-player/edit-stream")
 
+// The stream session over gRPC: any gRPC transport, Android's binder included (`grpc-binder`), so a
+// player in one app follows a document another app creates. See docs/design/RC_STREAM.md.
+include(":rc-player-edit-stream-grpc")
+
+project(":rc-player-edit-stream-grpc").projectDir = file("rc-player/edit-stream-grpc")
+
 // The edit stream's replay as a browser Wasm module, for pages that play with the TypeScript
 // player. Not a Maven library: `:remote-compose-edits-js-dist` publishes its files.
 include(":rc-player-edit-stream-js")

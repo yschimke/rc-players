@@ -1,0 +1,20 @@
+public final class ee/schimke/composeai/rcplayer/editstream/grpc/RcStreamGrpc {
+	public static final field INSTANCE Lee/schimke/composeai/rcplayer/editstream/grpc/RcStreamGrpc;
+	public static final field SERVICE Ljava/lang/String;
+	public final fun getDOCUMENT ()Lio/grpc/Metadata$Key;
+	public final fun getFOLLOW ()Lio/grpc/MethodDescriptor;
+	public final fun getSERVICE_DESCRIPTOR ()Lio/grpc/ServiceDescriptor;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/grpc/RcStreamGrpcKt {
+	public static final fun followRcStream (Lio/grpc/Channel;Ljava/lang/String;Lkotlinx/coroutines/flow/Flow;Lio/grpc/CallOptions;)Lkotlinx/coroutines/flow/Flow;
+	public static synthetic fun followRcStream$default (Lio/grpc/Channel;Ljava/lang/String;Lkotlinx/coroutines/flow/Flow;Lio/grpc/CallOptions;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
+	public static final fun playRcStream (Lio/grpc/Channel;Ljava/lang/String;Lee/schimke/composeai/rcplayer/editstream/RcStreamReceiver;Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display;Lio/grpc/CallOptions;Lkotlin/jvm/functions/Function1;)Lkotlinx/coroutines/flow/Flow;
+	public static synthetic fun playRcStream$default (Lio/grpc/Channel;Ljava/lang/String;Lee/schimke/composeai/rcplayer/editstream/RcStreamReceiver;Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display;Lio/grpc/CallOptions;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/grpc/RcStreamGrpcService : io/grpc/BindableService {
+	public fun <init> (Lkotlin/jvm/functions/Function2;)V
+	public fun bindService ()Lio/grpc/ServerServiceDefinition;
+}
+

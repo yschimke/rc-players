@@ -285,6 +285,44 @@ It must also work one way, because some channels are one way. That is what `Star
 and keyframes are for. Upstream stays deliberately small: it never carries document content, and
 the creator never waits on it for correctness. Only back-pressure waits on acks.
 
+## Over gRPC and Android's binder
+
+`:rc-player-edit-stream-grpc` carries the session as a gRPC service, `rc.stream.v1.RcStream`
+([`rc_stream.proto`](../../rc-player/edit-stream-grpc/rc_stream.proto)), so any gRPC transport
+carries it: HTTP/2 between machines, in-process, and on Android the binder between apps
+(`grpc-binder`).
+
+- **One call, one stream.** `Follow` is a bidirectional call per player; each message is a `Frame`
+  whose only field is one protocol message, exactly the bytes a WebSocket binary message carries.
+  The `rc-document` request header names the document, as a WebSocket's path does.
+- **Status codes are the close codes:**
+  - OK after `End`;
+  - UNAVAILABLE when the creator went away without one (a drop: the player reconnects and resumes
+    with `Hello(held)`);
+  - NOT_FOUND for a document the server does not have;
+  - INVALID_ARGUMENT for no header, or a frame that does not decode.
+- **No generated code.** The methods are described by hand, and the `Frame` codec is the `.proto`'s
+  wire format, so a client in another language generates its stubs from the file.
+- **Kotlin.**
+  - `RcStreamGrpcService { name, upstream -> hosts[name]?.connect(upstream) }` serves an
+    `RcDocumentHost`.
+  - `Channel.followRcStream(name, upstream)` is one call.
+  - `Channel.playRcStream(name, receiver)` is a player that reconnects after a drop and acknowledges
+    each version its collector takes.
+- **The binder.**
+  - A creator's `Service` returns `RcStreamBinderServer(service, grpcService).onBind()` from
+    `onBind`.
+  - A player in another app makes `context.rcStreamBinderChannel(component, policy)` and follows as
+    over any channel.
+  - Both ends' security policies decide who may talk to whom: only the same app by default; name
+    the other app by its signature to allow it.
+
+`RcStreamGrpcTest` follows a creator in-process and over HTTP/2, resumes after a dropped call with
+no whole document, and gets NOT_FOUND for an unknown document. `RcStreamBinderTest` binds a player
+to a creator `Service` under Robolectric and follows it over the binder. `RcStreamInteractionTest`
+runs its 240 steps over gRPC as well: through 11 creator restarts, each player is sent one whole
+document, when it first connects.
+
 ## Kotlin
 
 ### Modules

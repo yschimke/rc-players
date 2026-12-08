@@ -2,6 +2,9 @@
 # Keep Coil's Compose/Skiko requirements aligned with the player's CMP line.
 coil = "3.6.3"
 ktor = "3.6.2"
+# gRPC for `:rc-player-edit-stream-grpc`: the RC stream over any gRPC transport, Android binder included.
+grpc = "1.86.0"
+grpc-kotlin = "1.5.0"
 # Held at 2.4.0: CodeQL's Kotlin extractor doesn't support 2.4.10 yet — it aborts with
 # `Kotlin version too new`, which fails the `Analyze (java-kotlin)` job as a configuration error
 # and leaves the repo's main language unscanned. Bump once the CodeQL bundle catches up (the
@@ -222,6 +225,12 @@ composeai-contracts = "3.48.0"
 composeai-preview-daemon = "3.30.2"
 
 [libraries]
+grpc-api = { module = "io.grpc:grpc-api", version.ref = "grpc" }
+grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }
+grpc-kotlin-stub = { module = "io.grpc:grpc-kotlin-stub", version.ref = "grpc-kotlin" }
+grpc-inprocess = { module = "io.grpc:grpc-inprocess", version.ref = "grpc" }
+grpc-netty-shaded = { module = "io.grpc:grpc-netty-shaded", version.ref = "grpc" }
+grpc-binder = { module = "io.grpc:grpc-binder", version.ref = "grpc" }
 # `third_party/remote-generator`'s compile classpath, at the versions androidx-main builds it with.
 remote-generator-annotation = { module = "androidx.annotation:annotation", version = "1.11.0" }
 remote-generator-javapoet = { module = "com.squareup:javapoet", version = "1.13.0" }
