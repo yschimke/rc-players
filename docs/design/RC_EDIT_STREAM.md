@@ -1,5 +1,9 @@
 # Edit streams: a document as edits from the one before it
 
+> **Superseded** by [RC_CHANGESETS.md](RC_CHANGESETS.md) and [RC_STREAM.md](RC_STREAM.md):
+> changesets replace these byte edits as the stream's one encoding, and this document goes when
+> the byte edits do.
+
 **Status:** implemented in `rc-player-edit-stream` (encoding and replay), `rc-player-edit`
 (derivation) and `rc-player-compose` (`RcLiveDocument`). The `.rc` format is unchanged: every
 version a stream makes is an ordinary document, byte for byte the one the sender wrote.
