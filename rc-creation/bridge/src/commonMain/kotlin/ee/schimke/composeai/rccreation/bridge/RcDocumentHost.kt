@@ -188,12 +188,21 @@ internal constructor(
     val wake = Channel<Unit>(Channel.CONFLATED)
     val outbound = Mutex()
     // Made and sent under one lock, so messages leave in the order the sender numbered them.
-    // False once the batch ended the stream.
+    // False once the stream has ended: nothing follows `End`, whichever of the player's upstream
+    // and the document's changes reached it first.
+    var ended = false
     suspend fun deliver(messages: () -> List<RcStreamMessage.Downstream>): Boolean =
       outbound.withLock {
+        if (ended) return@withLock false
         val batch = withContext(thread) { messages() }
-        batch.forEach { send(it) }
-        batch.none { it is RcStreamMessage.End }
+        for (message in batch) {
+          send(message)
+          if (message is RcStreamMessage.End) {
+            ended = true
+            break
+          }
+        }
+        !ended
       }
     var on: Variant
     var sender: RcStreamSender
@@ -238,7 +247,8 @@ internal constructor(
         if (deliver { sender.start() }) {
           for (signal in wake) if (!deliver { sender.pending() }) break
         }
-        reader?.cancel()
+        // Between batches: the reader may be sending the one that ends the stream.
+        outbound.withLock { reader?.cancel() }
         gone.cancel()
       }
     } finally {
@@ -350,6 +360,9 @@ internal constructor(
    * others (those being composed for, then those left most recently). Players that come back to the
    * restarted creator get a changeset from the version they hold, whichever display it was made
    * for; one whose version was not kept gets a whole document. Throws if the document is closed.
+   *
+   * A version rendered after the save is not in it, and a player may already hold it: stop the host
+   * first (cancel its scope), then save.
    */
   public suspend fun save(): ByteArray =
     withContext(thread) {

@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -104,6 +105,8 @@ class RcStreamInteractionTest {
     val tasks = mutableStateListOf<Task>()
     var count by mutableIntStateOf(0)
     val nextId = AtomicInteger()
+    /** How many of the players' taps the content has handled. */
+    val handled = AtomicInteger()
 
     fun add() {
       val id = nextId.getAndIncrement()
@@ -136,8 +139,16 @@ class RcStreamInteractionTest {
     val bridge = LocalRcHostBridge.current
     val display = LocalRcStreamDisplay.current
     val columns = if ((display?.widthPx ?: 400) >= 600) 2 else 1
-    val add = bridge.action("add") { app.add() }
-    val increment = bridge.action("increment") { app.count++ }
+    val add =
+      bridge.action("add") {
+        app.add()
+        app.handled.incrementAndGet()
+      }
+    val increment =
+      bridge.action("increment") {
+        app.count++
+        app.handled.incrementAndGet()
+      }
     RemoteColumn {
       RemoteText(app.title(display).rs)
       RemoteBox(RemoteModifier.clickable(increment)) { RemoteText("Count ${app.count}".rs) }
@@ -151,8 +162,16 @@ class RcStreamInteractionTest {
   @Composable
   private fun TaskRow(app: App, task: Task) {
     val bridge = LocalRcHostBridge.current
-    val toggle = bridge.action("toggle-${task.id}") { task.done = !task.done }
-    val remove = bridge.action("remove-${task.id}") { app.tasks.remove(task) }
+    val toggle =
+      bridge.action("toggle-${task.id}") {
+        task.done = !task.done
+        app.handled.incrementAndGet()
+      }
+    val remove =
+      bridge.action("remove-${task.id}") {
+        app.tasks.remove(task)
+        app.handled.incrementAndGet()
+      }
     RemoteRow {
       RemoteBox(RemoteModifier.clickable(toggle)) { RemoteText(app.label(task).rs) }
       RemoteBox(RemoteModifier.clickable(remove).padding(2.rf)) { RemoteText("x".rs) }
@@ -372,25 +391,28 @@ class RcStreamInteractionTest {
       repeat(steps) { step ->
         val player = players[random.nextInt(players.size)]
         val ids = Snapshot.withMutableSnapshot { app.tasks.map { it.id } }
+        val handled = app.handled.get()
+        var tapped = false
         val what =
           (when (random.nextInt(100)) {
-              in 0..14 -> "${player.name} taps add".also { player.tap("add") }
+              in 0..14 -> "${player.name} taps add".also { tapped = player.tap("add") }
               in 15..34 ->
                 ids.randomOrNull(random)?.let { id ->
-                  "${player.name} toggles $id".also { player.tap("toggle-$id") }
+                  "${player.name} toggles $id".also { tapped = player.tap("toggle-$id") }
                 } ?: "nothing to toggle"
               in 35..44 ->
                 if (ids.size > 1) {
                   val id = ids.random(random)
-                  "${player.name} removes $id".also { player.tap("remove-$id") }
+                  "${player.name} removes $id".also { tapped = player.tap("remove-$id") }
                 } else "nothing to remove"
-              in 45..54 -> "${player.name} taps increment".also { player.tap("increment") }
+              in 45..54 -> "${player.name} taps increment".also { tapped = player.tap("increment") }
               in 55..64 ->
                 ids.randomOrNull(random)?.let { id ->
                   "the creator renames $id"
                     .also {
                       Snapshot.withMutableSnapshot {
-                        app.tasks.first { it.id == id }.name = "Renamed ${random.nextInt(1000)}"
+                        app.tasks.firstOrNull { it.id == id }?.name =
+                          "Renamed ${random.nextInt(1000)}"
                       }
                     }
                 } ?: "nothing to rename"
@@ -413,9 +435,10 @@ class RcStreamInteractionTest {
                 "${player.name} drops off and comes back"
               }
               else -> {
-                // The creator restarts, continuing its stream; its players' connections drop.
+                // The creator restarts, continuing its stream; its players' connections drop. It
+                // stops before it saves, so no version it sends is missing from what it saved.
+                hostScope.coroutineContext.job.cancelAndJoin()
                 val saved = host.save()
-                hostScope.cancel()
                 players.forEach { it.disconnect() }
                 hostScope = CoroutineScope(coroutineContext + Job())
                 host =
@@ -431,6 +454,12 @@ class RcStreamInteractionTest {
               }
             })
             .also { w -> players.forEach { it.step = "$step $w" } }
+        // A tap reaches the content as an event: wait for it to be handled, so the step's checks
+        // and the next step see what it did.
+        if (tapped) {
+          withTimeoutOrNull(20_000) { while (app.handled.get() == handled) delay(5) }
+            ?: fail("After step $step: $what, the content never handled the tap")
+        }
         settle("step $step: $what")
       }
 
