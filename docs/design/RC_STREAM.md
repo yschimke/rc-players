@@ -114,7 +114,7 @@ Creator to player (**downstream**):
 | `0x01` | `Start` | `version`, `u64 stream`, `flags` | A new stream. `stream` is random per creator stream, so a restarted creator is a new stream. `flags & 1`: one-way (no upstream will be read). |
 | `0x02` | `Document` | `seq`, `u64 to`, `bytes document` | A whole version. Always valid whatever the player holds. |
 | `0x03` | `Changeset` | `seq`, `u64 from`, `u64 to`, `bytes changeset` | The version `to`, as a changeset ([RC_CHANGESETS.md](RC_CHANGESETS.md)) against `from`. |
-| `0x04` | `End` | `reason` | The creator stops. 0: done, 1: error, 2: replaced. |
+| `0x04` | `End` | `reason` | The stream is over for good and cannot be resumed. 0: done (the last version is the document's final state), 1: error, 2: replaced, 3: gone (the document no longer exists). |
 
 Player to creator (**upstream**):
 
@@ -137,8 +137,9 @@ never keeps a history: a player holds one version, so there is one candidate.
 
 ### The creator's end
 
-The creator keeps the last few versions it sent, about 4, indexed and keyed by hash. For each player
-it keeps:
+The creator keeps the versions it made, the newest whole and the rest as the changesets between
+them, up to `ringSize` versions (default 64) and `historyBytes` (default 1 MiB), whether or not a
+player is connected ([Gaps and closing](#gaps-and-closing)). For each player it keeps:
 
 - `sent`: the last version it sent;
 - `acked`: the last version the player acknowledged;
@@ -152,7 +153,7 @@ Its rules:
   and keep only the newest version. When an ack arrives, send a changeset from `sent` to the newest
   version. A changeset can be derived between any two versions, so a slow player skips the versions in
   between at no extra cost.
-- **`Hello` or `Resync`.** If `held` is in the ring, send `Changeset(from = held)`; otherwise send
+- **`Hello` or `Resync`.** If `held` is still kept, send `Changeset(from = held)`; otherwise send
   `Document`. A new connection is a `Hello`, so reconnects, page reloads and evicted players all
   take this path.
 - **`Display`.** The version depends on the display, so render again for the new one and send it
@@ -170,6 +171,8 @@ The player keeps `stream`, `held` (the version it shows) and the last `seq` it a
 
 - **`Start`.** A different `stream` means the old version is from another creator: `held` becomes
   0, and the player sends `Hello(stream, held = 0)`.
+- **`End`.** The stream is over: keep showing the version held, apply nothing more of it, and name
+  it in no later `Hello`. Do not reconnect.
 - **`Document`.** Always apply it.
 - **`Changeset`.** Apply only if `seq` is above the last applied and `from == held`. A gap in
   `seq` is not a miss: `from` names the base, so the creator's recovery answer
@@ -198,6 +201,45 @@ or a whole document.
 | A changeset failed to apply | Applying throws | `Resync(held, 2)` → `Document` (the creator sends a whole document for reason 2) |
 | A slow player | — | The creator coalesces: one changeset from `acked` to the newest |
 | A one-way channel with a broken player | — | The next keyframe |
+
+### Gaps and closing
+
+A document can change while no player follows it: a server keeps a screen live for whoever opens it
+next, or a player's connection drops for a minute. The creator decides, per player that comes back,
+between catching it up with an edit and sending the document again.
+
+- **What is kept.** Every version, with or without players, as the changeset from the one before:
+  many small edits cost what they changed, where a few whole documents would cost the document each
+  time. The oldest kept version is whole. Past `ringSize` versions or `historyBytes`, the oldest
+  are dropped (the next oldest is made whole by applying its changeset). Not by time: a long quiet
+  gap costs nothing, and a server that wants a time limit calls `forgetHistory()`.
+- **Coming back.** A player's `Hello(held)` names one version. If it is kept, the creator makes it
+  whole again and sends **one** changeset from it to the newest, derived from those two documents,
+  never the changesets between chained: what changed and changed back is not sent, and a value
+  edited fifty times is sent once. If the changeset would be larger than the newest document, or
+  `held` is no longer kept, it sends the document instead. So the choice between buffering edits
+  and sending a whole document is made when the player returns, on the bytes it would cost.
+- **What the creator saw change** over the versions between is merged (`RcCapturedChanges.then`: a
+  component is unchanged only if it was in every one), so the merged edit skips the same
+  components a single one would. It is a hint, checked before it is sent
+  (`RcChangeset.deriveChecked`): if it does not make the newest version, ids may have moved, and
+  then every component is compared.
+- **A slow player** is the same case without a disconnect: the creator does not queue a message
+  per version, it sends one changeset from what the player acknowledged when it is ready
+  (`RcStreamSender.pending`).
+- **Closing.** `End` means the stream is over for good. The player keeps what it shows, but it
+  names it in no later `Hello` (a `Start` of the same stream after `End` is a new stream), and
+  does not reconnect. A connection that closes **without** `End` is a drop, and may be resumed. A
+  creator that closes a document sends `End` to every player; a player that connects afterwards
+  gets `Start` and `End` at once; and every version kept is dropped. `End(3)` (gone) is also what a
+  server answers for a document it no longer has.
+
+In Kotlin, `CoroutineScope.rcDocumentHost(display) { content }` is a document that outlives its
+players: it composes in the scope whether or not anyone is connected, `connect(upstream)` is one
+player's stream of messages, and `close(reason)` ends it for every player. `rcDocumentStream` is
+still the one-player form that lives as long as its collection. Without Compose, `RcStreamSource`
+does the same: `update` a version, `pending()` per sender when its transport can take more, and
+`close`.
 
 ### Should it be bidirectional?
 
@@ -250,7 +292,9 @@ public fun rcDocumentStream(
 - **Conflated.** Versions are rendered on demand. While the sender is blocked on back-pressure,
   changes only mark the session dirty, and the next render covers all of them.
 - **One player per collection.** A server with many players shares one `RcStreamSource` (the session, the ring and the changeset cache) and opens one `RcStreamSender` per player:
-  `source.connect(upstream): Flow<Downstream>`. `rcDocumentStream` is that with a single player.
+  `rcDocumentHost(display) { content }.connect(upstream): Flow<Downstream>`, which also keeps the
+  document live with no player connected ([Gaps and closing](#gaps-and-closing)).
+  `rcDocumentStream` is a single player's.
 
 A creator without Compose (the simulator's transcoder, a server writing with `RemoteComposeWriter`)
 uses `RcStreamSource` directly: it publishes each document it writes, and each sender says what to

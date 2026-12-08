@@ -137,7 +137,7 @@ public fun rcDocumentStream(
  * cancelled. Renders are conflated: a version is rendered after a batch of changes is applied, or
  * when a state only a render reads changes, and a slow [publish] skips the versions in between.
  */
-private suspend fun compose(
+internal suspend fun compose(
   display: RemoteCreationDisplayInfo,
   profile: Profile,
   encodePng: ((ImageBitmap) -> ByteArray?)?,

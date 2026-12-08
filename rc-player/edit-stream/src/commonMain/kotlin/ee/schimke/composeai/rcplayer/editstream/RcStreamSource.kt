@@ -13,10 +13,16 @@ import kotlin.random.Random
 /** How a creator's end of a stream behaves; see docs/design/RC_STREAM.md. */
 public data class RcStreamOptions(
   /**
-   * How many recent versions a creator keeps, to send a changeset from whichever one a player
-   * holds.
+   * How many versions before the newest a creator keeps, so a player holding one of them, even one
+   * that was away while many were made, gets one changeset from it to the newest.
    */
-  val ringSize: Int = 4,
+  val ringSize: Int = 64,
+  /**
+   * The most bytes the kept versions may take. All but the newest are kept as the changesets
+   * between them, so many small edits fit where a few whole documents would not. A player holding a
+   * version that no longer fits gets a whole document. 0 keeps the newest version only.
+   */
+  val historyBytes: Int = 1 shl 20,
   /** Unacknowledged messages a player may have before the creator waits and coalesces. */
   val maxInFlight: Int = 2,
   /** One-way streams: a whole document at least this often, in versions. */
@@ -26,9 +32,18 @@ public data class RcStreamOptions(
 )
 
 /**
- * The creator's end of a stream, shared by every player of it: the newest version, the last few
+ * The creator's end of a stream, shared by every player of it: the newest version, the versions
  * before it (by [RcWireIndex.contentHash64]) and the changesets already derived between them.
  * [publish] each version as it is made, and [connect] one [RcStreamSender] per player.
+ *
+ * Versions are kept with no player connected, so a player that comes back after a gap gets one
+ * changeset from the version it holds to the newest, however many were made in between: the
+ * changeset between two versions is derived from the two, never by chaining the ones between. What
+ * is kept is bounded by [RcStreamOptions.ringSize] and [RcStreamOptions.historyBytes], not by time;
+ * [forgetHistory] drops it, for a document nobody has followed for long.
+ *
+ * [close] ends the stream for good: every player is told, with [RcStreamMessage.End], and none can
+ * resume it.
  *
  * Not thread-safe: a creator drives its source and senders from one thread or under one lock.
  */
@@ -37,16 +52,30 @@ public class RcStreamSource(
   /** This stream's id; random, so a restarted creator is a new stream. */
   public val stream: Long = Random.nextLong().let { if (it == 0L) 1L else it },
 ) {
-  private val ring = LinkedHashMap<Long, RcWireIndex>()
+  /** The oldest version kept, whole; every later one is a [Step] from the one before. */
+  private var base: RcWireIndex? = null
+  private val steps = ArrayDeque<Step>()
+  private var stepBytes = 0L
+  /** Versions made whole again from [base] and [steps], most recently used last. */
+  private val materialized = LinkedHashMap<Long, RcWireIndex>()
   private val cache = LinkedHashMap<ChangesetKey, ByteArray?>()
-
-  /** Per version in the ring, the version before it and what the creator saw change since. */
-  private val captured = HashMap<Long, Pair<Long, RcCapturedChanges>>()
   private val senders = ArrayList<RcStreamSender>()
 
   /** The newest version, or null before the first [publish]. */
   public var latest: RcWireIndex? = null
     private set
+
+  /** The [RcStreamMessage.End] reason the stream was closed with, or null while it is open. */
+  public var closed: Int? = null
+    private set
+
+  /** How many versions are kept, the newest included. */
+  public val keptVersions: Int
+    get() = if (base == null) 0 else steps.size + 1
+
+  /** The bytes the kept versions take: the oldest whole, the rest as changesets. */
+  public val keptBytes: Long
+    get() = (base?.bytes?.size ?: 0) + stepBytes
 
   /**
    * Makes [document] the newest version and returns, per connected sender, what to send it now
@@ -72,19 +101,62 @@ public class RcStreamSource(
   public fun publish(
     document: RcWireIndex,
     captured: RcCapturedChanges?,
-  ): Map<RcStreamSender, List<Downstream>> {
+  ): Map<RcStreamSender, List<Downstream>> =
+    if (update(document, captured)) senders.associateWith { it.pending() } else emptyMap()
+
+  /**
+   * Makes [document] the newest version, as [publish] does, without asking the senders what to
+   * send: each says so from [RcStreamSender.pending] when its player is ready for more, so a player
+   * that reads slowly gets one changeset to the newest rather than one per version. Returns false
+   * when [document] is the newest version already.
+   */
+  public fun update(document: RcWireIndex, captured: RcCapturedChanges? = null): Boolean {
+    check(closed == null) { "The stream is closed" }
     val previous = latest
-    if (previous?.bytes?.contentEquals(document.bytes) == true) return emptyMap()
+    if (previous?.bytes?.contentEquals(document.bytes) == true) return false
     latest = document
-    val hash = document.contentHash64
-    ring.remove(hash)
-    ring[hash] = document
-    this.captured.remove(hash)
-    if (previous != null && captured != null) {
-      this.captured[hash] = previous.contentHash64 to captured
+    remember(document)
+    if (previous == null || options.historyBytes <= 0) {
+      restart(document)
+      return true
     }
-    while (ring.size > options.ringSize) this.captured.remove(ring.keys.first().also(ring::remove))
-    return senders.associateWith { it.onPublished() }
+    // The step from the version before, which is also what a player on it is sent next.
+    val step = changeset(previous, document, remap = true, captured = captured, cap = false)!!
+    steps.addLast(Step(document.contentHash64, step, captured))
+    stepBytes += step.size
+    trim()
+    return true
+  }
+
+  /** Keeps the newest version only: a player holding any other gets a whole document. */
+  public fun forgetHistory() {
+    latest?.let(::restart)
+  }
+
+  /**
+   * Ends the stream for good with [reason] ([RcStreamMessage.END_DONE] …): returns, per connected
+   * sender, the [RcStreamMessage.End] to send it, after which it sends nothing. A sender connected
+   * later starts and ends at once. What was kept is dropped: nothing can resume the stream.
+   */
+  public fun close(
+    reason: Int = RcStreamMessage.END_DONE,
+  ): Map<RcStreamSender, List<Downstream>> {
+    end(reason)
+    return senders.associateWith { it.pending() }
+  }
+
+  /**
+   * Ends the stream, as [close] does, without asking the senders what to send: each says so from
+   * [RcStreamSender.pending]. A later call keeps the first [reason].
+   */
+  public fun end(reason: Int = RcStreamMessage.END_DONE) {
+    if (closed != null) return
+    closed = reason
+    base = null
+    steps.clear()
+    stepBytes = 0
+    materialized.clear()
+    cache.clear()
   }
 
   /**
@@ -100,40 +172,116 @@ public class RcStreamSource(
     senders -= sender
   }
 
-  /** The version [hash], if it is still in the ring. */
-  public fun version(hash: Long): RcWireIndex? = if (hash == 0L) null else ring[hash]
+  /** The version [hash], if it is still kept. */
+  public fun version(hash: Long): RcWireIndex? {
+    if (hash == 0L || base == null) return null
+    latest
+      ?.takeIf { it.contentHash64 == hash }
+      ?.let {
+        return it
+      }
+    materialized.remove(hash)?.let {
+      return it.also(::remember)
+    }
+    val at = indexOf(hash)
+    if (at < -1) return null
+    if (at == -1) return base
+    val table = RcSlotTable.of(base!!)
+    for (i in 0..at) table.apply(steps[i].changeset)
+    return table.index().also(::remember)
+  }
 
   /**
    * The changeset that makes [to] from [from], derived once per pair while the pair is cached; null
    * when it would be larger than [to] itself, which is then sent whole.
    */
-  internal fun changeset(from: RcWireIndex, to: RcWireIndex, remap: Boolean): ByteArray? {
+  internal fun changeset(from: RcWireIndex, to: RcWireIndex, remap: Boolean): ByteArray? =
+    changeset(from, to, remap, captured(from.contentHash64, to.contentHash64), cap = true)
+
+  private fun changeset(
+    from: RcWireIndex,
+    to: RcWireIndex,
+    remap: Boolean,
+    captured: RcCapturedChanges?,
+    cap: Boolean,
+  ): ByteArray? {
     val key = ChangesetKey(from.contentHash64, to.contentHash64, remap)
-    if (key in cache) {
-      val cached = cache.remove(key)
-      cache[key] = cached
-      return cached
-    }
-    // What the creator saw change applies only from the version it published just before.
-    val seen = captured[to.contentHash64]?.takeIf { it.first == from.contentHash64 }?.second
-    // Checked before it is used: what a component writes can depend on what another wrote before
-    // it (a paint carried over), so the creator can be wrong, and a one-way player cannot resync.
-    val hinted =
-      seen?.let { RcChangeset.derive(from, to, remap, it) }?.takeIf { makes(from, to, it) }
     val changeset =
-      (hinted ?: RcChangeset.derive(from, to, remap)).takeIf { it.size <= to.bytes.size }
+      if (key in cache) {
+        cache.remove(key)
+      } else {
+        // Checked before it is used: what a component writes can depend on what another wrote
+        // before it (a paint carried over), so the creator can be wrong, and a one-way player
+        // cannot resync.
+        RcChangeset.deriveChecked(from, to, remap, captured)
+      }
     cache[key] = changeset
     while (cache.size > options.changesetCacheSize) cache.remove(cache.keys.first())
-    return changeset
+    return if (cap) changeset?.takeIf { it.size <= to.bytes.size } else changeset
   }
 
-  private fun makes(from: RcWireIndex, to: RcWireIndex, changeset: ByteArray): Boolean =
-    runCatching {
-      RcChangeset.apply(from.bytes, changeset).contentEquals(to.bytes)
+  /**
+   * What the creator saw change from the version [from] to the version [to], over every version
+   * between them; null unless it said so for each.
+   */
+  private fun captured(from: Long, to: Long): RcCapturedChanges? {
+    val end = indexOf(to)
+    if (end < 0) return null
+    // The newest [from] before [to]: the changes between them are each step after it.
+    val start = indexOf(from, before = end) + 1
+    if (start < 0) return null
+    var merged: RcCapturedChanges? = null
+    for (i in start..end) {
+      val seen = steps[i].captured ?: return null
+      merged = merged?.then(seen) ?: seen
     }
-    .getOrDefault(false)
+    return merged
+  }
+
+  /**
+   * Where the version [hash] is: the index of its newest [Step] before [before], -1 for [base], or
+   * -2 when it is not kept.
+   */
+  private fun indexOf(hash: Long, before: Int = steps.size): Int {
+    for (i in before - 1 downTo 0) if (steps[i].hash == hash) return i
+    return if (base?.contentHash64 == hash) -1 else -2
+  }
+
+  private fun restart(document: RcWireIndex) {
+    base = document
+    steps.clear()
+    stepBytes = 0
+    materialized.keys.retainAll { it == document.contentHash64 }
+  }
+
+  /** Drops the oldest versions while more are kept than [options] allow. */
+  private fun trim() {
+    val budget = options.historyBytes.toLong()
+    while (steps.isNotEmpty() && (steps.size > options.ringSize || keptBytes > budget)) {
+      val oldest = steps.removeFirst()
+      stepBytes -= oldest.changeset.size
+      val dropped = base!!.contentHash64
+      base =
+        materialized[oldest.hash]
+          ?: RcSlotTable.of(base!!).also { it.apply(oldest.changeset) }.index()
+      if (indexOf(dropped) < -1) materialized.remove(dropped)
+    }
+  }
+
+  private fun remember(version: RcWireIndex) {
+    materialized.remove(version.contentHash64)
+    materialized[version.contentHash64] = version
+    while (materialized.size > MATERIALIZED) materialized.remove(materialized.keys.first())
+  }
+
+  /** A version kept as the changeset from the one before, and what the creator saw change. */
+  private class Step(val hash: Long, val changeset: ByteArray, val captured: RcCapturedChanges?)
 
   private data class ChangesetKey(val from: Long, val to: Long, val remap: Boolean)
+
+  private companion object {
+    const val MATERIALIZED = 4
+  }
 }
 
 /**
@@ -157,6 +305,8 @@ internal constructor(
    * The version the player holds, as far as this end knows: what the next changeset starts from.
    */
   private var sent: RcWireIndex? = null
+  /** Whether this sender has sent [RcStreamMessage.End]: it sends nothing after it. */
+  private var ended = false
   private var sinceKeyframe = 0
   private var changesetBytesSinceKeyframe = 0L
 
@@ -164,12 +314,14 @@ internal constructor(
   public fun start(): List<Downstream> {
     started = true
     val start = Start(source.stream, oneWay)
+    if (source.closed != null) return listOf(start) + pending()
     return if (oneWay) listOf(start) + sendLatest() else listOf(start)
   }
 
   /** What to send after [message] from the player. */
   public fun onUpstream(message: Upstream): List<Downstream> {
-    if (!started || oneWay) return emptyList()
+    if (!started || oneWay || ended) return emptyList()
+    if (source.closed != null) return pending()
     when (message) {
       is Hello -> {
         greeted = true
@@ -196,8 +348,23 @@ internal constructor(
     source.disconnect(this)
   }
 
-  internal fun onPublished(): List<Downstream> =
-    if (!started || (!oneWay && !greeted)) emptyList() else sendLatest()
+  /**
+   * What to send now: a changeset or document to the newest version when the player is ready for
+   * one, or [RcStreamMessage.End] once the stream is closed; nothing otherwise. A transport that
+   * delivers slowly asks when it can take more, so its player skips the versions it missed.
+   */
+  public fun pending(): List<Downstream> {
+    if (!started || ended) return emptyList()
+    source.closed?.let { reason ->
+      ended = true
+      return listOf(RcStreamMessage.End(reason))
+    }
+    return if (!oneWay && !greeted) emptyList() else sendLatest()
+  }
+
+  /** Whether this sender has ended its player's stream: it will send nothing more. */
+  public val isEnded: Boolean
+    get() = ended
 
   private fun sendLatest(): List<Downstream> {
     val next = source.latest ?: return emptyList()

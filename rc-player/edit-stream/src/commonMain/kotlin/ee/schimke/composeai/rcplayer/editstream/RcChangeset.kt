@@ -83,6 +83,45 @@ public object RcChangeset {
       .derive()
   }
 
+  /**
+   * The changeset that makes [next] from [previous], for any two documents, checked to make it.
+   * [captured] (what the creator saw change between them, over any number of versions:
+   * [RcCapturedChanges.then]) is only a hint: it is tried first, then without its promise that ids
+   * kept their meaning (a structural change can move ids the creator did not see move), and when
+   * neither makes [next], every component is compared.
+   */
+  public fun deriveChecked(
+    previous: RcWireIndex,
+    next: RcWireIndex,
+    remap: Boolean = true,
+    captured: RcCapturedChanges? = null,
+  ): ByteArray {
+    if (captured != null) {
+      derive(previous, next, remap, captured)
+        .takeIf { makes(previous, next, it) }
+        ?.let {
+          return it
+        }
+      if (remap && captured.stableIds) {
+        val moved = RcCapturedChanges(captured.keyedComponents, captured.changedComponents, false)
+        derive(previous, next, remap, moved)
+          .takeIf { makes(previous, next, it) }
+          ?.let {
+            return it
+          }
+      }
+    }
+    return derive(previous, next, remap)
+  }
+
+  /** Whether [changeset] makes [next] from [previous]. */
+  internal fun makes(previous: RcWireIndex, next: RcWireIndex, changeset: ByteArray): Boolean =
+    try {
+      apply(previous.bytes, changeset).contentEquals(next.bytes)
+    } catch (e: RuntimeException) {
+      false
+    }
+
   /** [derive], for two documents' bytes. */
   public fun derive(previous: ByteArray, next: ByteArray): ByteArray =
     derive(RcWireIndex.of(previous), RcWireIndex.of(next))

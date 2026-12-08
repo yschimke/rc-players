@@ -210,6 +210,103 @@ class RcStreamSessionTest {
   }
 
   @Test
+  fun aPlayerAwayWhileManyVersionsWereMadeGetsOneChangesetToTheNewest() {
+    val s = Session()
+    s.publish(screen(3))
+    s.start()
+    s.sender.close() // The player leaves; the creator keeps going with nobody connected.
+    for (minute in 42..99) s.source.publish(screen(3, "10:$minute"))
+    assertEquals(59, s.source.keptVersions)
+    // Kept as the changesets between them: far less than 58 whole documents.
+    val whole = 58L * screen(3).size
+    assertTrue(s.source.keptBytes * 3 < whole, "kept ${s.source.keptBytes} of $whole bytes")
+    val before = s.received.size
+    s.sender = s.source.connect()
+    s.start()
+    s.assertHolds(screen(3, "10:99"))
+    val sent = s.received.drop(before).filter { it is Document || it is Changeset }
+    assertEquals(1, sent.size, "one message covers every version missed: $sent")
+    val changeset = assertIs<Changeset>(sent.single())
+    assertEquals(RcWireIndex.of(screen(3)).contentHash64, changeset.from)
+    assertTrue(changeset.changeset.size < screen(3).size)
+  }
+
+  @Test
+  fun aPlayerWhoseVersionNoLongerFitsTheHistoryGetsAWholeDocument() {
+    val budget = screen(3).size + 40 // The oldest version whole, and about one changeset.
+    val s = Session(source = RcStreamSource(RcStreamOptions(historyBytes = budget)))
+    s.publish(screen(3))
+    s.start()
+    s.sender.close()
+    for (minute in 42..60) s.source.publish(screen(3, "10:$minute"))
+    assertTrue(s.source.keptBytes <= budget)
+    assertTrue(s.source.keptVersions < 19)
+    s.reconnect()
+    s.assertHolds(screen(3, "10:60"))
+    assertIs<Document>(s.received.last())
+  }
+
+  @Test
+  fun forgettingTheHistorySendsAPlayerThatComesBackAWholeDocument() {
+    val s = Session()
+    s.publish(screen(3))
+    s.start()
+    s.sender.close()
+    s.source.publish(screen(3, "10:42"))
+    s.source.forgetHistory()
+    assertEquals(1, s.source.keptVersions)
+    s.reconnect()
+    s.assertHolds(screen(3, "10:42"))
+    assertIs<Document>(s.received.last())
+  }
+
+  @Test
+  fun anOlderVersionStillKeptIsMadeWholeAgainToStartFrom() {
+    val source = RcStreamSource()
+    val versions = (40..50).map { screen(3, "10:$it") }
+    versions.forEach { source.publish(it) }
+    for (version in versions) {
+      val hash = RcWireIndex.of(version).contentHash64
+      assertContentEquals(version, source.version(hash)?.bytes)
+    }
+    assertNull(source.version(RcWireIndex.of(screen(4)).contentHash64))
+  }
+
+  @Test
+  fun whatChangedOverSeveralVersionsIsWhatChangedInAny() {
+    val first = RcCapturedChanges(setOf(1, 2, 3), setOf(1))
+    val second = RcCapturedChanges(setOf(1, 2), setOf(2), stableIds = false)
+    val both = first.then(second)
+    assertEquals(setOf(1, 2), both.keyedComponents)
+    assertEquals(setOf(1, 2), both.changedComponents)
+    assertEquals(false, both.stableIds)
+    assertTrue(!both.unchanged(1) && !both.unchanged(2) && !both.unchanged(3))
+  }
+
+  @Test
+  fun closingEndsTheStreamForGoodForEveryPlayer() {
+    val s = Session()
+    s.publish(screen(3))
+    s.start()
+    s.toPlayer(s.source.close(RcStreamMessage.END_GONE)[s.sender].orEmpty())
+    assertEquals(End(RcStreamMessage.END_GONE), s.received.last())
+    assertEquals(RcStreamMessage.END_GONE, s.player.endReason)
+    // The version stays to show, but it is no longer one of a live stream: nothing resumes it.
+    s.assertHolds(screen(3))
+    assertEquals(emptyList(), s.sender.pending())
+    assertFailsWith<IllegalStateException> { s.source.publish(screen(3, "10:42")) }
+    // A player connecting after the close starts and ends at once.
+    val late = s.source.connect()
+    assertEquals(
+      listOf(Start(s.source.stream), End(RcStreamMessage.END_GONE)),
+      late.start(),
+    )
+    // A Start of the same stream after its end is a new one: the player names nothing it holds.
+    val update = s.player.receive(Start(s.source.stream))
+    assertEquals(listOf<Upstream>(Hello(s.source.stream, held = 0L)), update.upstream)
+  }
+
+  @Test
   fun aRestartedCreatorIsANewStreamAndSendsAWholeDocument() {
     val s = Session()
     s.publish(screen(3))

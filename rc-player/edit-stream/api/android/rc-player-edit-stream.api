@@ -4,6 +4,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcCapturedChanges {
 	public final fun getChangedComponents ()Ljava/util/Set;
 	public final fun getKeyedComponents ()Ljava/util/Set;
 	public final fun getStableIds ()Z
+	public final fun then (Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;
 }
 
 public final class ee/schimke/composeai/rcplayer/editstream/RcChangeset {
@@ -14,6 +15,8 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcChangeset {
 	public final fun derive (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;ZLee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)[B
 	public final fun derive ([B[B)[B
 	public static synthetic fun derive$default (Lee/schimke/composeai/rcplayer/editstream/RcChangeset;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;ZILjava/lang/Object;)[B
+	public final fun deriveChecked (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;ZLee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)[B
+	public static synthetic fun deriveChecked$default (Lee/schimke/composeai/rcplayer/editstream/RcChangeset;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;ZLee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;ILjava/lang/Object;)[B
 	public final fun describe ([B)Ljava/lang/String;
 	public final fun isChangeset ([B)Z
 	public final fun remapOf ([B)Lee/schimke/composeai/rcplayer/editstream/RcIdRemap;
@@ -134,6 +137,7 @@ public abstract class ee/schimke/composeai/rcplayer/editstream/RcStreamMessage {
 	public static final field Companion Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Companion;
 	public static final field END_DONE I
 	public static final field END_ERROR I
+	public static final field END_GONE I
 	public static final field END_REPLACED I
 	public static final field FEATURE_REMAP I
 	public static final field PROTOCOL_VERSION I
@@ -286,16 +290,18 @@ public abstract class ee/schimke/composeai/rcplayer/editstream/RcStreamMessage$U
 
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamOptions {
 	public fun <init> ()V
-	public fun <init> (IIII)V
-	public synthetic fun <init> (IIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IIIII)V
+	public synthetic fun <init> (IIIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component2 ()I
 	public final fun component3 ()I
 	public final fun component4 ()I
-	public final fun copy (IIII)Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;
-	public static synthetic fun copy$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;IIIIILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;
+	public final fun component5 ()I
+	public final fun copy (IIIII)Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;
+	public static synthetic fun copy$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;IIIIIILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getChangesetCacheSize ()I
+	public final fun getHistoryBytes ()I
 	public final fun getKeyframeEvery ()I
 	public final fun getMaxInFlight ()I
 	public final fun getRingSize ()I
@@ -310,6 +316,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamReceiver {
 	public final fun ack (Lee/schimke/composeai/rcplayer/editstream/RcStreamReceiver$Update;)Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Ack;
 	public final fun forget ()Ljava/util/List;
 	public final fun getCurrent ()Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;
+	public final fun getEndReason ()Ljava/lang/Integer;
 	public final fun getFeatures ()I
 	public final fun getStream ()J
 	public final fun receive (Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Downstream;)Lee/schimke/composeai/rcplayer/editstream/RcStreamReceiver$Update;
@@ -317,6 +324,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamReceiver {
 
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamReceiver$Update {
 	public final fun getChanges ()Lee/schimke/composeai/rcplayer/editstream/RcChangesetResult;
+	public final fun getEndReason ()I
 	public final fun getEnded ()Z
 	public final fun getRemap ()Lee/schimke/composeai/rcplayer/editstream/RcIdRemap;
 	public final fun getSeq ()J
@@ -327,7 +335,9 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamReceiver$Upd
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSender {
 	public final fun close ()V
 	public final fun getOneWay ()Z
+	public final fun isEnded ()Z
 	public final fun onUpstream (Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Upstream;)Ljava/util/List;
+	public final fun pending ()Ljava/util/List;
 	public final fun start ()Ljava/util/List;
 }
 
@@ -335,8 +345,16 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource {
 	public fun <init> ()V
 	public fun <init> (Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;J)V
 	public synthetic fun <init> (Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun close (I)Ljava/util/Map;
+	public static synthetic fun close$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;IILjava/lang/Object;)Ljava/util/Map;
 	public final fun connect (ZI)Lee/schimke/composeai/rcplayer/editstream/RcStreamSender;
 	public static synthetic fun connect$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;ZIILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcStreamSender;
+	public final fun end (I)V
+	public static synthetic fun end$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;IILjava/lang/Object;)V
+	public final fun forgetHistory ()V
+	public final fun getClosed ()Ljava/lang/Integer;
+	public final fun getKeptBytes ()J
+	public final fun getKeptVersions ()I
 	public final fun getLatest ()Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;
 	public final fun getOptions ()Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;
 	public final fun getStream ()J
@@ -344,6 +362,8 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource {
 	public final fun publish (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Ljava/util/Map;
 	public final fun publish ([B)Ljava/util/Map;
 	public final fun publish ([BLee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Ljava/util/Map;
+	public final fun update (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Z
+	public static synthetic fun update$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;ILjava/lang/Object;)Z
 	public final fun version (J)Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;
 }
 

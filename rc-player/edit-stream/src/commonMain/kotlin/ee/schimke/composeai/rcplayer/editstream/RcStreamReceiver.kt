@@ -41,7 +41,10 @@ public class RcStreamReceiver(
     public val seq: Long,
     /** What to send the creator now. */
     public val upstream: List<Upstream>,
-    /** True when the creator ended the stream. */
+    /**
+     * True when the creator ended the stream for good ([RcStreamMessage.End]): nothing more of it
+     * arrives, and it cannot be resumed.
+     */
     public val ended: Boolean = false,
     /**
      * How [version] continues the version before it in the same stream: the changeset's id moves,
@@ -55,6 +58,8 @@ public class RcStreamReceiver(
      * nothing about what changed.
      */
     public val changes: RcChangesetResult? = null,
+    /** When [ended], why ([RcStreamMessage.END_DONE] …); -1 otherwise. */
+    public val endReason: Int = -1,
   )
 
   /** The version this player holds, or null. */
@@ -79,8 +84,12 @@ public class RcStreamReceiver(
       is Start -> start(message)
       is Document -> document(message)
       is Changeset -> changeset(message)
-      is End -> Update(null, 0, emptyList(), ended = true)
+      is End -> end(message)
     }
+
+  /** The reason the stream [current] came from was ended with, or null while it may continue. */
+  public var endReason: Int? = null
+    private set
 
   /** The [Ack] for [update]'s version, to send once it is on screen; null if it made none. */
   public fun ack(update: Update): Ack? =
@@ -93,12 +102,23 @@ public class RcStreamReceiver(
     return resync(RcStreamMessage.RESYNC_LOST_STATE)
   }
 
+  private fun end(message: End): Update {
+    if (endReason == null) {
+      endReason = message.reason
+      // Kept to show, but no longer a version of a live stream: nothing names it again.
+      heldFromStream = false
+      table = null
+    }
+    return Update(null, 0, emptyList(), ended = true, endReason = message.reason)
+  }
+
   private fun start(message: Start): Update {
-    if (message.stream != stream) {
+    if (message.stream != stream || endReason != null) {
       // Another stream: what this player holds is not a version of it. Keep showing it until the
       // new stream's first document arrives, but name nothing.
       stream = message.stream
       heldFromStream = false
+      endReason = null
     }
     // Each connection's sender numbers its messages from 1.
     lastSeq = 0
@@ -112,7 +132,7 @@ public class RcStreamReceiver(
   private var heldFromStream = false
 
   private fun document(message: Document): Update {
-    if (message.seq <= lastSeq) return Update(null, 0, emptyList())
+    if (message.seq <= lastSeq || endReason != null) return Update(null, 0, emptyList())
     val next =
       try {
         RcWireIndex.of(message.bytes, limits).also { if (decode) it.document() }
@@ -130,7 +150,7 @@ public class RcStreamReceiver(
 
   /** [message]'s changeset, applied to the table the version it starts from is held as. */
   private fun changeset(message: Changeset): Update {
-    if (message.seq <= lastSeq) return Update(null, 0, emptyList())
+    if (message.seq <= lastSeq || endReason != null) return Update(null, 0, emptyList())
     val base = current?.takeIf { heldFromStream && it.contentHash64 == message.from }
     if (base == null) {
       lastSeq = message.seq

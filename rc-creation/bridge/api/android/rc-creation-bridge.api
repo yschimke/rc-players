@@ -31,6 +31,22 @@ public final class ee/schimke/composeai/rccreation/bridge/RcDocumentBridge : ee/
 	public fun text (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)Lee/schimke/composeai/rccreation/compose/state/RemoteString;
 }
 
+public final class ee/schimke/composeai/rccreation/bridge/RcDocumentHost {
+	public static final field $stable I
+	public final fun close (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun close$default (Lee/schimke/composeai/rccreation/bridge/RcDocumentHost;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun connect (Lkotlinx/coroutines/flow/Flow;Z)Lkotlinx/coroutines/flow/Flow;
+	public static synthetic fun connect$default (Lee/schimke/composeai/rccreation/bridge/RcDocumentHost;Lkotlinx/coroutines/flow/Flow;ZILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
+	public final fun forgetHistory (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getStream ()J
+	public final fun keptVersions (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class ee/schimke/composeai/rccreation/bridge/RcDocumentHostKt {
+	public static final fun rcDocumentHost (Lkotlinx/coroutines/CoroutineScope;Lee/schimke/composeai/rccreation/compose/capture/RemoteCreationDisplayInfo;Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;Lee/schimke/composeai/rccreation/common/Profile;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function2;)Lee/schimke/composeai/rccreation/bridge/RcDocumentHost;
+	public static synthetic fun rcDocumentHost$default (Lkotlinx/coroutines/CoroutineScope;Lee/schimke/composeai/rccreation/compose/capture/RemoteCreationDisplayInfo;Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;Lee/schimke/composeai/rccreation/common/Profile;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lee/schimke/composeai/rccreation/bridge/RcDocumentHost;
+}
+
 public final class ee/schimke/composeai/rccreation/bridge/RcDocumentStreamKt {
 	public static final fun rcDocumentStream (Lee/schimke/composeai/rccreation/compose/capture/RemoteCreationDisplayInfo;Lkotlinx/coroutines/flow/Flow;ZLee/schimke/composeai/rcplayer/editstream/RcStreamOptions;Lee/schimke/composeai/rccreation/common/Profile;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function2;)Lkotlinx/coroutines/flow/Flow;
 	public static synthetic fun rcDocumentStream$default (Lee/schimke/composeai/rccreation/compose/capture/RemoteCreationDisplayInfo;Lkotlinx/coroutines/flow/Flow;ZLee/schimke/composeai/rcplayer/editstream/RcStreamOptions;Lee/schimke/composeai/rccreation/common/Profile;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
