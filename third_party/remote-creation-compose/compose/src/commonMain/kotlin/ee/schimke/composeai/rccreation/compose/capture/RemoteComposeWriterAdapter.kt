@@ -106,6 +106,10 @@ public class RemoteComposeWriterAdapter(
         return id
     }
 
+    override fun dataIdScope(scope: Long) {
+        delegate.dataIdScope(scope)
+    }
+
     override fun bindComponentValue(valueId: RemoteFloatId, type: Int, componentId: Int) {
         delegate.addComponentValue(
             type,

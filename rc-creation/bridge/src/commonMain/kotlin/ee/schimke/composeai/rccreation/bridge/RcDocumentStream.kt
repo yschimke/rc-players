@@ -156,6 +156,9 @@ private suspend fun compose(
   }
   val recomposer = Recomposer(scope.coroutineContext + clock)
   val session = RemoteDocumentSession(display, recomposer, profile = profile, encodePng = encodePng)
+  // A version that changed one keyed component of many renders that component and copies the
+  // rest (`RemoteDocumentSession.reuseUnchangedComponents`).
+  session.reuseUnchangedComponents = keyed
   val renders = Channel<Unit>(Channel.CONFLATED)
   session.onChangesApplied = { renders.trySend(Unit) }
   session.onRenderInputsChanged = { renders.trySend(Unit) }

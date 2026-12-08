@@ -500,6 +500,12 @@ public interface RemoteDocumentWriter {
     public val writerCallback: Any?
 
     /**
+     * LOCAL PATCH (rc-players): the data ids allocated from here on are keyed by [scope] (0 for
+     * none); see the Kotlin writer's `dataIdScope`.
+     */
+    public fun dataIdScope(scope: Long) {}
+
+    /**
      * Allocates the next unique non-system document resource or variable identifier.
      *
      * @return freshly allocated ID starting at [NanEncoding.START_ID]

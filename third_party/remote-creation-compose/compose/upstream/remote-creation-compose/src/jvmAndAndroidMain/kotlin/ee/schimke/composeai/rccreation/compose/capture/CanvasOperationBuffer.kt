@@ -1006,6 +1006,13 @@ internal class CanvasOperationBuffer(val enableOptimizations: Boolean = false) {
      * @param creationState The state used to write operations to the document and allocate variable
      *   IDs.
      */
+    // LOCAL PATCH (rc-players): whether nothing was recorded since the last [flush].
+    internal val isEmpty: Boolean
+        get() =
+            insertPoint === spanTreeRoot &&
+                spanTreeRoot.operations.isEmpty() &&
+                spanTreeRoot.child == null
+
     public fun flush(creationState: RemoteComposeCaptureState) {
         commonSubExpressionElimination(creationState)
 

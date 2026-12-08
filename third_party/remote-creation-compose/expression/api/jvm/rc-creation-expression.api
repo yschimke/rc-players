@@ -18,6 +18,7 @@ public class ee/schimke/composeai/rccreation/compose/capture/RemoteComposeCreati
 	public final fun endComponentContent (Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken;)V
 	public final fun enterCanvasOperationsScope ()V
 	public final fun exitCanvasOperationsScope ()V
+	public final fun getAtPartBoundary ()Z
 	public final fun getCreationStateFloatId (Lee/schimke/composeai/rccreation/compose/state/RemoteValue;)F
 	public final fun getCreationStateId (Lee/schimke/composeai/rccreation/compose/state/RemoteValue;)I
 	public final fun getCreationStateLongId (Lee/schimke/composeai/rccreation/compose/state/RemoteValue;)J
@@ -25,29 +26,36 @@ public class ee/schimke/composeai/rccreation/compose/capture/RemoteComposeCreati
 	public final fun getCurrentRenderingNode ()Lee/schimke/composeai/rccreation/compose/capture/RemoteComponentTokenProvider;
 	public final fun getDataIdScopeKey ()J
 	public fun getDocument ()Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;
-	public final fun getFloatArrayCache ()Ljava/util/HashMap;
+	public final fun getFloatArrayCache ()Lee/schimke/composeai/rccreation/common/RcJournaledMap;
+	public final fun getJournal ()Lee/schimke/composeai/rccreation/common/RcRenderJournal;
 	public final fun getLastComponentId ()I
-	public final fun getLongArrayCache ()Ljava/util/HashMap;
+	public final fun getLongArrayCache ()Lee/schimke/composeai/rccreation/common/RcJournaledMap;
 	public final fun getMeshExpressionLowering ()Lee/schimke/composeai/rccreation/compose/state/MeshExpressionLowering;
 	public final fun getOrPutFloatArray (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;Lkotlin/jvm/functions/Function0;)[F
 	public final fun getOrPutLongArray (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;Lkotlin/jvm/functions/Function0;)[J
 	public final fun getOrPutVariableId (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;Lkotlin/jvm/functions/Function0;)I
 	public final fun getReady ()Z
 	public fun getRemoteDensity ()Lee/schimke/composeai/rccreation/compose/capture/RemoteDensity;
-	public final fun getRemoteVariableToId ()Landroidx/collection/MutableObjectIntMap;
+	public final fun getRemoteVariableToId ()Lee/schimke/composeai/rccreation/common/RcJournaledMap;
+	public final fun getTokenObserver ()Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken$Observer;
 	public final fun isInCanvasOperationsScope ()Z
+	public final fun namedDataIdScope (Lee/schimke/composeai/rccreation/compose/state/RemoteNamedCacheKey;)J
+	public final fun notRecordable (Ljava/lang/String;)V
 	public final fun readsRetiredId ([F)Z
 	public final fun readsRetiredId ([J)Z
 	public final fun recordNamedVariable (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)V
 	public final fun recordScopedFloatArrayKey (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)V
 	public final fun recordScopedLongArrayKey (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)V
 	public final fun recordScopedVariableKey (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)V
+	public final fun recording ()Lee/schimke/composeai/rccreation/common/RcRenderJournal;
 	public final fun resetComponentIds ()V
 	public fun resolveComponentToken ()Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken;
 	public final fun scopedCacheKey (Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;)Lee/schimke/composeai/rccreation/compose/state/RemoteStateCacheKey;
 	public final fun setCurrentRenderingNode (Lee/schimke/composeai/rccreation/compose/capture/RemoteComponentTokenProvider;)V
+	public final fun setDataIdScope (J)V
 	public final fun setDataIdScopeKey (J)V
 	public fun setDocument (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;)V
+	public final fun setJournal (Lee/schimke/composeai/rccreation/common/RcRenderJournal;)V
 	public final fun setLastComponentId (I)V
 	public final fun setMeshExpressionLowering (Lee/schimke/composeai/rccreation/compose/state/MeshExpressionLowering;)V
 	public final fun setReady (Z)V
@@ -103,8 +111,14 @@ public final class ee/schimke/composeai/rccreation/compose/layout/RemoteComponen
 public final class ee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken {
 	public static final field $stable I
 	public fun <init> ()V
+	public final fun getObserver ()Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken$Observer;
 	public final fun restoreRequested (I)V
 	public final fun saveRequested ()I
+	public final fun setObserver (Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken$Observer;)V
+}
+
+public abstract interface class ee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken$Observer {
+	public abstract fun onRequested (Lee/schimke/composeai/rccreation/compose/layout/RemoteComponentToken;I)V
 }
 
 public final class ee/schimke/composeai/rccreation/compose/layout/RemoteOffset {
@@ -2199,6 +2213,7 @@ public abstract interface class ee/schimke/composeai/rccreation/document/RemoteD
 	public abstract fun clipRect-jnVed70 (IIII)V
 	public abstract fun conditionalOperations-n7A2g80 (IIILkotlin/jvm/functions/Function0;)V
 	public abstract fun createBitmap-qvNR12A (II)I
+	public fun dataIdScope (J)V
 	public abstract fun definePattern (I[I)V
 	public abstract fun drawArc-rBh57V4 (IIIIII)V
 	public abstract fun drawBitmap-PnP2M3Y (IIILjava/lang/String;)V
@@ -2322,6 +2337,7 @@ public final class ee/schimke/composeai/rccreation/document/RemoteDocumentWriter
 	public static synthetic fun bindComponentValue-Lx78I_8$default (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;IIIILjava/lang/Object;)V
 	public static synthetic fun bitmapTextMeasure-s6Yb2To$default (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;IIIIILjava/lang/Object;)I
 	public static synthetic fun clipPath-Uq-l618$default (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;IIILjava/lang/Object;)V
+	public static fun dataIdScope (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;J)V
 	public static synthetic fun drawBitmap-PnP2M3Y$default (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;IIILjava/lang/String;ILjava/lang/Object;)V
 	public static synthetic fun drawBitmap-tADkfFE$default (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;IIIIILjava/lang/String;ILjava/lang/Object;)V
 	public static synthetic fun drawBitmapFontTextRun-iQHZ8kw$default (Lee/schimke/composeai/rccreation/document/RemoteDocumentWriter;IIIIIIIILjava/lang/Object;)V

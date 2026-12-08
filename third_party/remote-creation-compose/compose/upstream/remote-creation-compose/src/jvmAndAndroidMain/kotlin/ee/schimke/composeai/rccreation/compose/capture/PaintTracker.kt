@@ -55,6 +55,54 @@ internal class PaintTracker {
     var usingShaderMatrix: Boolean = false
     var fontVariationSettings: RemoteFontVariation.Settings? = null
 
+    // LOCAL PATCH (rc-players): what the player was last sent, for a recorded part of a render
+    // (`RcRenderJournal`), which reads it where it sends a delta and leaves it for what follows.
+    data class Saved(val values: List<Any?>)
+
+    fun save(): Saved =
+        Saved(
+            listOf(
+                remoteColor,
+                colorValue,
+                colorIsId,
+                strokeWidth,
+                textSize,
+                strokeCap,
+                strokeJoin,
+                style,
+                typefaceId,
+                typefaceWeight,
+                typefaceIsItalic,
+                colorFilter,
+                blendMode,
+                filterQuality,
+                shader,
+                usingShaderMatrix,
+                fontVariationSettings,
+            ),
+        )
+
+    fun restore(saved: Saved) {
+        val v = saved.values
+        remoteColor = v[0] as RemoteColor?
+        colorValue = v[1] as Int
+        colorIsId = v[2] as Boolean
+        strokeWidth = v[3] as MaybeVariableFloat
+        textSize = v[4] as MaybeVariableFloat
+        strokeCap = v[5] as Int
+        strokeJoin = v[6] as Int
+        style = v[7] as Int
+        typefaceId = v[8] as Int
+        typefaceWeight = v[9] as Int
+        typefaceIsItalic = v[10] as Boolean
+        colorFilter = v[11] as RemoteColorFilter?
+        blendMode = v[12] as RemoteBlendMode?
+        filterQuality = v[13] as RemoteFilterQuality?
+        shader = v[14] as RemoteShader?
+        usingShaderMatrix = v[15] as Boolean
+        fontVariationSettings = v[16] as RemoteFontVariation.Settings?
+    }
+
     fun reset(force: Boolean) {
         this.force = force
         this.isChanged = force

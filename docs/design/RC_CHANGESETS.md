@@ -111,6 +111,14 @@ What it needs from the creation fork:
 It falls back to deriving (below) whenever it cannot capture: the first version, a new display, a
 node that writes outside what it can address.
 
+The first piece is in: a session with `reuseUnchangedComponents` records what each keyed node
+wrote, its bytes and the shared state it read and wrote (id counters, dedup caches, named
+variables, component tokens, the paint last sent). A node whose subtree did not change copies its
+bytes when what it read still holds, so a version costs the changed nodes' renders. It still writes
+a whole document, which the stream then derives against; emitting the changeset straight from the
+parts is next. `RemoteDocumentSessionReuseTest` checks the copied document is byte for byte the one
+rendering everything writes.
+
 ### Derived from two documents (today)
 
 `RcChangeset.derive(previous, next)`, which `RcStreamSource` runs for any creator that hands it

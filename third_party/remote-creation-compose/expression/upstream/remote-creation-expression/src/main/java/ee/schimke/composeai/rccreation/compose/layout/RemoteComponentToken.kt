@@ -31,8 +31,19 @@ public class RemoteComponentToken public constructor() {
         private set
 
     internal fun markRequested(propIndex: Int) {
+        val before = requestedMask
         requestedMask = requestedMask or (1 shl propIndex)
+        if (requestedMask != before) observer?.onRequested(this, before)
     }
+
+    // LOCAL PATCH (rc-players): told when a value is first requested of this token in a render,
+    // wherever it is requested from, for a recorded part of a render (`RcRenderJournal`).
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun interface Observer {
+        public fun onRequested(token: RemoteComponentToken, before: Int)
+    }
+
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) public var observer: Observer? = null
 
     internal fun isRequested(propIndex: Int): Boolean = (requestedMask and (1 shl propIndex)) != 0
 
