@@ -23,10 +23,12 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.editstream.RcStreamSource
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
@@ -142,6 +144,9 @@ public fun rcDocumentStream(
  * Composes [content] for [display] and calls [publish] with each version it renders, until
  * cancelled. Renders are conflated: a version is rendered after a batch of changes is applied, or
  * when a state only a render reads changes, and a slow [publish] skips the versions in between.
+ *
+ * Each of [flushes] is completed once every change applied before it was sent has been composed,
+ * rendered and published: what a creator waits on before it finishes the document.
  */
 internal suspend fun compose(
   display: RemoteCreationDisplayInfo,
@@ -149,6 +154,7 @@ internal suspend fun compose(
   encodePng: ((ImageBitmap) -> ByteArray?)?,
   content: @Composable @RemoteComposable () -> Unit,
   keyed: Boolean,
+  flushes: ReceiveChannel<CompletableDeferred<Unit>>? = null,
   publish: suspend (ByteArray, RcCapturedChanges?) -> Unit,
 ) {
   val scope = CoroutineScope(kotlin.coroutines.coroutineContext)
@@ -168,12 +174,27 @@ internal suspend fun compose(
   val renders = Channel<Unit>(Channel.CONFLATED)
   session.onChangesApplied = { renders.trySend(Unit) }
   session.onRenderInputsChanged = { renders.trySend(Unit) }
+  // Flushes waiting for the next render; only the render loop and the flush reader touch it, and
+  // both run in this composition's scope, which a host keeps on one thread.
+  val waiting = ArrayList<CompletableDeferred<Unit>>()
   try {
     kotlinx.coroutines.coroutineScope {
+      if (flushes != null) {
+        launch {
+          for (flush in flushes) {
+            // Changes made outside the composition reach it now, not at the next apply.
+            Snapshot.sendApplyNotifications()
+            waiting += flush
+            renders.trySend(Unit)
+          }
+        }
+      }
       launch {
         var last: ByteArray? = null
         for (render in renders) {
           recomposer.currentState.first { it <= Recomposer.State.Idle }
+          val flushed = waiting.toList()
+          waiting.clear()
           val bytes = session.render(writerFor(display, profile)).encodeToByteArray()
           // What Compose touched since the last render, which wrote the version last published or
           // the same bytes: the changeset from it compares only those components.
@@ -185,6 +206,7 @@ internal suspend fun compose(
             }
           if (last?.contentEquals(bytes) != true) publish(bytes, captured)
           last = bytes
+          flushed.forEach { it.complete(Unit) }
         }
       }
       // The recomposer runs before the content is set: content composed before it started was
@@ -193,6 +215,7 @@ internal suspend fun compose(
       withContext(clock) { recomposer.runRecomposeAndApplyChanges() }
     }
   } finally {
+    waiting.forEach { it.complete(Unit) }
     renders.close()
     session.dispose()
     recomposer.cancel()

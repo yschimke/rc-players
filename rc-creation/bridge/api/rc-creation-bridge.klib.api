@@ -48,9 +48,12 @@ final class ee.schimke.composeai.rccreation.bridge/RcDocumentHost { // ee.schimk
     final fun connect(kotlinx.coroutines.flow/Flow<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Upstream> = ..., kotlin/Boolean = ..., ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Display? = ...): kotlinx.coroutines.flow/Flow<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream> // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.connect|connect(kotlinx.coroutines.flow.Flow<ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Upstream>;kotlin.Boolean;ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Display?){}[0]
     final suspend fun close(kotlin/Int = ...) // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.close|close(kotlin.Int){}[0]
     final suspend fun displays(): kotlin/Int // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.displays|displays(){}[0]
+    final suspend fun event(ee.schimke.composeai.rcplayer.editstream/RcStreamEvent, ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Display? = ...) // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.event|event(ee.schimke.composeai.rcplayer.editstream.RcStreamEvent;ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Display?){}[0]
+    final suspend fun finish() // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.finish|finish(){}[0]
     final suspend fun forgetHistory() // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.forgetHistory|forgetHistory(){}[0]
     final suspend fun keptVersions(): kotlin/Int // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.keptVersions|keptVersions(){}[0]
     final suspend fun latest(ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Display? = ...): kotlin/ByteArray? // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.latest|latest(ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Display?){}[0]
+    final suspend fun next(kotlin/Long, kotlin/Long = ..., ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Display? = ..., kotlin/Int = ..., kotlin/Long = ..., kotlin/Long = ...): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream> // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.next|next(kotlin.Long;kotlin.Long;ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Display?;kotlin.Int;kotlin.Long;kotlin.Long){}[0]
     final suspend fun save(): kotlin/ByteArray // ee.schimke.composeai.rccreation.bridge/RcDocumentHost.save|save(){}[0]
 }
 

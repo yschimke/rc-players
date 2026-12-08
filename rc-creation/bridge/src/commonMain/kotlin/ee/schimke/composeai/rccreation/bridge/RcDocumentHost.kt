@@ -16,13 +16,17 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamSource
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -30,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * One live document that players come and go from (docs/design/RC_STREAM.md, "Gaps and closing"):
@@ -79,6 +84,7 @@ internal constructor(
     suspend (
       RcStreamMessage.Display?,
       RcStreamBridge,
+      flushes: ReceiveChannel<CompletableDeferred<Unit>>,
       publish: (ByteArray, RcCapturedChanges?) -> Unit,
     ) -> Unit,
 ) {
@@ -106,13 +112,25 @@ internal constructor(
     val wakes = HashMap<RcStreamSender, Channel<Unit>>()
     /** The handlers of the actions this composition declares, for its players' events. */
     val bridge = RcStreamBridge()
+    /** [finish]'s requests for this composition to render what it was last told. */
+    val flushes = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
+    /** A stop scheduled since its last long-poll ended, cancelled by the next. */
+    var lingering: Job? = null
     val composing: Job = scope.launch {
       try {
-        render(display, bridge) { bytes, captured -> publish(bytes, captured) }
+        render(display, bridge, flushes) { bytes, captured -> publish(bytes, captured) }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Throwable) {
         end(RcStreamMessage.END_ERROR)
+      }
+    }
+
+    init {
+      // A composition that stopped renders nothing more: whoever waits on it waits no longer.
+      composing.invokeOnCompletion {
+        flushes.close()
+        while (true) flushes.tryReceive().getOrNull()?.complete(Unit) ?: break
       }
     }
 
@@ -192,7 +210,7 @@ internal constructor(
       sender = next.source.adopt(sender)
       next.wakes[sender] = wake
       on = next
-      if (left.wakes.isEmpty() && left.display != null) stop(left)
+      left(left, linger = false)
       return sender.pending()
     }
     try {
@@ -227,8 +245,79 @@ internal constructor(
       withContext(NonCancellable + thread) {
         on.wakes.remove(sender)
         sender.close()
-        if (on.wakes.isEmpty() && on.display != null) stop(on)
+        left(on, linger = false)
       }
+    }
+  }
+
+  /**
+   * One long-poll: what to send a player that holds [held] of [stream] (0 for none), waiting up to
+   * [timeoutMillis] for a version it does not hold. Every answer starts with `Start`; one with
+   * nothing after it means nothing changed, and the player polls again with the same [held]. A
+   * player holding the newest version of a finished document gets `End`.
+   *
+   * Each poll is a `Hello` and an `Ack` at once, so a polling player needs no state here between
+   * polls. Its display's composition outlives each poll by [lingerMillis], for its next poll.
+   */
+  public suspend fun next(
+    held: Long,
+    stream: Long = this.stream,
+    display: RcStreamMessage.Display? = null,
+    features: Int = RcStreamMessage.FEATURE_REMAP,
+    timeoutMillis: Long = 25_000,
+    lingerMillis: Long = 60_000,
+  ): List<RcStreamMessage.Downstream> {
+    val wake = Channel<Unit>(Channel.CONFLATED)
+    lateinit var on: Variant
+    lateinit var sender: RcStreamSender
+    val first =
+      withContext(thread) {
+        on = variantFor(display, current = null) ?: variants.getValue(null)
+        on.lingering?.cancel()
+        sender = on.source.connect()
+        on.wakes[sender] = wake
+        sender.start(RcStreamMessage.Hello(stream, held, features))
+      }
+    try {
+      if (first.size > 1) return first
+      return withTimeoutOrNull(timeoutMillis) {
+        for (signal in wake) {
+          val more = withContext(thread) { sender.pending() }
+          if (more.isNotEmpty()) return@withTimeoutOrNull first + more
+        }
+        null
+      } ?: first
+    } finally {
+      withContext(NonCancellable + thread) {
+        on.wakes.remove(sender)
+        sender.close()
+        left(on, linger = true, lingerMillis)
+      }
+    }
+  }
+
+  /**
+   * A player's [event], sent apart from its stream (a long-polling player posts it): handled by the
+   * composition for [display] as one arriving on a connection would be.
+   */
+  public suspend fun event(event: RcStreamEvent, display: RcStreamMessage.Display? = null) {
+    withContext(thread) {
+      val on = variants[display] ?: variants.getValue(null)
+      if (!on.bridge.dispatch(event)) onPlayerEvent(event)
+    }
+  }
+
+  /** [variant] lost a player: stopped once none is left, unless it is the host's own. */
+  private fun left(variant: Variant, linger: Boolean, lingerMillis: Long = 0) {
+    if (variant.wakes.isNotEmpty() || variant.display == null) return
+    if (!linger) {
+      stop(variant)
+      return
+    }
+    variant.lingering?.cancel()
+    variant.lingering = scope.launch {
+      delay(lingerMillis)
+      if (variant.wakes.isEmpty() && variants[variant.display] === variant) stop(variant)
     }
   }
 
@@ -293,9 +382,32 @@ internal constructor(
   }
 
   /**
+   * Finishes the document: waits until every composition has rendered what its state says now, then
+   * closes it with `End(done)`. Every player is sent that final version, if it does not hold it,
+   * before `End`; one that connects afterwards gets it and `End` at once. For content whose last
+   * change was just made, such as a chat reply the model finished writing: [close] alone may end
+   * the stream before that change is rendered.
+   */
+  public suspend fun finish() {
+    val flushed =
+      withContext(thread) {
+        if (closed != null) return@withContext emptyList()
+        variants.values.map { variant ->
+          CompletableDeferred<Unit>().also {
+            if (variant.flushes.trySend(it).isFailure) it.complete(Unit)
+          }
+        }
+      }
+    flushed.awaitAll()
+    close(RcStreamMessage.END_DONE)
+  }
+
+  /**
    * Ends the document for good with [reason] (`RcStreamMessage.END_DONE` …): it stops composing,
-   * every connected player gets `End`, and a player that connects later is told at once. Call it
-   * from outside the content.
+   * every connected player gets `End`, and a player that connects later is told at once. With
+   * `END_DONE` the newest version rendered is final: each player is sent it first, if it does not
+   * hold it, and so is a later one. Call it from outside the content; [finish] first renders what
+   * was changed last.
    */
   public suspend fun close(reason: Int = RcStreamMessage.END_DONE) {
     withContext(thread) { end(reason) }
@@ -336,6 +448,7 @@ public fun CoroutineScope.rcDocumentHost(
     RcDocumentHost(this, thread, options, maxDisplays, onPlayerEvent, resumed) {
       asked,
       bridge,
+      flushes,
       publish ->
       val shown = streamContent(asked, keyedComponentIds, bridge, content)
       compose(
@@ -344,6 +457,7 @@ public fun CoroutineScope.rcDocumentHost(
         encodePng,
         shown,
         keyedComponentIds,
+        flushes,
       ) { bytes, captured ->
         publish(bytes, captured)
       }

@@ -1,10 +1,18 @@
 # RC streams in a chat app
 
-*Proposal.* How an AI chat app would use [RC streams](RC_STREAM.md): each reply that carries UI is
+How an AI chat app uses [RC streams](RC_STREAM.md): each reply that carries UI is
 a document the server composes while the model generates it, which players follow live and which
-becomes a fixed, cacheable document once the reply is done. This also covers what the stream
-protocol needs to add for it, and an HTTP long-poll binding for networks where WebSockets don't get
-through.
+becomes a fixed, cacheable document once the reply is done. It also covers what the stream protocol
+added for it, a finish that delivers the final version, and an HTTP long-poll binding for networks
+where WebSockets don't get through.
+
+`RcChatTest` runs all of it end to end over HTTP with Ktor:
+- a fake model writes replies into keyed paragraphs;
+- a client loads the page, holds the live reply's snapshot, and follows it by long-polls;
+- a second client follows it over a WebSocket;
+- both end holding exactly the final version, sent as changesets only;
+- a client that comes back after the reply finished gets one changeset and `End`;
+- a tap on "Stop", posted as an event, stops the model.
 
 It builds on the resume behaviour from the stream-history work (#1115):
 - versions are kept while nobody is connected;
@@ -23,8 +31,10 @@ message (or per UI part of one) at a stable path, `/rc/chat/{chat}/{message}`:
 | **Finished** | The final version only, stored by its hash | Draws it from cache, forever |
 
 A reply is finished once the server stops composing it: the model is done, and nothing in the
-message is waiting on the user. The server ends the stream with `End(0)` (done), *after* every
-player holds the final version, and keeps those final bytes as an immutable blob.
+message is waiting on the user. The server calls `RcDocumentHost.finish()`: it waits until the
+composition has rendered the model's last write, then ends the stream with `End(0)` (done), and
+every player is sent that final version, if it doesn't hold it, before `End`. The server keeps
+those final bytes as an immutable blob (`host.latest()` after the finish).
 
 Normally only the last message is live. Parallel agents or tool calls can make several live at
 once. Every earlier message is a plain document, the same as any other fixed `.rc`.
@@ -43,8 +53,8 @@ one also says which stream it is and which version the snapshot is:
 
 The client draws every message at once from that page. Bytes it already holds by hash are not
 fetched again. Small snapshots may be inlined in the response, so the first frame doesn't wait.
-Then, for each live message, it opens the stream, and on `Start` of that `stream` sends
-`Hello(held = snapshot hash)`. From there it is the resume path the creator already has:
+Then, for each live message, it holds the snapshot (`RcStreamReceiver.hold(stream, bytes)`) and
+opens the stream: on `Start` of that `stream` it sends `Hello(held = snapshot hash)`. From there it is the resume path the creator already has:
 
 - **Still generating:** one changeset from the snapshot to the newest version, then changesets as
   the reply grows.
@@ -57,9 +67,11 @@ Then, for each live message, it opens the stream, and on `Start` of that `stream
     and the client gets a changeset.
   - If not, a new `stream` id means the client starts from `Hello(held = 0)`.
 
-The version the page names must still be kept when the client subscribes. It is: the page serves
-the newest version, and the creator keeps that until 64 newer versions, or a megabyte of
-changesets, push it out.
+The version the page names must still be kept when the client subscribes. The page serves the
+newest version, and the creator keeps it until `ringSize` newer versions, or `historyBytes` of
+changesets, push it out. A reply makes hundreds of small versions (about 200 bytes each), so a chat
+server raises `ringSize` (`RcStreamOptions(ringSize = 1024)` in `RcChatTest`) and lets the
+megabyte of `historyBytes` be the bound.
 
 ## What the reply costs on the wire
 
@@ -94,22 +106,25 @@ choices, by what the action is:
   it is in use, and finishes when the conversation moves on, with its final state as its final
   version.
 
-## What the protocol needs
+## What the protocol added
 
-1. **A finish that delivers the final version.** Today `end()` drops everything it kept, and a
-   sender's `pending()` returns `End` at once: a player one version behind ends on a stale version,
-   and a player that subscribes after the end gets `Start` and `End` with no document. For a reply,
-   `End(0)` should promise that the player holds the final version:
-   - the source keeps its newest version after the end (and drops only its history);
+1. **A finish that delivers the final version.** `End(0)` now promises that the player holds the
+   final version:
+   - the source keeps its versions after a done end, so a changeset can still be derived;
    - a sender whose player doesn't hold the newest version sends it, as a changeset or a document,
-     before `End`;
-   - a two-way player that subscribes afterwards sends its `Hello`, gets the final version (or
-     nothing, if it holds it), then `End`.
+     before `End`, whatever is in flight;
+   - a player that connects afterwards gets `Start`, the final `Document` and `End` at once,
+     without waiting for its `Hello`;
+   - one that names what it holds first (a long-poll, `RcStreamSender.start(hello)`) gets a
+     changeset from it, or nothing.
 
-   `End(1)` (error) and `End(3)` (gone) stay as they are: there is no final version to promise.
-2. **The snapshot's identity in the page.** This needs no protocol change. The page carries the
-   stream id and the snapshot's hash, and the existing `Hello(stream, held)` does the rest.
-3. **An HTTP long-poll binding**, below, for networks where a socket doesn't survive.
+   `End(1)` (error) and `End(3)` (gone) are as before: the player stays where it is, and nothing is
+   kept. `RcDocumentHost.finish()` renders the content's last change before the done end;
+   `close()` ends with whatever was rendered last.
+2. **The snapshot's identity in the page.** No protocol change: the page carries the stream id and
+   the snapshot's hash, `RcStreamReceiver.hold` takes the snapshot, and `Hello(stream, held)` does
+   the rest.
+3. **An HTTP long-poll binding**, below.
 
 ## Over HTTP long-polls
 
@@ -122,7 +137,7 @@ GET /rc/{document}/next?stream={id}&held={hash}&features=1&width=412&height=915&
 ```
 
 - **Answer:** held for up to 25 s. Then 200 with the downstream frames, each prefixed with a
-  `u32` length:
+  `u32` length (`RcStreamMessage.encodeFrames` and `decodeFrames`):
   - `Start`;
   - then a `Changeset` from `held`, or a `Document`;
   - and `End` if the stream ended.
@@ -131,10 +146,13 @@ GET /rc/{document}/next?stream={id}&held={hash}&features=1&width=412&height=915&
 - **The next poll names the version it now holds.** There is nothing to acknowledge, nothing in
   flight, and no back-pressure state: a slow client simply polls less often and gets one changeset
   to the newest version.
-- **Upstream:** `Event` and `Display` frames go up as `POST /rc/{document}/up`.
-- **Server side:** this is a sender used for one round. `connect`, then `onUpstream(Hello(held))`,
-  then wait for the next wake, then `pending()`. An `RcDocumentHost.next(held, display, timeout)`
-  would package it.
+- **Upstream:** `Event` frames go up as `POST /rc/{document}/up`, handled by
+  `RcDocumentHost.event(event, display)` as one arriving on a connection would be. A display is
+  named in each poll instead of being sent.
+- **Server side:** `RcDocumentHost.next(held, stream, display, features, timeoutMillis)` is one
+  poll: a sender started with the player's `Hello`, kept until there is something to send or the
+  time is up. A display's composition outlives each poll by `lingerMillis` (a minute), so a polling
+  player doesn't make it stop and start again between polls.
 
 It costs a request per version, against a frame per version over a WebSocket. For a reply that
 changes a few times a second, that is fine. A client may use a WebSocket where one works, and fall

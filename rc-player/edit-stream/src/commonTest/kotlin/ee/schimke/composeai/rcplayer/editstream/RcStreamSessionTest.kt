@@ -369,6 +369,71 @@ class RcStreamSessionTest {
   }
 
   @Test
+  fun finishingDeliversTheFinalVersionBeforeEnd() {
+    // A player that does not ack: two versions in flight, so the third waits.
+    val s = Session(RcStreamSource(RcStreamOptions(maxInFlight = 2)), autoAck = false)
+    s.publish(screen(3))
+    s.start()
+    s.publish(screen(3, "10:42"))
+    s.publish(screen(3, "10:43"))
+    s.publish(screen(3, "10:44"))
+    assertContentEquals(screen(3, "10:42"), s.player.current!!.bytes)
+    // Done: the final version reaches it whatever is in flight, then End.
+    s.toPlayer(s.source.close()[s.sender].orEmpty())
+    assertIs<Changeset>(s.received[s.received.size - 2])
+    assertEquals(End(RcStreamMessage.END_DONE), s.received.last())
+    s.assertHolds(screen(3, "10:44"))
+
+    // A player connecting afterwards gets the final version and End at once.
+    val late = s.source.connect().start()
+    assertEquals(Start(s.source.stream), late[0])
+    assertContentEquals(screen(3, "10:44"), assertIs<Document>(late[1]).bytes)
+    assertEquals(End(RcStreamMessage.END_DONE), late[2])
+
+    // One that says what it holds first (a long-poll) gets a changeset from it, or nothing.
+    val held = RcWireIndex.of(screen(3)).contentHash64
+    val polled = s.source.connect().start(Hello(s.source.stream, held))
+    assertEquals(held, assertIs<Changeset>(polled[1]).from)
+    assertEquals(End(RcStreamMessage.END_DONE), polled[2])
+    val holdsFinal = RcWireIndex.of(screen(3, "10:44")).contentHash64
+    assertEquals(
+      listOf(Start(s.source.stream), End(RcStreamMessage.END_DONE)),
+      s.source.connect().start(Hello(s.source.stream, holdsFinal)),
+    )
+  }
+
+  @Test
+  fun aPlayerHoldingASnapshotFromElsewhereContinuesFromIt() {
+    val source = RcStreamSource()
+    source.publish(screen(3))
+    source.publish(screen(3, "10:42"))
+    // A page of the chat gave the player the version before the newest.
+    val player = RcStreamReceiver()
+    player.hold(source.stream, screen(3))
+    val sender = source.connect()
+    val start = sender.start()
+    val hello = player.receive(start.single()).upstream.single()
+    assertEquals(Hello(source.stream, RcWireIndex.of(screen(3)).contentHash64), hello)
+    val sent = sender.onUpstream(hello)
+    assertIs<Changeset>(sent.single())
+    player.receive(sent.single())
+    assertContentEquals(screen(3, "10:42"), player.current!!.bytes)
+    assertFailsWith<IllegalArgumentException> { player.hold(source.stream, byteArrayOf(1, 2)) }
+  }
+
+  @Test
+  fun framesCarrySeveralMessagesInOneBody() {
+    val messages =
+      listOf(Start(7L), Changeset(1, 2, 3, byteArrayOf(4, 5)), End(RcStreamMessage.END_DONE))
+    assertEquals(messages, RcStreamMessage.decodeFrames(RcStreamMessage.encodeFrames(messages)))
+    assertEquals(emptyList(), RcStreamMessage.decodeFrames(ByteArray(0)))
+    val body = RcStreamMessage.encodeFrames(messages)
+    assertFailsWith<IllegalArgumentException> {
+      RcStreamMessage.decodeFrames(body.copyOf(body.size - 1))
+    }
+  }
+
+  @Test
   fun aRestartedCreatorIsANewStreamAndSendsAWholeDocument() {
     val s = Session()
     s.publish(screen(3))

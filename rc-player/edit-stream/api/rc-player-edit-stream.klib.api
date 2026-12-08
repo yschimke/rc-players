@@ -145,6 +145,7 @@ final class ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver { // ee.sc
 
     final fun ack(ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update): ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Ack? // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.ack|ack(ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver.Update){}[0]
     final fun forget(): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Upstream> // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.forget|forget(){}[0]
+    final fun hold(kotlin/Long, kotlin/ByteArray) // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.hold|hold(kotlin.Long;kotlin.ByteArray){}[0]
     final fun receive(ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream): ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.receive|receive(ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Downstream){}[0]
 
     final class Update { // ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver.Update|null[0]
@@ -174,7 +175,7 @@ final class ee.schimke.composeai.rcplayer.editstream/RcStreamSender { // ee.schi
     final fun close() // ee.schimke.composeai.rcplayer.editstream/RcStreamSender.close|close(){}[0]
     final fun onUpstream(ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Upstream): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream> // ee.schimke.composeai.rcplayer.editstream/RcStreamSender.onUpstream|onUpstream(ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Upstream){}[0]
     final fun pending(): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream> // ee.schimke.composeai.rcplayer.editstream/RcStreamSender.pending|pending(){}[0]
-    final fun start(): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream> // ee.schimke.composeai.rcplayer.editstream/RcStreamSender.start|start(){}[0]
+    final fun start(ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Hello? = ...): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream> // ee.schimke.composeai.rcplayer.editstream/RcStreamSender.start|start(ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Hello?){}[0]
 }
 
 final class ee.schimke.composeai.rcplayer.editstream/RcStreamSource { // ee.schimke.composeai.rcplayer.editstream/RcStreamSource|null[0]
@@ -483,7 +484,9 @@ sealed class ee.schimke.composeai.rcplayer.editstream/RcStreamMessage { // ee.sc
 
         final fun decode(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcStreamMessage? // ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Companion.decode|decode(kotlin.ByteArray){}[0]
         final fun decodeDownstream(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream? // ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Companion.decodeDownstream|decodeDownstream(kotlin.ByteArray){}[0]
+        final fun decodeFrames(kotlin/ByteArray): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage> // ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Companion.decodeFrames|decodeFrames(kotlin.ByteArray){}[0]
         final fun decodeUpstream(kotlin/ByteArray): ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Upstream? // ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Companion.decodeUpstream|decodeUpstream(kotlin.ByteArray){}[0]
+        final fun encodeFrames(kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage>): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Companion.encodeFrames|encodeFrames(kotlin.collections.List<ee.schimke.composeai.rcplayer.editstream.RcStreamMessage>){}[0]
     }
 }
 

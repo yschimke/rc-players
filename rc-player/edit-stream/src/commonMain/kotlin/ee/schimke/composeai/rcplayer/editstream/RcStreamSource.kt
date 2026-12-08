@@ -168,8 +168,13 @@ public class RcStreamSource(
 
   /**
    * Ends the stream for good with [reason] ([RcStreamMessage.END_DONE] …): returns, per connected
-   * sender, the [RcStreamMessage.End] to send it, after which it sends nothing. A sender connected
-   * later starts and ends at once. What was kept is dropped: nothing can resume the stream.
+   * sender, what to send it, after which it sends nothing. Nothing can resume the stream.
+   *
+   * [RcStreamMessage.END_DONE] finishes it: the newest version is final, and every player is sent
+   * it, if it does not hold it, before [RcStreamMessage.End]; a sender connected later sends
+   * `Start`, the final version and `End` (or, started with a [Hello], a changeset from what it
+   * holds). The kept versions stay, for those changesets, until the source is dropped or
+   * [forgetHistory]. Any other reason ends it where each player is, and drops what was kept.
    */
   public fun close(
     reason: Int = RcStreamMessage.END_DONE,
@@ -185,6 +190,7 @@ public class RcStreamSource(
   public fun end(reason: Int = RcStreamMessage.END_DONE) {
     if (closed != null) return
     closed = reason
+    if (reason == RcStreamMessage.END_DONE) return
     base = null
     steps.clear()
     stepBytes = 0
@@ -430,10 +436,16 @@ internal constructor(
   private var sinceKeyframe = 0
   private var changesetBytesSinceKeyframe = 0L
 
-  /** The messages that open the stream: [Start], and for a one-way stream the newest version. */
-  public fun start(): List<Downstream> {
+  /**
+   * The messages that open the stream: [Start], and for a one-way stream the newest version.
+   *
+   * [hello] is the player's, when it said it before the stream started: a long-poll names the
+   * version it holds in its request, and gets a changeset from it at once.
+   */
+  public fun start(hello: Hello? = null): List<Downstream> {
     started = true
     val start = Start(source.stream, oneWay)
+    if (hello != null && !oneWay) return listOf(start) + onUpstream(hello)
     if (source.closed != null) return listOf(start) + pending()
     return if (oneWay) listOf(start) + sendLatest() else listOf(start)
   }
@@ -441,7 +453,6 @@ internal constructor(
   /** What to send after [message] from the player. */
   public fun onUpstream(message: Upstream): List<Downstream> {
     if (!started || oneWay || ended) return emptyList()
-    if (source.closed != null) return pending()
     when (message) {
       is Hello -> {
         greeted = true
@@ -460,6 +471,7 @@ internal constructor(
       }
       else -> return emptyList()
     }
+    if (source.closed != null) return pending()
     return sendLatest()
   }
 
@@ -477,7 +489,8 @@ internal constructor(
     if (!started || ended) return emptyList()
     source.closed?.let { reason ->
       ended = true
-      return listOf(RcStreamMessage.End(reason))
+      val final = if (reason == RcStreamMessage.END_DONE) sendFinal() else emptyList()
+      return final + RcStreamMessage.End(reason)
     }
     return if (!oneWay && !greeted) emptyList() else sendLatest()
   }
@@ -485,6 +498,13 @@ internal constructor(
   /** Whether this sender has ended its player's stream: it will send nothing more. */
   public val isEnded: Boolean
     get() = ended
+
+  /** The final version, whatever is in flight, unless the player holds it. */
+  private fun sendFinal(): List<Downstream> {
+    val final = source.latest ?: return emptyList()
+    if (sent?.contentHash64 == final.contentHash64) return emptyList()
+    return listOf(message(sent, final)).also { sent = final }
+  }
 
   private fun sendLatest(): List<Downstream> {
     val next = source.latest ?: return emptyList()
