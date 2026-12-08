@@ -67,8 +67,12 @@ import kotlinx.coroutines.withContext
  * change of the declaration alone.
  *
  * The content runs as `RcEmbeddedPlayer`'s does (docs/design/RC_CREATION_BRIDGE.md): on a
- * recomposer, single thread and frame clock of its own, so it never waits on a UI frame. Snapshot
- * writes made anywhere are noticed: the flow sends apply notifications while it is collected.
+ * recomposer, single thread and frame clock of its own, so it never waits on a UI frame.
+ *
+ * With [applyNotifications] (the default), snapshot writes made anywhere are noticed: the flow
+ * sends apply notifications itself while it is collected. Turn it off where a UI already sends them
+ * on its own thread (an app, a UI test): sending them here would run that UI's apply observers on
+ * this flow's thread.
  */
 @ExperimentalRcCreationApi
 public fun rcDocumentStream(
@@ -80,6 +84,7 @@ public fun rcDocumentStream(
   encodePng: ((ImageBitmap) -> ByteArray?)? = null,
   onPlayerEvent: (RcStreamEvent) -> Unit = {},
   keyedComponentIds: Boolean = true,
+  applyNotifications: Boolean = true,
   content: @Composable @RemoteComposable () -> Unit,
 ): Flow<RcStreamMessage.Downstream> = channelFlow {
   val thread = Dispatchers.Default.limitedParallelism(1)
@@ -97,8 +102,10 @@ public fun rcDocumentStream(
     // Snapshot writes from outside a composition (a callback, another thread) reach the recomposer
     // only once applied; nothing else in a headless process sends the notification.
     val applies = Channel<Unit>(Channel.CONFLATED)
-    val writes = Snapshot.registerGlobalWriteObserver { applies.trySend(Unit) }
-    launch { for (apply in applies) Snapshot.sendApplyNotifications() }
+    val writes =
+      if (applyNotifications) Snapshot.registerGlobalWriteObserver { applies.trySend(Unit) }
+      else null
+    if (applyNotifications) launch { for (apply in applies) Snapshot.sendApplyNotifications() }
 
     // What the player last asked for; every change, of size, density, font scale, theme or
     // locale, composes the content again for it.
@@ -131,7 +138,7 @@ public fun rcDocumentStream(
       trySend(RcStreamMessage.End(RcStreamMessage.END_ERROR))
       throw error
     } finally {
-      writes.dispose()
+      writes?.dispose()
       applies.close()
       sender.close()
     }
