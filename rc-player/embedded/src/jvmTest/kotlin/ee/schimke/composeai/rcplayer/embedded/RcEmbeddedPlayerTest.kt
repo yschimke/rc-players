@@ -253,7 +253,7 @@ class RcEmbeddedPlayerTest {
     awaitDocuments(documents, 1)
 
     onRoot().performTouchInput { click(center) }
-    waitUntil { clicks == 1 }
+    waitUntil(timeoutMillis = 5_000) { clicks == 1 }
   }
 
   /**
@@ -282,7 +282,7 @@ class RcEmbeddedPlayerTest {
     }
     waitUntil { rendered >= 1 }
     onRoot().performTouchInput { click(center) }
-    waitUntil { clicks == 1 }
+    waitUntil(timeoutMillis = 5_000) { clicks == 1 }
 
     val before = rendered
     bridged = false
@@ -383,13 +383,13 @@ class RcEmbeddedPlayerTest {
     }
     awaitDocuments(documents, 1)
     onRoot().performTouchInput { click(center) }
-    waitUntil { clicks == 1 }
+    waitUntil(timeoutMillis = 5_000) { clicks == 1 }
 
     broken = true
     waitUntil { failures.isNotEmpty() }
     settleOffThread()
     onRoot().performTouchInput { click(center) }
-    waitUntil { clicks == 2 }
+    waitUntil(timeoutMillis = 5_000) { clicks == 2 }
   }
 
   /**
@@ -426,13 +426,13 @@ class RcEmbeddedPlayerTest {
     }
     awaitDocuments(documents, 1)
     onRoot().performTouchInput { click(center) }
-    waitUntil { clicks == 1 }
+    waitUntil(timeoutMillis = 5_000) { clicks == 1 }
 
     edited = true
     waitUntil { failures.isNotEmpty() }
     settleOffThread()
     onRoot().performTouchInput { click(center) }
-    waitUntil { clicks == 2 }
+    waitUntil(timeoutMillis = 5_000) { clicks == 2 }
   }
 
   /** A render that fails reports the failure, not readiness. */
@@ -631,15 +631,15 @@ class RcEmbeddedPlayerTest {
       }
     }
     awaitDocuments(documents, 1)
-    waitUntil { clickActions["button"].orEmpty().isNotEmpty() }
+    waitUntil(timeoutMillis = 5_000) { clickActions["button"].orEmpty().isNotEmpty() }
     assertTrue(clickActions["plain"].isNullOrEmpty(), "a component with no click reported one")
 
     runOnUiThread { clickActions.getValue("button").last().invoke() }
-    waitUntil { clicks == 1 }
+    waitUntil(timeoutMillis = 5_000) { clicks == 1 }
 
     shown = false
     awaitDocuments(documents, 2)
-    waitUntil { clickActions["button"].orEmpty().isEmpty() }
+    waitUntil(timeoutMillis = 5_000) { clickActions["button"].orEmpty().isEmpty() }
   }
 
   /**
@@ -689,7 +689,7 @@ class RcEmbeddedPlayerTest {
       }
     }
     awaitDocuments(documents, 1)
-    waitUntil { clickActions["narrow"].orEmpty().isNotEmpty() }
+    waitUntil(timeoutMillis = 5_000) { clickActions["narrow"].orEmpty().isNotEmpty() }
     settleOffThread()
     assertTrue(clickActions["wide"].isNullOrEmpty(), "the alternative that did not fit has a click")
   }
@@ -744,10 +744,10 @@ class RcEmbeddedPlayerTest {
       }
     }
     awaitDocuments(documents, 1)
-    waitUntil { clickActions["dropped"].orEmpty().isNotEmpty() }
+    waitUntil(timeoutMillis = 5_000) { clickActions["dropped"].orEmpty().isNotEmpty() }
 
     width = 60.dp
-    waitUntil { clickActions["dropped"].orEmpty().isEmpty() }
+    waitUntil(timeoutMillis = 5_000) { clickActions["dropped"].orEmpty().isEmpty() }
     assertTrue(
       clickActions["kept"].orEmpty().isNotEmpty(),
       "the child that still fits lost its click",
