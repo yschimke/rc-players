@@ -3,10 +3,12 @@ plugins {
   id("org.jetbrains.kotlin.multiplatform")
 }
 
-// `:rc-player-edit-stream-js` — `:rc-player-edit-stream`'s replay, built to a Wasm module a browser
-// page loads beside the TypeScript player: the page hands it each edit list and gets the next
-// document's bytes back, for the TypeScript player to load. The replay is the same Kotlin the
-// players run, so the browser cannot drift from it. See docs/design/RC_EDIT_STREAM.md.
+// `:rc-player-edit-stream-js` — `:rc-player-edit-stream`'s stream receiver, built to a Wasm module
+// a
+// browser page loads beside the TypeScript player: the page hands it each frame of a stream and
+// gets
+// the next document's bytes back, for the TypeScript player to load. It applies changesets with the
+// same Kotlin the players run, so the browser cannot drift from it. See docs/design/RC_STREAM.md.
 kotlin {
   @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
   wasmJs {
@@ -31,7 +33,7 @@ optimizedEdits.configure {
 }
 
 tasks.register<Sync>("wasmEditsDist") {
-  description = "Assemble and size-check the optimized edit-stream replay Wasm module."
+  description = "Assemble and size-check the optimized stream receiver Wasm module."
   group = "distribution"
   dependsOn("wasmJsProductionExecutableCompileSync")
   from(optimizedEdits.flatMap { it.outputDirectory }) { exclude("*.map", "custom-formatters.js") }

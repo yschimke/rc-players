@@ -62,7 +62,7 @@ public class RcSlotTable private constructor(arena: ByteArray, capacity: Int) {
    */
   public fun apply(changeset: ByteArray): RcChangesetResult {
     require(RcChangeset.isChangeset(changeset)) { "Not a changeset" }
-    val r = RcEditReader(changeset, 1)
+    val r = RcByteReader(changeset, 1)
     val previousCount = r.varint()
     require(previousCount == operationCount) {
       "Changeset is for $previousCount operations, the table holds $operationCount"
@@ -71,8 +71,8 @@ public class RcSlotTable private constructor(arena: ByteArray, capacity: Int) {
     val nextHash = r.int32()
     val nextLength = r.varint()
     val remap = r.remap()
-    // Ids move first, in every operation the table holds, as [RcEdits]' COPY_REMAPPED moves the
-    // ones it copies: a renumbering is not a change of any group.
+    // Ids move first, in every operation the table holds: a renumbering is not a change of any
+    // group.
     if (!remap.isIdentity) load(index().remapped(remap))
     val heads = ArrayList<Int>()
     val changed = LinkedHashSet<Long>()
@@ -193,8 +193,8 @@ public class RcSlotTable private constructor(arena: ByteArray, capacity: Int) {
   /**
    * The document as an index: [bytes], with every operation the changesets since the last index
    * left alone copied from that index, decoded form included (the same instance, so a player tells
-   * what changed by identity, as [applyEdits] makes it). Only the operations they inserted or
-   * rewrote are decoded. The table keeps the index as the one the next copies from.
+   * what changed by identity). Only the operations they inserted or rewrote are decoded. The table
+   * keeps the index as the one the next copies from.
    */
   public fun index(): RcWireIndex {
     val from = origin
@@ -400,7 +400,7 @@ public class RcSlotTable private constructor(arena: ByteArray, capacity: Int) {
 
 /**
  * This document with [remap] applied to every id field: each operation whose ids did not move keeps
- * its decoded instance, as [applyEdits]' `COPY_REMAPPED` keeps it.
+ * its decoded instance.
  */
 internal fun RcWireIndex.remapped(remap: RcIdRemap): RcWireIndex {
   val out = bytes.copyOf()

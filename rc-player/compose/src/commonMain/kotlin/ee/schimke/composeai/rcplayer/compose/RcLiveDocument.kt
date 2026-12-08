@@ -8,10 +8,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import ee.schimke.composeai.rcplayer.editstream.RcEdits
+import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.editstream.RcIdRemap
+import ee.schimke.composeai.rcplayer.editstream.RcSlotTable
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
-import ee.schimke.composeai.rcplayer.editstream.applyEdits
 import ee.schimke.composeai.rcplayer.protocol.RcBooleanConstant
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
@@ -26,20 +26,19 @@ import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import kotlin.reflect.KClass
 
 /**
- * A document that changes: the first version's bytes, then edit lists (`rc-player-edit-stream`'s
- * encoding, which `rc-player-edit`'s `RcEditEncoder` writes) that each turn the current version
- * into the next. Hand it to [RcComposePlayer] and call [applyEdits] as edits arrive.
+ * A document that changes: the first version's bytes, then changesets (`rc-player-edit-stream`'s
+ * [RcChangeset]) that each turn the current version into the next. Hand it to [RcComposePlayer] and
+ * call [applyChangeset] as they arrive.
  *
- * An update costs what changed, not the document. The edits are replayed onto the bytes already
- * held ([RcWireIndex.applyEdits]): only the operations they insert or patch are decoded, and every
+ * An update costs what changed, not the document. A changeset is applied in place to the version
+ * held, kept as an [RcSlotTable]: only the operations it inserts or rewrites are decoded, and every
  * other operation is the same decoded instance as before. The next [RcPreparedDocument] takes over
  * the previous one's decoded inline images and fonts wherever the bytes are unchanged, and the
  * player keeps its loaded URL images by URL rather than by id, so an image whose id a renumbering
- * moved is neither fetched again nor swapped for another for a frame. See
- * docs/design/RC_EDIT_STREAM.md.
+ * moved is neither fetched again nor swapped for another for a frame. See docs/design/RC_STREAM.md.
  *
- * [applyEdits] and [replace] may be called from any thread; the player picks up the new version in
- * its next composition.
+ * [applyChangeset] and [replace] may be called from one thread at a time; the player picks up the
+ * new version in its next composition.
  */
 @Stable
 @ExperimentalRcPlayerApi
@@ -76,18 +75,31 @@ public class RcLiveDocument internal constructor(private var index: RcWireIndex)
   public val bytes: ByteArray
     get() = index.bytes
 
-  /** The current version's content hash, as edit lists name the document they make. */
+  /** The current version's content hash, as a changeset names the document it makes. */
   public val contentHash: Int
     get() = index.contentHash
 
+  /** The current version as a slot table, kept while changesets arrive. */
+  private var table: RcSlotTable? = null
+
   /**
-   * Turns the current version into the next by [edits]. Throws, leaving the current version as it
-   * was, when the edits are not for it (a sender and receiver out of step): send a whole document
-   * then.
+   * Turns the current version into the next by [changeset]. Throws, leaving the current version as
+   * it was, when the changeset is not for it (a sender and receiver out of step): send a whole
+   * document then.
    */
-  public fun applyEdits(edits: ByteArray) {
-    val next = index.applyEdits(edits)
-    update(next, RcEdits.remapOf(edits))
+  public fun applyChangeset(changeset: ByteArray) {
+    val held = table ?: RcSlotTable.of(index)
+    val next =
+      try {
+        held.apply(changeset)
+        held.index()
+      } catch (e: RuntimeException) {
+        // Part applied, perhaps: the table is no longer the current version.
+        table = null
+        throw e
+      }
+    update(next, RcChangeset.remapOf(changeset))
+    table = held
   }
 
   /** Replaces the current version by [bytes], still reusing whatever images and fonts it can. */
@@ -104,10 +116,11 @@ public class RcLiveDocument internal constructor(private var index: RcWireIndex)
   }
 
   /**
-   * Each version the edits make continues the one before: the player keeps what the document's
+   * Each version a changeset makes continues the one before: the player keeps what the document's
    * actions changed (see [RcPlayerState.carryFrom]). A [replace] starts afresh.
    */
   private fun update(next: RcWireIndex, continues: RcIdRemap?) {
+    table = null
     val document = next.document()
     val changed =
       if (continues?.isIdentity == true) {
@@ -139,19 +152,11 @@ public class RcLiveDocument internal constructor(private var index: RcWireIndex)
     values = null
     index = next
   }
-
-  public companion object {
-    /** A live document starting from an edit list that is a whole document ([RcEdits.whole]). */
-    public fun fromEdits(edits: ByteArray): RcLiveDocument {
-      require(RcEdits.isWhole(edits)) { "The first edits of a stream must be a whole document" }
-      return RcLiveDocument(edits.copyOfRange(1, edits.size))
-    }
-  }
 }
 
 /**
- * Plays a [document] that changes by edits: each version is played as [RcComposePlayer] plays a
- * prepared document, with what the versions share carried from one to the next (see
+ * Plays a [document] that changes by changesets: each version is played as [RcComposePlayer] plays
+ * a prepared document, with what the versions share carried from one to the next (see
  * [RcLiveDocument]).
  */
 @Composable

@@ -13,18 +13,16 @@ import ee.schimke.composeai.rccreation.compose.layout.RemoteText
 import ee.schimke.composeai.rccreation.compose.modifier.LocalKeyedComponentIds
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.editstream.RcChangeset
-import ee.schimke.composeai.rcplayer.editstream.RcEdits
 import ee.schimke.composeai.rcplayer.editstream.RcSlotTable
 import ee.schimke.composeai.rcplayer.editstream.rcComponentIdOfKey
-import ee.schimke.composeai.rcplayer.editstream.rcEdits
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlinx.coroutines.runBlocking
 
 /**
- * The changeset trial (docs/design/RC_CHANGESETS.md) on documents a creator makes with keyed
- * component ids: each changeset makes the next document byte for byte, on one table edited in
- * place, and names the groups it changed. Prints each step's size beside the byte edits'.
+ * Changesets (docs/design/RC_CHANGESETS.md) on documents a creator makes with keyed component ids:
+ * each changeset makes the next document byte for byte, on one table edited in place, and names the
+ * groups it changed. Prints each step's size.
  */
 class RcChangesetTrialTest {
   private data class Item(val id: String, val title: String, val detail: String)
@@ -83,15 +81,12 @@ class RcChangesetTrialTest {
       val result = table.apply(changeset)
       assertContentEquals(next, table.bytes(), name)
       assertContentEquals(next, RcChangeset.apply(previous, changeset), name)
-      val edits = rcEdits(previous, next)
       val summary = RcChangeset.summarize(changeset)
       println(
-        "%-18s doc %5d  edits %4d (%s)  changeset %4d: %s; groups %s, top %s"
+        "%-18s doc %5d  changeset %4d: %s; groups %s, top %s"
           .format(
             name,
             next.size,
-            edits.size,
-            RcEdits.summarize(edits),
             changeset.size,
             summary,
             result.changedGroups.map { rcComponentIdOfKey(it) ?: "#" },

@@ -34,9 +34,7 @@ import ee.schimke.composeai.rccreation.compose.state.RemoteColor
 import ee.schimke.composeai.rccreation.compose.state.rf
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
-import ee.schimke.composeai.rcplayer.editstream.RcStreamEncoding
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
-import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -64,19 +62,17 @@ class RcStreamRecompositionTest {
    * A structural change in one place of a keyed list: an inserted row, and one row's literal width.
    * The player keeps its state and reuses every layout node the version did not change, so it
    * recomposes the row that changed and the components around it (the root, the column and its
-   * content), whichever encoding the creator chose: never another row.
+   * content): never another row.
    */
   @Test
   fun aStructuralChangeRecomposesOnlyWhatItChanged() {
-    for (encoding in RcStreamEncoding.entries) {
-      val (inserted, widened) = structural(encoding)
-      println("$encoding: insert $inserted, widen $widened")
-      assertTrue(inserted <= SPINE + 1, "$encoding: an inserted row recomposed $inserted nodes")
-      assertTrue(widened <= SPINE + 1, "$encoding: a widened row recomposed $widened nodes")
-    }
+    val (inserted, widened) = structural()
+    println("insert $inserted, widen $widened")
+    assertTrue(inserted <= SPINE + 1, "an inserted row recomposed $inserted nodes")
+    assertTrue(widened <= SPINE + 1, "a widened row recomposed $widened nodes")
   }
 
-  private fun structural(encoding: RcStreamEncoding): Pair<Int, Int> {
+  private fun structural(): Pair<Int, Int> {
     var result = -1 to -1
     runSkikoComposeUiTest(Size(200f, 400f), Density(1f)) {
       val rows = mutableStateListOf(*Array(ROWS) { "Row $it" })
@@ -86,7 +82,6 @@ class RcStreamRecompositionTest {
         rcDocumentStream(
           RemoteCreationDisplayInfo(200, 400, 160),
           upstream.receiveAsFlow(),
-          options = RcStreamOptions(encoding = encoding),
         ) {
           RemoteColumn {
             for (row in rows) {

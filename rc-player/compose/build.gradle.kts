@@ -111,7 +111,7 @@ kotlin {
   sourceSets {
     commonMain.dependencies {
       api(project(":rc-player-runtime"))
-      // `RcLiveDocument` takes edit lists and replays them onto the document it shows.
+      // `RcLiveDocument` takes changesets and applies them to the document it shows.
       api(project(":rc-player-edit-stream"))
       // `api`, not `implementation`, for the two that appear in this module's public surface —
       // the ABI dump names `androidx.compose.runtime` (`Composer`, `SnapshotStateMap`) and

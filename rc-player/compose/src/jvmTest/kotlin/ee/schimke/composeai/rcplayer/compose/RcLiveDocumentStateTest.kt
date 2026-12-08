@@ -16,7 +16,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
-import ee.schimke.composeai.rcplayer.editstream.RcEditEncoder
+import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
@@ -115,9 +115,7 @@ class RcLiveDocumentStateTest {
   @Test
   fun anEditKeepsWhatAClickChanged() {
     val alpha = hiddenThen { live, v1, v2 ->
-      val encoder = RcEditEncoder()
-      encoder.encode(v1)
-      live.applyEdits(encoder.encode(v2))
+      live.applyChangeset(RcChangeset.derive(v1, v2))
     }
     assertTrue(alpha < .05f, "the edit brought the hidden box back")
   }
@@ -151,9 +149,7 @@ class RcLiveDocumentStateTest {
   fun anEditKeepsTheAnimationClockGoing() {
     val v1 = clockBar("one")
     val v2 = clockBar("two")
-    val encoder = RcEditEncoder()
-    encoder.encode(v1)
-    val edits = encoder.encode(v2)
+    val changeset = RcChangeset.derive(v1, v2)
     val kept = RcLiveDocument(v1)
     val edited = RcLiveDocument(v1)
     val plain = ImageComposeScene(40, 10, Density(1f)) { RcComposePlayer(kept) }
@@ -163,7 +159,7 @@ class RcLiveDocumentStateTest {
         scene.render(0)
         scene.render(10 * SECOND)
       }
-      edited.applyEdits(edits)
+      edited.applyChangeset(changeset)
       live.render(10 * SECOND + FRAME)
       val expected = plain.render(20 * SECOND).toComposeImageBitmap().toPixelMap()
       val actual = live.render(20 * SECOND).toComposeImageBitmap().toPixelMap()

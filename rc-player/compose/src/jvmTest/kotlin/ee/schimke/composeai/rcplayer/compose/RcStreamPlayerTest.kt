@@ -20,7 +20,7 @@ import org.jetbrains.skia.Image
 
 /**
  * [RcStreamPlayer] against a real creator end ([RcStreamSource]) over an in-memory channel that
- * encodes every frame: it says hello and reports its display, follows each version by edits,
+ * encodes every frame: it says hello and reports its display, follows each version by changesets,
  * acknowledges what it drew, and draws what a full reload of the same version draws.
  */
 @OptIn(ExperimentalRcPlayerApi::class)
@@ -90,7 +90,7 @@ class RcStreamPlayerTest {
         RcStreamMessage.Hello(
           creator.source.stream,
           held = 0L,
-          features = RcStreamMessage.FEATURE_REMAP or RcStreamMessage.FEATURE_CHANGESET,
+          features = RcStreamMessage.FEATURE_REMAP,
         ),
         hello,
       )
@@ -102,8 +102,8 @@ class RcStreamPlayerTest {
       val versions = creator.sent.filter { it !is RcStreamMessage.Start }
       assertTrue(versions.first() is RcStreamMessage.Document, "$name: $versions")
       assertTrue(
-        versions.drop(1).all { it is RcStreamMessage.Edits },
-        "$name: every later version is edits: $versions",
+        versions.drop(1).all { it is RcStreamMessage.Changeset },
+        "$name: every later version is a changeset: $versions",
       )
       assertTrue(creator.upstream.none { it is RcStreamMessage.Resync }, "${creator.upstream}")
     }

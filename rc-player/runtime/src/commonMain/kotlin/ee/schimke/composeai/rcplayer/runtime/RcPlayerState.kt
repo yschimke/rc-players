@@ -291,7 +291,7 @@ private constructor(
    * Call it right after construction, before the state is first read.
    */
   public fun carryFrom(previous: RcPlayerState, mapId: (Int) -> Int) {
-    // Only a document's own ids, the range an edit list renumbers: below it are the player's
+    // Only a document's own ids, the range a changeset renumbers: below it are the player's
     // system variables, above it NaN-boxed expression operators. Neither is the document's to keep.
     fun carriable(id: Int): Boolean =
       id in RcFirstDocumentId until RcFirstOperatorId && id !in RcSystemVariables.ALL

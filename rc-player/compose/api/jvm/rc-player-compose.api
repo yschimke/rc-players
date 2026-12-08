@@ -373,17 +373,12 @@ public final class ee/schimke/composeai/rcplayer/compose/RcLayoutAnimationsKt {
 
 public final class ee/schimke/composeai/rcplayer/compose/RcLiveDocument {
 	public static final field $stable I
-	public static final field Companion Lee/schimke/composeai/rcplayer/compose/RcLiveDocument$Companion;
 	public fun <init> ([B)V
-	public final fun applyEdits ([B)V
+	public final fun applyChangeset ([B)V
 	public final fun getBytes ()[B
 	public final fun getContentHash ()I
 	public final fun getPrepared ()Lee/schimke/composeai/rcplayer/compose/RcPreparedDocument;
 	public final fun replace ([B)V
-}
-
-public final class ee/schimke/composeai/rcplayer/compose/RcLiveDocument$Companion {
-	public final fun fromEdits ([B)Lee/schimke/composeai/rcplayer/compose/RcLiveDocument;
 }
 
 public final class ee/schimke/composeai/rcplayer/compose/RcLiveDocumentKt {

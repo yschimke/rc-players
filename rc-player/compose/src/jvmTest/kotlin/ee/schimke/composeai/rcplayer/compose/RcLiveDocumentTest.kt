@@ -14,11 +14,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.unit.Density
 import ee.schimke.composeai.rcplayer.edit.RcEditStreamScenarios
-import ee.schimke.composeai.rcplayer.editstream.RcEditEncoder
-import ee.schimke.composeai.rcplayer.editstream.RcEdits
+import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.editstream.RcIdRemap
+import ee.schimke.composeai.rcplayer.editstream.RcSlotTable
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
-import ee.schimke.composeai.rcplayer.editstream.applyEdits
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcColumnLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCustomLayout
@@ -43,27 +42,27 @@ import kotlin.test.assertTrue
 import org.jetbrains.skia.Image
 
 /**
- * [RcLiveDocument] on the edit-stream sequences `rc-player-edit` derives edits for: each version
- * the edits make is the document a full reload decodes, draws the same pixels, and costs less to
- * get to the screen. The measurements docs/design/RC_EDIT_STREAM.md quotes are printed and written
+ * [RcLiveDocument] on the stream sequences `rc-player-edit` measures changesets on: each version a
+ * changeset makes is the document a full reload decodes, draws the same pixels, and costs less to
+ * get to the screen. The measurements docs/design/RC_CHANGESETS.md quotes are printed and written
  * to `build/reports/edit-stream/cmp.md`.
  */
 @OptIn(ExperimentalRcPlayerApi::class)
 class RcLiveDocumentTest {
   private val scenarios = RcEditStreamScenarios.all
 
-  private fun editsOf(frames: List<ByteArray>): List<ByteArray> {
-    val encoder = RcEditEncoder()
-    return frames.map(encoder::encode)
-  }
+  /** Each frame's changeset from the one before; the first frame is sent whole. */
+  private fun changesetsOf(frames: List<ByteArray>): List<ByteArray> =
+    listOf(ByteArray(0)) +
+      (1 until frames.size).map { RcChangeset.derive(frames[it - 1], frames[it]) }
 
   @Test
   fun eachVersionIsTheDocumentAFullReloadDecodes() {
     for ((name, frames) in scenarios) {
-      val edits = editsOf(frames)
-      val live = RcLiveDocument.fromEdits(edits[0])
+      val changesets = changesetsOf(frames)
+      val live = RcLiveDocument(frames[0])
       for (k in 1 until frames.size) {
-        live.applyEdits(edits[k])
+        live.applyChangeset(changesets[k])
         assertContentEquals(frames[k], live.bytes, "$name/$k")
         assertEquals(RcDocumentCodec.decode(frames[k]), live.prepared.document, "$name/$k")
       }
@@ -74,15 +73,15 @@ class RcLiveDocumentTest {
   fun aLiveDocumentDrawsWhatAFullReloadDraws() {
     for (name in listOf("toggle", "scroll", "insert-row", "mixed", "unrelated")) {
       val frames = scenarios.getValue(name)
-      val edits = editsOf(frames)
-      val live = RcLiveDocument.fromEdits(edits[0])
+      val changesets = changesetsOf(frames)
+      val live = RcLiveDocument(frames[0])
       var bytes by mutableStateOf(frames[0])
       val reload = scene { RcComposePlayer(bytes) }
       val incremental = scene { RcComposePlayer(live) }
       try {
         for (k in 1 until 12) {
           bytes = frames[k]
-          live.applyEdits(edits[k])
+          live.applyChangeset(changesets[k])
           val expected = reload.render(k * FRAME_NANOS).pixels()
           val actual = incremental.render(k * FRAME_NANOS).pixels()
           assertContentEquals(expected, actual, "$name/$k: pixels differ")
@@ -130,8 +129,8 @@ class RcLiveDocumentTest {
   @Test
   fun aVersionThatChangesOnlyValuesRecomposesOnlyWhatReadsThem() {
     val frames = List(4) { column("one $it") }
-    val edits = editsOf(frames)
-    val live = RcLiveDocument.fromEdits(edits[0])
+    val changesets = changesetsOf(frames)
+    val live = RcLiveDocument(frames[0])
     var bytes by mutableStateOf(frames[0])
     val reload = scene { RcComposePlayer(bytes) }
     val incremental = scene { RcComposePlayer(live) }
@@ -147,7 +146,7 @@ class RcLiveDocumentTest {
             var before = count()
             reload.render(k * FRAME_NANOS)
             val reloaded = count() - before
-            live.applyEdits(edits[k])
+            live.applyChangeset(changesets[k])
             Snapshot.sendApplyNotifications()
             before = count()
             incremental.render(k * FRAME_NANOS)
@@ -187,7 +186,7 @@ class RcLiveDocumentTest {
       )
     val v1 = probeColumn(listOf(100 to "one"), probeId = 101)
     val v2 = probeColumn(listOf(100 to "one", 101 to "inserted"), probeId = 102)
-    val live = RcLiveDocument.fromEdits(RcEdits.whole(v1))
+    val live = RcLiveDocument(v1)
     val scene = scene { RcComposePlayer(live, customComponents = registry) }
     try {
       scene.render(0)
@@ -213,7 +212,7 @@ class RcLiveDocumentTest {
   fun aVersionThatAddsARowKeepsTheStateAndEveryOtherNode() {
     val v1 = probeColumn(listOf(100 to "one", 101 to "two"), probeId = 102)
     val v2 = probeColumn(listOf(100 to "one", 101 to "two", 103 to "three"), probeId = 102)
-    val live = RcLiveDocument.fromEdits(RcEdits.whole(v1))
+    val live = RcLiveDocument(v1)
     val first = live.prepared
     live.show(RcWireIndex.of(v2), RcIdRemap.Identity)
     val second = live.prepared
@@ -270,7 +269,7 @@ class RcLiveDocumentTest {
   @Test
   fun aUrlImageWhoseIdMovedIsNotLoadedAgain() {
     val frames = scenarios.getValue("insert-row")
-    val edits = editsOf(frames)
+    val changesets = changesetsOf(frames)
     val loads = AtomicInteger()
     val loader =
       object : RcImageLoader {
@@ -279,14 +278,14 @@ class RcLiveDocumentTest {
           return solid(Color.Red)
         }
       }
-    val live = RcLiveDocument.fromEdits(edits[0])
+    val live = RcLiveDocument(frames[0])
     val scene = scene(loader) { RcComposePlayer(live) }
     try {
       scene.render(0)
       scene.render(FRAME_NANOS)
       assertEquals(1, loads.get())
       for (k in 1 until frames.size) {
-        live.applyEdits(edits[k])
+        live.applyChangeset(changesets[k])
         scene.render((k + 1) * FRAME_NANOS)
       }
       // The avatar's id moved with every inserted row; its URL did not.
@@ -314,7 +313,7 @@ class RcLiveDocumentTest {
       )
       appendLine("|---|---:|---:|---:|---:|---:|")
       for ((name, frames) in scenarios) {
-        val edits = editsOf(frames)
+        val changesets = changesetsOf(frames)
         val pairs = frames.size - 1
         val reloadPrepare =
           time {
@@ -322,27 +321,30 @@ class RcLiveDocumentTest {
           } / pairs
         val livePrepare =
           time {
-            var index = RcWireIndex.of(frames[0])
-            var prepared = RcPreparedDocument(index.document())
+            val table = RcSlotTable.of(frames[0])
+            var prepared = RcPreparedDocument(table.index().document())
             for (k in 1..pairs) {
-              index = index.applyEdits(edits[k])
+              table.apply(changesets[k])
+              val index = table.index()
               prepared = RcPreparedDocument(index.document(), prepared)
             }
           } / pairs
         // How many of each version's operations are the previous version's decoded instances.
         var reused = 0L
         var total = 0L
-        var index = RcWireIndex.of(frames[0])
+        val table = RcSlotTable.of(frames[0])
+        var index = table.index()
         for (k in 1..pairs) {
           val before =
             java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
           before.addAll(index.document().operations)
-          index = index.applyEdits(edits[k])
+          table.apply(changesets[k])
+          index = table.index()
           reused += index.document().operations.count { it in before }
           total += index.document().operations.size
         }
         val reloadFrame = frameTime(frames)
-        val liveFrame = liveFrameTime(frames, edits)
+        val liveFrame = liveFrameTime(frames, changesets)
         appendLine(
           "| $name | ${"%.0f".format(reloadPrepare)} | ${"%.0f".format(livePrepare)} | " +
             "${100 * reused / total}% | ${"%.0f".format(reloadFrame)} | " +
@@ -369,7 +371,7 @@ class RcLiveDocumentTest {
     }
   }
 
-  private fun liveFrameTime(frames: List<ByteArray>, edits: List<ByteArray>): Double {
+  private fun liveFrameTime(frames: List<ByteArray>, changesets: List<ByteArray>): Double {
     val scene = scene {
       // A new live document each run, created outside the timed part.
       RcComposePlayer(currentLive)
@@ -378,12 +380,12 @@ class RcLiveDocumentTest {
       var t = 0L
       return median(
         before = {
-          currentLive = RcLiveDocument.fromEdits(edits[0])
+          currentLive = RcLiveDocument(frames[0])
           scene.render(++t * FRAME_NANOS).close()
         },
       ) {
         for (k in 1 until frames.size) {
-          currentLive.applyEdits(edits[k])
+          currentLive.applyChangeset(changesets[k])
           scene.render(++t * FRAME_NANOS).close()
         }
       } / (frames.size - 1)

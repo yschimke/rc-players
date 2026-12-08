@@ -57,35 +57,35 @@ public sealed class RcStreamMessage {
   }
 
   /**
-   * The version [to] as [edits] (an `EDITS` edit list, [RcEdits]) against the version [from]. A
-   * player holding anything other than [from] does not apply it.
+   * The version [to] as [changeset] ([RcChangeset]) against the version [from]. A player holding
+   * anything other than [from] does not apply it.
    */
-  public class Edits(
+  public class Changeset(
     public val seq: Long,
     public val from: Long,
     public val to: Long,
-    public val edits: ByteArray,
+    public val changeset: ByteArray,
   ) : Downstream() {
     override fun write(out: RcStreamWriter) {
-      out.u8(EDITS)
+      out.u8(CHANGESET)
       out.varint(seq)
       out.u64(from)
       out.u64(to)
-      out.bytes(edits)
+      out.bytes(changeset)
     }
 
     override fun equals(other: Any?): Boolean =
-      other is Edits &&
+      other is Changeset &&
         seq == other.seq &&
         from == other.from &&
         to == other.to &&
-        edits.contentEquals(other.edits)
+        changeset.contentEquals(other.changeset)
 
     override fun hashCode(): Int =
-      ((seq * 31 + from) * 31 + to).hashCode() * 31 + edits.contentHashCode()
+      ((seq * 31 + from) * 31 + to).hashCode() * 31 + changeset.contentHashCode()
 
     override fun toString(): String =
-      "Edits(seq=$seq, from=${hex(from)}, to=${hex(to)}, ${edits.size} bytes)"
+      "Changeset(seq=$seq, from=${hex(from)}, to=${hex(to)}, ${changeset.size} bytes)"
   }
 
   /** The creator stops: [END_DONE], [END_ERROR] or [END_REPLACED]. */
@@ -98,8 +98,7 @@ public sealed class RcStreamMessage {
 
   /**
    * A player's first message on a stream, and its answer to every [Start]: what it can apply
-   * ([features]: [FEATURE_REMAP], [FEATURE_CHANGESET]) and the version [held] from [stream] it
-   * still has, or 0.
+   * ([features]: [FEATURE_REMAP]) and the version [held] from [stream] it still has, or 0.
    */
   public data class Hello(
     val stream: Long,
@@ -169,22 +168,16 @@ public sealed class RcStreamMessage {
     /** The protocol's version; a peer with a higher one may send what this one cannot read. */
     public const val PROTOCOL_VERSION: Int = 1
 
-    /** [Hello.features]: the player rewrites id fields, so edits may move ids. */
+    /** [Hello.features]: the player rewrites id fields, so a changeset may move ids. */
     public const val FEATURE_REMAP: Int = 1
-
-    /**
-     * The player applies changesets ([RcChangeset]) as well as byte edits: a creator that chose
-     * [RcStreamEncoding.CHANGESETS] sends them to it, and byte edits to a player without it.
-     */
-    public const val FEATURE_CHANGESET: Int = 2
 
     public const val END_DONE: Int = 0
     public const val END_ERROR: Int = 1
     public const val END_REPLACED: Int = 2
 
-    /** [Resync.reason]: edits named a `from` the player does not hold. */
+    /** [Resync.reason]: a changeset named a `from` the player does not hold. */
     public const val RESYNC_UNKNOWN_FROM: Int = 1
-    /** [Resync.reason]: replaying edits failed or made a version other than `to`. */
+    /** [Resync.reason]: applying a changeset failed or made a version other than `to`. */
     public const val RESYNC_REPLAY_FAILED: Int = 2
     /** [Resync.reason]: a message is missing. */
     public const val RESYNC_GAP: Int = 3
@@ -195,7 +188,7 @@ public sealed class RcStreamMessage {
 
     internal const val START = 0x01
     internal const val DOCUMENT = 0x02
-    internal const val EDITS = 0x03
+    internal const val CHANGESET = 0x03
     internal const val END = 0x04
     internal const val HELLO = 0x41
     internal const val DISPLAY = 0x42
@@ -217,7 +210,7 @@ public sealed class RcStreamMessage {
           Start(stream, oneWay = (r.varint() and 1L) != 0L, version = version)
         }
         DOCUMENT -> Document(r.varint(), r.u64(), r.bytes())
-        EDITS -> Edits(r.varint(), r.u64(), r.u64(), r.bytes())
+        CHANGESET -> Changeset(r.varint(), r.u64(), r.u64(), r.bytes())
         END -> End(r.varint().toInt())
         HELLO -> {
           val version = r.varint().toInt()

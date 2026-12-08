@@ -1,9 +1,9 @@
 package ee.schimke.composeai.rcplayer.editstream
 
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Ack
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Changeset
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Document
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Downstream
-import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Edits
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Hello
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Resync
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Start
@@ -12,36 +12,22 @@ import kotlin.random.Random
 
 /** How a creator's end of a stream behaves; see docs/design/RC_STREAM.md. */
 public data class RcStreamOptions(
-  /** How many recent versions a creator keeps, to send edits from whichever one a player holds. */
+  /**
+   * How many recent versions a creator keeps, to send a changeset from whichever one a player
+   * holds.
+   */
   val ringSize: Int = 4,
   /** Unacknowledged messages a player may have before the creator waits and coalesces. */
   val maxInFlight: Int = 2,
   /** One-way streams: a whole document at least this often, in versions. */
   val keyframeEvery: Int = 30,
-  /** How many derived edit lists to keep, by (from, to), for players on the same version. */
-  val editCacheSize: Int = 16,
-  /** [editsTo]'s give-up point for one derivation. */
-  val maxEditDistance: Int = 2_000,
-  /**
-   * How versions after the first are encoded: a creator's deliberate choice, never switched per
-   * version. [RcStreamEncoding.CHANGESETS] suits a layout document whose components and values keep
-   * keyed ids (`rcDocumentStream`'s); a player that cannot apply them gets byte edits.
-   */
-  val encoding: RcStreamEncoding = RcStreamEncoding.EDITS,
+  /** How many derived changesets to keep, by (from, to), for players on the same version. */
+  val changesetCacheSize: Int = 16,
 )
-
-/** How a stream encodes a version against the one a player holds (docs/design/RC_CHANGESETS.md). */
-public enum class RcStreamEncoding {
-  /** Byte edits ([RcEdits]): a flat diff of operations; any document. */
-  EDITS,
-
-  /** Changesets ([RcChangeset]): keyed group edits, naming the groups they change. */
-  CHANGESETS,
-}
 
 /**
  * The creator's end of a stream, shared by every player of it: the newest version, the last few
- * before it (by [RcWireIndex.contentHash64]) and the edit lists already derived between them.
+ * before it (by [RcWireIndex.contentHash64]) and the changesets already derived between them.
  * [publish] each version as it is made, and [connect] one [RcStreamSender] per player.
  *
  * Not thread-safe: a creator drives its source and senders from one thread or under one lock.
@@ -52,7 +38,7 @@ public class RcStreamSource(
   public val stream: Long = Random.nextLong().let { if (it == 0L) 1L else it },
 ) {
   private val ring = LinkedHashMap<Long, RcWireIndex>()
-  private val editCache = LinkedHashMap<EditKey, ByteArray>()
+  private val cache = LinkedHashMap<ChangesetKey, ByteArray?>()
   private val senders = ArrayList<RcStreamSender>()
 
   /** The newest version, or null before the first [publish]. */
@@ -93,35 +79,24 @@ public class RcStreamSource(
   /** The version [hash], if it is still in the ring. */
   public fun version(hash: Long): RcWireIndex? = if (hash == 0L) null else ring[hash]
 
-  /** The edits that make [to] from [from], derived once per pair while the pair is cached. */
-  internal fun edits(
-    from: RcWireIndex,
-    to: RcWireIndex,
-    remap: Boolean,
-    changeset: Boolean = false,
-  ): ByteArray {
-    val key = EditKey(from.contentHash64, to.contentHash64, remap, changeset)
-    editCache[key]?.let {
-      editCache.remove(key)
-      editCache[key] = it
-      return it
+  /**
+   * The changeset that makes [to] from [from], derived once per pair while the pair is cached; null
+   * when it would be larger than [to] itself, which is then sent whole.
+   */
+  internal fun changeset(from: RcWireIndex, to: RcWireIndex, remap: Boolean): ByteArray? {
+    val key = ChangesetKey(from.contentHash64, to.contentHash64, remap)
+    if (key in cache) {
+      val cached = cache.remove(key)
+      cache[key] = cached
+      return cached
     }
-    val edits =
-      if (changeset)
-        RcChangeset.derive(from, to, remap).takeIf { it.size <= to.bytes.size }
-          ?: RcEdits.whole(to.bytes)
-      else from.editsTo(to, options.maxEditDistance, remap)
-    editCache[key] = edits
-    while (editCache.size > options.editCacheSize) editCache.remove(editCache.keys.first())
-    return edits
+    val changeset = RcChangeset.derive(from, to, remap).takeIf { it.size <= to.bytes.size }
+    cache[key] = changeset
+    while (cache.size > options.changesetCacheSize) cache.remove(cache.keys.first())
+    return changeset
   }
 
-  private data class EditKey(
-    val from: Long,
-    val to: Long,
-    val remap: Boolean,
-    val changeset: Boolean,
-  )
+  private data class ChangesetKey(val from: Long, val to: Long, val remap: Boolean)
 }
 
 /**
@@ -141,10 +116,12 @@ internal constructor(
   private var features = if (oneWay) oneWayFeatures else 0
   private var seq = 0L
   private var ackedSeq = 0L
-  /** The version the player holds, as far as this end knows: what the next edits start from. */
+  /**
+   * The version the player holds, as far as this end knows: what the next changeset starts from.
+   */
   private var sent: RcWireIndex? = null
   private var sinceKeyframe = 0
-  private var editBytesSinceKeyframe = 0L
+  private var changesetBytesSinceKeyframe = 0L
 
   /** The messages that open the stream: [Start], and for a one-way stream the newest version. */
   public fun start(): List<Downstream> {
@@ -200,21 +177,18 @@ internal constructor(
     val keyframeDue =
       oneWay &&
         (sinceKeyframe + 1 >= source.options.keyframeEvery ||
-          editBytesSinceKeyframe >= next.bytes.size)
+          changesetBytesSinceKeyframe >= next.bytes.size)
     if (base != null && !keyframeDue) {
       val remap = features and RcStreamMessage.FEATURE_REMAP != 0
-      val changeset =
-        source.options.encoding == RcStreamEncoding.CHANGESETS &&
-          features and RcStreamMessage.FEATURE_CHANGESET != 0
-      val edits = source.edits(base, next, remap, changeset)
-      if (!RcEdits.isWhole(edits)) {
+      val changeset = source.changeset(base, next, remap)
+      if (changeset != null) {
         sinceKeyframe++
-        editBytesSinceKeyframe += edits.size
-        return Edits(seq, base.contentHash64, next.contentHash64, edits)
+        changesetBytesSinceKeyframe += changeset.size
+        return Changeset(seq, base.contentHash64, next.contentHash64, changeset)
       }
     }
     sinceKeyframe = 0
-    editBytesSinceKeyframe = 0
+    changesetBytesSinceKeyframe = 0
     return Document(seq, next.contentHash64, next.bytes)
   }
 }

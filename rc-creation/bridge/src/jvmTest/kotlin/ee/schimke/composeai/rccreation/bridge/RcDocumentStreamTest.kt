@@ -16,9 +16,7 @@ import ee.schimke.composeai.rccreation.compose.state.DeclaredRemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.editstream.RcChangesetResult
-import ee.schimke.composeai.rcplayer.editstream.RcEditSummary
-import ee.schimke.composeai.rcplayer.editstream.RcEdits
-import ee.schimke.composeai.rcplayer.editstream.RcStreamEncoding
+import ee.schimke.composeai.rcplayer.editstream.RcChangesetSummary
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
@@ -41,7 +39,7 @@ import kotlinx.coroutines.withTimeout
 
 /**
  * [rcDocumentStream] end to end against a player's [RcStreamReceiver]: the player's hello gets the
- * first version whole, a state change goes out as edits, a player event changes state in the
+ * first version whole, a state change goes out as a changeset, a player event changes state in the
  * composition, and a new display composes the content again for it.
  */
 class RcDocumentStreamTest {
@@ -90,8 +88,44 @@ class RcDocumentStreamTest {
     assertIs<RcStreamMessage.Start>(received.first())
     assertIs<RcStreamMessage.Document>(received[1])
     val versions = received.drop(2)
-    assertTrue(versions.any { it is RcStreamMessage.Edits }, "$versions")
+    assertTrue(versions.any { it is RcStreamMessage.Changeset }, "$versions")
     assertEquals(listOf("Title", "Count 2"), texts.last())
+  }
+
+  /**
+   * With [oneWay] and nothing upstream the flow still starts whole and follows the composition: a
+   * player that never answers receives every version, the first as a document.
+   */
+  @Test
+  fun aOneWayStreamNeedsNoUpstream() = runBlocking {
+    val count = mutableIntStateOf(0)
+    val player = RcStreamReceiver()
+    val stream =
+      rcDocumentStream(RemoteCreationDisplayInfo(400, 300, 160), oneWay = true) {
+        RemoteColumn { RemoteText("Count ${count.intValue}".rs) }
+      }
+    val received = ArrayList<RcStreamMessage.Downstream>()
+    val texts = ArrayList<List<String>>()
+    withTimeout(30_000) {
+      val job = launch {
+        stream.collect { message ->
+          received += message
+          player.receive(message).version?.let { texts += it.texts() }
+        }
+      }
+      suspend fun awaitText(text: String) {
+        while (texts.lastOrNull()?.contains(text) != true) delay(5)
+      }
+      awaitText("Count 0")
+      for (n in 1..3) {
+        count.intValue = n
+        awaitText("Count $n")
+      }
+      job.cancel()
+    }
+    assertIs<RcStreamMessage.Start>(received.first())
+    assertIs<RcStreamMessage.Document>(received[1])
+    assertEquals(listOf("Count 3"), texts.last())
   }
 
   /**
@@ -140,33 +174,21 @@ class RcDocumentStreamTest {
     )
   }
 
-  /**
-   * A creator that chose changesets ([RcStreamEncoding.CHANGESETS]) sends them to a player that
-   * applies them, each naming only the column whose rows moved, and byte edits to one that does
-   * not; a creator that chose byte edits sends byte edits to both.
-   */
+  /** Each changeset of a keyed list's moves and removal names only the column whose rows moved. */
   @Test
-  fun theCreatorChoosesTheEncodingAndThePlayerSaysWhatItApplies() {
-    val changesets = RcStreamOptions(encoding = RcStreamEncoding.CHANGESETS)
-    val both = RcStreamMessage.FEATURE_REMAP or RcStreamMessage.FEATURE_CHANGESET
-    val listed = reorder(changesets, both)
-    assertTrue(listed.edits.isNotEmpty())
-    assertTrue(listed.edits.all { RcChangeset.isChangeset(it.edits) }, "${listed.edits}")
+  fun eachChangesetNamesOnlyTheColumnWhoseRowsMoved() {
+    val listed = reorder(RcStreamOptions(), RcStreamMessage.FEATURE_REMAP)
+    assertTrue(listed.changesets.isNotEmpty())
     // Every version after the first changed the column alone: its rows moved or went.
     for (changes in listed.changes) {
       val ids = changes!!.changedGroups.map { rcComponentIdOfKey(it) }
       assertEquals(1, ids.size, "$ids")
       assertTrue(!changes.topLevelChanged)
     }
-    val older = reorder(changesets, RcStreamMessage.FEATURE_REMAP)
-    assertTrue(older.edits.none { RcChangeset.isChangeset(it.edits) })
-    assertTrue(older.changes.all { it == null })
-    val chosenEdits = reorder(RcStreamOptions(), both)
-    assertTrue(chosenEdits.edits.none { RcChangeset.isChangeset(it.edits) })
   }
 
   private class Followed(
-    val edits: List<RcStreamMessage.Edits>,
+    val changesets: List<RcStreamMessage.Changeset>,
     val changes: List<RcChangesetResult?>,
   )
 
@@ -185,14 +207,14 @@ class RcDocumentStreamTest {
           for (item in items) key(item) { RemoteBox { RemoteText(item.rs) } }
         }
       }
-    val edits = ArrayList<RcStreamMessage.Edits>()
+    val changesets = ArrayList<RcStreamMessage.Changeset>()
     val changes = ArrayList<RcChangesetResult?>()
     withTimeout(30_000) {
       val job = launch {
         stream.collect { message ->
           val update = player.receive(message)
-          if (message is RcStreamMessage.Edits && update.version != null) {
-            edits += message
+          if (message is RcStreamMessage.Changeset && update.version != null) {
+            changesets += message
             changes += update.changes
           }
           update.upstream.forEach { upstream.send(it) }
@@ -211,7 +233,7 @@ class RcDocumentStreamTest {
       awaitTexts(items.toList())
       job.cancel()
     }
-    Followed(edits, changes)
+    Followed(changesets, changes)
   }
 
   private fun ee.schimke.composeai.rcplayer.editstream.RcWireIndex.texts(): List<String> =
@@ -221,21 +243,20 @@ class RcDocumentStreamTest {
       .map { it.text }
 
   /**
-   * Removing the third of five keyed items: with keyed component ids the edits only skip its
-   * operations (and move the data ids after it), copying every other component as it was; with
-   * positional ids every later component's operations are rewritten.
+   * Removing the third of five keyed items: with keyed component ids the changeset only removes its
+   * operations, keeping every other component as it was; with positional ids every later
+   * component's operations are rewritten.
    */
   @Test
-  fun removingAKeyedItemSkipsItAndKeepsEveryOtherComponent() {
+  fun removingAKeyedItemRemovesItAndKeepsEveryOtherComponent() {
     val keyed = removeThirdItem(keyedComponentIds = true)
-    assertEquals(0, keyed.insertedBytes, "$keyed")
-    assertEquals(0, keyed.patchedOperations, "$keyed")
-    assertTrue(keyed.skippedOperations > 0, "$keyed")
+    assertEquals(0, keyed.literalBytes, "$keyed")
+    assertTrue(keyed.removes > 0, "$keyed")
     val positional = removeThirdItem(keyedComponentIds = false)
-    assertTrue(positional.patchedOperations + positional.insertedBytes > 0, "$positional")
+    assertTrue(positional.literalBytes > 0, "$positional")
   }
 
-  private fun removeThirdItem(keyedComponentIds: Boolean): RcEditSummary = runBlocking {
+  private fun removeThirdItem(keyedComponentIds: Boolean): RcChangesetSummary = runBlocking {
     val items = mutableStateListOf("Apples", "Bread", "Cheese", "Dates", "Eggs")
     val upstream = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)
     val player = RcStreamReceiver()
@@ -249,11 +270,11 @@ class RcDocumentStreamTest {
           for (item in items) key(item) { RemoteBox { RemoteText(item.rs) } }
         }
       }
-    val edits = ArrayList<RcStreamMessage.Edits>()
+    val changesets = ArrayList<RcStreamMessage.Changeset>()
     withTimeout(30_000) {
       val job = launch {
         stream.collect { message ->
-          if (message is RcStreamMessage.Edits) edits += message
+          if (message is RcStreamMessage.Changeset) changesets += message
           val update = player.receive(message)
           update.upstream.forEach { upstream.send(it) }
           player.ack(update)?.let { upstream.send(it) }
@@ -264,6 +285,6 @@ class RcDocumentStreamTest {
       while (player.current?.texts()?.contains("Cheese") != false) delay(5)
       job.cancel()
     }
-    RcEdits.summarize(edits.single().edits)
+    RcChangeset.summarize(changesets.single().changeset)
   }
 }

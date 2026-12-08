@@ -218,9 +218,9 @@ include(":rc-player-edit")
 
 project(":rc-player-edit").projectDir = file("rc-player/edit")
 
-// A document as edits from the one before it: the edit list's encoding and its replay. Published;
-// small enough for the players to depend on (`:rc-player-compose` does), it needs only `protocol`.
-// `:rc-player-edit` derives the edits. See docs/design/RC_EDIT_STREAM.md.
+// A document as a changeset from the one before it, and the stream session. Published; small enough
+// for the players to depend on (`:rc-player-compose` does), it needs only `protocol`. See
+// docs/design/RC_CHANGESETS.md.
 include(":rc-player-edit-stream")
 
 project(":rc-player-edit-stream").projectDir = file("rc-player/edit-stream")

@@ -72,8 +72,8 @@ internal constructor(
    * The key each component is composed under, by component id: what a child keeps its composition
    * (its scroll position, what a custom component remembered) by. A document that continues none
    * keys each component by its id. A stream's next version keeps the previous one's key for each
-   * component the edits only renumbered ([inheritKeys]), so an inserted row moves the rows after it
-   * instead of handing each the composition of the one before.
+   * component the changeset only renumbered ([inheritKeys]), so an inserted row moves the rows
+   * after it instead of handing each the composition of the one before.
    */
   private var stableKeys: Map<Int, Long>? = null
 

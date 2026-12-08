@@ -407,12 +407,8 @@ final class ee.schimke.composeai.rcplayer.compose/RcLiveDocument { // ee.schimke
     final val prepared // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.prepared|{}prepared[0]
         final fun <get-prepared>(): ee.schimke.composeai.rcplayer.compose/RcPreparedDocument // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.prepared.<get-prepared>|<get-prepared>(){}[0]
 
-    final fun applyEdits(kotlin/ByteArray) // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.applyEdits|applyEdits(kotlin.ByteArray){}[0]
+    final fun applyChangeset(kotlin/ByteArray) // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.applyChangeset|applyChangeset(kotlin.ByteArray){}[0]
     final fun replace(kotlin/ByteArray) // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.replace|replace(kotlin.ByteArray){}[0]
-
-    final object Companion { // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.Companion|null[0]
-        final fun fromEdits(kotlin/ByteArray): ee.schimke.composeai.rcplayer.compose/RcLiveDocument // ee.schimke.composeai.rcplayer.compose/RcLiveDocument.Companion.fromEdits|fromEdits(kotlin.ByteArray){}[0]
-    }
 }
 
 final class ee.schimke.composeai.rcplayer.compose/RcManifestTypefaceLoader { // ee.schimke.composeai.rcplayer.compose/RcManifestTypefaceLoader|null[0]

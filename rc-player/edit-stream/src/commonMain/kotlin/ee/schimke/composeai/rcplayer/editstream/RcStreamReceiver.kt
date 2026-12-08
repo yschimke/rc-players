@@ -1,9 +1,9 @@
 package ee.schimke.composeai.rcplayer.editstream
 
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Ack
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Changeset
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Document
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Downstream
-import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Edits
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.End
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Hello
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Resync
@@ -22,12 +22,15 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
  * Not thread-safe: one receiver per stream, driven by one consumer.
  */
 public class RcStreamReceiver(
-  /**
-   * What this player can apply: [RcStreamMessage.FEATURE_REMAP] and
-   * [RcStreamMessage.FEATURE_CHANGESET]. Which of them the creator uses is its own choice.
-   */
-  public val features: Int = RcStreamMessage.FEATURE_REMAP or RcStreamMessage.FEATURE_CHANGESET,
+  /** What this player can apply: [RcStreamMessage.FEATURE_REMAP], or 0. */
+  public val features: Int = RcStreamMessage.FEATURE_REMAP,
   private val limits: RcWireLimits = RcWireLimits(),
+  /**
+   * Whether each version is decoded before it is taken, so one that does not decode is answered
+   * with a resync rather than failing where the player shows it. A receiver whose player decodes
+   * elsewhere (a page's TypeScript player) passes false and keeps only the bytes.
+   */
+  private val decode: Boolean = true,
 ) {
   /** What one message did. */
   public class Update
@@ -41,15 +44,15 @@ public class RcStreamReceiver(
     /** True when the creator ended the stream. */
     public val ended: Boolean = false,
     /**
-     * How [version] continues the version before it in the same stream: the edits' id moves, or
-     * [RcIdRemap.Identity] for a whole document resent. Null when it continues nothing (the
+     * How [version] continues the version before it in the same stream: the changeset's id moves,
+     * or [RcIdRemap.Identity] for a whole document resent. Null when it continues nothing (the
      * stream's first version), so a player starts its runtime state afresh rather than carrying it.
      */
     public val remap: RcIdRemap? = null,
     /**
      * For a version a changeset made: the keys of the groups it changed ([RcSlotTable.apply]),
-     * innermost first. Every other group is as it was. Null when the version came another way
-     * (whole, or byte edits), which says nothing about what changed.
+     * innermost first. Every other group is as it was. Null for a whole document, which says
+     * nothing about what changed.
      */
     public val changes: RcChangesetResult? = null,
   )
@@ -75,7 +78,7 @@ public class RcStreamReceiver(
     when (message) {
       is Start -> start(message)
       is Document -> document(message)
-      is Edits -> edits(message)
+      is Changeset -> changeset(message)
       is End -> Update(null, 0, emptyList(), ended = true)
     }
 
@@ -112,7 +115,7 @@ public class RcStreamReceiver(
     if (message.seq <= lastSeq) return Update(null, 0, emptyList())
     val next =
       try {
-        RcWireIndex.of(message.bytes, limits).also { it.document() }
+        RcWireIndex.of(message.bytes, limits).also { if (decode) it.document() }
       } catch (e: RuntimeException) {
         return Update(null, 0, resync(RcStreamMessage.RESYNC_DOCUMENT_REJECTED))
       }
@@ -125,45 +128,24 @@ public class RcStreamReceiver(
   /** Whether the version held is one of this stream's, so the next one continues it. */
   private fun continues(): Boolean = heldFromStream && current != null
 
-  private fun edits(message: Edits): Update {
+  /** [message]'s changeset, applied to the table the version it starts from is held as. */
+  private fun changeset(message: Changeset): Update {
     if (message.seq <= lastSeq) return Update(null, 0, emptyList())
     val base = current?.takeIf { heldFromStream && it.contentHash64 == message.from }
     if (base == null) {
       lastSeq = message.seq
       return Update(null, 0, resync(RcStreamMessage.RESYNC_UNKNOWN_FROM))
     }
-    if (RcChangeset.isChangeset(message.edits)) return changeset(message, base)
-    val next =
-      try {
-        // Decoded here, where a failure is answered, rather than where the player shows it. The
-        // index keeps what it decoded, so the player decodes nothing twice.
-        base
-          .applyEdits(message.edits)
-          .takeIf { it.contentHash64 == message.to }
-          ?.also {
-            it.document()
-          }
-      } catch (e: RuntimeException) {
-        // A malformed list throws whatever the reader hit first; any of it means "not `to`".
-        null
-      }
-    if (next == null) {
-      lastSeq = message.seq
-      return Update(null, 0, resync(RcStreamMessage.RESYNC_REPLAY_FAILED))
-    }
-    return landed(next, message.seq, RcEdits.remapOf(message.edits))
-  }
-
-  /** [message]'s changeset, applied to the table [base] is held as. */
-  private fun changeset(message: Edits, base: RcWireIndex): Update {
     val held = table ?: RcSlotTable.of(base)
     val applied =
       try {
-        val changes = held.apply(message.edits)
-        // Only what the changeset wrote is decoded: every other operation is [base]'s instance.
-        val next = held.index().also { it.document() }
+        val changes = held.apply(message.changeset)
+        // Decoded here, where a failure is answered, rather than where the player shows it. Only
+        // what the changeset wrote is decoded: every other operation is [base]'s instance.
+        val next = held.index().also { if (decode) it.document() }
         if (next.contentHash64 == message.to) next to changes else null
       } catch (e: RuntimeException) {
+        // A malformed changeset throws whatever the reader hit first; any of it means "not `to`".
         null
       }
     if (applied == null) {
@@ -172,7 +154,7 @@ public class RcStreamReceiver(
       lastSeq = message.seq
       return Update(null, 0, resync(RcStreamMessage.RESYNC_REPLAY_FAILED))
     }
-    val update = landed(applied.first, message.seq, RcChangeset.remapOf(message.edits))
+    val update = landed(applied.first, message.seq, RcChangeset.remapOf(message.changeset))
     table = held
     return Update(
       update.version,

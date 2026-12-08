@@ -1,12 +1,11 @@
 package ee.schimke.composeai.rcplayer.editstream
 
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Ack
-import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Companion.FEATURE_CHANGESET
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Changeset
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Companion.FEATURE_REMAP
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Display
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Document
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Downstream
-import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Edits
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.End
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Event
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Hello
@@ -31,9 +30,9 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * The session protocol (docs/design/RC_STREAM.md): a player follows a creator by edits, and every
- * way of falling out of step (lost state, a reconnect, a restarted creator, a lost message, a bad
- * replay, a slow player, a one-way channel) ends with the player holding the newest version.
+ * The session protocol (docs/design/RC_STREAM.md): a player follows a creator by changesets, and
+ * every way of falling out of step (lost state, a reconnect, a restarted creator, a lost message, a
+ * bad replay, a slow player, a one-way channel) ends with the player holding the newest version.
  */
 class RcStreamSessionTest {
   /** A settings screen: [rows] labelled rows, then a clock. Each row renumbers the ids after it. */
@@ -106,7 +105,7 @@ class RcStreamSessionTest {
   }
 
   @Test
-  fun aPlayerFollowsEveryVersionByEdits() {
+  fun aPlayerFollowsEveryVersionByChangesets() {
     val s = Session()
     s.publish(screen(3))
     s.start()
@@ -118,48 +117,32 @@ class RcStreamSessionTest {
     }
     assertIs<Start>(s.received[0])
     assertIs<Document>(s.received[1])
-    assertTrue(s.received.drop(2).all { it is Edits }, "${s.received}")
-    assertTrue(s.received.drop(2).all { (it as Edits).edits.size < 64 }, "${s.received}")
+    assertTrue(s.received.drop(2).all { it is Changeset }, "${s.received}")
+    assertTrue(s.received.drop(2).all { (it as Changeset).changeset.size < 64 }, "${s.received}")
     val hello = s.upstream.first()
     assertEquals(
-      Hello(s.source.stream, held = 0L, features = FEATURE_REMAP or FEATURE_CHANGESET),
+      Hello(s.source.stream, held = 0L, features = FEATURE_REMAP),
       hello,
     )
   }
 
-  /**
-   * A creator that chose changesets sends them over the wire to a player that applies them, which
-   * holds every version and says which groups changed; one that did not choose them sends byte
-   * edits to the same player.
-   */
+  /** Every version after the first is a changeset, and says which groups it changed. */
   @Test
-  fun aCreatorThatChoseChangesetsSendsThemToAPlayerThatAppliesThem() {
+  fun eachChangesetSaysWhatItChanged() {
     val versions = listOf(screen(3, "10:42"), screen(4, "10:42"), screen(4, "10:43"), screen(2))
-    val chose =
-      Session(
-        RcStreamSource(RcStreamOptions(maxInFlight = 100, encoding = RcStreamEncoding.CHANGESETS)),
-      )
-    chose.publish(screen(3))
-    chose.start()
+    val s = Session(RcStreamSource(RcStreamOptions(maxInFlight = 100)))
+    s.publish(screen(3))
+    s.start()
     for (version in versions) {
-      chose.publish(version)
-      chose.assertHolds(version)
+      s.publish(version)
+      s.assertHolds(version)
     }
-    val sent = chose.received.filterIsInstance<Edits>()
+    val sent = s.received.filterIsInstance<Changeset>()
     assertEquals(versions.size, sent.size)
-    assertTrue(sent.all { RcChangeset.isChangeset(it.edits) }, "$sent")
-    assertTrue(chose.updates.drop(1).all { it.changes != null })
+    assertTrue(s.updates.drop(1).all { it.changes != null })
     // The document has no groups: every change is at the top level.
-    assertTrue(chose.updates.drop(1).all { it.changes!!.topLevelChanged })
-    assertTrue(chose.upstream.none { it is Resync }, "${chose.upstream}")
-
-    val edits = Session()
-    edits.publish(screen(3))
-    edits.start()
-    for (version in versions) edits.publish(version)
-    edits.assertHolds(versions.last())
-    assertTrue(edits.received.filterIsInstance<Edits>().none { RcChangeset.isChangeset(it.edits) })
-    assertTrue(edits.updates.all { it.changes == null })
+    assertTrue(s.updates.drop(1).all { it.changes!!.topLevelChanged })
+    assertTrue(s.upstream.none { it is Resync }, "${s.upstream}")
   }
 
   @Test
@@ -178,20 +161,22 @@ class RcStreamSessionTest {
   }
 
   @Test
-  fun aPlayerThatCannotRemapGetsEditsThatMoveNoIds() {
+  fun aPlayerThatCannotRemapGetsChangesetsThatMoveNoIds() {
     val s = Session(player = RcStreamReceiver(features = 0))
     s.publish(screen(3))
     s.start()
     s.publish(screen(4))
     s.assertHolds(screen(4))
-    val edits = s.received.last() as Edits
-    assertEquals(0, RcEdits.summarize(edits.edits).remapSteps)
+    val changeset = s.received.last() as Changeset
+    assertTrue(RcChangeset.remapOf(changeset.changeset).isIdentity)
     // The same change for a player that can remap moves the ids instead.
     val remapping = Session()
     remapping.publish(screen(3))
     remapping.start()
     remapping.publish(screen(4))
-    assertTrue(RcEdits.summarize((remapping.received.last() as Edits).edits).remapSteps > 0)
+    assertTrue(
+      !RcChangeset.remapOf((remapping.received.last() as Changeset).changeset).isIdentity,
+    )
   }
 
   @Test
@@ -235,19 +220,19 @@ class RcStreamSessionTest {
     restarted.start()
     restarted.assertHolds(screen(3, "10:42"))
     assertEquals(
-      Hello(restarted.source.stream, held = 0L, features = FEATURE_REMAP or FEATURE_CHANGESET),
+      Hello(restarted.source.stream, held = 0L, features = FEATURE_REMAP),
       restarted.upstream.first(),
     )
     assertIs<Document>(restarted.received.last())
   }
 
   @Test
-  fun aLostMessageIsAskedForOnceAndTheNextEditsComeFromWhatThePlayerHolds() {
+  fun aLostMessageIsAskedForOnceAndTheNextChangesetComesFromWhatThePlayerHolds() {
     val s = Session()
     s.publish(screen(3))
     s.start()
     var drop = true
-    s.deliver = { !(drop && it is Edits).also { if (it) drop = false } }
+    s.deliver = { !(drop && it is Changeset).also { if (it) drop = false } }
     s.publish(screen(3, "10:42")) // lost
     s.publish(screen(3, "10:43")) // from 10:42, which the player does not have
     s.assertHolds(screen(3, "10:43"))
@@ -255,23 +240,23 @@ class RcStreamSessionTest {
     assertEquals(1, resyncs.size)
     assertEquals(RcStreamMessage.RESYNC_UNKNOWN_FROM, resyncs.single().reason)
     assertEquals(RcWireIndex.of(screen(3)).contentHash64, resyncs.single().held)
-    assertIs<Edits>(s.received.last(), "the answer is edits from what the player holds")
+    assertIs<Changeset>(s.received.last(), "the answer is a changeset from what the player holds")
   }
 
   @Test
-  fun editsThatFailToReplayAreAnsweredWithAWholeDocument() {
+  fun aChangesetThatFailsToApplyIsAnsweredWithAWholeDocument() {
     val s = Session()
     s.publish(screen(3))
     s.start()
     s.deliver = { message ->
-      if (message is Edits && message.seq == 2L) {
+      if (message is Changeset && message.seq == 2L) {
         // Cut short in transit: the right header, half the instructions.
         val bad =
-          Edits(
+          Changeset(
             message.seq,
             message.from,
             message.to,
-            message.edits.copyOf(message.edits.size / 2),
+            message.changeset.copyOf(message.changeset.size / 2),
           )
         s.toCreator(s.player.receive(bad).upstream)
         false
@@ -312,12 +297,12 @@ class RcStreamSessionTest {
       false
     }
     for (minute in 42..50) s.publish(screen(3, "10:$minute"))
-    // The Document (unacknowledged) and one edit list, then nothing until an ack.
-    assertEquals(2, s.received.count { it is Document || it is Edits })
+    // The Document (unacknowledged) and one changeset, then nothing until an ack.
+    assertEquals(2, s.received.count { it is Document || it is Changeset })
     s.deliver = { true }
     s.toCreator(pending.mapNotNull { s.player.ack(it) })
     s.assertHolds(screen(3, "10:50"))
-    val last = s.received.last() as Edits
+    val last = s.received.last() as Changeset
     assertEquals(RcWireIndex.of(screen(3, "10:42")).contentHash64, last.from)
   }
 
@@ -346,8 +331,8 @@ class RcStreamSessionTest {
     a.start()
     b.start()
     val sent = source.publish(screen(4))
-    val edits = sent.values.map { (it.single() as Edits).edits }
-    assertSame(edits[0], edits[1])
+    val changesets = sent.values.map { (it.single() as Changeset).changeset }
+    assertSame(changesets[0], changesets[1])
   }
 
   @Test
@@ -356,7 +341,7 @@ class RcStreamSessionTest {
       listOf(
         RcStreamMessage.Start(-5L, oneWay = true),
         Document(1, 7, byteArrayOf(1, 2, 3)),
-        Edits(300, Long.MIN_VALUE, -1L, byteArrayOf(1)),
+        Changeset(300, Long.MIN_VALUE, -1L, byteArrayOf(1)),
         End(RcStreamMessage.END_REPLACED),
         Hello(9, 0, features = 0),
         Display(1080, 2400, 2.625f, 1.3f, dark = true, locale = "en-GB"),

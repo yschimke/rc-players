@@ -1,19 +1,24 @@
 # RC streams: live documents between a creator and its players
 
-**Status:** design. It builds on [RC_EDIT_STREAM.md](RC_EDIT_STREAM.md): the edit list's encoding,
-replay and derivation are implemented in Kotlin, and the browser has a Wasm build of the replay.
-This document adds the parts that make it a supported feature:
+**Status:** implemented in Kotlin: the session protocol and both ends (`rc-player-edit-stream`),
+the CMP player on Android, the JVM and Wasm (`RcStreamPlayer`), CMP creation (`rcDocumentStream`)
+and the browser's Wasm receiver (`rc-player-edit-stream-js`). Swift is next. A version after the
+first travels as a changeset, Compose's change list for a document:
+[RC_CHANGESETS.md](RC_CHANGESETS.md) has the encoding, how changesets are made and measured, and
+how the Android simulator's display lists fit.
 
-- a **session protocol** around the edit lists, with resync and an upstream channel;
-- a **creation API** that returns a stream of these messages;
+This document covers:
+
+- the **session protocol** around the changesets, with resync and an upstream channel;
+- the **creation API** that returns a stream of these messages;
 - **player support** that applies an update inside a live composition, touching only what changed.
 
-The order is the Compose Multiplatform (CMP) player and CMP creation first, then the Swift player
-and Swift creation.
+The order is the Compose Multiplatform (CMP) player and CMP creation first, then the browser's
+TypeScript player and the Swift player.
 
 It replaces the Android simulator's `docs/design/SIMULATOR_RC_STREAMING.md`. That design proposed a
-grouped envelope, because it judged diffing whole documents unworkable when RC renumbers ids. The
-edit stream solved the renumbering, so the simulator becomes one creator among others (see
+grouped envelope, because it judged diffing whole documents unworkable when RC renumbers ids. A
+remap solved the renumbering, so the simulator is one creator among others (see
 [The simulator](#the-simulator)).
 
 ## Why
@@ -23,15 +28,13 @@ are a server-driven screen and the simulator mirroring a device. The player then
 away everything it built for the last one, and composes again. Between two versions little usually
 changes: a clock's text, a switch, a scroll step, a row.
 
-Edit lists already make the bytes on the wire about the size of the change (18–300 bytes against
-6.5 KB documents). Three things are still missing:
+A changeset makes the bytes on the wire about the size of the change. Around it, a stream needs:
 
-1. **A session.** Today a receiver that misses an edit list is simply out of step. There is no way
-   to say so, and nothing names the document an edit list starts from.
-2. **A creation API.** Each creator has to wire `RcEditEncoder` to its own capture loop.
-3. **Players that update in place.** `RcLiveDocument` reuses decoded operations, images and fonts,
-   but the CMP player still rebuilds its state and recomposes everything for each version. The
-   Swift player has no replay at all.
+1. **A session.** A receiver that misses a changeset is out of step. It has to be able to say so,
+   and each changeset has to name the version it starts from.
+2. **A creation API**, so a creator does not wire derivation to its own capture loop.
+3. **Players that update in place**, rather than rebuilding their state and recomposing everything
+   for each version.
 
 ## Goals and non-goals
 
@@ -63,8 +66,8 @@ Non-goals:
 ## What a version is
 
 A **version** is a document's bytes. Its identity is a 64-bit content hash of those bytes
-(`RcWireIndex.contentHash64`, the FNV-1a/Murmur hash edit lists already use, without the fold to 32
-bits).
+(`RcWireIndex.contentHash64`, the FNV-1a/Murmur hash a changeset names its result by, without the
+fold to 32 bits).
 
 - **Same bytes:** replay is byte-exact and decoding is deterministic. Two players holding the same
   hash hold the same structure and the same initial values, on any platform.
@@ -86,9 +89,9 @@ includes it.
 
 **How a match is confirmed:**
 
-1. **Before applying.** An edit message names the version it starts from (`from`). The player
+1. **Before applying.** A changeset message names the version it starts from (`from`). The player
    compares it with what it holds, and refuses before doing any work.
-2. **After applying.** Replay checks the bytes it produced against `to`.
+2. **After applying.** The player checks the bytes it produced against `to`.
 3. **Across implementations.** Each port replays the Kotlin implementation's fixtures and must
    produce identical bytes and the same decoded document.
 
@@ -110,7 +113,7 @@ Creator to player (**downstream**):
 |---|---|---|---|
 | `0x01` | `Start` | `version`, `u64 stream`, `flags` | A new stream. `stream` is random per creator stream, so a restarted creator is a new stream. `flags & 1`: one-way (no upstream will be read). |
 | `0x02` | `Document` | `seq`, `u64 to`, `bytes document` | A whole version. Always valid whatever the player holds. |
-| `0x03` | `Edits` | `seq`, `u64 from`, `u64 to`, `bytes edits` | The version `to`, as an edit list (RC_EDIT_STREAM's `EDITS` form) against `from`. |
+| `0x03` | `Changeset` | `seq`, `u64 from`, `u64 to`, `bytes changeset` | The version `to`, as a changeset ([RC_CHANGESETS.md](RC_CHANGESETS.md)) against `from`. |
 | `0x04` | `End` | `reason` | The creator stops. 0: done, 1: error, 2: replaced. |
 
 Player to creator (**upstream**):
@@ -120,18 +123,14 @@ Player to creator (**upstream**):
 | `0x41` | `Hello` | `version`, `features`, `u64 stream`, `u64 held` | Sent first. `held` is the version the player still has from `stream`, or 0. `features` is below. |
 | `0x42` | `Display` | `width`, `height` (px), `f32 density`, `f32 fontScale`, `flags`, `locale` | What the creator should render for. Sent after `Hello` and whenever it changes. `flags & 1`: dark. |
 | `0x43` | `Ack` | `seq`, `u64 version` | The player now shows `version`. |
-| `0x44` | `Resync` | `u64 held`, `reason` | The player cannot continue from what it was sent. `held` is what it has now, or 0. Reasons: 1 unknown `from`, 2 replay failed, 3 gap in `seq`, 4 document rejected, 5 lost state. |
+| `0x44` | `Resync` | `u64 held`, `reason` | The player cannot continue from what it was sent. `held` is what it has now, or 0. Reasons: 1 unknown `from`, 2 changeset failed, 3 gap in `seq`, 4 document rejected, 5 lost state. |
 | `0x45` | `Event` | `kind`, fields | A player event for the creator: `HostAction(id)`, `HostActionMetadata(id, text)`, `HostNamedAction(name, value)` (the CMP runtime's `RcPlayerEvent`s). |
 
 `features` is a bit set of what the player can apply:
 
-- bit 0, `REMAP`: `COPY_REMAPPED` and remapped `PATCH`. A player without it receives renumbered
-  operations as plain patches or inserts. This is how the browser and Swift players start before
-  their id tables exist (see [Swift](#swift)).
-- bit 1, `CHANGESET`: `Edits` whose list is a changeset ([RC_CHANGESETS.md](RC_CHANGESETS.md)), a
-  cursor over the document's keyed group tree that names the groups it changed. A creator sends
-  them only when its developer chose them (`RcStreamOptions.encoding = CHANGESETS`), and byte
-  edits to a player without this bit.
+- bit 0, `REMAP`: changesets that move ids by a remap. A player without it receives renumbered
+  operations rewritten instead. This is how the Swift player starts, before its id table exists
+  (see [Swift](#swift)).
 
 That is all the negotiation there is. The creator never offers a choice of starting version and the player
 never keeps a history: a player holds one version, so there is one candidate.
@@ -147,23 +146,23 @@ it keeps:
 
 Its rules:
 
-- **A new version.** Send `Edits(from = sent)`, or `Document` when the edits would be larger.
-  `RcEditEncoder` already falls back that way.
+- **A new version.** Send `Changeset(from = sent)`, or `Document` when the changeset would be
+  larger.
 - **Back-pressure.** With more than `maxInFlight` unacknowledged messages (default 2), stop sending
-  and keep only the newest version. When an ack arrives, send edits from `sent` to the newest
-  version. Edits can be derived between any two versions, so a slow player skips the versions in
+  and keep only the newest version. When an ack arrives, send a changeset from `sent` to the newest
+  version. A changeset can be derived between any two versions, so a slow player skips the versions in
   between at no extra cost.
-- **`Hello` or `Resync`.** If `held` is in the ring, send `Edits(from = held)`; otherwise send
+- **`Hello` or `Resync`.** If `held` is in the ring, send `Changeset(from = held)`; otherwise send
   `Document`. A new connection is a `Hello`, so reconnects, page reloads and evicted players all
   take this path.
 - **`Display`.** The version depends on the display, so render again for the new one and send it
   like any other new version.
-- **Fan-out.** Players on the same version need the same edits. Cache derived edit lists by
-  `(from, to, remap)`: a player that did not advertise `FEATURE_REMAP` gets a list that moves no
-  ids, never one derived for a player that did.
+- **Fan-out.** Players on the same version need the same changeset. Cache derived changesets by
+  `(from, to, remap)`: a player that did not advertise `FEATURE_REMAP` gets one that moves no ids,
+  never one derived for a player that did.
 - **One-way.** With no upstream, send a `Document` keyframe every `keyframeEvery` versions
-  (default 30). Also send one once the edit bytes since the last keyframe exceed the document's
-  size. A late or broken player waits for the next keyframe.
+  (default 30). Also send one once the changeset bytes since the last keyframe exceed the
+  document's size. A late or broken player waits for the next keyframe.
 
 ### The player's end
 
@@ -172,12 +171,13 @@ The player keeps `stream`, `held` (the version it shows) and the last `seq` it a
 - **`Start`.** A different `stream` means the old version is from another creator: `held` becomes
   0, and the player sends `Hello(stream, held = 0)`.
 - **`Document`.** Always apply it.
-- **`Edits`.** Apply only if `seq` is above the last applied and `from == held`. A gap in `seq` is
-  not a miss: `from` names the base, so the creator's recovery answer (`Edits(from = held)`, with
-  a later `seq`) applies as any other. Otherwise drop it and send `Resync`, once per miss: the
-  edits already in flight behind the miss are dropped without asking again. Replay throws on a bad
-  list or a hash mismatch; then keep the version it has and send `Resync(held, 2)`.
-- **A version that does not decode.** A `Document`, or the result of `Edits`, that is not a whole
+- **`Changeset`.** Apply only if `seq` is above the last applied and `from == held`. A gap in
+  `seq` is not a miss: `from` names the base, so the creator's recovery answer
+  (`Changeset(from = held)`, with a later `seq`) applies as any other. Otherwise drop it and send
+  `Resync`, once per miss: the changesets already in flight behind the miss are dropped without
+  asking again. Applying throws on a bad changeset or a hash mismatch; then keep the version held,
+  drop the slot table (it may be part applied) and send `Resync(held, 2)`.
+- **A version that does not decode.** A `Document`, or the result of a `Changeset`, that is not a whole
   document (no header, an operation that does not decode) is refused like a bad hash: keep the
   version held and send `Resync(held, 4)` or `Resync(held, 2)`. It is decoded before it is
   accepted, and the player keeps what was decoded, so this costs nothing extra.
@@ -186,17 +186,17 @@ The player keeps `stream`, `held` (the version it shows) and the last `seq` it a
 - **`Ack`.** Send one after each version is on screen, not merely decoded. Acks are then the
   back-pressure the creator needs.
 
-Every conflict has one answer: the player says what it has, and the creator sends edits from that or
-a whole document.
+Every conflict has one answer: the player says what it has, and the creator sends a changeset from that
+or a whole document.
 
 | What happened | What the player sees | Recovery |
 |---|---|---|
 | The player lost its document (evicted, restarted) | — | `Hello(held = 0)` → `Document` |
-| The connection dropped and came back | `Start` again, same `stream` | `Hello(held)` → `Edits` from `held` if the creator still has it, else `Document` |
+| The connection dropped and came back | `Start` again, same `stream` | `Hello(held)` → `Changeset` from `held` if the creator still has it, else `Document` |
 | The creator restarted | `Start` with a new `stream` | `Hello(held = 0)` → `Document` |
-| A message was lost or reordered | A `seq` gap, or `from ≠ held` | `Resync(held)` → `Edits` or `Document` |
-| Edits failed to apply | Replay throws | `Resync(held, 2)` → `Document` (the creator sends a whole document for reason 2) |
-| A slow player | — | The creator coalesces: one edit list from `acked` to the newest |
+| A message was lost or reordered | A `seq` gap, or `from ≠ held` | `Resync(held)` → `Changeset` or `Document` |
+| A changeset failed to apply | Applying throws | `Resync(held, 2)` → `Document` (the creator sends a whole document for reason 2) |
+| A slow player | — | The creator coalesces: one changeset from `acked` to the newest |
 | A one-way channel with a broken player | — | The next keyframe |
 
 ### Should it be bidirectional?
@@ -219,11 +219,12 @@ the creator never waits on it for correctness. Only back-pressure waits on acks.
 
 ### Modules
 
-| Module | Adds |
+| Module | Holds |
 |---|---|
-| `rc-player-edit-stream` | Derivation moves here from `rc-player-edit` (`editsTo`, `RcEditEncoder`). It needs only this module, and creators must not pull in `rc-player-edit`'s runtime and decompilers. `rc-player-edit` keeps type aliases so its callers still compile. New: `RcStreamMessage` and its codec, `RcStreamSender` (the creator's end, per player, plus the ring and the fan-out cache), `RcStreamReceiver` (the player's end). No coroutines: plain state machines returning the messages to send, so they port line for line. |
-| `rc-player-compose` | `RcLiveDocument` takes stream messages. New: `RcStreamPlayer`, and in-place updates (below). |
-| `rc-creation-bridge` | `rcDocumentStream`: the creation API. The vendored creation fork takes no additions (`third_party/remote-creation-compose/PROVENANCE.md`); the bridge is where rc-players' creation code goes. |
+| `rc-player-edit-stream` | Changesets (`RcChangeset`: derivation, `RcSlotTable`: applying them, `RcIdRemap`), the wire index (`RcWireIndex`), `RcStreamMessage` and its codec, `RcStreamSource` and `RcStreamSender` (the creator's end: the ring, the changeset cache, one sender per player) and `RcStreamReceiver` (the player's end). Common Kotlin, no Compose and no coroutines: plain state machines returning the messages to send, so they port line for line. |
+| `rc-player-edit-stream-js` | The receiver as a browser Wasm module, for a page that plays with the TypeScript player. |
+| `rc-player-compose` | `RcLiveDocument` (a version held as a slot table, each changeset applied in place) and `RcStreamPlayer`, with the in-place updates below. |
+| `rc-creation-bridge` | `rcDocumentStream`: the creation API. |
 
 ### Creation: a stream of messages
 
@@ -240,37 +241,39 @@ public fun rcDocumentStream(
 - **Cold.** Collecting it starts a `RemoteDocumentSession` on its own recomposer and
   single-threaded dispatcher, following `RcEmbeddedPlayer`'s run rules (RC_CREATION_BRIDGE.md). It
   emits `Start` and the first `Document`. After that, each applied change renders a version, and
-  the sender turns it into `Edits` or `Document`.
+  the sender turns it into a `Changeset` or `Document`. Capturing the changeset
+  from the recomposition instead of deriving it is next (RC_CHANGESETS.md).
 - **Upstream is a parameter.** `Hello` and `Resync` go to the sender. A `Display` change re-renders
   for the new display. `Event`s reach the content through `LocalRcStreamEvents`, a `Flow` the
   content collects, or `onPlayerEvent` in `RcStreamOptions`. Upstream is how a click in the player
   changes state in the creator's composition.
 - **Conflated.** Versions are rendered on demand. While the sender is blocked on back-pressure,
   changes only mark the session dirty, and the next render covers all of them.
-- **One player per collection.** A server with many players shares one `RcStreamSource` (the
-  session, the ring and the edits cache) and opens one `RcStreamSender` per player:
+- **One player per collection.** A server with many players shares one `RcStreamSource` (the session, the ring and the changeset cache) and opens one `RcStreamSender` per player:
   `source.connect(upstream): Flow<Downstream>`. `rcDocumentStream` is that with a single player.
 
 A creator without Compose (the simulator's transcoder, a server writing with `RemoteComposeWriter`)
-uses `RcStreamSource(documents: Flow<ByteArray>)` directly.
+uses `RcStreamSource` directly: it publishes each document it writes, and each sender says what to
+send its player.
 
 ### Keyed component ids
 
 A producer has to structure its documents so that a change stays local. Two things matter:
 
-- **Data ids.** The edit list's remap handles these, whatever moves.
+- **Data ids.** The changeset's remap handles a renumbering. A keyed creator also takes a
+  component's data ids from its composition key (`dataIdScope`), so they do not move at all.
 - **Component ids.** The creation fork numbers components from a counter. So without help,
   removing a list's third item gives every later component a new id. Every one of their operations
-  is then patched, and no player can tell which component is which.
+  is then rewritten, and no player can tell which component is which.
 
 `rcDocumentStream` turns on `LocalKeyedComponentIds` (a local patch in the fork, off by default).
 With it, a component's id comes from its composition key (`currentCompositeKeyHashCode`), hashed
 into its own range between the counter's ids and explicit ones. Siblings that share a key, such as
 a loop without `key`, take the next free ids in order.
 
-So a list keyed by item, `key(item.id)`, gives each item the same id in every version. Removing the
-third of five is a `SKIP` of its operations, with every other component copied. In
-`RcDocumentStreamTest` it inserts and patches nothing, against patches for positional ids. A
+So a list keyed by item, `key(item.id)`, gives each item the same id in every version: its
+composition key. Removing the third of five is a `REMOVE` of its group, with every other component
+kept. In `RcDocumentStreamTest` it writes no literal bytes, against rewrites for positional ids. A
 player can also key its own per-component state on the id.
 
 No new document operations are needed. The ids are ordinary component ids, so every player reads
@@ -304,7 +307,7 @@ is lost on every version.
 
 1. **One state per stream, rebased per version.** `RcPlayerState` lives as long as the stream.
    `state.rebase(next, remap, changed)` does three things:
-   - re-keys runtime values through the edit list's id remap;
+   - re-keys runtime values through the changeset's id remap;
    - writes initial values only for the operations the version changed;
    - keeps everything else.
 
@@ -318,16 +321,15 @@ is lost on every version.
    action set (`ValueIntegerChange`, `ValueFloatChange`, `ValueStringChange` and their expression
    forms) carries to its remapped id while its declaration is unchanged: the same constant, or
    still an expression. A version that changed the declaration means the new value. Only document
-   ids carry, the range an edit list renumbers (42 up to the NaN-boxed operators at `0x300000`,
+   ids carry, the range a remap renumbers (42 up to the NaN-boxed operators at `0x300000`,
    less the system variables); a system variable or operator word is never the document's to keep.
-   The receiver says how each version continues the last (`Update.remap`): the edits' remap,
+   The receiver says how each version continues the last (`Update.remap`): the changeset's remap,
    identity for a resent document, and null for a stream's first version or one after `forget()`,
    which start afresh. `RcLiveDocument.replace` starts afresh too.
 
    **Landed, second half, without one state.** Rather than one state that lives for the stream,
    each version's state takes over the rest of what moves at runtime:
-   - the clock (load time, frame time, last animation time), so `ANIMATION_TIME` and its kin run
-     on through an edit instead of restarting at 0;
+   - the clock (load time, frame time, last animation time), so `ANIMATION_TIME` and its kin run on through a new version instead of restarting at 0;
    - an animated float expression's tween or spring, when the expression is the previous one with
      its id remapped: it continues from where it was, not from its initial value;
    - a touch expression's position, when the expression is unchanged.
@@ -348,7 +350,7 @@ is lost on every version.
    one already holds that key, and then takes a fresh one above 2³² from the stream's lineage. Rows,
    columns, boxes, flows, state layouts and fit boxes compose each child under
    `key(stableKey(componentId))` (`LocalRcStableKeys`); before, rows and columns were positional.
-3. **Values apart from structure.** A version whose changes are all patches of data operations
+3. **Values apart from structure.** A version whose changes are all rewrites of data operations
    (a text, a float, a colour) does not rebuild the layout tree. It writes the new values into the
    per-id snapshot state (`RcValueVersions` already holds some), so only the readers are
    invalidated. A value read only in drawing redraws, with no recomposition or layout.
@@ -397,26 +399,39 @@ is lost on every version.
 
    Measured end to end (`RcStreamRecompositionTest.aStructuralChangeRecomposesOnlyWhatItChanged`,
    eight keyed rows): inserting a row recomposes 4 layout nodes and widening one recomposes 3, the
-   row and what encloses it, never another row; both were 20 before. The numbers are the same
-   for byte edits and changesets: reuse compares nodes, so it needs neither the changeset's list
-   of changed groups nor any help from the encoding.
+   row and what encloses it, never another row; both were 20 before. Reuse compares nodes, so it
+   does not need the changeset's list of changed groups: the numbers were the same with the byte
+   edits this replaced.
 
 The tests are:
 
-- **Recomposition:** a clock edit recomposes only its text node; an inserted row composes only that
+- **Recomposition:** a clock tick recomposes only its text node; an inserted row composes only that
   row, and the rows after it move without recomposing.
 - **Pixels:** a live player draws the same pixels as a fresh player given the same version.
-- **Runtime state:** scroll, a running animation and typed text survive an edit that does not
+- **Runtime state:** scroll, a running animation and typed text survive a version that does not
   touch them.
 
 Pure canvas documents (the simulator's) are one draw lambda, so steps 1–4 mostly help layout
 documents. For canvas, the later step is a `graphicsLayer` per top-level group, so unchanged groups
-replay their recorded drawing. Rasterising dominates a canvas frame (about 70%, RC_EDIT_STREAM.md),
-so the gain is limited.
+replay their recorded drawing. Rasterising dominates a canvas frame (about 70% by stack sampling), so
+the gain is limited.
+
+## The browser
+
+The TypeScript player has no Kotlin, so the browser receives with the same Kotlin built to Wasm:
+`rc-player-edit-stream-js` (`rcEdits.mjs`, about 240 KB) exports `rcStreamReceive(stream, frame)`,
+which applies each downstream frame and returns the version it made for the TypeScript player to
+load, `rcStreamShown(stream)` once it is drawn (queuing the `Ack`), and `rcStreamUpstream(stream)`
+for each frame to send back (`Hello`, `Resync`, `Ack`). It keeps each version as a slot table and
+does not decode it (the TypeScript player does). `scripts/rc-edit-stream/replay.test.mjs` receives
+every scenario's stream with it in Node and checks each document byte for byte.
+
+Next: a stream player beside the TypeScript player that wires a WebSocket (or any message channel)
+to the module and the player, so a page plays a stream as the CMP `RcStreamPlayer` does.
 
 ## Swift
 
-The Swift side has no replay or id table today.
+The Swift side has no wire index, slot table or id table today.
 
 - **What exists.** The native core finds each operation's byte span through its validating decode
   (`NativeSwiftDocumentSession.operationSpans`, `@_spi(Conformance)`).
@@ -426,22 +441,25 @@ The Swift side has no replay or id table today.
   `idKind`, `float_or_id`, `int_id`). It does not mark ids packed beside other bits, such as a
   path's winding bits or a paint word.
 
-So Swift comes in two phases, and `features` lets each phase interoperate.
+So Swift comes in two phases, and `features` lets each phase interoperate. Swift creation waits.
 
-**Phase 1: replay without remapping.**
+**Phase 1: changesets without remapping.**
 
 - A new `RcStream` target, pure Swift, built and tested on Linux like `RcNativePlayerCore`. It
   holds:
   - the message codec;
+  - the content hash (`hash64`, and its 32-bit fold);
   - a wire index of spans, from the native core's decoder (made a supported entry point rather
-    than SPI);
-  - replay of `COPY`, `SKIP`, `INSERT` and unremapped `PATCH`;
+    than SPI), with each operation's opcode for the group tree;
+  - the slot table and its cursor operations (`SKIP`, `DOWN`, `UP`, `REMOVE`, `MOVE`, `INSERT`,
+    `UPDATE`, `PATCH`), applied to the version held;
   - the receiver.
-- The player sends `features = 0`, so the creator never sends it remapped copies.
+- The player sends `features = 0`, so the creator sends changesets with the identity remap. Keys
+  only report which groups changed, which the Swift receiver can leave out at first.
 - **Native player.** `RemoteComposeNativePlayerView.apply(_ message:)` and a SwiftUI
   `RemoteComposeStreamPlayer`. A new version first reopens the session with the next bytes,
   carrying named values (today a new document drops them). Then it gets the CMP player's in-place
-  steps: one session per stream, rebased per version.
+  steps: one session per stream, values apart from structure, reused nodes.
 - **Kotlin-backed player.** The XCFramework player (`RcComposePlayer` through
   `RcComposePlayerSwiftUI`) gets the Kotlin receiver and `REMAP` for free.
 
@@ -452,82 +470,57 @@ So Swift comes in two phases, and `features` lets each phase interoperate.
 - Kotlin writes fixtures from the corpus: for each document, every operation's span and id fields,
   from `RcDocumentCodec.scan`. The Swift table must reproduce them exactly. Only then does the
   Swift player send `REMAP`.
-- A table that disagrees with Kotlin would make remapped replay produce the wrong bytes. That
+- A table that disagrees with Kotlin would make a remapped changeset produce the wrong bytes. That
   fails the `to` check and costs a resync, so a wrong table is slow but never wrong on screen.
-
-**Swift creation.**
-
-- `RemoteDocument` encodes once, with ids allocated in order. Streaming adds
-  `RemoteDocumentStream`, an `AsyncStream` of downstream messages.
-- It re-evaluates its content inside `withObservationTracking`; Observation is available on Linux.
-  It re-renders whenever tracked state changes or a `Display` arrives, and takes upstream messages
-  through an `AsyncSequence`.
-- Swift derivation is a port of the Kotlin one.
-  - In phase 1, without id fields, a shape is a hash of an operation's whole bytes. A renumbering
-    then costs bytes, but every result is still exact.
-  - In phase 2 shapes blank ids, as in Kotlin, and the sender may remap for players that advertise
-    `REMAP`.
 
 ## Conformance
 
-`rc-player-edit:jvmTest` writes fixtures to a shared directory, the way `RcEditStreamBrowserFixturesTest`
-does for the Wasm replay:
+`rc-player-edit:jvmTest` writes fixtures to a shared directory (`RcEditStreamBrowserFixturesTest`):
 
-- each scenario's versions, edit lists and expected bytes, with and without remapping;
-- session transcripts: downstream and upstream messages for each row of the conflict table, with
-  each version the player must end up holding;
-- per document of the corpus: spans and id fields (Swift phase 2).
+- each scenario as a one-way stream: every downstream frame, and the document each frame that
+  makes a version must make;
+- next: session transcripts, downstream and upstream messages for each row of the conflict table,
+  with each version the player must end up holding;
+- next: per document of the corpus, spans and id fields (Swift phase 2).
 
-The Kotlin, Swift and Wasm implementations each replay all of them. The committed copy lives under
-`Tests/RcNativePlayerTestDocuments/stream/`, so the Linux Swift job needs no Gradle. A Kotlin test
-fails when the committed copy is stale, as `:rc-codegen:checkSwiftSources` does for generated code.
+The Kotlin, Wasm and Swift implementations each receive all of them. The Swift copy will be
+committed under `Tests/RcNativePlayerTestDocuments/stream/`, so the Linux Swift job needs no
+Gradle, and a Kotlin test will fail when it is stale, as `:rc-codegen:checkSwiftSources` does for
+generated code.
 
 ## The simulator
 
 The Android simulator was the first creator and is the first user. Its frames are canvas documents
-written by `DisplayListRc` from each device frame's display list. Its plan becomes:
+written by `DisplayListRc` from each device frame's display list. How they stream, and how the
+simulator gives them the keys a changeset needs (its view tree), is in
+[RC_CHANGESETS.md](RC_CHANGESETS.md#the-simulators-display-lists). In short:
 
-- **Service.** The service keeps an `RcStreamSource` per device screen and opens one
-  `RcStreamSender` per viewer socket. Messages travel as the session socket's binary frames
-  (`u16` meta length, JSON meta `{"type":"rc","device":…}`, then the message). The socket's
-  existing `frameAck` becomes `Ack`.
-- **Page.** It replays with `rc-player-edit-stream-js` and loads each version into the TypeScript
+- **Service.** One `RcStreamSource` per device screen and one `RcStreamSender` per viewer socket.
+  Messages travel as the session socket's binary frames (`u16` meta length, JSON meta
+  `{"type":"rc","device":…}`, then the message). The socket's existing `frameAck` becomes `Ack`.
+- **Page.** It receives with `rc-player-edit-stream-js` and loads each version into the TypeScript
   player.
+- **Keys.** The recorder brackets each view's draws, and the transcoder writes each view as a group
+  keyed by the view, so a changeset matches views as Compose matches composables. Later the
+  simulator captures changesets from what Android redrew, instead of diffing.
 - **Fallback.** A page without the socket keeps fetching `GET …/displayList.rc`.
 - **Captures.** `displayList.rc?whole=true` stays a single, self-contained document.
 
-What the old design proposed and this one does not need:
-
-- window and view groups (`group`/`end` ops in displaylist/1);
-- per-group RC bytes in the transcoder;
-- `put`/`drop`/`values` records;
-- a player splice API.
-
-The edit list finds the changed operations by itself, renumbering included.
-
-Two observations from the old design still apply:
-
-- **Recording.** The device still records its whole display every frame (5–36 ms). Streaming saves
-  bytes, transcoding and player work, not recording.
-- **Images.** These stay URLs by content hash. A changed bitmap is a new URL inside a patched
-  `BitmapData` operation. The CMP player already keeps loaded URL images by URL across versions,
-  and the TypeScript player still reloads them (an open item there).
-
 ## Order of work
 
-1. This document; the simulator's copy is removed.
-2. Kotlin, in `rc-player-edit-stream`:
-   - derivation moved here;
-   - `contentHash64`;
-   - the message codec, sender, source and receiver;
-   - session transcript fixtures.
-3. The CMP player:
-   - `RcStreamPlayer` on `RcLiveDocument`;
-   - then the four in-place steps, each with its recomposition test.
-4. CMP creation: `rcDocumentStream` and `RcStreamSource` in `rc-creation-bridge`.
-5. Swift phase 1: the `RcStream` target, the native player's stream view, `RemoteDocumentStream`.
-6. Swift phase 2: the generated id table and `REMAP`.
-7. The browser: the Wasm module grows the receiver, and the simulator switches to the stream.
+1. **Done.** This document; the simulator's copy is removed.
+2. **Done.** Kotlin, in `rc-player-edit-stream`: `contentHash64`, the message codec, sender,
+   source and receiver.
+3. **Done.** The CMP player: `RcStreamPlayer` on `RcLiveDocument`, then the four in-place steps,
+   each with its recomposition test.
+4. **Done.** CMP creation: `rcDocumentStream` and `RcStreamSource` in `rc-creation-bridge`.
+5. **Done.** Changesets as the one encoding, replacing the byte edits; the browser's Wasm module
+   is the receiver.
+6. Changesets captured from the recomposition in the creation fork.
+7. The browser: a stream player beside the TypeScript player; the simulator switches to the
+   stream, with keyed view groups.
+8. Swift phase 1: the `RcStream` target and the native player's stream view.
+9. Swift phase 2: the generated id table and `REMAP`.
 
 ## Risks
 
@@ -539,5 +532,7 @@ Two observations from the old design still apply:
   take a position: carried, re-keyed or reset. The recomposition and runtime-state tests are what
   keep that honest.
 - **Swift phase 1 without remapping** sends more bytes after an insertion, about the size of the
-  renumbered operations' changes. It is still far less than a whole document in the measured
-  scenarios, and it is exact.
+  renumbered operations' rewrites. A keyed creator's ids do not move, so its documents cost the
+  same; a positional one pays, still far less than a whole document, and exactly.
+- **Unkeyed documents match by position.** That is Compose's rule, and it is correct, but a canvas
+  with nothing keyed pays for every move. Keys are the creator's to give (RC_CHANGESETS.md).

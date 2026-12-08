@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 /**
  * [content] as an RC stream (docs/design/RC_STREAM.md): the messages a player needs to follow it as
  * its state changes. Collecting the flow composes [content] once and keeps it composed; the first
- * version goes out whole and every later one as edits from the version the player holds.
+ * version goes out whole and every later one as a changeset from the version the player holds.
  *
  * [upstream] is what the player says back:
  * - `Hello` and `Resync` decide what the next message starts from;

@@ -3,7 +3,7 @@ package ee.schimke.composeai.rcplayer.editstream
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 
 /**
- * A trial of a second edit encoding, modelled on Compose's change lists rather than on a byte diff
+ * How a stream turns one version of a document into the next, modelled on Compose's change lists
  * (docs/design/RC_CHANGESETS.md): the document is a tree of groups, as Compose's slot table is, and
  * a changeset is the cursor operations that edit that tree in place.
  *
@@ -11,7 +11,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
  * changeset := CHANGESET varint(previous operation count) u32(next contentHash) varint(next length)
  *              varint(steps) { varint(start - previous start) zigzag(delta) }
  *              { varint(n << 3 | op) operands }
- *   (the steps are [RcEdits]' id remap: the previous document's ids move by it before the edits)
+ *   (the steps are an [RcIdRemap]: the previous document's ids move by it before the edits)
  *   SKIP n     leave the next n items (an operation, or a whole group) as they are
  *   DOWN       enter the group at the cursor: the cursor moves to its first child
  *   UP         leave the current group: the rest of its children are kept
@@ -27,15 +27,21 @@ import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
  * A group is an operation that opens a container ([RcOpcodes.CONTAINER_STARTS]) through its
  * `CONTAINER_END`. The derivation matches a group's children by key, as Compose matches a group's
  * children by their composition keys: a layout component by its component id, a declaration by the
- * id it declares, anything else by its shape. So an edit names what it changes by id, and a player
- * that applies one learns which groups changed ([RcSlotTable.apply]) without comparing anything.
+ * id it declares, anything else by its call site, its opcode, so by position among its kind. A
+ * creator that keys its components and data ids by composition key gives them identity; anything
+ * else is positional, as an unkeyed child is in Compose. So an edit names what it changes by id,
+ * and a player that applies one learns which groups changed ([RcSlotTable.apply]) without comparing
+ * anything.
  *
- * Ids move as [RcEdits]' do, by a remap applied to the whole previous document first, so the two
- * encodings differ only in how they describe what else changed: a flat run of operations against a
- * tree of keyed groups. That is the trial's question.
+ * Ids move by a remap applied to the whole previous document first ([rcIdRemap]), so a renumbering
+ * costs a few bytes rather than a change to every operation naming a later id.
+ *
+ * Every decision compares bytes, so a replay is exact whatever the matching found: a poor match
+ * costs bytes, never correctness. A replay is checked against the next document's hash, so one onto
+ * a different previous document fails rather than making another document.
  */
 public object RcChangeset {
-  /** The first byte of a changeset, beside [RcEdits.WHOLE] and [RcEdits.EDITS]. */
+  /** The first byte of a changeset: the format's tag, so a reader can refuse another. */
   public const val CHANGESET: Int = 2
 
   internal const val SKIP: Int = 0
@@ -47,15 +53,14 @@ public object RcChangeset {
   internal const val UPDATE: Int = 6
   internal const val PATCH: Int = 7
 
-  /** Whether [edits] is a changeset. */
-  public fun isChangeset(edits: ByteArray): Boolean =
-    edits.isNotEmpty() && edits[0].toInt() == CHANGESET
+  /** Whether [bytes] is a changeset. */
+  public fun isChangeset(bytes: ByteArray): Boolean =
+    bytes.isNotEmpty() && bytes[0].toInt() == CHANGESET
 
   /** The changeset that makes [next] from [previous]. */
   public fun derive(previous: RcWireIndex, next: RcWireIndex, remap: Boolean = true): ByteArray {
-    // The trial takes the byte derivation's remap: the same ids move in both encodings. Without
-    // [remap] (a player that cannot move ids) a renumbered operation is rewritten instead.
-    val remap = if (remap) RcEdits.remapOf(previous.editsTo(next)) else RcIdRemap.Identity
+    // Without [remap] (a player that cannot move ids) a renumbered operation is rewritten instead.
+    val remap = if (remap) rcIdRemap(previous, next) else RcIdRemap.Identity
     return RcChangesetDerivation(RcGroupTree(previous, remap = remap), RcGroupTree(next), remap)
       .derive()
   }
@@ -68,9 +73,9 @@ public object RcChangeset {
   public fun apply(previous: ByteArray, changeset: ByteArray): ByteArray =
     RcSlotTable.of(previous).also { it.apply(changeset) }.bytes()
 
-  /** How [changeset] moves the previous document's ids, as [RcEdits.remapOf]. */
+  /** How [changeset] moves the previous document's ids. */
   public fun remapOf(changeset: ByteArray): RcIdRemap {
-    val r = RcEditReader(changeset, 1)
+    val r = RcByteReader(changeset, 1)
     r.varint()
     r.int32()
     r.varint()
@@ -79,7 +84,7 @@ public object RcChangeset {
 
   /** [changeset]'s operations, one a line, with each literal's operations decoded. */
   public fun describe(changeset: ByteArray): String = buildString {
-    val r = RcEditReader(changeset, 1)
+    val r = RcByteReader(changeset, 1)
     r.varint()
     r.int32()
     r.varint()
@@ -114,7 +119,7 @@ public object RcChangeset {
 
   /** What [changeset] does, counted, for logs and measurements. */
   public fun summarize(changeset: ByteArray): RcChangesetSummary {
-    val r = RcEditReader(changeset, 1)
+    val r = RcByteReader(changeset, 1)
     r.varint()
     r.int32()
     r.varint()
@@ -158,8 +163,9 @@ public object RcChangeset {
   }
 
   /**
-   * The key [operation] is matched by among its siblings: a layout component's id, the id a
-   * declaration declares, or else its shape ([RcWireIndex.shapeHash]).
+   * The key [operation] is matched by among its siblings, as Compose matches a group's children by
+   * composition key: a layout component's id (which a keyed creator takes from the composition
+   * key), the id a declaration declares (likewise), or else its call site, its opcode.
    */
   internal fun key(
     index: RcWireIndex,
@@ -184,12 +190,11 @@ public object RcChangeset {
       val id = remap.map(index.idFieldValue(operation, 0))
       return (opcode.toLong() shl 32) or (id.toLong() and 0xffffffffL)
     }
-    // Compose keys a child with no key of its own by its call site, so such children match by
-    // position and a changed one is updated in place. Keyed by opcode that way, a canvas's draws
-    // were larger in every scenario but one (RC_CHANGESETS.md): a changed draw rewrote every later
-    // draw of its kind. Its shape keeps the ones that did not change matched. A shape is any 64
-    // bits; keep it off the keyed values' space by setting the top bit.
-    return index.shapeHash(operation) or Long.MIN_VALUE
+    // No composition key: keyed by its call site, as Compose keys a child with no key of its own,
+    // which for an operation is what wrote it, its opcode. Such children match by position, and a
+    // changed one is updated in place; a creator that wants identity gives a key. Kept off the
+    // keyed values' space by the top bit.
+    return opcode.toLong() or Long.MIN_VALUE
   }
 
   /** Layout operations whose first word is their component id. */
@@ -420,12 +425,8 @@ private class RcChangesetDerivation(
         x[x.size - 1 - suffix] == y[to - 1 - suffix]
     ) suffix++
     val middle = to - suffix - (from + prefix)
-    val patch =
-      RcEditListWriter.varintSize(middle shl 3) +
-        RcEditListWriter.varintSize(prefix) +
-        RcEditListWriter.varintSize(suffix) +
-        middle
-    val whole = RcEditListWriter.varintSize((to - from) shl 3) + (to - from)
+    val patch = varintSize(middle shl 3) + varintSize(prefix) + varintSize(suffix) + middle
+    val whole = varintSize((to - from) shl 3) + (to - from)
     if (patch < whole) {
       flushSkips()
       out.varint(middle shl 3 or RcChangeset.PATCH)
