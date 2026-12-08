@@ -40,7 +40,9 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets as ServerWebSockets
 import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
+import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -210,6 +212,8 @@ class RcChatTest {
               reply.host.connect(upstream).collect {
                 outgoing.send(Frame.Binary(true, it.encode()))
               }
+              // Closed after what was sent: a handler that just returns may drop the last frames.
+              close(CloseReason(CloseReason.Codes.NORMAL, "end"))
             }
           }
         }
@@ -282,8 +286,9 @@ class RcChatTest {
             val message = RcStreamMessage.decodeDownstream(frame.readBytes()) ?: continue
             socketMessages += message
             val update = socketPlayer.receive(message)
-            update.upstream.forEach { outgoing.send(Frame.Binary(true, it.encode())) }
-            socketPlayer.ack(update)?.let { outgoing.send(Frame.Binary(true, it.encode())) }
+            // Not waited on: the server may have closed already, with what is left still to read.
+            update.upstream.forEach { outgoing.trySend(Frame.Binary(true, it.encode())) }
+            socketPlayer.ack(update)?.let { outgoing.trySend(Frame.Binary(true, it.encode())) }
           }
         }
       }
