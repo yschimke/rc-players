@@ -184,10 +184,29 @@ public class RcSlotTable private constructor(arena: ByteArray, capacity: Int) {
     require(out.size == nextLength && (hash64 xor (hash64 ushr 32)).toInt() == nextHash) {
       "Changeset made a different document"
     }
+    // The arena only grows: what a changeset removed or rewrote stays behind. Once that outweighs
+    // the document, the document's bytes become the arena.
+    if (arenaSize > 2 * out.size + COMPACT_SLACK) compact(out)
     written = out
     writtenHash = nextHash
     writtenHash64 = hash64
     return RcChangesetResult(changed.toList(), topChanged)
+  }
+
+  /** The arena's bytes, live or not. */
+  internal val arenaBytes: Int
+    get() = arenaSize
+
+  /** Makes [document], this table's [bytes], the arena, each slot pointing at its own bytes. */
+  private fun compact(document: ByteArray) {
+    arena = document.copyOf()
+    arenaSize = document.size
+    var at = 0
+    for (i in 0 until operationCount) {
+      val p = physical(i)
+      starts[p] = at
+      at += lengths[p]
+    }
   }
 
   /**
@@ -386,6 +405,8 @@ public class RcSlotTable private constructor(arena: ByteArray, capacity: Int) {
   }
 
   public companion object {
+    private const val COMPACT_SLACK = 4096
+
     /** [document]'s operations as a table, ready for changesets. */
     public fun of(document: ByteArray): RcSlotTable = of(RcWireIndex.of(document))
 

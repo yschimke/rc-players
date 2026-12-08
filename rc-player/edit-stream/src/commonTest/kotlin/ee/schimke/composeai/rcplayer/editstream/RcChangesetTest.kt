@@ -16,6 +16,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * [RcChangeset]'s reconciliation, Compose's: each next child takes the first previous child left
@@ -24,10 +25,10 @@ import kotlin.test.assertEquals
  */
 class RcChangesetTest {
   /** A column of keyed rows: each a text component, its id the row, with a text of its own. */
-  private fun column(rows: List<Int>): ByteArray {
+  private fun column(rows: List<Int>, label: String = "Row"): ByteArray {
     val end = RcNoArg(RcOpcodes.CONTAINER_END)
     val operations = ArrayList<RcOperation>()
-    for (row in rows) operations += RcTextData(1000 + row, "Row $row")
+    for (row in rows) operations += RcTextData(1000 + row, "$label $row")
     operations += RcRootLayout(1)
     operations += RcLayoutContent(2)
     operations += RcColumnLayout(3, -1, 1, 1, RcFloatWord.literal(0f))
@@ -64,6 +65,23 @@ class RcChangesetTest {
     table.apply(changeset)
     assertContentEquals(b, table.index().bytes)
     return RcChangeset.summarize(changeset)
+  }
+
+  /** A long stream of rewrites keeps the table's bytes near the document's size. */
+  @Test
+  fun rewritesDoNotGrowTheTableWithoutBound() {
+    val rows = (0 until 50).toList()
+    val labels = listOf("Row", "Now")
+    val documents = labels.map { column(rows, it) }
+    val table = RcSlotTable.of(documents[0])
+    for (step in 1..400) {
+      val previous = documents[(step - 1) % 2]
+      val next = documents[step % 2]
+      table.apply(RcChangeset.derive(RcWireIndex.of(previous), RcWireIndex.of(next), remap = false))
+      assertContentEquals(next, table.bytes())
+    }
+    assertContentEquals(documents[0], table.index().bytes)
+    assertTrue(table.arenaBytes <= 3 * documents[0].size + 4096, "${table.arenaBytes}")
   }
 
   @Test
