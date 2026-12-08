@@ -284,6 +284,25 @@ class RcStreamSessionTest {
   }
 
   @Test
+  fun aPlayerMovedToAnotherDocumentOfTheStreamContinuesWithAChangeset() {
+    val s = Session()
+    s.publish(screen(3))
+    s.start()
+    // The same stream rendered for another display: another source, sharing the stream's id.
+    val other = RcStreamSource(RcStreamOptions(maxInFlight = 100), stream = s.source.stream)
+    other.publish(screen(4, "10:42"))
+    s.sender = other.adopt(s.sender)
+    s.toPlayer(s.sender.pending())
+    s.assertHolds(screen(4, "10:42"))
+    val moved = assertIs<Changeset>(s.received.last())
+    assertEquals(RcWireIndex.of(screen(3)).contentHash64, moved.from)
+    assertEquals(2L, moved.seq, "the numbering goes on, so the player takes it")
+    s.toPlayer(other.publish(screen(4, "10:43"))[s.sender].orEmpty())
+    s.assertHolds(screen(4, "10:43"))
+    assertFailsWith<IllegalArgumentException> { RcStreamSource().adopt(s.sender) }
+  }
+
+  @Test
   fun closingEndsTheStreamForGoodForEveryPlayer() {
     val s = Session()
     s.publish(screen(3))

@@ -168,6 +168,22 @@ public class RcStreamSource(
     oneWayFeatures: Int = RcStreamMessage.FEATURE_REMAP,
   ): RcStreamSender = RcStreamSender(this, oneWay, oneWayFeatures).also { senders += it }
 
+  /**
+   * Moves the player [from] follows to this source, which must be of the same [stream]: a creator
+   * that renders one stream as several documents (one per display) moves a player whose display
+   * changed. The returned sender continues [from]'s numbering, and its next message is a changeset
+   * from the version the player holds, whichever source made it, to this source's newest. [from] is
+   * closed.
+   */
+  public fun adopt(from: RcStreamSender): RcStreamSender {
+    require(from.streamId == stream) { "A sender of another stream" }
+    from.close()
+    return RcStreamSender(this, from.oneWay, 0).also {
+      it.continueFrom(from)
+      senders += it
+    }
+  }
+
   internal fun disconnect(sender: RcStreamSender) {
     senders -= sender
   }
@@ -305,6 +321,22 @@ internal constructor(
    * The version the player holds, as far as this end knows: what the next changeset starts from.
    */
   private var sent: RcWireIndex? = null
+  internal val streamId: Long
+    get() = source.stream
+
+  /** Takes over [previous]'s player: what it holds, its numbering and what it can apply. */
+  internal fun continueFrom(previous: RcStreamSender) {
+    started = previous.started
+    greeted = previous.greeted
+    features = previous.features
+    seq = previous.seq
+    ackedSeq = previous.ackedSeq
+    sent = previous.sent
+    ended = previous.ended
+    sinceKeyframe = previous.sinceKeyframe
+    changesetBytesSinceKeyframe = previous.changesetBytesSinceKeyframe
+  }
+
   /** Whether this sender has sent [RcStreamMessage.End]: it sends nothing after it. */
   private var ended = false
   private var sinceKeyframe = 0

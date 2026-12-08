@@ -157,7 +157,14 @@ Its rules:
   `Document`. A new connection is a `Hello`, so reconnects, page reloads and evicted players all
   take this path.
 - **`Display`.** The version depends on the display, so render again for the new one and send it
-  like any other new version.
+  like any other new version. Every field counts: size, density and font scale change the layout
+  (the content composes with the player's `LocalDensity`), and theme and locale reach the content
+  as `LocalRcStreamDisplay`, for strings and colours. A change of the locale alone renders again.
+  A creator with many players composes once per distinct display (`rcDocumentHost`, up to
+  `maxDisplays` besides its own), all one stream: a player whose display changes moves to that
+  display's composition, keeps its numbering (`RcStreamSource.adopt`), and gets a changeset from
+  the version it holds, made for the old display, to the new display's newest. A composition no
+  player is on any more stops.
 - **Fan-out.** Players on the same version need the same changeset. Cache derived changesets by
   `(from, to, remap)`: a player that did not advertise `FEATURE_REMAP` gets one that moves no ids,
   never one derived for a player that did.

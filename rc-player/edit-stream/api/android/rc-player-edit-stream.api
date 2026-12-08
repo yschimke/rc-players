@@ -345,6 +345,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource {
 	public fun <init> ()V
 	public fun <init> (Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;J)V
 	public synthetic fun <init> (Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun adopt (Lee/schimke/composeai/rcplayer/editstream/RcStreamSender;)Lee/schimke/composeai/rcplayer/editstream/RcStreamSender;
 	public final fun close (I)Ljava/util/Map;
 	public static synthetic fun close$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSource;IILjava/lang/Object;)Ljava/util/Map;
 	public final fun connect (ZI)Lee/schimke/composeai/rcplayer/editstream/RcStreamSender;

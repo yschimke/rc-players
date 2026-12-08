@@ -1,14 +1,12 @@
 package ee.schimke.composeai.rccreation.bridge
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.ImageBitmap
 import ee.schimke.composeai.rccreation.common.Profile
 import ee.schimke.composeai.rccreation.common.RcPlatformProfiles
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
-import ee.schimke.composeai.rccreation.compose.modifier.LocalKeyedComponentIds
 import ee.schimke.composeai.rcplayer.editstream.RcCapturedChanges
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
@@ -17,6 +15,7 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamSender
 import ee.schimke.composeai.rcplayer.editstream.RcStreamSource
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +33,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * One live document that players come and go from (docs/design/RC_STREAM.md, "Gaps and closing"):
- * [content] stays composed in the scope [rcDocumentHost] was called on whether or not a player is
+ * the content stays composed in the scope [rcDocumentHost] was called on whether or not a player is
  * connected, and each version it renders is kept, as a small changeset from the one before, while
  * [RcStreamOptions.ringSize] and [RcStreamOptions.historyBytes] allow.
  *
@@ -43,37 +42,76 @@ import kotlinx.coroutines.withContext
  * it was away; one whose version is no longer kept gets a whole document. A player that reads
  * slowly skips versions rather than queueing them.
  *
+ * **Displays.** A player's `Display` (size, density, font scale, theme, locale) is rendered for:
+ * the content is composed once per distinct display players ask for, up to `maxDisplays` besides
+ * the host's own, each read by its players as [LocalRcStreamDisplay]. A player whose display
+ * changes moves to the composition for the new one within the same stream, and gets a changeset
+ * from the version it holds to that composition's newest. A composition no player is on any more is
+ * stopped, except the host's own. A player asking for a display past the limit stays where it is.
+ *
  * [close] ends the document for good: every connected player gets `End` and its flow completes, and
  * a player connecting later gets `Start` and `End` at once. When the scope is cancelled instead
  * (the server going away), each flow completes without `End`: a player may reconnect, and finds a
  * new stream or none.
- *
- * Every player sees the same document, rendered for the host's display: a player's `Display` is not
- * applied. Each player's `Event`s go to `onPlayerEvent`.
  */
 @ExperimentalRcCreationApi
 public class RcDocumentHost
 internal constructor(
-  private val source: RcStreamSource,
+  scope: CoroutineScope,
   private val thread: CoroutineDispatcher,
+  private val options: RcStreamOptions,
+  private val maxDisplays: Int,
   private val onPlayerEvent: (RcStreamEvent) -> Unit,
+  private val compose:
+    suspend (RcStreamMessage.Display?, publish: (ByteArray, RcCapturedChanges?) -> Unit) -> Unit,
 ) {
-  /** Per connected player, the signal that it may have something to send; used on [thread]. */
-  private val wakes = HashMap<RcStreamSender, Channel<Unit>>()
+  /** The stream every player of this document follows, whatever display it is rendered for. */
+  public val stream: Long = Random.nextLong().let { if (it == 0L) 1L else it }
 
-  internal lateinit var job: Job
+  /** Every composition's parent: cancelled, the document is gone. */
+  internal val job: Job = Job(scope.coroutineContext[Job])
+  private val scope = CoroutineScope(scope.coroutineContext + job + thread)
 
-  /** The stream every player of this document follows. */
-  public val stream: Long
-    get() = source.stream
+  /** Why the document was closed, or null while it is open. Used on [thread]. */
+  private var closed: Int? = null
+
+  /** The content composed for one display; the host's own is `null`'s. Used on [thread]. */
+  private inner class Variant(val display: RcStreamMessage.Display?) {
+    val source = RcStreamSource(options, stream)
+    /** Per player on this display, the signal that it may have something to send. */
+    val wakes = HashMap<RcStreamSender, Channel<Unit>>()
+    val composing: Job = scope.launch {
+      try {
+        compose(display) { bytes, captured -> publish(bytes, captured) }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Throwable) {
+        end(RcStreamMessage.END_ERROR)
+      }
+    }
+
+    fun publish(document: ByteArray, captured: RcCapturedChanges?) {
+      if (source.closed != null) return
+      if (source.update(RcWireIndex.of(document), captured))
+        wakes.values.forEach { it.trySend(Unit) }
+    }
+  }
+
+  private val variants = LinkedHashMap<RcStreamMessage.Display?, Variant>()
+
+  init {
+    variants[null] = Variant(null)
+  }
 
   /**
    * One player's messages, starting with `Start`. [upstream] is what that player says back; a
-   * [oneWay] player says nothing, and gets keyframes instead.
+   * [oneWay] player says nothing, and gets keyframes instead. [display] is what the player renders
+   * at, when it is known before its first `Display` (a WebSocket's query parameters).
    */
   public fun connect(
     upstream: Flow<RcStreamMessage.Upstream> = emptyFlow(),
     oneWay: Boolean = false,
+    display: RcStreamMessage.Display? = null,
   ): Flow<RcStreamMessage.Downstream> = channelFlow {
     val wake = Channel<Unit>(Channel.CONFLATED)
     val outbound = Mutex()
@@ -85,7 +123,24 @@ internal constructor(
         batch.forEach { send(it) }
         batch.none { it is RcStreamMessage.End }
       }
-    val sender = withContext(thread) { source.connect(oneWay).also { wakes[it] = wake } }
+    var on: Variant
+    var sender: RcStreamSender
+    withContext(thread) {
+      on = variantFor(display, current = null) ?: variants.getValue(null)
+      sender = on.source.connect(oneWay).also { on.wakes[it] = wake }
+    }
+    // Moves this player to the composition for [asked], if there is or may be one.
+    fun move(asked: RcStreamMessage.Display): List<RcStreamMessage.Downstream> {
+      val next = variantFor(asked, current = on) ?: return emptyList()
+      if (next === on) return emptyList()
+      on.wakes.remove(sender)
+      val left = on
+      sender = next.source.adopt(sender)
+      next.wakes[sender] = wake
+      on = next
+      if (left.wakes.isEmpty() && left.display != null) stop(left)
+      return sender.pending()
+    }
     try {
       coroutineScope {
         // The document gone without an end (its scope cancelled): this player's stream stops too.
@@ -100,7 +155,7 @@ internal constructor(
               upstream.collect { message ->
                 when (message) {
                   is RcStreamMessage.Event -> withContext(thread) { onPlayerEvent(message.event) }
-                  is RcStreamMessage.Display -> Unit
+                  is RcStreamMessage.Display -> deliver { move(message) }
                   else -> deliver { sender.onUpstream(message) }
                 }
               }
@@ -113,21 +168,43 @@ internal constructor(
       }
     } finally {
       withContext(NonCancellable + thread) {
-        wakes.remove(sender)
+        on.wakes.remove(sender)
         sender.close()
+        if (on.wakes.isEmpty() && on.display != null) stop(on)
       }
     }
   }
 
-  /** How many versions are kept for players that come back, the newest included. */
-  public suspend fun keptVersions(): Int = withContext(thread) { source.keptVersions }
+  /**
+   * The composition for [display], started if need be; [current] when a new one would pass the
+   * limit, or the document is closed.
+   */
+  private fun variantFor(display: RcStreamMessage.Display?, current: Variant?): Variant? {
+    variants[display]?.let {
+      return it
+    }
+    if (closed != null || display == null || variants.size - 1 >= maxDisplays) return current
+    return Variant(display).also { variants[display] = it }
+  }
+
+  private fun stop(variant: Variant) {
+    variants.remove(variant.display)
+    variant.composing.cancel()
+  }
+
+  /** How many versions of the host's own display are kept, the newest included. */
+  public suspend fun keptVersions(): Int =
+    withContext(thread) { variants.getValue(null).source.keptVersions }
+
+  /** How many displays the content is composed for, the host's own included. */
+  public suspend fun displays(): Int = withContext(thread) { variants.size }
 
   /**
    * Keeps the newest version only: a player that comes back with any other gets a whole document.
    * For a document nobody has followed for a long time.
    */
   public suspend fun forgetHistory() {
-    withContext(thread) { source.forgetHistory() }
+    withContext(thread) { variants.values.forEach { it.source.forgetHistory() } }
   }
 
   /**
@@ -140,22 +217,21 @@ internal constructor(
     job.cancel()
   }
 
-  internal fun end(reason: Int) {
-    if (source.closed != null) return
-    source.end(reason)
-    wakes.values.forEach { it.trySend(Unit) }
-  }
-
-  internal fun publish(document: ByteArray, captured: RcCapturedChanges?) {
-    if (source.closed != null) return
-    if (source.update(RcWireIndex.of(document), captured)) wakes.values.forEach { it.trySend(Unit) }
+  private fun end(reason: Int) {
+    if (closed != null) return
+    closed = reason
+    for (variant in variants.values) {
+      variant.source.end(reason)
+      variant.wakes.values.forEach { it.trySend(Unit) }
+    }
   }
 }
 
 /**
  * Starts [content] as a live document in this scope, for players to [RcDocumentHost.connect] to and
- * leave as they like; see [RcDocumentHost]. The parameters are [rcDocumentStream]'s, but [display]
- * is fixed: one document serves every player.
+ * leave as they like; see [RcDocumentHost]. The parameters are [rcDocumentStream]'s; [display] is
+ * the host's own, which players get until they say what they render at, and [maxDisplays] is how
+ * many more the content is composed for at once.
  */
 @ExperimentalRcCreationApi
 public fun CoroutineScope.rcDocumentHost(
@@ -165,31 +241,32 @@ public fun CoroutineScope.rcDocumentHost(
   encodePng: ((ImageBitmap) -> ByteArray?)? = null,
   onPlayerEvent: (RcStreamEvent) -> Unit = {},
   keyedComponentIds: Boolean = true,
+  maxDisplays: Int = 4,
   content: @Composable @RemoteComposable () -> Unit,
 ): RcDocumentHost {
-  val keyedContent: @Composable @RemoteComposable () -> Unit = {
-    CompositionLocalProvider(LocalKeyedComponentIds provides keyedComponentIds, content = content)
-  }
   val thread = Dispatchers.Default.limitedParallelism(1)
-  val host = RcDocumentHost(RcStreamSource(options), thread, onPlayerEvent)
-  host.job =
-    launch(thread) {
-      // As in rcDocumentStream: writes from outside the composition reach it once applied.
-      val applies = Channel<Unit>(Channel.CONFLATED)
-      val writes = Snapshot.registerGlobalWriteObserver { applies.trySend(Unit) }
-      launch { for (apply in applies) Snapshot.sendApplyNotifications() }
-      try {
-        compose(display, profile, encodePng, keyedContent, keyedComponentIds) { bytes, captured ->
-          host.publish(bytes, captured)
-        }
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (error: Throwable) {
-        host.end(RcStreamMessage.END_ERROR)
-      } finally {
-        writes.dispose()
-        applies.close()
+  val host =
+    RcDocumentHost(this, thread, options, maxDisplays, onPlayerEvent) { asked, publish ->
+      val shown = streamContent(asked, keyedComponentIds, content)
+      compose(
+        asked?.toDisplayInfo(display) ?: display,
+        profile,
+        encodePng,
+        shown,
+        keyedComponentIds,
+      ) { bytes, captured ->
+        publish(bytes, captured)
       }
     }
+  // As in rcDocumentStream: writes from outside the composition reach it once applied.
+  launch(host.job + thread) {
+    val applies = Channel<Unit>(Channel.CONFLATED)
+    val writes = Snapshot.registerGlobalWriteObserver { applies.trySend(Unit) }
+    try {
+      for (apply in applies) Snapshot.sendApplyNotifications()
+    } finally {
+      writes.dispose()
+    }
+  }
   return host
 }

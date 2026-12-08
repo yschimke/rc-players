@@ -91,6 +91,83 @@ class RcDocumentHostTest {
     }
   }
 
+  /**
+   * Players on different displays: each is rendered for its own (locale for strings, size, density
+   * and font scale for the layout), on one stream, and a player whose display changes moves to that
+   * display's composition with a changeset, not a new document.
+   */
+  @Test
+  fun eachPlayerIsRenderedForItsOwnDisplay() = runBlocking {
+    withTimeout(60_000) {
+      val scope = CoroutineScope(coroutineContext)
+      val host =
+        scope.rcDocumentHost(RemoteCreationDisplayInfo(400, 300, 160)) {
+          val display = LocalRcStreamDisplay.current
+          val greeting = if (display?.locale?.startsWith("fr") == true) "Bonjour" else "Hello"
+          RemoteColumn {
+            RemoteText(greeting.rs)
+            RemoteText("Scale ${display?.fontScale ?: 1f}".rs)
+          }
+        }
+      val english = Player(host, this)
+      val french = Player(host, this)
+      english.awaitText("Hello")
+      french.awaitText("Hello")
+
+      // The French player says what it renders at: it moves to a composition of its own.
+      val before = french.received.size
+      french.upstream.send(
+        RcStreamMessage.Display(800, 600, 2f, fontScale = 1.5f, locale = "fr-FR"),
+      )
+      french.awaitText("Bonjour")
+      french.awaitText("Scale 1.5")
+      assertEquals(800, french.player.current!!.document().header.width)
+      val moved = french.received.drop(before)
+      assertTrue(moved.none { it is RcStreamMessage.Document }, "moved by a changeset: $moved")
+      assertEquals(2, host.displays())
+
+      // The other player is still rendered for the host's display.
+      assertEquals(listOf("Hello", "Scale 1.0"), english.player.current!!.texts())
+      assertEquals(400, english.player.current!!.document().header.width)
+
+      // Only the locale changes: the content is composed for it again.
+      french.upstream.send(
+        RcStreamMessage.Display(800, 600, 2f, fontScale = 1.5f, locale = "en-GB"),
+      )
+      french.awaitText("Hello")
+      // The French display has no player left, so it is no longer composed.
+      assertEquals(2, host.displays())
+
+      // A display no player is on any more stops being composed.
+      french.job.cancel()
+      french.job.join()
+      while (host.displays() != 1) delay(5)
+      english.job.cancel()
+      host.close()
+    }
+  }
+
+  private class Player(host: RcDocumentHost, scope: CoroutineScope) {
+    val player = RcStreamReceiver()
+    val upstream = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)
+    val received = java.util.concurrent.CopyOnWriteArrayList<RcStreamMessage.Downstream>()
+    val job = scope.launch {
+      host.connect(upstream.receiveAsFlow()).collect { message ->
+        received += message
+        val update = player.receive(message)
+        update.upstream.forEach { upstream.send(it) }
+        player.ack(update)?.let { upstream.send(it) }
+      }
+    }
+
+    suspend fun awaitText(text: String) {
+      while (player.current?.texts()?.contains(text) != true) delay(5)
+    }
+
+    private fun RcWireIndex.texts(): List<String> =
+      document().operations.filterIsInstance<RcTextData>().map { it.text }
+  }
+
   /** Connects [player] to [host] until it shows [until], then leaves; what it was sent. */
   private suspend fun CoroutineScope.follow(
     host: RcDocumentHost,
