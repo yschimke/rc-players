@@ -91,9 +91,10 @@ encode, and an operation's shape (its bytes with ids zeroed) survives a renumber
 
 ## Two ways to make one
 
-Either way, what a player receives is the same: one whole document to start (and after a resync or
-a one-way keyframe), then a changeset per version. A player never needs a second whole document to
-follow a stream, and applying the changesets in order reproduces every version byte for byte: each
+Either way, what a player receives is the same: one whole document to start, then usually a
+changeset per version. The creator sends a whole document instead when the changeset would be larger
+than it (a screen change), and after a resync or a one-way keyframe, so a player accepts either at
+any point. Applying the changesets in order reproduces every version byte for byte: each
 names the version it makes by hash, and the player checks it (`replay.test.mjs` and the session
 tests replay every scenario that way). The two ways differ in how the creator makes the changeset.
 

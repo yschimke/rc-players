@@ -259,8 +259,11 @@ A session runs like this:
 | A user action | a new version, if the action changed the UI | `Event` |
 | Close | `End(reason)`, then a close frame | |
 
-Every message after the first `Document` is a `Changeset`, unless the player asks for a resync
-([The player's end](#the-players-end)).
+After the first `Document`, each version is usually a `Changeset`. The creator sends a whole
+`Document` instead when the changeset would be larger than the document (a screen change), and after
+a resync or a one-way keyframe ([The creator's end](#the-creators-end),
+[The player's end](#the-players-end)). A player must accept a `Document` at any point in the
+session.
 
 ### Events: clicks and state changes
 
