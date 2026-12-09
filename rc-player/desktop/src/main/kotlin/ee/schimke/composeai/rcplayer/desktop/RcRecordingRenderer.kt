@@ -180,10 +180,12 @@ internal class RcRecordingRenderer(
     fun render(micros: Long): BufferedImage {
       val index = versions.indexOfLast { it.micros <= micros }.coerceAtLeast(0)
       // A scene's clock only goes forward; a seek back keeps it running from where it was.
-      val nanos = max(lastNanos + 1, (micros - (track.startMicros ?: 0)) * 1_000)
+      // The scene's own clock (layout and visibility transitions) runs at the recording's speeds
+      // too, so every animation of a slowed stretch slows alike.
+      val animationMicros = speeds.animationMicros(track.startMicros ?: 0, micros)
+      val nanos = max(lastNanos + 1, animationMicros * 1_000)
       lastNanos = nanos
-      animationSeconds.floatValue =
-        speeds.animationMicros(track.startMicros ?: 0, micros) / 1_000_000f
+      animationSeconds.floatValue = animationMicros / 1_000_000f
       if (index != shownIndex) document.value = decode(versions[index].value)
       // Every frame, so the new time reaches the composition as well as a new version does.
       Snapshot.sendApplyNotifications()
