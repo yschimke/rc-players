@@ -215,6 +215,105 @@ It must also work one way, because some channels are one way. That is what `Star
 and keyframes are for. Upstream stays deliberately small: it never carries document content, and
 the creator never waits on it for correctness. Only back-pressure waits on acks.
 
+## Over a WebSocket
+
+The protocol needs an ordered, reliable channel that keeps message boundaries, and a WebSocket is
+one. This is the binding: a client subscribes to one document by opening a socket for it, receives
+it as a document and then edits, and sends back what the user does.
+
+### Subscribing
+
+```
+GET /rc/{document}?width=412&height=915&density=2.625 HTTP/1.1
+Upgrade: websocket
+Sec-WebSocket-Protocol: rc-stream.1
+```
+
+- **One socket, one stream.** The path names the document; what it means is the server's (a screen,
+  a device, a widget instance). To follow several documents, open several sockets.
+- **Subprotocol.** The client offers `rc-stream.1` and the server must select it, or the client
+  closes the socket. `1` is the protocol's `version`; a later incompatible version is a new name,
+  so a server can offer both.
+- **Display in the URL.** `width` and `height` in pixels, `density`, and optionally `fontScale`,
+  `dark=1` and `locale`. The server renders the first version for them without waiting for
+  `Display`, which saves a round trip.
+- **Authentication is the transport's.** A cookie, an `Authorization` header or a token in the
+  query, checked at the upgrade, as for any other socket. The protocol carries no credentials.
+
+### Messages
+
+Each protocol message is one **binary** WebSocket message, exactly the bytes of
+[Messages](#messages): no length prefix and no envelope, because the WebSocket already keeps
+message boundaries. Text messages are not used; either side ignores them, so a debugging tool can
+send them without breaking a session.
+
+A session runs like this:
+
+| Step | Server (creator) | Client (player) |
+|---|---|---|
+| Open | `Start(stream)` | |
+| | | `Hello(features, stream, held)`, then `Display` |
+| First version | `Document(seq, to, document)` (or `Changeset` from `held` on a reconnect) | `Ack(seq, to)` once on screen |
+| Each change | `Changeset(seq, from, to, changeset)` | `Ack` once on screen |
+| A user action | a new version, if the action changed the UI | `Event` |
+| Close | `End(reason)`, then a close frame | |
+
+After the first `Document`, each version is usually a `Changeset`. The creator sends a whole
+`Document` instead when the changeset would be larger than the document (a screen change), and after
+a resync or a one-way keyframe ([The creator's end](#the-creators-end),
+[The player's end](#the-players-end)). A player must accept a `Document` at any point in the
+session.
+
+### Events: clicks and state changes
+
+What a user does in the player goes up as `Event` (`0x45`), in the order it happened, never
+waiting for an `Ack`:
+
+| In the document | `Event` kind | Fields |
+|---|---|---|
+| A click on a component with a host action | `1` `HostAction` | `id` |
+| A host action with text (a submitted field) | `2` `HostActionMetadata` | `id`, `text` |
+| A named host action with a value: a slider, a switch, a picker | `3` `HostNamedAction` | `name`, then a value: `0` none, `1` `f32`, `2` `i32`, `3` text, `4` a list of `f32` |
+
+The creator applies an event to its own state, as `rcDocumentStream` hands each to `onPlayerEvent`,
+and if that changes the UI, the next version reaches the player as a changeset like any other.
+State the document changes for itself (an animation, a value a click sets inside the document)
+stays in the player, and survives later versions ([Player](#player-applying-updates-inside-a-live-composition)).
+A document that wants the creator to know of such a change says so with a named host action.
+
+### Reconnecting and closing
+
+- **Reconnecting.** A dropped socket is reopened with the same URL. The server sends `Start`. If
+  `stream` is the one the client had, it sends `Hello(held)` and gets a changeset from what it
+  holds, or a whole document if the server no longer has that version. A different `stream` means
+  the server restarted, and the client starts again from `Hello(held = 0)`.
+- **Close codes.** `1000` after `End(0)` (done); `1001` when either side goes away; `1008` for a
+  subscription the server refuses (unknown document, not allowed); `1011` after `End(1)` (error);
+  `4000` after `End(2)`, when another subscription replaced this one.
+- **Back-pressure** is the protocol's, through `Ack`, not the socket's: a server that has two
+  unacknowledged versions in flight stops sending and sends one changeset to the newest when an
+  ack arrives, so a slow client never queues stale versions in the socket's buffer.
+- **Keep-alive** is WebSocket ping and pong, which the protocol does not see.
+
+### One-way
+
+A client that reads only (a recording, a broadcast to many screens) opens the socket with
+`?oneWay=1`. The server's `Start` has the one-way flag, sends a `Document` keyframe every
+`keyframeEvery` versions, and reads nothing the client sends. A client that missed a changeset
+waits for the next keyframe.
+
+### Multiplexed sockets
+
+A host that already has a socket of its own, as the Android simulator's session socket does,
+carries the same messages inside its own framing instead of opening one per document: there, each
+binary message is a `u16` meta length, a JSON meta `{"type":"rc","device":…}`, and then the
+protocol message ([The simulator](#the-simulator)). The protocol is the same either way.
+
+In Kotlin, a server bridges a socket to a stream with `rcDocumentStream(display, upstream)`: each
+downstream message's `encode()` becomes a binary WebSocket message, and each binary message
+received becomes upstream with `RcStreamMessage.decodeUpstream`. Nothing here is tied to a WebSocket library. A CMP client does the reverse with
+`RcStreamPlayer`, and a browser with `rc-player-edit-stream-js` ([The browser](#the-browser)).
+
 ## Kotlin
 
 ### Modules
