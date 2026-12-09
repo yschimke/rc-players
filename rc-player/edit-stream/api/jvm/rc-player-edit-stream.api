@@ -76,6 +76,89 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcIdRemap$Companion 
 	public final fun of ([I[I)Lee/schimke/composeai/rcplayer/editstream/RcIdRemap;
 }
 
+public abstract interface class ee/schimke/composeai/rcplayer/editstream/RcRecordedInput {
+	public static final field Companion Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Companion;
+	public static final field KEY_WITHHELD I
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Companion {
+	public static final field KEY_WITHHELD I
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Key : ee/schimke/composeai/rcplayer/editstream/RcRecordedInput {
+	public fun <init> (ZIIZ)V
+	public synthetic fun <init> (ZIIZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()Z
+	public final fun copy (ZIIZ)Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Key;
+	public static synthetic fun copy$default (Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Key;ZIIZILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Key;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDown ()Z
+	public final fun getKeyCode ()I
+	public final fun getModifiers ()I
+	public final fun getTyped ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Pointer : ee/schimke/composeai/rcplayer/editstream/RcRecordedInput {
+	public static final field CANCEL I
+	public static final field Companion Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Pointer$Companion;
+	public static final field DOWN I
+	public static final field MOVE I
+	public static final field UP I
+	public fun <init> (IIFF)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()F
+	public final fun component4 ()F
+	public final fun copy (IIFF)Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Pointer;
+	public static synthetic fun copy$default (Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Pointer;IIFFILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Pointer;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAction ()I
+	public final fun getPointer ()I
+	public final fun getX ()F
+	public final fun getY ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Pointer$Companion {
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Scroll : ee/schimke/composeai/rcplayer/editstream/RcRecordedInput {
+	public fun <init> (FFFF)V
+	public final fun component1 ()F
+	public final fun component2 ()F
+	public final fun component3 ()F
+	public final fun component4 ()F
+	public final fun copy (FFFF)Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Scroll;
+	public static synthetic fun copy$default (Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Scroll;FFFFILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Scroll;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDx ()F
+	public final fun getDy ()F
+	public final fun getX ()F
+	public final fun getY ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Text : ee/schimke/composeai/rcplayer/editstream/RcRecordedInput {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;I)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun copy (Ljava/lang/String;I)Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Text;
+	public static synthetic fun copy$default (Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Text;Ljava/lang/String;IILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcRecordedInput$Text;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLength ()I
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class ee/schimke/composeai/rcplayer/editstream/RcSlotTable {
 	public static final field Companion Lee/schimke/composeai/rcplayer/editstream/RcSlotTable$Companion;
 	public final fun apply ([B)Lee/schimke/composeai/rcplayer/editstream/RcChangesetResult;
@@ -336,11 +419,12 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamReceiver$Upd
 }
 
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecorder {
-	public fun <init> (Lkotlin/jvm/functions/Function1;Ljava/util/Map;Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;)V
-	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Ljava/util/Map;Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lkotlin/jvm/functions/Function1;Ljava/util/Map;Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;ZJ)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Ljava/util/Map;Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;ZJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun asset (JLjava/lang/String;Ljava/lang/String;[B)V
 	public final fun finish (J)V
 	public final fun getSize ()J
+	public final fun input (JLee/schimke/composeai/rcplayer/editstream/RcRecordedInput;)Z
 	public final fun marker (JLjava/lang/String;)V
 	public final fun track (JLjava/util/Map;)Lee/schimke/composeai/rcplayer/editstream/RcStreamRecorder$Track;
 	public static synthetic fun track$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamRecorder;JLjava/util/Map;ILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcStreamRecorder$Track;
@@ -352,6 +436,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecorder$Tra
 	public final fun event (JLee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Event;)V
 	public final fun getEnded ()Z
 	public final fun getId ()I
+	public final fun input (JLee/schimke/composeai/rcplayer/editstream/RcRecordedInput;)Z
 	public final fun version (J[B)Z
 }
 
@@ -360,6 +445,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecording {
 	public final fun getAssets ()Ljava/util/Map;
 	public final fun getComplete ()Z
 	public final fun getDurationMicros ()J
+	public final fun getInputs ()Ljava/util/List;
 	public final fun getKeyframes ()Ljava/util/List;
 	public final fun getMarkers ()Ljava/util/List;
 	public final fun getMeta ()Ljava/util/Map;
@@ -414,6 +500,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Tr
 	public final fun getDownstream ()Ljava/util/List;
 	public final fun getEndMicros ()Ljava/lang/Long;
 	public final fun getId ()I
+	public final fun getInputs ()Ljava/util/List;
 	public final fun getKeyframes ()Ljava/util/List;
 	public final fun getMessages ()Ljava/util/List;
 	public final fun getMeta ()Ljava/util/Map;
@@ -425,6 +512,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Tr
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecordingFormat {
 	public static final field ASSET I
 	public static final field INDEX I
+	public static final field INPUT I
 	public static final field INSTANCE Lee/schimke/composeai/rcplayer/editstream/RcStreamRecordingFormat;
 	public static final field MARKER I
 	public static final field META I
