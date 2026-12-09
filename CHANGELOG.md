@@ -1,5 +1,36 @@
 # Changelog
 
+## [4.8.0](https://github.com/yschimke/rc-players/compare/v4.7.0...v4.8.0) (2026-12-09)
+
+
+### Features
+
+* **creation:** copy unchanged components' bytes instead of rendering them ([#1114](https://github.com/yschimke/rc-players/issues/1114)) ([13cd683](https://github.com/yschimke/rc-players/commit/13cd683495c2c50fbb70a255c440cf4b2250edb3))
+* **creation:** share constants only within a keyed component ([#1110](https://github.com/yschimke/rc-players/issues/1110)) ([77f532c](https://github.com/yschimke/rc-players/commit/77f532cf21caf2a46839c7ea8aa54f3142a0a54d))
+* **creation:** stream AI chat replies, with a finish that delivers the final version ([#1116](https://github.com/yschimke/rc-players/issues/1116)) ([14ff94f](https://github.com/yschimke/rc-players/commit/14ff94fa5f244c2db7a796b9e569fbb65729c1fb))
+* **edit-stream:** derive changesets from what the creator saw change ([#1111](https://github.com/yschimke/rc-players/issues/1111)) ([f45873f](https://github.com/yschimke/rc-players/commit/f45873f8f10c820d3b5e33565e0e84911d999e97))
+* **edit-stream:** keep edits across gaps and restarts, render per display, run action lambdas, and end streams for good ([#1115](https://github.com/yschimke/rc-players/issues/1115)) ([07efe46](https://github.com/yschimke/rc-players/commit/07efe46ffddcacdf566afc289005630bc79d91ef))
+* **edit-stream:** record RC streams of several documents to a seekable file ([#1120](https://github.com/yschimke/rc-players/issues/1120)) ([42b6d8f](https://github.com/yschimke/rc-players/commit/42b6d8fe1f7acd3e1c4a5553005cb93d0b06641c))
+* **edit-stream:** record what the person did beside a recording's documents ([#1124](https://github.com/yschimke/rc-players/issues/1124)) ([e035901](https://github.com/yschimke/rc-players/commit/e0359012a64eb6e58ab95f4dd72a3c35a59ca70e))
+* **player:** carry RC streams over gRPC, Android's binder included ([#1117](https://github.com/yschimke/rc-players/issues/1117)) ([5c06592](https://github.com/yschimke/rc-players/commit/5c06592a29358b816af47d2657df7b512016bd7f))
+* **stream:** RC streams, a session protocol with CMP creation and player ([#1088](https://github.com/yschimke/rc-players/issues/1088)) ([2b630a8](https://github.com/yschimke/rc-players/commit/2b630a848a6dd6cabcb6b310c46ba8bf588a1dad))
+
+
+### Bug Fixes
+
+* **build:** publish rc-player-edit-stream-grpc in release builds ([#1121](https://github.com/yschimke/rc-players/issues/1121)) ([d47210f](https://github.com/yschimke/rc-players/commit/d47210f0f5316e32bb656f74a11a1b502fb1bf44))
+* **creation:** address review findings on RC streams ([#1122](https://github.com/yschimke/rc-players/issues/1122)) ([80c4699](https://github.com/yschimke/rc-players/commit/80c4699204abf83af02dbdcf389c32fa26e8f335))
+* **deps:** update dependency canvas to v3.2.4 ([#1106](https://github.com/yschimke/rc-players/issues/1106)) ([0afdd6f](https://github.com/yschimke/rc-players/commit/0afdd6fd90870bbccfa941dc607890d85024d6df))
+* **deps:** update dependency ee.schimke.composeai:compose-preview-daemon-bom to v3.30.3 ([#1107](https://github.com/yschimke/rc-players/issues/1107)) ([4ef219f](https://github.com/yschimke/rc-players/commit/4ef219f740cb41119a0f6aae3239d674e7108300))
+* **deps:** update dependency ee.schimke.composeai:compose-preview-daemon-bom to v3.30.4 ([#1113](https://github.com/yschimke/rc-players/issues/1113)) ([3a24c84](https://github.com/yschimke/rc-players/commit/3a24c84d8aba7dfd997f02a2d01a832a82fdadb9))
+* **deps:** update rust crate serde to v1.0.230 ([#1119](https://github.com/yschimke/rc-players/issues/1119)) ([92233b1](https://github.com/yschimke/rc-players/commit/92233b17c7ce1372ce18115c87e2546889a586b1))
+* preserve original decode size for 1x1 external image placeholders ([#1105](https://github.com/yschimke/rc-players/issues/1105)) ([9c3b642](https://github.com/yschimke/rc-players/commit/9c3b642d1bcc837497b815b5d4dc0798eaf218d5))
+
+
+### Performance Improvements
+
+* bound Coil bitmap decode size to declared RcBitmapData dimensions ([#1103](https://github.com/yschimke/rc-players/issues/1103)) ([5327a32](https://github.com/yschimke/rc-players/commit/5327a3284e3aee1375e99e544cf974c8071fdaa5))
+
 ## [4.7.0](https://github.com/yschimke/rc-players/compare/v4.6.0...v4.7.0) (2026-12-07)
 
 
