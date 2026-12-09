@@ -389,6 +389,14 @@ private constructor(
   }
 
   public companion object {
+    /** Whether [bytes] end, from [from], with exactly the trailer naming the index at [index]. */
+    private fun hasTrailer(bytes: ByteArray, from: Int, index: Int): Boolean {
+      val magic = RcStreamRecordingFormat.TRAILER_MAGIC
+      if (bytes.size - from != 8 + magic.size) return false
+      if (RcStreamReader(bytes, from).u64() != index.toLong()) return false
+      return bytes.copyOfRange(from + 8, bytes.size).contentEquals(magic)
+    }
+
     /** Reads [bytes]; throws [IllegalArgumentException] for a file that is not a recording. */
     public fun read(bytes: ByteArray, limits: RcWireLimits = RcWireLimits()): RcStreamRecording {
       val magic = RcStreamRecordingFormat.MAGIC
@@ -443,7 +451,9 @@ private constructor(
           RcStreamRecordingFormat.MARKER ->
             markers += Timed(micros, RcStreamReader(payload, 1).string())
           RcStreamRecordingFormat.INDEX -> {
-            complete = true
+            // Finished only once the trailer after the index is whole and names it: a recorder
+            // that stopped between the two left a file cut short, which plays all the same.
+            complete = hasTrailer(bytes, r.position, at)
             break
           }
           else -> {

@@ -222,6 +222,19 @@ class RcStreamRecordingTest {
     assertContentEquals(document, recording.tracks.single().versionAt(micros))
   }
 
+  /** A file whose trailer is missing or cut is not complete, and plays all the same. */
+  @Test
+  fun aRecordingWithoutItsWholeTrailerIsNotComplete() {
+    val (file, versions) = record()
+    val trailer = 8 + RcStreamRecordingFormat.TRAILER_MAGIC.size
+    for (cut in listOf(trailer, trailer - 1, 1)) {
+      val recording = RcStreamRecording.read(file.copyOf(file.size - cut))
+      assertFalse(recording.complete, "cut by $cut")
+      val (micros, document) = versions.last()
+      assertContentEquals(document, recording.tracks.single().versionAt(micros), "cut by $cut")
+    }
+  }
+
   /** A version whose bytes are not the ones its hash names is refused, not skipped. */
   @Test
   fun aDamagedVersionIsRefused() {
