@@ -483,6 +483,8 @@ jobs:
             :rc-player-compose:testAndroidHostTest \
             :rc-player-edit:testAndroidHostTest \
             :rc-player-edit-stream-grpc:testAndroidHostTest \
+            :rc-player-stream-sample:assembleDebug \
+            :rc-player-stream-sample:lintDebug \
             :rc-player-compat-tests:test \
             :rc-player-metrics:test \
             :rc-player-profile:test \

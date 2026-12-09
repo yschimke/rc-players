@@ -193,6 +193,10 @@ include(":rc-player-xr-sample")
 
 project(":rc-player-xr-sample").projectDir = file("rc-player/xr-sample")
 
+include(":rc-player-stream-sample")
+
+project(":rc-player-stream-sample").projectDir = file("rc-player/stream-sample")
+
 // Creation: rc-players' own API over the creation modules (`:rc-creation-compose` and its
 // siblings, further down), in `ee.schimke.composeai.rccreation.bridge`, and the module that joins
 // creation to the player. Published,

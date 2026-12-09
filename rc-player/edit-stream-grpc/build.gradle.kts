@@ -22,7 +22,8 @@ kotlin {
   android {
     namespace = "ee.schimke.composeai.rcplayer.editstream.grpc"
     compileSdk = libs.versions.rc.player.compileSdk.get().toInt()
-    minSdk = libs.versions.rc.player.minSdk.get().toInt()
+    // grpc-binder's own floor, above the player stack's: an app at a lower minSdk cannot use it.
+    minSdk = 24
     withHostTest { isIncludeAndroidResources = true }
   }
 
