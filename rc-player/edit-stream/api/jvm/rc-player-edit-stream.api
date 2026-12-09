@@ -176,7 +176,9 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Chan
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Companion {
 	public final fun decode ([B)Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage;
 	public final fun decodeDownstream ([B)Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Downstream;
+	public final fun decodeFrames ([B)Ljava/util/List;
 	public final fun decodeUpstream ([B)Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Upstream;
+	public final fun encodeFrames (Ljava/util/List;)[B
 }
 
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display : ee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Upstream {
@@ -319,6 +321,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamReceiver {
 	public final fun getEndReason ()Ljava/lang/Integer;
 	public final fun getFeatures ()I
 	public final fun getStream ()J
+	public final fun hold (J[B)V
 	public final fun receive (Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Downstream;)Lee/schimke/composeai/rcplayer/editstream/RcStreamReceiver$Update;
 }
 
@@ -338,7 +341,8 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSender {
 	public final fun isEnded ()Z
 	public final fun onUpstream (Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Upstream;)Ljava/util/List;
 	public final fun pending ()Ljava/util/List;
-	public final fun start ()Ljava/util/List;
+	public final fun start (Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Hello;)Ljava/util/List;
+	public static synthetic fun start$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamSender;Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Hello;ILjava/lang/Object;)Ljava/util/List;
 }
 
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource {

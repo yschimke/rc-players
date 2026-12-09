@@ -251,6 +251,40 @@ public sealed class RcStreamMessage {
     /** [decode] for an upstream frame: null for a downstream or unknown one. */
     public fun decodeUpstream(frame: ByteArray): Upstream? = decode(frame) as? Upstream
 
+    /**
+     * [messages] in one body, each prefixed with its length as 4 bytes, big-endian: for a transport
+     * that does not keep message boundaries, such as one HTTP response per long-poll.
+     */
+    public fun encodeFrames(messages: List<RcStreamMessage>): ByteArray {
+      val frames = messages.map { it.encode() }
+      val out = ByteArray(frames.sumOf { 4 + it.size })
+      var at = 0
+      for (frame in frames) {
+        for (shift in intArrayOf(24, 16, 8, 0)) out[at++] = (frame.size ushr shift).toByte()
+        frame.copyInto(out, at)
+        at += frame.size
+      }
+      return out
+    }
+
+    /**
+     * The messages [encodeFrames] wrote, skipping types this version does not know. Throws
+     * [IllegalArgumentException] on a malformed body.
+     */
+    public fun decodeFrames(body: ByteArray): List<RcStreamMessage> {
+      val messages = ArrayList<RcStreamMessage>()
+      var at = 0
+      while (at < body.size) {
+        require(body.size - at >= 4) { "A frame's length is cut short" }
+        var size = 0
+        repeat(4) { size = (size shl 8) or (body[at++].toInt() and 0xff) }
+        require(size >= 0 && body.size - at >= size) { "A frame is cut short" }
+        decode(body.copyOfRange(at, at + size))?.let { messages += it }
+        at += size
+      }
+      return messages
+    }
+
     internal fun hex(version: Long): String = version.toULong().toString(16)
   }
 }

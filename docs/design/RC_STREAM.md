@@ -240,9 +240,11 @@ between catching it up with an edit and sending the document again.
 - **Closing.** `End` means the stream is over for good. The player keeps what it shows, but it
   names it in no later `Hello` (a `Start` of the same stream after `End` is a new stream), and
   does not reconnect. A connection that closes **without** `End` is a drop, and may be resumed. A
-  creator that closes a document sends `End` to every player; a player that connects afterwards
-  gets `Start` and `End` at once; and every version kept is dropped. `End(3)` (gone) is also what a
-  server answers for a document it no longer has.
+  creator that closes a document sends `End` to every player, and a player that connects afterwards
+  gets `Start` and `End` at once. `End(0)` (done) also says the player holds the final version:
+  each is sent it first, if it does not hold it, and so is a later one (a chat reply that finished:
+  [RC_STREAM_CHAT.md](RC_STREAM_CHAT.md)). Any other end drops every version kept. `End(3)` (gone)
+  is also what a server answers for a document it no longer has.
 
 - **The creator restarts.** A restart is a new stream unless the creator carries the old one over:
   `RcStreamSource.save()` (or `RcDocumentHost.save()`, every display's) is the stream's id and the

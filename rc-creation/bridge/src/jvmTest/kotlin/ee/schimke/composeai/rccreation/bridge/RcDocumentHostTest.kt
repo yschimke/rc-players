@@ -85,11 +85,13 @@ class RcDocumentHostTest {
       assertEquals(RcStreamMessage.END_DONE, player.endReason)
       assertEquals(listOf("Title", "Count 15"), player.current!!.texts())
 
-      // A player connecting after the close is told at once.
-      assertEquals(
-        listOf(RcStreamMessage.Start(host.stream), RcStreamMessage.End(RcStreamMessage.END_DONE)),
-        host.connect().toList(),
+      // A player connecting after the close is told at once, with the final version.
+      val late = host.connect().toList()
+      assertEquals(RcStreamMessage.Start(host.stream), late.first())
+      assertTrue(
+        assertIs<RcStreamMessage.Document>(late[1]).bytes.contentEquals(player.current!!.bytes),
       )
+      assertEquals(RcStreamMessage.End(RcStreamMessage.END_DONE), late.last())
     }
   }
 

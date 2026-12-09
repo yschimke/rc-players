@@ -95,6 +95,28 @@ public class RcStreamReceiver(
   public fun ack(update: Update): Ack? =
     update.version?.let { if (oneWay) null else Ack(update.seq, it.contentHash64) }
 
+  /**
+   * Holds [document], a version of [stream] this player got another way: a chat's page of messages
+   * gives the newest version of a reply still being written, and the stream then continues from it
+   * with a changeset. Throws [IllegalArgumentException] for bytes that are not a document.
+   */
+  public fun hold(stream: Long, document: ByteArray) {
+    current =
+      try {
+        RcWireIndex.of(document, limits)
+      } catch (e: IllegalArgumentException) {
+        throw e
+      } catch (e: RuntimeException) {
+        throw IllegalArgumentException("Not an RC document", e)
+      }
+    this.stream = stream
+    heldFromStream = true
+    endReason = null
+    table = null
+    lastSeq = 0
+    resyncSentFor = null
+  }
+
   /** Drops the version held, and returns what to tell the creator so it sends a whole one. */
   public fun forget(): List<Upstream> {
     current = null
