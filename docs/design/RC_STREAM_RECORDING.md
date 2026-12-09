@@ -125,10 +125,19 @@ removing it at its `End`; seeking starts a new receiver per shown track at its k
 
 `RcStreamRecording.edit { … }` writes a new recording from one: `trim(from, to)` keeps a window,
 each document shown at its start opening there with the version it showed (a keyframe);
-`squeezeIdle(maxGap)` cuts every stretch longer than `maxGap` in which nothing is recorded (no
+`speed(from, to, rate)` plays a window at `rate` times its speed (0.25 a four-times-slower
+replay, 3 a fast-forward), everything after it moved on, the documents' own animations with it;
+`onlyTrack(id)` keeps one document as a recording of its own, without its `bounds` and `z` and
+without what is in the recording's pixels (input to no document, the recording's notes and
+viewport); `squeezeIdle(maxGap)` cuts every stretch longer than `maxGap` in which nothing is recorded (no
 version, input, marker or note) down to it, which also shortens a long pause in which the person
 was reading; `withholdText()` and `dropInput()` redact what the person did; `crop(…)` sets the
-viewport; and `marker` and `annotate` add to it. Every time given is the source's, so a time read
+viewport; and `marker` and `annotate` add to it. A document that ends where the window does is
+left shown to the end rather than ended, so the last frame is not empty.
+`RcStreamRecording.concat(recordings, gap) { … }` joins recordings one after another, each starting
+`gap` after the one before ends; a document still shown at the end of its recording is ended there,
+so it does not stay over the next; the tracks are numbered on, the assets are all of theirs, and
+the meta is the first's. Every time given is the source's, so a time read
 off a player's timeline is the one to give whatever else the edit does. The documents' versions are
 recorded again, so the new file's keyframes, changesets and index are a recorder's own and every
 version still checks against its hash. `Track.versions()` is every version of a track in one pass.
@@ -155,6 +164,9 @@ The Linux viewer (`rc-player/desktop`) edits and draws recordings from the comma
 | `demo <out>` | Writes a nine-second recording of a shop screen, a dialog over it, taps, a drag, typed text and a wait, to try the rest on. |
 | `trim <in> <out> <from> [to]` | `trim`. |
 | `squeeze <in> <out> <max-gap>` | `squeezeIdle`: a capture's waits cut out. |
+| `slowmo <in> <out> <from> <to> [times-slower]` | `speed(from, to, 1 / times-slower)`, four times slower by default: a moment replayed. |
+| `split <in> <dir> [track]` | Each document (or one) as a recording of its own, `onlyTrack` trimmed to its time on screen. |
+| `concat <out> <in>… [--gap t]` | `concat`. |
 | `redact <in> <out> [--drop-input]` | `withholdText`, or `dropInput`. |
 | `crop <in> <out> <l,t,w,h>` | `crop`: the viewport. |
 | `annotate <in> <out> --add kind=… at=… for=… rect=x,y,w,h [track=n] [color=#rrggbb] [text=…] --marker at=… text=…` | Notes and markers, any number. |
@@ -183,6 +195,6 @@ Images come from the recording's assets.
 - **Players**: a scrubber in the web viewer and the CMP player (`RcStreamPlayer` fed from a
   recording), and Swift once its stream replay lands; each draws the input and annotations the
   way `--rcrec video` does, with markers on its timeline.
-- **More edits**: `concat` (recordings one after another, their tracks numbered on), `speed` over a
-  window (a slow-motion replay of a tap), a track's `split` to a recording of its own, and the
+- **More edits**: a picture-in-picture `concat` (recordings side by side rather than one after
+  another, a phone beside its watch), a transition between joined recordings, and the
   version-to-version `--diff` of a track as a log beside the video.

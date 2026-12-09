@@ -11,6 +11,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -191,6 +192,76 @@ class RcStreamRecordingEditsTest {
       )
     val trimmed = RcStreamRecording.read(annotated.edit { trim(0, 4 * SECOND) })
     assertTrue(trimmed.tracks[1].annotations.isEmpty())
+  }
+
+  @Test
+  fun slowMotionSpreadsItsWindowAndMovesTheRestOn() {
+    val original = RcStreamRecording.read(source())
+    // 2 s to 3 s at a quarter speed: 4 s long, so everything after moves 3 s later.
+    val slow = RcStreamRecording.read(original.edit { speed(2 * SECOND, 3 * SECOND, 0.25) })
+    assertEquals(13 * SECOND, slow.durationMicros)
+    val (down, up) = slow.tracks[0].inputs.filter { it.value is RcRecordedInput.Pointer }
+    // The tap at 2.5 s: 2 s + 0.5 s × 4; its 1 µs down-to-up now 4 µs.
+    assertEquals(4 * SECOND, down.micros)
+    assertEquals(4L, up.micros - down.micros)
+    assertEquals(listOf(Timed(7 * SECOND, "four")), slow.markers)
+    // The dialog opened at 3 s, the window's end: now at 6 s.
+    assertEquals(6 * SECOND, slow.tracks[1].startMicros)
+    val versions = slow.tracks[0].versions()
+    assertEquals(original.tracks[0].versions().size, versions.size)
+    assertEquals(listOf(0L, SECOND, 2 * SECOND, 6 * SECOND), versions.take(4).map { it.micros })
+    // A fast-forward packs it instead; two windows may not overlap.
+    val fast = RcStreamRecording.read(original.edit { speed(6 * SECOND, 9 * SECOND, 3.0) })
+    assertEquals(8 * SECOND, fast.durationMicros)
+    assertFailsWith<IllegalArgumentException> {
+      original.edit {
+        speed(0, 2 * SECOND, 0.5)
+        speed(SECOND, 3 * SECOND, 0.5)
+      }
+    }
+  }
+
+  @Test
+  fun onlyTrackIsADocumentsOwnRecording() {
+    val original = RcStreamRecording.read(source())
+    val dialog = RcStreamRecording.read(original.edit { onlyTrack(2) })
+    val track = dialog.tracks.single()
+    assertEquals(1, track.id)
+    // Shown at its own size: no bounds.
+    assertNull(track.meta[RcStreamRecordingFormat.META_BOUNDS])
+    assertEquals(3 * SECOND to 5 * SECOND, track.startMicros to track.endMicros)
+    assertContentEquals(original.tracks[1].versionAt(4 * SECOND), track.versionAt(4 * SECOND))
+    // The markers are the recording's timeline, and stay.
+    assertEquals(original.markers, dialog.markers)
+  }
+
+  @Test
+  fun concatPlaysOneAfterAnotherAndEndsWhatWasLeftShown() {
+    val original = RcStreamRecording.read(source())
+    val clip = RcStreamRecording.read(original.edit { trim(3 * SECOND, 4 * SECOND) })
+    val joined = RcStreamRecording.read(RcStreamRecording.concat(listOf(clip, original), SECOND))
+    // 1 s, a 1 s gap, then 10 s.
+    assertEquals(12 * SECOND, joined.durationMicros)
+    assertTrue(joined.complete)
+    // The clip's screen and dialog, then the original's two: numbered on.
+    assertEquals(listOf(1, 2, 3, 4), joined.tracks.map { it.id })
+    val (clipScreen, clipDialog, screen, dialog) = joined.tracks
+    // Neither of the clip's ended in it: each ends where the clip does, not over the next.
+    assertEquals(SECOND, clipScreen.endMicros)
+    assertEquals(SECOND, clipDialog.endMicros)
+    assertEquals(2 * SECOND, screen.startMicros)
+    assertEquals(5 * SECOND to 7 * SECOND, dialog.startMicros to dialog.endMicros)
+    assertNull(screen.endMicros, "the last recording's are shown to its end")
+    assertContentEquals(original.tracks[0].versionAt(SECOND), screen.versionAt(3 * SECOND))
+    assertEquals(
+      listOf(Timed(SECOND, "four"), Timed(6 * SECOND, "four")),
+      joined.markers,
+    )
+    assertEquals(
+      listOf(clipScreen.id, clipDialog.id),
+      joined.versionsAt(500_000).map { it.first.id },
+    )
+    assertEquals(listOf(screen.id), joined.versionsAt(9 * SECOND).map { it.first.id })
   }
 
   @Test

@@ -6,6 +6,7 @@ import ee.schimke.composeai.rcplayer.editstream.RcRecordingEditor
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamRecording
 import ee.schimke.composeai.rcplayer.editstream.RcStreamRecordingFormat
+import ee.schimke.composeai.rcplayer.editstream.concat
 import ee.schimke.composeai.rcplayer.editstream.edit
 import java.awt.Color
 import java.awt.Font
@@ -23,6 +24,11 @@ internal const val RCREC_USAGE =
        remote-compose-player --rcrec demo <out.rcrec>                 write a recording to try these on
        remote-compose-player --rcrec trim <in> <out> <from> [to]      keep a window of it
        remote-compose-player --rcrec squeeze <in> <out> <max-gap>     cut every wait down to max-gap
+       remote-compose-player --rcrec slowmo <in> <out> <from> <to> [times-slower]
+                                                                      replay a moment slower (default 4)
+       remote-compose-player --rcrec split <in> <dir> [track]         each document as a recording of its own,
+                                                                      for its time on screen
+       remote-compose-player --rcrec concat <out> <in>... [--gap t]   recordings one after another
        remote-compose-player --rcrec redact <in> <out> [--drop-input] withhold typed text, or drop all input
        remote-compose-player --rcrec crop <in> <out> <l,t,w,h>        show only part of it (its viewport)
        remote-compose-player --rcrec annotate <in> <out> <note>...    add notes and markers:
@@ -53,6 +59,17 @@ internal fun rcrecCommand(args: List<String>): Int {
       "demo" -> demo(rest)
       "trim" -> edit(rest, 3..4) { trim(parseTime(it[2]), it.getOrNull(3)?.let(::parseTime)) }
       "squeeze" -> edit(rest, 3..3) { squeezeIdle(parseTime(it[2])) }
+      "slowmo" ->
+        edit(rest, 4..5) {
+          val slower =
+            it.getOrNull(4)?.let { text ->
+              text.removeSuffix("x").toDoubleOrNull()?.takeIf { it > 0 }
+                ?: throw UsageException("Not a factor: $text")
+            } ?: 4.0
+          speed(parseTime(it[2]), parseTime(it[3]), 1 / slower)
+        }
+      "split" -> split(rest)
+      "concat" -> concat(rest)
       "redact" ->
         edit(rest, 2..3) {
           when (it.getOrNull(2)) {
@@ -186,6 +203,55 @@ private fun demo(args: List<String>): Int {
   val bytes = RcRecordingDemo.record()
   write(args[0], bytes)
   println("${args[0]}: ${bytes.size} bytes")
+  return 0
+}
+
+/**
+ * Each document (or the one numbered [track]) as a recording of its own, in [dir], from when it
+ * opened to when it ended.
+ */
+private fun split(args: List<String>): Int {
+  if (args.size !in 2..3) throw UsageException("split takes <in> <dir> [track]")
+  val recording = read(args[0])
+  val only = args.getOrNull(2)?.let { it.toIntOrNull() ?: throw UsageException("Not a track: $it") }
+  val tracks = recording.tracks.filter { only == null || it.id == only }
+  require(tracks.isNotEmpty()) { "No track $only: there are ${recording.tracks.map { it.id }}" }
+  val dir = File(args[1]).apply { mkdirs() }
+  for (track in tracks) {
+    val title = track.meta[RcStreamRecordingFormat.META_TITLE]
+    val bytes = recording.edit {
+      onlyTrack(track.id)
+      // Its own time on screen: a dialog's recording is the dialog, not the screen's wait for it.
+      track.startMicros?.let { trim(minOf(it, track.messages.first().micros), track.endMicros) }
+      title?.let { meta(RcStreamRecordingFormat.META_TITLE, it) }
+    }
+    val slug = title?.lowercase()?.replace(Regex("[^a-z0-9]+"), "-")?.trim('-')
+    val file = File(dir, "track-${track.id}${slug?.let { "-$it" } ?: ""}.rcrec")
+    file.writeBytes(bytes)
+    val split = RcStreamRecording.read(bytes)
+    println(
+      "${file.path}: ${RcRecordingRenderer.formatMicros(split.durationMicros)}, ${bytes.size} bytes",
+    )
+  }
+  return 0
+}
+
+/** The recordings after [args]'s first, one after another, to its first. */
+private fun concat(args: List<String>): Int {
+  val gapAt = args.indexOf("--gap")
+  val gap =
+    if (gapAt >= 0)
+      parseTime(args.getOrNull(gapAt + 1) ?: throw UsageException("--gap needs a time"))
+    else 0
+  val files = if (gapAt >= 0) args.take(gapAt) + args.drop(gapAt + 2) else args
+  if (files.size < 3) throw UsageException("concat takes <out> and two or more recordings")
+  val bytes = RcStreamRecording.concat(files.drop(1).map(::read), gap)
+  write(files[0], bytes)
+  val joined = RcStreamRecording.read(bytes)
+  println(
+    "${files[0]}: ${RcRecordingRenderer.formatMicros(joined.durationMicros)}, " +
+      "${joined.tracks.size} tracks, ${bytes.size} bytes",
+  )
   return 0
 }
 

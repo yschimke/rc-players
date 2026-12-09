@@ -18,6 +18,12 @@ withheld) and presses Back.
   notes and a marker) and `--rcrec squeeze … 0.6`, which cuts every wait longer than 0.6 s down to
   0.6 s (9.6 s to 7.06 s), then `--rcrec video … demo-annotated.gif --scale 0.5 --fps 12`.
   `demo-annotated.txt` is its `--rcrec info`.
+- `demo-slowmo.gif`: `--rcrec slowmo demo.rcrec … 0.5 1 4` (the first tap, half a second, four
+  times slower: the recording 1.5 s longer), a `label` saying so, then `trim … 0.3 3`.
+- `demo-split-dialog.png`: `--rcrec split demo.rcrec parts`, the dialog's recording on its own: its
+  1.5 s on screen at its own 300×220, with the `Event` its Checkout sent.
+- `demo-concat-sheet.png`: `--rcrec concat joined.rcrec parts/track-2-added-to-cart.rcrec demo.rcrec
+  --gap 0.3`: the dialog alone, a 0.3 s gap, then the whole demo, 11.4 s in all.
 
 The commands and the annotations are in
 [`docs/design/RC_STREAM_RECORDING.md`](../../docs/design/RC_STREAM_RECORDING.md#tools); the pinning
@@ -26,3 +32,6 @@ tests are `RcStreamRecordingEditsTest` and `RcRecordingCommandsTest`.
 ![sheet](demo-sheet.png)
 ![overlays](demo-overlays.png)
 ![video](demo-annotated.gif)
+![slow motion](demo-slowmo.gif)
+![split](demo-split-dialog.png)
+![concat](demo-concat-sheet.png)

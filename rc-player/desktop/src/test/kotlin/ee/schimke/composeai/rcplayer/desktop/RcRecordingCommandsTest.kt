@@ -123,6 +123,37 @@ class RcRecordingCommandsTest {
   }
 
   @Test
+  fun splitConcatAndSlowmo() {
+    val parts = File(dir, "parts")
+    val (status, text) = run("split", demo.path, parts.path)
+    assertEquals(0, status)
+    assertContains(text, "track-2-added-to-cart.rcrec")
+    val dialog = RcStreamRecording.read(File(parts, "track-2-added-to-cart.rcrec").readBytes())
+    assertEquals("Added to cart", dialog.meta[RcStreamRecordingFormat.META_TITLE])
+    // Its 1.5 s on screen, from 0, and shown to the end: its last frame is not empty.
+    assertEquals(1_500_000L, dialog.durationMicros)
+    assertEquals(0L, dialog.tracks.single().startMicros)
+    assertTrue(dialog.tracks.single().shownAt(1_500_000))
+    // On its own, the dialog is drawn at its own size.
+    RcRecordingRenderer(dialog).use { assertEquals(Rectangle(0, 0, 300, 220), it.canvas) }
+
+    val joined = File(dir, "joined.rcrec")
+    assertEquals(
+      0,
+      run("concat", joined.path, demo.path, "--gap", "0.5", File(parts, "track-1-shop.rcrec").path)
+        .first,
+    )
+    // 9.6 s, half a second, 9.6 s.
+    assertEquals(19_700_000L, RcStreamRecording.read(joined.readBytes()).durationMicros)
+
+    val slow = File(dir, "slow.rcrec")
+    assertEquals(0, run("slowmo", demo.path, slow.path, "0.5", "1", "4x").first)
+    // Half a second four times slower: 1.5 s longer.
+    assertEquals(11_100_000L, RcStreamRecording.read(slow.readBytes()).durationMicros)
+    assertEquals(2, run("slowmo", demo.path, slow.path, "0.5", "1", "fast").first)
+  }
+
+  @Test
   fun extractWritesEachDocumentShown() {
     val out = File(dir, "extract")
     val (status, text) = run("extract", demo.path, "3.5", out.path)

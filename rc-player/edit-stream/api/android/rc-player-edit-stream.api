@@ -204,6 +204,8 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcRecordingEditor {
 	public final fun dropInput ()V
 	public final fun marker (JLjava/lang/String;)V
 	public final fun meta (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun onlyTrack (I)V
+	public final fun speed (JJD)V
 	public final fun squeezeIdle (J)V
 	public final fun trim (JLjava/lang/Long;)V
 	public static synthetic fun trim$default (Lee/schimke/composeai/rcplayer/editstream/RcRecordingEditor;JLjava/lang/Long;ILjava/lang/Object;)V
@@ -566,6 +568,8 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Tr
 }
 
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecordingEditsKt {
+	public static final fun concat (Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Companion;Ljava/util/List;JLkotlin/jvm/functions/Function1;)[B
+	public static synthetic fun concat$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Companion;Ljava/util/List;JLkotlin/jvm/functions/Function1;ILjava/lang/Object;)[B
 	public static final fun edit (Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording;Lkotlin/jvm/functions/Function1;)[B
 }
 
