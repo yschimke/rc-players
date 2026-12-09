@@ -202,8 +202,9 @@ internal suspend fun compose(
           recomposer.currentState.first { it <= Recomposer.State.Idle }
           val flushed = waiting.toList()
           waiting.clear()
-          // Completed however the render ends: a render that throws ends the stream (END_ERROR),
-          // and whoever waits on a flush (`finish`) must not wait on it for ever.
+          // Completed however the render ends, so whoever waits on a flush (`finish`) does not wait
+          // for ever; a render that throws fails it with the error, so `finish` ends the stream
+          // with END_ERROR, never END_DONE on the version before.
           try {
             val bytes = session.render(writerFor(display, profile)).encodeToByteArray()
             // What Compose touched since the last render, which wrote the version last published
@@ -216,8 +217,13 @@ internal suspend fun compose(
               }
             if (last?.contentEquals(bytes) != true) publish(bytes, captured)
             last = bytes
-          } finally {
             flushed.forEach { it.complete(Unit) }
+          } catch (cancelled: CancellationException) {
+            flushed.forEach { it.complete(Unit) }
+            throw cancelled
+          } catch (error: Throwable) {
+            flushed.forEach { it.completeExceptionally(error) }
+            throw error
           }
         }
       }

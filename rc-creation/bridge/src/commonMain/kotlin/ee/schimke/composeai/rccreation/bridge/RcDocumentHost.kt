@@ -416,8 +416,18 @@ internal constructor(
           }
         }
       }
-    flushed.awaitAll()
-    close(RcStreamMessage.END_DONE)
+    // A render that failed ends the document with END_ERROR, whichever of this and the
+    // composition's own handler gets there first: never END_DONE on the version before it.
+    val reason =
+      try {
+        flushed.awaitAll()
+        RcStreamMessage.END_DONE
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Throwable) {
+        RcStreamMessage.END_ERROR
+      }
+    close(reason)
   }
 
   /**
