@@ -319,7 +319,9 @@ internal constructor(
 
   /** [variant] lost a player: stopped once none is left, unless it is the host's own. */
   private fun left(variant: Variant, linger: Boolean, lingerMillis: Long = 0) {
-    if (variant.wakes.isNotEmpty() || variant.display == null) return
+    // A closed document composes nothing more: each display keeps its final version (and `End`)
+    // for the players that come to it later, rather than falling back to the host's own.
+    if (variant.wakes.isNotEmpty() || variant.display == null || closed != null) return
     if (!linger) {
       stop(variant)
       return
@@ -391,7 +393,10 @@ internal constructor(
    * For a document nobody has followed for a long time.
    */
   public suspend fun forgetHistory() {
-    withContext(thread) { variants.values.forEach { it.source.forgetHistory() } }
+    withContext(thread) {
+      variants.values.forEach { it.source.forgetHistory() }
+      idle.values.forEach { it.forgetHistory() }
+    }
   }
 
   /**
@@ -411,8 +416,18 @@ internal constructor(
           }
         }
       }
-    flushed.awaitAll()
-    close(RcStreamMessage.END_DONE)
+    // A render that failed ends the document with END_ERROR, whichever of this and the
+    // composition's own handler gets there first: never END_DONE on the version before it.
+    val reason =
+      try {
+        flushed.awaitAll()
+        RcStreamMessage.END_DONE
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Throwable) {
+        RcStreamMessage.END_ERROR
+      }
+    close(reason)
   }
 
   /**

@@ -202,18 +202,29 @@ internal suspend fun compose(
           recomposer.currentState.first { it <= Recomposer.State.Idle }
           val flushed = waiting.toList()
           waiting.clear()
-          val bytes = session.render(writerFor(display, profile)).encodeToByteArray()
-          // What Compose touched since the last render, which wrote the version last published or
-          // the same bytes: the changeset from it compares only those components.
-          val captured =
-            if (keyed) {
-              RcCapturedChanges(session.keyedComponentIds, session.changedComponentIds)
-            } else {
-              null
-            }
-          if (last?.contentEquals(bytes) != true) publish(bytes, captured)
-          last = bytes
-          flushed.forEach { it.complete(Unit) }
+          // Completed however the render ends, so whoever waits on a flush (`finish`) does not wait
+          // for ever; a render that throws fails it with the error, so `finish` ends the stream
+          // with END_ERROR, never END_DONE on the version before.
+          try {
+            val bytes = session.render(writerFor(display, profile)).encodeToByteArray()
+            // What Compose touched since the last render, which wrote the version last published
+            // or the same bytes: the changeset from it compares only those components.
+            val captured =
+              if (keyed) {
+                RcCapturedChanges(session.keyedComponentIds, session.changedComponentIds)
+              } else {
+                null
+              }
+            if (last?.contentEquals(bytes) != true) publish(bytes, captured)
+            last = bytes
+            flushed.forEach { it.complete(Unit) }
+          } catch (cancelled: CancellationException) {
+            flushed.forEach { it.complete(Unit) }
+            throw cancelled
+          } catch (error: Throwable) {
+            flushed.forEach { it.completeExceptionally(error) }
+            throw error
+          }
         }
       }
       // The recomposer runs before the content is set: content composed before it started was
