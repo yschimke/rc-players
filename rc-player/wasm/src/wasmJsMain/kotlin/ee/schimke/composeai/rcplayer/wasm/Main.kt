@@ -125,7 +125,7 @@ private val playerExtensions: RcPlayerExtensions by lazy {
 private var loadRequest by mutableStateOf(LoadRequest(null, 0))
 private var loadState by mutableStateOf<LoadState>(LoadState.Loading)
 private val inputDrafts = ee.schimke.composeai.rcplayer.runtime.RcInputDrafts()
-private val inputComponents by lazy {
+internal val inputComponents by lazy {
   ee.schimke.composeai.rcplayer.compose.rcInputComponents(
     inputDrafts,
     editable = queryParameter("editableInputs") == "1",

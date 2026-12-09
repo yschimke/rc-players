@@ -136,6 +136,7 @@ internal fun StreamContent(url: String, theme: RcPlayerTheme) {
       theme = theme,
       onEvent = ::postPlayerEvent,
       typefaces = loader,
+      customComponents = inputComponents,
       onEnd = ::countEnded,
     )
   }
