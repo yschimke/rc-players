@@ -135,9 +135,17 @@ composer can draw a card before posting. That is where a live draft would start.
 
 ## Order of work
 
-1. **A card in Heron's timeline.** Fork Heron, add the player and `rc-player-edit-stream`, resolve a
-   card link, and draw a whole-document card. This checks that the player fits Heron's timeline
-   (sizing, scrolling, recycling).
+1. **A card in Heron's timeline.** Started on the fork's
+   [`agent/festive-babbage-10bvah`](https://github.com/yschimke/heron/tree/agent/festive-babbage-10bvah)
+   branch, all in `ui/timeline`. A post whose link card points at an https URL ending in `.rc` draws
+   that document with `rc-player-compose` 4.7.0, in place of the link preview. The card keeps the
+   document's aspect ratio, and the link preview shows while it loads or if it can't be read. Below,
+   two of this repository's fixtures, fetched from GitHub and drawn by Heron's card on the desktop
+   JVM. Still to do: the `ee.schimke.rc.card` record in the data layer, in place of a bare URL, and
+   a check in a real timeline for scrolling and recycling.
+
+   ![A 640×480 title card drawn in a Heron post](../../renders/heron-rc-card/titlecard.png)
+   ![A wrap-content tile drawn in a Heron post](../../renders/heron-rc-card/tile.png)
 2. **Templates.** Template + changeset records from a JVM script, with the template cached by hash
    in Heron's database.
 3. **A live poll.** A small host serves the stream (`rcDocumentHost` plus the long-poll binding),
