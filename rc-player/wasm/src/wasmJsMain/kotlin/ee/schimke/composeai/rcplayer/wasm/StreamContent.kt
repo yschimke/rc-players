@@ -2,17 +2,23 @@ package ee.schimke.composeai.rcplayer.wasm
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import ee.schimke.composeai.rcplayer.compose.ExperimentalRcPlayerApi
+import ee.schimke.composeai.rcplayer.compose.LocalRcImageLoader
+import ee.schimke.composeai.rcplayer.compose.RcImageLoader
 import ee.schimke.composeai.rcplayer.compose.RcPlayerTheme
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
 import ee.schimke.composeai.rcplayer.compose.RcTypefaceLoader
+import ee.schimke.composeai.rcplayer.compose.rememberCoilRcImageLoader
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
+import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withTimeout
@@ -116,17 +122,54 @@ internal fun StreamContent(url: String, theme: RcPlayerTheme) {
     )
   }
   val flow = remember { downstream.receiveAsFlow() }
+  val coil = rememberCoilRcImageLoader()
+  val images = remember(coil, url) { RelativeUrlImageLoader(coil, httpBase(url)) }
   val loader = typefaces ?: return
-  RcStreamPlayer(
-    flow,
-    onUpstream = { message ->
-      if (message is RcStreamMessage.Ack) countDrawn()
-      send(socket, message.encode().toUint8Array())
-    },
-    modifier = Modifier.fillMaxSize(),
-    theme = theme,
-    onEvent = ::postPlayerEvent,
-    typefaces = loader,
-    onEnd = ::countEnded,
-  )
+  CompositionLocalProvider(LocalRcImageLoader provides images) {
+    RcStreamPlayer(
+      flow,
+      onUpstream = { message ->
+        if (message is RcStreamMessage.Ack) countDrawn()
+        send(socket, message.encode().toUint8Array())
+      },
+      modifier = Modifier.fillMaxSize(),
+      theme = theme,
+      onEvent = ::postPlayerEvent,
+      typefaces = loader,
+      onEnd = ::countEnded,
+    )
+  }
 }
+
+/**
+ * A stream's URL images may be relative to the creator (android-simulator's service writes
+ * `/simulator/api/…` paths), as a page's would be to the page. Coil reads a URL without a scheme as
+ * a file path, which a browser cannot load, so each is resolved against the stream's own address,
+ * as `http(s)`, before Coil sees it. Absolute URLs pass through unchanged.
+ */
+private class RelativeUrlImageLoader(
+  private val delegate: RcImageLoader,
+  private val base: String,
+) : RcImageLoader {
+  override suspend fun load(bitmap: RcBitmapData): ImageBitmap? = delegate.load(resolve(bitmap))
+
+  override fun cached(bitmap: RcBitmapData): ImageBitmap? = delegate.cached(resolve(bitmap))
+
+  private fun resolve(bitmap: RcBitmapData): RcBitmapData {
+    if (bitmap.encoding != RcBitmapData.ENCODING_URL) return bitmap
+    val source = bitmap.data.decodeToString()
+    if (source.isBlank() || SCHEME.containsMatchIn(source)) return bitmap
+    val resolved = runCatching { resolveUrl(source, base) }.getOrNull() ?: return bitmap
+    return bitmap.copy(data = resolved.encodeToByteArray())
+  }
+
+  private companion object {
+    val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+  }
+}
+
+/** The stream's address as the `http(s)` origin its relative URLs belong to. */
+private fun httpBase(url: String): String =
+  url.replaceFirst(Regex("^ws", RegexOption.IGNORE_CASE), "http")
+
+private fun resolveUrl(source: String, base: String): String = js("new URL(source, base).href")
