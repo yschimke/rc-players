@@ -6,6 +6,17 @@
 // - Show declarations: true
 
 // Library unique name: <ee.schimke.composeai:rc-player-edit-stream>
+final class ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges { // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges|null[0]
+    constructor <init>(kotlin.collections/Set<kotlin/Int>, kotlin.collections/Set<kotlin/Int>, kotlin/Boolean = ...) // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges.<init>|<init>(kotlin.collections.Set<kotlin.Int>;kotlin.collections.Set<kotlin.Int>;kotlin.Boolean){}[0]
+
+    final val changedComponents // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges.changedComponents|{}changedComponents[0]
+        final fun <get-changedComponents>(): kotlin.collections/Set<kotlin/Int> // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges.changedComponents.<get-changedComponents>|<get-changedComponents>(){}[0]
+    final val keyedComponents // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges.keyedComponents|{}keyedComponents[0]
+        final fun <get-keyedComponents>(): kotlin.collections/Set<kotlin/Int> // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges.keyedComponents.<get-keyedComponents>|<get-keyedComponents>(){}[0]
+    final val stableIds // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges.stableIds|{}stableIds[0]
+        final fun <get-stableIds>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges.stableIds.<get-stableIds>|<get-stableIds>(){}[0]
+}
+
 final class ee.schimke.composeai.rcplayer.editstream/RcChangesetResult { // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult|null[0]
     constructor <init>(kotlin.collections/List<kotlin/Long>, kotlin/Boolean) // ee.schimke.composeai.rcplayer.editstream/RcChangesetResult.<init>|<init>(kotlin.collections.List<kotlin.Long>;kotlin.Boolean){}[0]
 
@@ -167,7 +178,9 @@ final class ee.schimke.composeai.rcplayer.editstream/RcStreamSource { // ee.schi
 
     final fun connect(kotlin/Boolean = ..., kotlin/Int = ...): ee.schimke.composeai.rcplayer.editstream/RcStreamSender // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.connect|connect(kotlin.Boolean;kotlin.Int){}[0]
     final fun publish(ee.schimke.composeai.rcplayer.editstream/RcWireIndex): kotlin.collections/Map<ee.schimke.composeai.rcplayer.editstream/RcStreamSender, kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream>> // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.publish|publish(ee.schimke.composeai.rcplayer.editstream.RcWireIndex){}[0]
+    final fun publish(ee.schimke.composeai.rcplayer.editstream/RcWireIndex, ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges?): kotlin.collections/Map<ee.schimke.composeai.rcplayer.editstream/RcStreamSender, kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream>> // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.publish|publish(ee.schimke.composeai.rcplayer.editstream.RcWireIndex;ee.schimke.composeai.rcplayer.editstream.RcCapturedChanges?){}[0]
     final fun publish(kotlin/ByteArray): kotlin.collections/Map<ee.schimke.composeai.rcplayer.editstream/RcStreamSender, kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream>> // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.publish|publish(kotlin.ByteArray){}[0]
+    final fun publish(kotlin/ByteArray, ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges?): kotlin.collections/Map<ee.schimke.composeai.rcplayer.editstream/RcStreamSender, kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Downstream>> // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.publish|publish(kotlin.ByteArray;ee.schimke.composeai.rcplayer.editstream.RcCapturedChanges?){}[0]
     final fun version(kotlin/Long): ee.schimke.composeai.rcplayer.editstream/RcWireIndex? // ee.schimke.composeai.rcplayer.editstream/RcStreamSource.version|version(kotlin.Long){}[0]
 }
 
@@ -505,6 +518,7 @@ final object ee.schimke.composeai.rcplayer.editstream/RcChangeset { // ee.schimk
 
     final fun apply(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcChangeset.apply|apply(kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun derive(ee.schimke.composeai.rcplayer.editstream/RcWireIndex, ee.schimke.composeai.rcplayer.editstream/RcWireIndex, kotlin/Boolean = ...): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcChangeset.derive|derive(ee.schimke.composeai.rcplayer.editstream.RcWireIndex;ee.schimke.composeai.rcplayer.editstream.RcWireIndex;kotlin.Boolean){}[0]
+    final fun derive(ee.schimke.composeai.rcplayer.editstream/RcWireIndex, ee.schimke.composeai.rcplayer.editstream/RcWireIndex, kotlin/Boolean, ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges?): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcChangeset.derive|derive(ee.schimke.composeai.rcplayer.editstream.RcWireIndex;ee.schimke.composeai.rcplayer.editstream.RcWireIndex;kotlin.Boolean;ee.schimke.composeai.rcplayer.editstream.RcCapturedChanges?){}[0]
     final fun derive(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // ee.schimke.composeai.rcplayer.editstream/RcChangeset.derive|derive(kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun describe(kotlin/ByteArray): kotlin/String // ee.schimke.composeai.rcplayer.editstream/RcChangeset.describe|describe(kotlin.ByteArray){}[0]
     final fun isChangeset(kotlin/ByteArray): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcChangeset.isChangeset|isChangeset(kotlin.ByteArray){}[0]

@@ -16,6 +16,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -25,7 +26,11 @@ import kotlin.test.assertTrue
  */
 class RcChangesetTest {
   /** A column of keyed rows: each a text component, its id the row, with a text of its own. */
-  private fun column(rows: List<Int>, label: String = "Row"): ByteArray {
+  private fun column(
+    rows: List<Int>,
+    label: String = "Row",
+    sizeOf: (Int) -> Float = { 12f },
+  ): ByteArray {
     val end = RcNoArg(RcOpcodes.CONTAINER_END)
     val operations = ArrayList<RcOperation>()
     for (row in rows) operations += RcTextData(1000 + row, "$label $row")
@@ -40,7 +45,7 @@ class RcChangesetTest {
           animationId = -1,
           textId = 1000 + row,
           color = 0xff000000.toInt(),
-          fontSize = RcFloatWord.literal(12f),
+          fontSize = RcFloatWord.literal(sizeOf(row)),
           fontStyle = 0,
           fontWeight = RcFloatWord.literal(400f),
           fontFamilyId = -1,
@@ -65,6 +70,62 @@ class RcChangesetTest {
     table.apply(changeset)
     assertContentEquals(b, table.index().bytes)
     return RcChangeset.summarize(changeset)
+  }
+
+  /** The components' ids in [column]: the column's and each row's. */
+  private val components = setOf(3) + (0 until 8).map { 100 + it }
+
+  /** What a creator saw change, when right, makes the changeset comparing would have. */
+  @Test
+  fun aCapturedChangeMakesTheChangesetComparingMakes() {
+    val rows = (0 until 8).toList()
+    val a = RcWireIndex.of(column(rows))
+    val b = RcWireIndex.of(column(rows, sizeOf = { if (it == 3) 20f else 12f }))
+    val captured = RcCapturedChanges(components, changedComponents = setOf(3, 103))
+    val changeset = RcChangeset.derive(a, b, remap = true, captured)
+    assertContentEquals(RcChangeset.derive(a, b, remap = false), changeset)
+    assertContentEquals(b.bytes, RcChangeset.apply(a.bytes, changeset))
+  }
+
+  /** What a creator saw change, when wrong, makes a changeset the player rejects, never applies. */
+  @Test
+  fun aWrongCapturedChangeFailsThePlayersCheck() {
+    val rows = (0 until 8).toList()
+    val a = RcWireIndex.of(column(rows))
+    val b = RcWireIndex.of(column(rows, sizeOf = { if (it == 3) 20f else 12f }))
+    // Says row 3 did not change.
+    val captured = RcCapturedChanges(components, changedComponents = setOf(3))
+    val changeset = RcChangeset.derive(a, b, remap = true, captured)
+    assertFailsWith<IllegalArgumentException> { RcChangeset.apply(a.bytes, changeset) }
+  }
+
+  /** A source uses what the creator saw change only from the version it published just before. */
+  @Test
+  fun aSourceUsesACapturedChangeOnlyFromTheVersionBefore() {
+    val rows = (0 until 8).toList()
+    val a = RcWireIndex.of(column(rows))
+    val b = RcWireIndex.of(column(rows, sizeOf = { if (it == 3) 20f else 12f }))
+    val c = RcWireIndex.of(column(rows, sizeOf = { if (it == 3 || it == 5) 20f else 12f }))
+    val source = RcStreamSource()
+    source.publish(a)
+    source.publish(b, RcCapturedChanges(components, setOf(3, 103)))
+    // Wrong from b, but only row 5 changed since b: from a, comparing finds row 3 too.
+    source.publish(c, RcCapturedChanges(components, setOf(3, 105)))
+    assertContentEquals(c.bytes, RcChangeset.apply(b.bytes, source.changeset(b, c, true)!!))
+    assertContentEquals(c.bytes, RcChangeset.apply(a.bytes, source.changeset(a, c, true)!!))
+  }
+
+  /** A source never sends a changeset what the creator wrongly saw makes: it compares instead. */
+  @Test
+  fun aSourceComparesWhenACapturedChangeIsWrong() {
+    val rows = (0 until 8).toList()
+    val a = RcWireIndex.of(column(rows))
+    val b = RcWireIndex.of(column(rows, sizeOf = { if (it == 3) 20f else 12f }))
+    val source = RcStreamSource()
+    source.publish(a)
+    // Says row 3 did not change.
+    source.publish(b, RcCapturedChanges(components, setOf(3)))
+    assertContentEquals(b.bytes, RcChangeset.apply(a.bytes, source.changeset(a, b, true)!!))
   }
 
   /** A long stream of rewrites keeps the table's bytes near the document's size. */

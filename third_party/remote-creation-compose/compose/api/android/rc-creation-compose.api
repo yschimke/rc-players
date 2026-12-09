@@ -313,7 +313,9 @@ public final class ee/schimke/composeai/rccreation/compose/capture/RemoteDocumen
 	public synthetic fun <init> (Lee/schimke/composeai/rccreation/compose/capture/RemoteCreationDisplayInfo;Landroidx/compose/runtime/CompositionContext;Lee/schimke/composeai/rccreation/compose/capture/RemoteDensity;Landroidx/compose/ui/unit/LayoutDirection;Ljava/util/Set;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun dispose ()V
 	public final fun getChangeCount ()J
+	public final fun getChangedComponentIds ()Ljava/util/Set;
 	public final fun getChangedGroups ()Ljava/util/Set;
+	public final fun getKeyedComponentIds ()Ljava/util/Set;
 	public final fun getOnChangesApplied ()Lkotlin/jvm/functions/Function0;
 	public final fun getOnRenderInputsChanged ()Lkotlin/jvm/functions/Function0;
 	public final fun getProfile ()Lee/schimke/composeai/rccreation/common/Profile;

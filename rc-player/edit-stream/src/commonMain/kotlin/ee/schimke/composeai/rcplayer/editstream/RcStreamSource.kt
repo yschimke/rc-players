@@ -39,6 +39,9 @@ public class RcStreamSource(
 ) {
   private val ring = LinkedHashMap<Long, RcWireIndex>()
   private val cache = LinkedHashMap<ChangesetKey, ByteArray?>()
+
+  /** Per version in the ring, the version before it and what the creator saw change since. */
+  private val captured = HashMap<Long, Pair<Long, RcCapturedChanges>>()
   private val senders = ArrayList<RcStreamSender>()
 
   /** The newest version, or null before the first [publish]. */
@@ -53,13 +56,34 @@ public class RcStreamSource(
     publish(RcWireIndex.of(document))
 
   /** [publish], for a version already indexed. */
-  public fun publish(document: RcWireIndex): Map<RcStreamSender, List<Downstream>> {
-    if (latest?.bytes?.contentEquals(document.bytes) == true) return emptyMap()
+  public fun publish(document: RcWireIndex): Map<RcStreamSender, List<Downstream>> =
+    publish(document, captured = null)
+
+  /**
+   * [publish], with what the creator saw change since the version it published before
+   * ([RcCapturedChanges]): a changeset from that version uses it.
+   */
+  public fun publish(
+    document: ByteArray,
+    captured: RcCapturedChanges?,
+  ): Map<RcStreamSender, List<Downstream>> = publish(RcWireIndex.of(document), captured)
+
+  /** [publish], for a version already indexed, with what the creator saw change. */
+  public fun publish(
+    document: RcWireIndex,
+    captured: RcCapturedChanges?,
+  ): Map<RcStreamSender, List<Downstream>> {
+    val previous = latest
+    if (previous?.bytes?.contentEquals(document.bytes) == true) return emptyMap()
     latest = document
     val hash = document.contentHash64
     ring.remove(hash)
     ring[hash] = document
-    while (ring.size > options.ringSize) ring.remove(ring.keys.first())
+    this.captured.remove(hash)
+    if (previous != null && captured != null) {
+      this.captured[hash] = previous.contentHash64 to captured
+    }
+    while (ring.size > options.ringSize) this.captured.remove(ring.keys.first().also(ring::remove))
     return senders.associateWith { it.onPublished() }
   }
 
@@ -90,11 +114,24 @@ public class RcStreamSource(
       cache[key] = cached
       return cached
     }
-    val changeset = RcChangeset.derive(from, to, remap).takeIf { it.size <= to.bytes.size }
+    // What the creator saw change applies only from the version it published just before.
+    val seen = captured[to.contentHash64]?.takeIf { it.first == from.contentHash64 }?.second
+    // Checked before it is used: what a component writes can depend on what another wrote before
+    // it (a paint carried over), so the creator can be wrong, and a one-way player cannot resync.
+    val hinted =
+      seen?.let { RcChangeset.derive(from, to, remap, it) }?.takeIf { makes(from, to, it) }
+    val changeset =
+      (hinted ?: RcChangeset.derive(from, to, remap)).takeIf { it.size <= to.bytes.size }
     cache[key] = changeset
     while (cache.size > options.changesetCacheSize) cache.remove(cache.keys.first())
     return changeset
   }
+
+  private fun makes(from: RcWireIndex, to: RcWireIndex, changeset: ByteArray): Boolean =
+    runCatching {
+      RcChangeset.apply(from.bytes, changeset).contentEquals(to.bytes)
+    }
+    .getOrDefault(false)
 
   private data class ChangesetKey(val from: Long, val to: Long, val remap: Boolean)
 }

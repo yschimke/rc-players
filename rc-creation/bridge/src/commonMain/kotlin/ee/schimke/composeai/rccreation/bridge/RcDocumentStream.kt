@@ -15,6 +15,7 @@ import ee.schimke.composeai.rccreation.compose.capture.RemoteDocumentSession
 import ee.schimke.composeai.rccreation.compose.capture.wireValue
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.modifier.LocalKeyedComponentIds
+import ee.schimke.composeai.rcplayer.editstream.RcCapturedChanges
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
@@ -121,8 +122,8 @@ public fun rcDocumentStream(
 
     try {
       displays.collectLatest { current ->
-        compose(current, profile, encodePng, keyedContent) { bytes ->
-          sendAll { source.publish(bytes)[sender].orEmpty() }
+        compose(current, profile, encodePng, keyedContent, keyedComponentIds) { bytes, captured ->
+          sendAll { source.publish(bytes, captured)[sender].orEmpty() }
         }
       }
     } catch (cancelled: CancellationException) {
@@ -148,7 +149,8 @@ private suspend fun compose(
   profile: Profile,
   encodePng: ((ImageBitmap) -> ByteArray?)?,
   content: @Composable @RemoteComposable () -> Unit,
-  publish: suspend (ByteArray) -> Unit,
+  keyed: Boolean,
+  publish: suspend (ByteArray, RcCapturedChanges?) -> Unit,
 ) {
   val scope = CoroutineScope(kotlin.coroutines.coroutineContext)
   var frameTime = 0L
@@ -171,7 +173,15 @@ private suspend fun compose(
         for (render in renders) {
           recomposer.currentState.first { it <= Recomposer.State.Idle }
           val bytes = session.render(writerFor(display, profile)).encodeToByteArray()
-          if (last?.contentEquals(bytes) != true) publish(bytes)
+          // What Compose touched since the last render, which wrote the version last published or
+          // the same bytes: the changeset from it compares only those components.
+          val captured =
+            if (keyed) {
+              RcCapturedChanges(session.keyedComponentIds, session.changedComponentIds)
+            } else {
+              null
+            }
+          if (last?.contentEquals(bytes) != true) publish(bytes, captured)
           last = bytes
         }
       }

@@ -1,8 +1,17 @@
+public final class ee/schimke/composeai/rcplayer/editstream/RcCapturedChanges {
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Z)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getChangedComponents ()Ljava/util/Set;
+	public final fun getKeyedComponents ()Ljava/util/Set;
+	public final fun getStableIds ()Z
+}
+
 public final class ee/schimke/composeai/rcplayer/editstream/RcChangeset {
 	public static final field CHANGESET I
 	public static final field INSTANCE Lee/schimke/composeai/rcplayer/editstream/RcChangeset;
 	public final fun apply ([B[B)[B
 	public final fun derive (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Z)[B
+	public final fun derive (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;ZLee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)[B
 	public final fun derive ([B[B)[B
 	public static synthetic fun derive$default (Lee/schimke/composeai/rcplayer/editstream/RcChangeset;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;ZILjava/lang/Object;)[B
 	public final fun describe ([B)Ljava/lang/String;
@@ -332,7 +341,9 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSource {
 	public final fun getOptions ()Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;
 	public final fun getStream ()J
 	public final fun publish (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;)Ljava/util/Map;
+	public final fun publish (Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;Lee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Ljava/util/Map;
 	public final fun publish ([B)Ljava/util/Map;
+	public final fun publish ([BLee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)Ljava/util/Map;
 	public final fun version (J)Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;
 }
 
