@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.9.0](https://github.com/yschimke/rc-players/compare/v4.8.0...v4.9.0) (2026-12-09)
+
+
+### Features
+
+* **wasm:** play an RC stream from a WebSocket with ?stream= ([#1126](https://github.com/yschimke/rc-players/issues/1126)) ([7293199](https://github.com/yschimke/rc-players/commit/729319911e954914e621b07263cd2c5dc32b1965))
+
 ## [4.8.0](https://github.com/yschimke/rc-players/compare/v4.7.0...v4.8.0) (2026-12-09)
 
 
