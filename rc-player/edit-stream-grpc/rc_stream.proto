@@ -1,0 +1,24 @@
+// The RC stream session (docs/design/RC_STREAM.md) as a gRPC service. `RcStreamGrpc` in
+// `:rc-player-edit-stream-grpc` implements it without generated code; a client in another language
+// generates its stubs from this file.
+syntax = "proto3";
+
+package rc.stream.v1;
+
+option java_multiple_files = true;
+option java_package = "ee.schimke.rc.stream.v1";
+
+service RcStream {
+  // One player following one document. The document is named by the `rc-document` request
+  // header. The creator's first frame is `Start`; the player answers with `Hello`, then `Display`,
+  // `Ack`, `Resync` and `Event` as the protocol says, and the creator sends `Document`,
+  // `Changeset` and finally `End`. After `End` the call completes with OK. A call that fails with
+  // UNAVAILABLE is a drop: the player reconnects and resumes with `Hello(held)`. NOT_FOUND names a
+  // document the server does not have.
+  rpc Follow(stream Frame) returns (stream Frame);
+}
+
+// One protocol message, exactly the bytes a WebSocket binary message would carry.
+message Frame {
+  bytes frame = 1;
+}

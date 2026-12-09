@@ -465,6 +465,7 @@ jobs:
             :rc-player-3d:compileAndroidMain \
             :rc-player-edit:jvmTest \
             :rc-player-edit-stream:jvmTest \
+            :rc-player-edit-stream-grpc:jvmTest \
             :rc-creation-writer:jvmTest \
             :rc-creation-expression:jvmTest \
             :rc-player-embedded:jvmTest \
@@ -481,6 +482,9 @@ jobs:
             :rc-player-runtime:testAndroidHostTest \
             :rc-player-compose:testAndroidHostTest \
             :rc-player-edit:testAndroidHostTest \
+            :rc-player-edit-stream-grpc:testAndroidHostTest \
+            :rc-player-stream-sample:assembleDebug \
+            :rc-player-stream-sample:lintDebug \
             :rc-player-compat-tests:test \
             :rc-player-metrics:test \
             :rc-player-profile:test \
@@ -526,6 +530,7 @@ jobs:
             :rc-player-3d:compileKotlinWasmJs \
             :rc-player-edit:checkKotlinAbi \
             :rc-player-edit-stream:checkKotlinAbi \
+            :rc-player-edit-stream-grpc:checkKotlinAbi \
             :rc-creation-writer:checkKotlinAbi \
             :rc-creation-expression:checkKotlinAbi \
             :rc-creation-compose:checkKotlinAbi \
@@ -713,6 +718,7 @@ jobs:
             :rc-player-compose:checkKotlinAbi \
             :rc-player-edit:checkKotlinAbi \
             :rc-player-edit-stream:checkKotlinAbi \
+            :rc-player-edit-stream-grpc:checkKotlinAbi \
             :rc-creation-writer:checkKotlinAbi \
             :rc-creation-expression:checkKotlinAbi \
             :rc-creation-compose:checkKotlinAbi \
