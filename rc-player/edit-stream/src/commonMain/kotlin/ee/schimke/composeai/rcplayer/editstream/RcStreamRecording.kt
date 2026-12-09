@@ -118,8 +118,8 @@ public class RcStreamRecorder(
   private var nextTrack = RcStreamRecordingFormat.RECORDING_TRACK + 1
   private val keyframes = ArrayList<RcStreamRecording.Keyframe>()
   private val assets = HashSet<String>()
-  /** Per track and pointer, the time of its last recorded move. */
-  private val lastMoves = HashMap<Pair<Int, Int>, Long>()
+  /** Per track, peer and pointer, the time of its last recorded move. */
+  private val lastMoves = HashMap<Triple<Int, Long, Int>, Long>()
   private var finished = false
 
   init {
@@ -268,7 +268,8 @@ public class RcStreamRecorder(
   private fun recordInput(micros: Long, track: Int, input: RcRecordedInput, peer: Long): Boolean {
     check(!finished) { "The recording is finished" }
     if (input is RcRecordedInput.Pointer) {
-      val key = track to input.pointer
+      // Each peer's pointers are its own: two peers' first pointers are both 0.
+      val key = Triple(track, peer, input.pointer)
       when (input.action) {
         RcRecordedInput.Pointer.MOVE -> {
           val last = lastMoves[key]

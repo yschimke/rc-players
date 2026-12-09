@@ -193,6 +193,7 @@ class RcRoomTest {
     net.pump()
     val caraEvents = cara.takeEvents()
     assertTrue(RoomEvent.Ended(caraSees, RcStreamMessage.END_GONE) in caraEvents)
+    assertEquals(RcStreamMessage.END_GONE, caraSees.endReason)
     assertTrue(RoomEvent.Left(1L, RcRoomMessage.LEFT) in caraEvents)
     assertEquals(setOf(100L), cara.peers.keys)
     assertTrue(cara.documents.isEmpty())
@@ -259,12 +260,12 @@ class RcRoomTest {
     rec.subscribe(board.key)
     board.publish(screen("Board", 1))
     step()
-    recording.input(
-      micros,
-      board.key,
-      RcRecordedInput.Pointer(RcRecordedInput.Pointer.DOWN, 0, 1f, 2f),
-      peer = 1,
-    )
+    // Two peers' pointer 0 at once: each is thinned on its own, so neither's move is lost.
+    fun pointer(action: Int, at: Long, peer: Long) =
+      recording.input(at, board.key, RcRecordedInput.Pointer(action, 0, 1f, 2f), peer)
+    for (peer in listOf(1L, 2L)) pointer(RcRecordedInput.Pointer.DOWN, micros, peer)
+    for (peer in listOf(1L, 2L)) pointer(RcRecordedInput.Pointer.MOVE, micros + 10_000, peer)
+    micros += 10_000
     board.publish(screen("Board", 2))
     step()
     ana.leave()
@@ -279,8 +280,8 @@ class RcRoomTest {
     val track = read.tracks.single()
     assertEquals("Board", track.meta[RcStreamRecordingFormat.META_TITLE])
     assertEquals("0000000000000001", track.meta[RcStreamRecordingFormat.META_PEER])
-    assertContentEquals(screen("Board", 2), track.versionAt(3_000))
-    assertEquals(1L, track.inputs.single().peer)
-    assertEquals(4_000L, track.endMicros)
+    assertContentEquals(screen("Board", 2), track.versionAt(13_000))
+    assertEquals(listOf(1L, 2L, 1L, 2L), track.inputs.map { it.peer })
+    assertEquals(14_000L, track.endMicros)
   }
 }

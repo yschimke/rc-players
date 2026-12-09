@@ -373,6 +373,8 @@ public class RcRoomNode(
     /** The creator is gone: every player here and beyond is told. */
     fun gone() {
       if (receiver.endReason == null) {
+        // Ended here as the creator would: the receiver keeps its version and says it ended.
+        receiver.receive(RcStreamMessage.End(RcStreamMessage.END_GONE))
         endRelay(RcStreamMessage.END_GONE)
         local?.let { events += RoomEvent.Ended(it, RcStreamMessage.END_GONE) }
       }
