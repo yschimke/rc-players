@@ -19,6 +19,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
  *          | 0x82 Asset    (string url, string contentType, bytes content)
  *          | 0x83 Marker   (string label)
  *          | 0x84 Index    (count, (varint track, varint micros, varint offset, u64 version)*)
+ *          | 0x85 Input    (u8 kind, fields): what the person did, for knowing what went on
  * trailer := u64 offset-of-the-index-record, 'R' 'C' 'R' 'I' 'D' 'X' 00 01
  * ```
  *
@@ -61,6 +62,7 @@ public object RcStreamRecordingFormat {
   public const val ASSET: Int = 0x82
   public const val MARKER: Int = 0x83
   public const val INDEX: Int = 0x84
+  public const val INPUT: Int = 0x85
 
   /** Conventional meta keys, the recording's and a track's; any others may be added. */
   public const val META_TITLE: String = "title"
@@ -90,12 +92,24 @@ public class RcStreamRecorder(
   private val sink: (ByteArray) -> Unit,
   meta: Map<String, String> = emptyMap(),
   private val options: RcStreamOptions = RcStreamOptions(),
+  /**
+   * Whether [input] keeps typed text: the characters of a [RcRecordedInput.Text] and the codes of
+   * keys that typed them. Off, they are withheld (a password typed while recording stays out).
+   */
+  private val keepText: Boolean = false,
+  /**
+   * The least time between two recorded moves of one pointer: a drag's moves between are dropped.
+   * Its down and up are always kept, so a drag starts and ends where it did.
+   */
+  private val moveIntervalMicros: Long = 8_000,
 ) {
   private var offset = 0L
   private var lastMicros = 0L
   private var nextTrack = RcStreamRecordingFormat.RECORDING_TRACK + 1
   private val keyframes = ArrayList<RcStreamRecording.Keyframe>()
   private val assets = HashSet<String>()
+  /** Per track and pointer, the time of its last recorded move. */
+  private val lastMoves = HashMap<Pair<Int, Int>, Long>()
   private var finished = false
 
   init {
@@ -156,6 +170,15 @@ public class RcStreamRecorder(
     }
 
     /**
+     * What the person did to this document ([RcRecordedInput]), in its coordinates; false for a
+     * move dropped as too soon after the last. Changes nothing the recording shows.
+     */
+    public fun input(micros: Long, input: RcRecordedInput): Boolean {
+      checkOpen()
+      return recordInput(micros, id, input)
+    }
+
+    /**
      * The document goes away at [micros] (`End`, done): it is shown no more. A track not ended is
      * shown until the recording's end.
      */
@@ -197,6 +220,31 @@ public class RcStreamRecorder(
         }
         .toByteArray(),
     )
+  }
+
+  /**
+   * What the person did that went to no document (a hardware back button, a tap outside every
+   * document); see [Track.input].
+   */
+  public fun input(micros: Long, input: RcRecordedInput): Boolean =
+    recordInput(micros, RcStreamRecordingFormat.RECORDING_TRACK, input)
+
+  private fun recordInput(micros: Long, track: Int, input: RcRecordedInput): Boolean {
+    check(!finished) { "The recording is finished" }
+    if (input is RcRecordedInput.Pointer) {
+      val key = track to input.pointer
+      when (input.action) {
+        RcRecordedInput.Pointer.MOVE -> {
+          val last = lastMoves[key]
+          if (last != null && micros - last < moveIntervalMicros) return false
+          lastMoves[key] = micros
+        }
+        RcRecordedInput.Pointer.DOWN -> lastMoves[key] = micros
+        else -> lastMoves.remove(key)
+      }
+    }
+    record(micros, track, RcRecordedInput.encode(input, keepText))
+    return true
   }
 
   /** A label at [micros], for a player's timeline. */
@@ -287,6 +335,8 @@ private constructor(
   public val tracks: List<Track>,
   public val assets: Map<String, Asset>,
   public val markers: List<Timed<String>>,
+  /** What the person did that went to no document; each track has its own ([Track.inputs]). */
+  public val inputs: List<Timed<RcRecordedInput>>,
   /** The time of the last record. */
   public val durationMicros: Long,
   /** Whether the file was finished: false for one cut short, played to its last whole record. */
@@ -315,6 +365,8 @@ private constructor(
     /** Every stream message of this track, in order, with its time: what a player is fed. */
     public val messages: List<Timed<RcStreamMessage>>,
     public val keyframes: List<Keyframe>,
+    /** What the person did to this document, with its times: it changes nothing shown. */
+    public val inputs: List<Timed<RcRecordedInput>>,
     /** When the track's `End` came: null for one shown until the recording's end. */
     public val endMicros: Long?,
     /** The recording's end: a track with no `End` is shown up to and including it. */
@@ -419,6 +471,7 @@ private constructor(
         val meta = LinkedHashMap<String, String>()
         val messages = ArrayList<Timed<RcStreamMessage>>()
         val keyframes = ArrayList<Keyframe>()
+        val inputs = ArrayList<Timed<RcRecordedInput>>()
         var endMicros: Long? = null
       }
 
@@ -426,6 +479,7 @@ private constructor(
       val tracks = LinkedHashMap<Int, Building>()
       val assets = LinkedHashMap<String, Asset>()
       val markers = ArrayList<Timed<String>>()
+      val inputs = ArrayList<Timed<RcRecordedInput>>()
       var micros = 0L
       var complete = false
       while (r.remaining > 0) {
@@ -456,6 +510,13 @@ private constructor(
           }
           RcStreamRecordingFormat.MARKER ->
             markers += Timed(micros, RcStreamReader(payload, 1).string())
+          RcStreamRecordingFormat.INPUT -> {
+            val input = RcRecordedInput.decode(payload) ?: continue
+            when {
+              building == null -> inputs += Timed(micros, input)
+              building.endMicros == null -> building.inputs += Timed(micros, input)
+            }
+          }
           RcStreamRecordingFormat.INDEX -> {
             // Finished only once the trailer after the index is whole and names it: a recorder
             // that stopped between the two left a file cut short, which plays all the same.
@@ -477,10 +538,11 @@ private constructor(
       return RcStreamRecording(
         meta,
         tracks.values.map {
-          Track(it.id, it.meta, it.messages, it.keyframes, it.endMicros, micros, limits)
+          Track(it.id, it.meta, it.messages, it.keyframes, it.inputs, it.endMicros, micros, limits)
         },
         assets,
         markers,
+        inputs,
         micros,
         complete,
       )

@@ -6,6 +6,107 @@
 // - Show declarations: true
 
 // Library unique name: <ee.schimke.composeai:rc-player-edit-stream>
+sealed interface ee.schimke.composeai.rcplayer.editstream/RcRecordedInput { // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput|null[0]
+    final class Key : ee.schimke.composeai.rcplayer.editstream/RcRecordedInput { // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key|null[0]
+        constructor <init>(kotlin/Boolean, kotlin/Int, kotlin/Int = ..., kotlin/Boolean = ...) // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.<init>|<init>(kotlin.Boolean;kotlin.Int;kotlin.Int;kotlin.Boolean){}[0]
+
+        final val down // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.down|{}down[0]
+            final fun <get-down>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.down.<get-down>|<get-down>(){}[0]
+        final val keyCode // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.keyCode|{}keyCode[0]
+            final fun <get-keyCode>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.keyCode.<get-keyCode>|<get-keyCode>(){}[0]
+        final val modifiers // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.modifiers|{}modifiers[0]
+            final fun <get-modifiers>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.modifiers.<get-modifiers>|<get-modifiers>(){}[0]
+        final val typed // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.typed|{}typed[0]
+            final fun <get-typed>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.typed.<get-typed>|<get-typed>(){}[0]
+
+        final fun component1(): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.component1|component1(){}[0]
+        final fun component2(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.component2|component2(){}[0]
+        final fun component3(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.component3|component3(){}[0]
+        final fun component4(): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.component4|component4(){}[0]
+        final fun copy(kotlin/Boolean = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/Boolean = ...): ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.copy|copy(kotlin.Boolean;kotlin.Int;kotlin.Int;kotlin.Boolean){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Key.toString|toString(){}[0]
+    }
+
+    final class Pointer : ee.schimke.composeai.rcplayer.editstream/RcRecordedInput { // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer|null[0]
+        constructor <init>(kotlin/Int, kotlin/Int, kotlin/Float, kotlin/Float) // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.<init>|<init>(kotlin.Int;kotlin.Int;kotlin.Float;kotlin.Float){}[0]
+
+        final val action // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.action|{}action[0]
+            final fun <get-action>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.action.<get-action>|<get-action>(){}[0]
+        final val pointer // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.pointer|{}pointer[0]
+            final fun <get-pointer>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.pointer.<get-pointer>|<get-pointer>(){}[0]
+        final val x // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.x|{}x[0]
+            final fun <get-x>(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.x.<get-x>|<get-x>(){}[0]
+        final val y // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.y|{}y[0]
+            final fun <get-y>(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.y.<get-y>|<get-y>(){}[0]
+
+        final fun component1(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.component1|component1(){}[0]
+        final fun component2(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.component2|component2(){}[0]
+        final fun component3(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.component3|component3(){}[0]
+        final fun component4(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.component4|component4(){}[0]
+        final fun copy(kotlin/Int = ..., kotlin/Int = ..., kotlin/Float = ..., kotlin/Float = ...): ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.copy|copy(kotlin.Int;kotlin.Int;kotlin.Float;kotlin.Float){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.toString|toString(){}[0]
+
+        final object Companion { // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.Companion|null[0]
+            final const val CANCEL // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.Companion.CANCEL|{}CANCEL[0]
+                final fun <get-CANCEL>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.Companion.CANCEL.<get-CANCEL>|<get-CANCEL>(){}[0]
+            final const val DOWN // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.Companion.DOWN|{}DOWN[0]
+                final fun <get-DOWN>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.Companion.DOWN.<get-DOWN>|<get-DOWN>(){}[0]
+            final const val MOVE // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.Companion.MOVE|{}MOVE[0]
+                final fun <get-MOVE>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.Companion.MOVE.<get-MOVE>|<get-MOVE>(){}[0]
+            final const val UP // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.Companion.UP|{}UP[0]
+                final fun <get-UP>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Pointer.Companion.UP.<get-UP>|<get-UP>(){}[0]
+        }
+    }
+
+    final class Scroll : ee.schimke.composeai.rcplayer.editstream/RcRecordedInput { // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll|null[0]
+        constructor <init>(kotlin/Float, kotlin/Float, kotlin/Float, kotlin/Float) // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.<init>|<init>(kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float){}[0]
+
+        final val dx // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.dx|{}dx[0]
+            final fun <get-dx>(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.dx.<get-dx>|<get-dx>(){}[0]
+        final val dy // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.dy|{}dy[0]
+            final fun <get-dy>(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.dy.<get-dy>|<get-dy>(){}[0]
+        final val x // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.x|{}x[0]
+            final fun <get-x>(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.x.<get-x>|<get-x>(){}[0]
+        final val y // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.y|{}y[0]
+            final fun <get-y>(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.y.<get-y>|<get-y>(){}[0]
+
+        final fun component1(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.component1|component1(){}[0]
+        final fun component2(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.component2|component2(){}[0]
+        final fun component3(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.component3|component3(){}[0]
+        final fun component4(): kotlin/Float // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.component4|component4(){}[0]
+        final fun copy(kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ...): ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.copy|copy(kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Scroll.toString|toString(){}[0]
+    }
+
+    final class Text : ee.schimke.composeai.rcplayer.editstream/RcRecordedInput { // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text|null[0]
+        constructor <init>(kotlin/String) // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.<init>|<init>(kotlin.String){}[0]
+        constructor <init>(kotlin/String?, kotlin/Int) // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.<init>|<init>(kotlin.String?;kotlin.Int){}[0]
+
+        final val length // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.length|{}length[0]
+            final fun <get-length>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.length.<get-length>|<get-length>(){}[0]
+        final val text // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.text|{}text[0]
+            final fun <get-text>(): kotlin/String? // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.text.<get-text>|<get-text>(){}[0]
+
+        final fun component1(): kotlin/String? // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.component1|component1(){}[0]
+        final fun component2(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.component2|component2(){}[0]
+        final fun copy(kotlin/String? = ..., kotlin/Int = ...): ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.copy|copy(kotlin.String?;kotlin.Int){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Text.toString|toString(){}[0]
+    }
+
+    final object Companion { // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Companion|null[0]
+        final const val KEY_WITHHELD // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Companion.KEY_WITHHELD|{}KEY_WITHHELD[0]
+            final fun <get-KEY_WITHHELD>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcRecordedInput.Companion.KEY_WITHHELD.<get-KEY_WITHHELD>|<get-KEY_WITHHELD>(){}[0]
+    }
+}
+
 final class ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges { // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges|null[0]
     constructor <init>(kotlin.collections/Set<kotlin/Int>, kotlin.collections/Set<kotlin/Int>, kotlin/Boolean = ...) // ee.schimke.composeai.rcplayer.editstream/RcCapturedChanges.<init>|<init>(kotlin.collections.Set<kotlin.Int>;kotlin.collections.Set<kotlin.Int>;kotlin.Boolean){}[0]
 
@@ -167,13 +268,14 @@ final class ee.schimke.composeai.rcplayer.editstream/RcStreamReceiver { // ee.sc
 }
 
 final class ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder { // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder|null[0]
-    constructor <init>(kotlin/Function1<kotlin/ByteArray, kotlin/Unit>, kotlin.collections/Map<kotlin/String, kotlin/String> = ..., ee.schimke.composeai.rcplayer.editstream/RcStreamOptions = ...) // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.<init>|<init>(kotlin.Function1<kotlin.ByteArray,kotlin.Unit>;kotlin.collections.Map<kotlin.String,kotlin.String>;ee.schimke.composeai.rcplayer.editstream.RcStreamOptions){}[0]
+    constructor <init>(kotlin/Function1<kotlin/ByteArray, kotlin/Unit>, kotlin.collections/Map<kotlin/String, kotlin/String> = ..., ee.schimke.composeai.rcplayer.editstream/RcStreamOptions = ..., kotlin/Boolean = ..., kotlin/Long = ...) // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.<init>|<init>(kotlin.Function1<kotlin.ByteArray,kotlin.Unit>;kotlin.collections.Map<kotlin.String,kotlin.String>;ee.schimke.composeai.rcplayer.editstream.RcStreamOptions;kotlin.Boolean;kotlin.Long){}[0]
 
     final val size // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.size|{}size[0]
         final fun <get-size>(): kotlin/Long // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.size.<get-size>|<get-size>(){}[0]
 
     final fun asset(kotlin/Long, kotlin/String, kotlin/String, kotlin/ByteArray) // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.asset|asset(kotlin.Long;kotlin.String;kotlin.String;kotlin.ByteArray){}[0]
     final fun finish(kotlin/Long) // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.finish|finish(kotlin.Long){}[0]
+    final fun input(kotlin/Long, ee.schimke.composeai.rcplayer.editstream/RcRecordedInput): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.input|input(kotlin.Long;ee.schimke.composeai.rcplayer.editstream.RcRecordedInput){}[0]
     final fun marker(kotlin/Long, kotlin/String) // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.marker|marker(kotlin.Long;kotlin.String){}[0]
     final fun track(kotlin/Long, kotlin.collections/Map<kotlin/String, kotlin/String> = ...): ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.Track // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.track|track(kotlin.Long;kotlin.collections.Map<kotlin.String,kotlin.String>){}[0]
 
@@ -187,6 +289,7 @@ final class ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder { // ee.sc
         final fun display(kotlin/Long, ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Display) // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.Track.display|display(kotlin.Long;ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Display){}[0]
         final fun end(kotlin/Long) // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.Track.end|end(kotlin.Long){}[0]
         final fun event(kotlin/Long, ee.schimke.composeai.rcplayer.editstream/RcStreamMessage.Event) // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.Track.event|event(kotlin.Long;ee.schimke.composeai.rcplayer.editstream.RcStreamMessage.Event){}[0]
+        final fun input(kotlin/Long, ee.schimke.composeai.rcplayer.editstream/RcRecordedInput): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.Track.input|input(kotlin.Long;ee.schimke.composeai.rcplayer.editstream.RcRecordedInput){}[0]
         final fun version(kotlin/Long, kotlin/ByteArray): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcStreamRecorder.Track.version|version(kotlin.Long;kotlin.ByteArray){}[0]
     }
 }
@@ -198,6 +301,8 @@ final class ee.schimke.composeai.rcplayer.editstream/RcStreamRecording { // ee.s
         final fun <get-complete>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.complete.<get-complete>|<get-complete>(){}[0]
     final val durationMicros // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.durationMicros|{}durationMicros[0]
         final fun <get-durationMicros>(): kotlin/Long // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.durationMicros.<get-durationMicros>|<get-durationMicros>(){}[0]
+    final val inputs // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.inputs|{}inputs[0]
+        final fun <get-inputs>(): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Timed<ee.schimke.composeai.rcplayer.editstream/RcRecordedInput>> // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.inputs.<get-inputs>|<get-inputs>(){}[0]
     final val keyframes // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.keyframes|{}keyframes[0]
         final fun <get-keyframes>(): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Keyframe> // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.keyframes.<get-keyframes>|<get-keyframes>(){}[0]
     final val markers // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.markers|{}markers[0]
@@ -266,6 +371,8 @@ final class ee.schimke.composeai.rcplayer.editstream/RcStreamRecording { // ee.s
             final fun <get-endMicros>(): kotlin/Long? // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Track.endMicros.<get-endMicros>|<get-endMicros>(){}[0]
         final val id // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Track.id|{}id[0]
             final fun <get-id>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Track.id.<get-id>|<get-id>(){}[0]
+        final val inputs // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Track.inputs|{}inputs[0]
+            final fun <get-inputs>(): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Timed<ee.schimke.composeai.rcplayer.editstream/RcRecordedInput>> // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Track.inputs.<get-inputs>|<get-inputs>(){}[0]
         final val keyframes // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Track.keyframes|{}keyframes[0]
             final fun <get-keyframes>(): kotlin.collections/List<ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Keyframe> // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Track.keyframes.<get-keyframes>|<get-keyframes>(){}[0]
         final val messages // ee.schimke.composeai.rcplayer.editstream/RcStreamRecording.Track.messages|{}messages[0]
@@ -686,6 +793,8 @@ final object ee.schimke.composeai.rcplayer.editstream/RcStreamRecordingFormat { 
         final fun <get-ASSET>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcStreamRecordingFormat.ASSET.<get-ASSET>|<get-ASSET>(){}[0]
     final const val INDEX // ee.schimke.composeai.rcplayer.editstream/RcStreamRecordingFormat.INDEX|{}INDEX[0]
         final fun <get-INDEX>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcStreamRecordingFormat.INDEX.<get-INDEX>|<get-INDEX>(){}[0]
+    final const val INPUT // ee.schimke.composeai.rcplayer.editstream/RcStreamRecordingFormat.INPUT|{}INPUT[0]
+        final fun <get-INPUT>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcStreamRecordingFormat.INPUT.<get-INPUT>|<get-INPUT>(){}[0]
     final const val MARKER // ee.schimke.composeai.rcplayer.editstream/RcStreamRecordingFormat.MARKER|{}MARKER[0]
         final fun <get-MARKER>(): kotlin/Int // ee.schimke.composeai.rcplayer.editstream/RcStreamRecordingFormat.MARKER.<get-MARKER>|<get-MARKER>(){}[0]
     final const val META // ee.schimke.composeai.rcplayer.editstream/RcStreamRecordingFormat.META|{}META[0]

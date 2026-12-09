@@ -266,6 +266,93 @@ class RcStreamRecordingTest {
     assertEquals(versions[versions.size - 2].first, recording.durationMicros)
   }
 
+  /**
+   * What the person did, recorded beside a document's versions: a drag (its moves thinned, its down
+   * and up kept), a scroll, keys and text (withheld unless kept), and a back press that went to no
+   * document. It changes nothing a player shows.
+   */
+  @Test
+  fun inputIsRecordedBesideTheVersionsAndTypedTextIsWithheld() {
+    fun record(keepText: Boolean): Pair<RcStreamRecording, List<Boolean>> {
+      val out = ArrayList<Byte>()
+      val recorder = RcStreamRecorder(sink = { out.addAll(it.toList()) }, keepText = keepText)
+      val track = recorder.track(0)
+      track.version(0, screen(rows = 1, clock = "before"))
+      val kept = ArrayList<Boolean>()
+      kept += track.input(1_000, RcRecordedInput.Pointer(RcRecordedInput.Pointer.DOWN, 0, 10f, 20f))
+      // Twenty moves a millisecond apart: one every 8 ms is kept.
+      for (i in 1..20) {
+        kept +=
+          track.input(
+            1_000 + i * 1_000L,
+            RcRecordedInput.Pointer(RcRecordedInput.Pointer.MOVE, 0, 10f + i, 20f),
+          )
+      }
+      kept += track.input(22_000, RcRecordedInput.Pointer(RcRecordedInput.Pointer.UP, 0, 30f, 20f))
+      track.input(23_000, RcRecordedInput.Scroll(5f, 6f, 0f, -120f))
+      // KEYCODE_A, typing "a"; then a text field's commit.
+      track.input(24_000, RcRecordedInput.Key(down = true, keyCode = 29, typed = true))
+      track.input(25_000, RcRecordedInput.Text("hunter2"))
+      recorder.input(26_000, RcRecordedInput.Key(down = true, keyCode = 4)) // Back
+      track.version(30_000, screen(rows = 2, clock = "after"))
+      track.end(31_000)
+      assertFailsWith<IllegalStateException> {
+        track.input(32_000, RcRecordedInput.Scroll(0f, 0f, 0f, 1f))
+      }
+      recorder.finish(40_000)
+      return RcStreamRecording.read(out.toByteArray()) to kept
+    }
+
+    val (withheld, kept) = record(keepText = false)
+    // The down, the moves 8 and 16 ms after it (one every 8 ms, counted from the down), the up.
+    assertEquals(listOf(true) + List(20) { it + 1 in setOf(8, 16) } + true, kept)
+    val track = withheld.tracks.single()
+    val pointers = track.inputs.map { it.value }.filterIsInstance<RcRecordedInput.Pointer>()
+    assertEquals(
+      listOf(
+        RcRecordedInput.Pointer.DOWN,
+        RcRecordedInput.Pointer.MOVE,
+        RcRecordedInput.Pointer.MOVE,
+        RcRecordedInput.Pointer.UP,
+      ),
+      pointers.map { it.action },
+    )
+    assertEquals(RcRecordedInput.Pointer(RcRecordedInput.Pointer.UP, 0, 30f, 20f), pointers.last())
+    assertEquals(
+      RcStreamRecording.Timed(23_000L, RcRecordedInput.Scroll(5f, 6f, 0f, -120f)),
+      track.inputs.single { it.value is RcRecordedInput.Scroll },
+    )
+    // Typed text is withheld: the key's code and the text's characters, not that they happened.
+    assertEquals(
+      RcRecordedInput.Key(down = true, keyCode = RcRecordedInput.KEY_WITHHELD, typed = true),
+      track.inputs.single { it.value is RcRecordedInput.Key }.value,
+    )
+    assertEquals(
+      RcRecordedInput.Text(null, 7),
+      track.inputs.single { it.value is RcRecordedInput.Text }.value,
+    )
+    assertEquals(
+      listOf(RcStreamRecording.Timed(26_000L, RcRecordedInput.Key(true, 4))),
+      withheld.inputs,
+    )
+    // None of it is a stream message, and the versions are the ones recorded.
+    assertTrue(track.messages.none { it.value is Event || it.value is Display })
+    assertContentEquals(screen(rows = 1, clock = "before"), track.versionAt(29_999))
+    assertContentEquals(screen(rows = 2, clock = "after"), track.versionAt(30_000))
+    assertTrue(withheld.complete)
+
+    // Kept when the recorder is asked to.
+    val withText = record(keepText = true).first.tracks.single()
+    assertEquals(
+      RcRecordedInput.Key(down = true, keyCode = 29, typed = true),
+      withText.inputs.single { it.value is RcRecordedInput.Key }.value,
+    )
+    assertEquals(
+      RcRecordedInput.Text("hunter2"),
+      withText.inputs.single { it.value is RcRecordedInput.Text }.value,
+    )
+  }
+
   @Test
   fun anotherFileIsRefused() {
     assertFailsWith<IllegalArgumentException> {

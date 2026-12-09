@@ -27,6 +27,7 @@ payload := a stream message (Start, Document, Changeset, End, Display, Event), b
          | 0x82 Asset    string url, string contentType, bytes content
          | 0x83 Marker   string label
          | 0x84 Index    count, (varint track, varint micros, varint offset, u64 version)*
+         | 0x85 Input    u8 kind, its fields (below)
 trailer := u64 offset-of-the-index-record, 'R' 'C' 'R' 'I' 'D' 'X' 00 01
 ```
 
@@ -62,6 +63,28 @@ from 0x41): a reader skips a type it does not know.
   and expire with the session). The recorder keeps each URL's bytes once, for every track, before
   the first version that names it, and a player takes a URL from the recording's assets before
   the network.
+- **Input** is what the person did: pointers, scrolls, keys and typed text, on the track of the
+  document they went to (in its coordinates), or on track 0 when they went to none (a hardware
+  back button). It says what went on and changes nothing a player shows: a player may draw it (a
+  dot where a tap landed) or skip it, and the simulator may replay it against the app to reproduce
+  what was recorded. `Event` is different: an action the document itself declared and was sent.
+
+  | Kind | Fields |
+  |---|---|
+  | 1 down, 2 move, 3 up, 4 cancel | varint pointer, f32 x, f32 y |
+  | 5 scroll | f32 x, f32 y, f32 dx, f32 dy |
+  | 6 key down, 7 key up | varint keyCode, varint modifiers, u8 typed |
+  | 8 text | varint length, u8 kept, string text if kept |
+
+  `f32` is a big-endian IEEE float. Key codes are the source's (Android's `KeyEvent` codes from the
+  simulator). A reader skips a kind it does not know.
+
+  - **Typed text is withheld** unless the recorder is asked to keep it (`keepText`), since it can be
+    a password: a key that typed a character is kept with code 0, and text with its length only.
+    That it happened, and when, is kept either way.
+  - **Moves are thinned**: one pointer's moves less than `moveIntervalMicros` (8 ms) after its last
+    kept one (or its down) are dropped. Its down and up are always kept, so a drag starts and ends
+    where it did.
 - **The index** lists each keyframe's track, time, record offset and version hash, and the trailer
   points at it from the file's end, so a player seeks without reading every record.
 
@@ -73,10 +96,13 @@ and a reader then finds the keyframes by reading through.
 
 - `RcStreamRecorder(sink, meta, options)` (`rc-player-edit-stream`) writes one, handing `sink` each
   record's bytes as it is made. `track(micros, meta)` opens a document's track, which takes
-  `version(micros, document)`, `display`, `event` and `end(micros)`; the recorder takes `asset`,
-  `marker`, and `finish(micros)`, which writes the index (tracks not ended stay shown).
+  `version(micros, document)`, `display`, `event`, `input` and `end(micros)`; the recorder takes
+  `asset`, `marker`, `input` (for input that went to no document), and `finish(micros)`, which
+  writes the index (tracks not ended stay shown). `keepText` and `moveIntervalMicros` say how much
+  input is kept.
 - `RcStreamRecording.read(bytes)` reads one back: its `meta`, `assets`, `markers`, `keyframes`,
-  `durationMicros`, whether it was `complete`, and its `tracks`. Each track has its `meta`,
+  `durationMicros`, whether it was `complete`, the `inputs` that went to no document, and its
+  `tracks`. Each track has its `meta`, its `inputs`,
   `startMicros` and `endMicros`, every stream message with its time (`messages`, and the downstream
   ones a player is fed, `downstream`), and `versionAt(micros)`, the document it shows then: the
   keyframe at or before it and the changesets after, each checked against its hash, or null
@@ -90,13 +116,17 @@ removing it at its `End`; seeking starts a new receiver per shown track at its k
 reads every version back at its time, checks that the index names each keyframe's record, plays a
 file cut short to its last whole record, and refuses a file that is not a recording. It also
 records a screen with a dialog that opens late and ends early and a toast that opens after it and
-is never ended, and reads each document's versions back, and who is shown, at each time.
+is never ended, and reads each document's versions back, and who is shown, at each time. And it
+records a drag, a scroll, keys and text beside a document's versions, checks that the drag's moves
+are thinned with its ends kept, that typed text is withheld unless kept, and that none of it
+changes what is shown.
 
 ## Next
 
 - **The simulator** records a screen: a one-way sender of the display's stream source writes to a
   file for the session, with the frames' images as assets and the viewer's taps as events, and the
   capture menu offers it beside **Save as Remote Compose**. Its windows and displays (a dialog, a
-  watch beside its phone) are tracks of the one recording.
+  watch beside its phone) are tracks of the one recording. The viewer's input (its control channel's taps, keys
+  and rotary) goes to each track's `input`, and a replay command drives a session with it.
 - **Players**: a scrubber in the web viewer and the CMP player (`RcStreamPlayer` fed from a
   recording), and Swift once its stream replay lands.
