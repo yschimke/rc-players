@@ -90,6 +90,13 @@ encode, and an operation's shape (its bytes with ids zeroed) survives a renumber
 
 ## Two ways to make one
 
+Either way, what a player receives is the same: one whole document to start, then usually a
+changeset per version. The creator sends a whole document instead when the changeset would be larger
+than it (a screen change), and after a resync or a one-way keyframe, so a player accepts either at
+any point. Applying the changesets in order reproduces every version byte for byte: each
+names the version it makes by hash, and the player checks it (`replay.test.mjs` and the session
+tests replay every scenario that way). The two ways differ in how the creator makes the changeset.
+
 ### Captured from the recomposition (next)
 
 The surgical path, and the one a Compose creator should take. A recomposition already knows what
@@ -111,13 +118,26 @@ What it needs from the creation fork:
 It falls back to deriving (below) whenever it cannot capture: the first version, a new display, a
 node that writes outside what it can address.
 
-The first piece is in: a session with `reuseUnchangedComponents` records what each keyed node
-wrote, its bytes and the shared state it read and wrote (id counters, dedup caches, named
-variables, component tokens, the paint last sent). A node whose subtree did not change copies its
-bytes when what it read still holds, so a version costs the changed nodes' renders. It still writes
-a whole document, which the stream then derives against; emitting the changeset straight from the
-parts is next. `RemoteDocumentSessionReuseTest` checks the copied document is byte for byte the one
-rendering everything writes.
+How far it has come, a step at a time (each a PR on #1088):
+
+1. **Which components changed** (#1109). The session marks a node when it is new, its call site
+   recomposes, the applier changes its children, or a state its own render read changes, and
+   reports them after each render.
+2. **A clean component writes what it wrote** (#1110). Under keyed ids a constant is declared within
+   its component, so a component that did not change renders the same bytes wherever it is.
+3. **The changeset from what changed** (#1111). The source skips the components the session says
+   did not change without comparing them, and derives no remap. The creator still renders every
+   version whole to find the bytes of what did change; a changeset is checked against it before it
+   is sent.
+4. **A clean component copies its bytes** (#1114). A session with `reuseUnchangedComponents`
+   records what each keyed node wrote, its bytes and the shared state it read and wrote (id
+   counters, dedup caches, named variables, component tokens, the paint last sent). A node whose
+   subtree did not change copies its bytes when what it read still holds, so a version costs the
+   changed nodes' renders. It still writes a whole document, which the stream then derives against.
+   `RemoteDocumentSessionReuseTest` checks the copied document is byte for byte the one rendering
+   everything writes.
+5. **Next: no whole document.** The session writes the changeset straight from the parts, as
+   above: the first version is the only whole document the creator ever writes.
 
 ### Derived from two documents (today)
 
