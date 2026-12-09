@@ -335,6 +335,86 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamReceiver$Upd
 	public final fun getVersion ()Lee/schimke/composeai/rcplayer/editstream/RcWireIndex;
 }
 
+public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecorder {
+	public fun <init> (Lkotlin/jvm/functions/Function1;Ljava/util/Map;Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Ljava/util/Map;Lee/schimke/composeai/rcplayer/editstream/RcStreamOptions;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun asset (JLjava/lang/String;Ljava/lang/String;[B)V
+	public final fun display (JLee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display;)V
+	public final fun event (JLee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Event;)V
+	public final fun finish (J)V
+	public final fun getSize ()J
+	public final fun marker (JLjava/lang/String;)V
+	public final fun version (J[B)Z
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecording {
+	public static final field Companion Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Companion;
+	public final fun getAssets ()Ljava/util/Map;
+	public final fun getComplete ()Z
+	public final fun getDownstream ()Ljava/util/List;
+	public final fun getDurationMicros ()J
+	public final fun getKeyframes ()Ljava/util/List;
+	public final fun getMarkers ()Ljava/util/List;
+	public final fun getMessages ()Ljava/util/List;
+	public final fun getMeta ()Ljava/util/Map;
+	public final fun versionAt (J)[B
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Asset {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;[B)V
+	public final fun getContent ()[B
+	public final fun getContentType ()Ljava/lang/String;
+	public final fun getUrl ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Companion {
+	public final fun read ([BLee/schimke/composeai/rcplayer/protocol/RcWireLimits;)Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording;
+	public static synthetic fun read$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Companion;[BLee/schimke/composeai/rcplayer/protocol/RcWireLimits;ILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Keyframe {
+	public fun <init> (JJJ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun copy (JJJ)Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Keyframe;
+	public static synthetic fun copy$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Keyframe;JJJILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Keyframe;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMicros ()J
+	public final fun getOffset ()J
+	public final fun getVersion ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Timed {
+	public fun <init> (JLjava/lang/Object;)V
+	public final fun component1 ()J
+	public final fun component2 ()Ljava/lang/Object;
+	public final fun copy (JLjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Timed;
+	public static synthetic fun copy$default (Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Timed;JLjava/lang/Object;ILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording$Timed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMicros ()J
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecordingFormat {
+	public static final field ASSET I
+	public static final field INDEX I
+	public static final field INSTANCE Lee/schimke/composeai/rcplayer/editstream/RcStreamRecordingFormat;
+	public static final field MARKER I
+	public static final field META I
+	public static final field META_DEVICE Ljava/lang/String;
+	public static final field META_SOURCE Ljava/lang/String;
+	public static final field META_STARTED Ljava/lang/String;
+	public static final field META_TITLE Ljava/lang/String;
+	public static final field VERSION I
+	public final fun getMAGIC ()[B
+	public final fun getTRAILER_MAGIC ()[B
+}
+
 public final class ee/schimke/composeai/rcplayer/editstream/RcStreamSender {
 	public final fun close ()V
 	public final fun getOneWay ()Z
