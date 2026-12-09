@@ -283,6 +283,25 @@ class RcStreamRecordingEditsTest {
   }
 
   @Test
+  fun concatEndsARecordingsNotesWithIt() {
+    val out = ArrayList<Byte>()
+    val recorder = RcStreamRecorder(sink = { out.addAll(it.toList()) })
+    recorder.track(0).version(0, document("A"))
+    // A blur for ten seconds on a recording of one.
+    recorder.annotate(
+      0,
+      RcRecordingAnnotation(RcRecordingAnnotation.BLUR, 10 * SECOND, 0f, 0f, 5f, 5f),
+    )
+    recorder.finish(SECOND)
+    val short = RcStreamRecording.read(out.toByteArray())
+    val joined = RcStreamRecording.read(RcStreamRecording.concat(listOf(short, short)))
+    assertEquals(
+      listOf(0L to SECOND, SECOND to SECOND),
+      joined.annotations.map { it.micros to it.value.durationMicros },
+    )
+  }
+
+  @Test
   fun aTrackEndedBeforeTheWindowIsDropped() {
     val original = RcStreamRecording.read(source())
     val trimmed = RcStreamRecording.read(original.edit { trim(5 * SECOND) })

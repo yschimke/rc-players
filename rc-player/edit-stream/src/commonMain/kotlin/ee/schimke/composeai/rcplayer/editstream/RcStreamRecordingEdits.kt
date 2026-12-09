@@ -208,7 +208,11 @@ private class RcRecordingRewrite(
         }
       }
       for ((micros, label) in source.markers) addMarker(micros + offset, label)
-      if (!alone) addRecordingNotes(source.inputs, source.annotations, offset)
+      if (!alone) {
+        // A source's notes end with it: what it never showed is not laid over the next.
+        val end = if (endAtEach && !last) offset + source.durationMicros else to
+        addRecordingNotes(source.inputs, source.annotations, offset, end)
+      }
     }
     for ((micros, label) in editor.markers) addMarker(micros, label)
     if (!alone) {
@@ -218,6 +222,7 @@ private class RcRecordingRewrite(
           .filter { it.first == RcStreamRecordingFormat.RECORDING_TRACK }
           .map { it.second },
         0,
+        to,
       )
     }
 
@@ -240,11 +245,15 @@ private class RcRecordingRewrite(
     if (inWindow(micros)) items += Item(micros) { recorder!!.marker(it, label) }
   }
 
-  /** The input that went to no document and the notes in the recording's pixels, at [offset]. */
+  /**
+   * The input that went to no document and the notes in the recording's pixels, at [offset], the
+   * notes cut at [end] (the joined timeline's time their recording ends).
+   */
   private fun addRecordingNotes(
     inputs: List<Timed<RcRecordedInput>>,
     annotations: List<Timed<RcRecordingAnnotation>>,
     offset: Long,
+    end: Long,
   ) {
     if (editor.inputPolicy != RcRecordingEditor.INPUT_DROP) {
       for ((at, input) in inputs) {
@@ -253,7 +262,7 @@ private class RcRecordingRewrite(
       }
     }
     for ((at, annotation) in annotations) {
-      clip(Timed(at + offset, annotation), from, to)?.let { (micros, value) ->
+      clip(Timed(at + offset, annotation), from, minOf(end, to))?.let { (micros, value) ->
         items += Item(micros) { recorder!!.annotate(it, scaled(micros, value)) }
       }
     }

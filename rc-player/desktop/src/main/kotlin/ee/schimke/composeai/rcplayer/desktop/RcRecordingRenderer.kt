@@ -2,6 +2,7 @@ package ee.schimke.composeai.rcplayer.desktop
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
@@ -153,8 +154,10 @@ internal class RcRecordingRenderer(
      * player would otherwise count from its first frame, so a frame asked for at 5 s alone would
      * show its animations at 0 rather than as a video's frame there does.
      */
-    private var animationSeconds = 0f
-    private val clock = RcAnimationClock { animationSeconds }
+    // Snapshot state: the player reads it while composing a layout, which only a change it can
+    // observe recomposes.
+    private val animationSeconds = mutableFloatStateOf(0f)
+    private val clock = RcAnimationClock { animationSeconds.floatValue }
     private val scene: ImageComposeScene by lazy {
       ImageComposeScene(
         width = bounds.width,
@@ -174,10 +177,12 @@ internal class RcRecordingRenderer(
       // A scene's clock only goes forward; a seek back keeps it running from where it was.
       val nanos = max(lastNanos + 1, (micros - (track.startMicros ?: 0)) * 1_000)
       lastNanos = nanos
-      animationSeconds = (micros - (track.startMicros ?: 0)).coerceAtLeast(0) / 1_000_000f
+      animationSeconds.floatValue =
+        (micros - (track.startMicros ?: 0)).coerceAtLeast(0) / 1_000_000f
+      if (index != shownIndex) document.value = decode(versions[index].value)
+      // Every frame, so the new time reaches the composition as well as a new version does.
+      Snapshot.sendApplyNotifications()
       if (index != shownIndex) {
-        document.value = decode(versions[index].value)
-        Snapshot.sendApplyNotifications()
         // The first pass composes and lays out; text measured in the draw needs the second.
         scene.render(nanos)
         shownIndex = index
