@@ -1,0 +1,21 @@
+{
+  "lexicon": 1,
+  "id": "ee.schimke.rc.action",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A reader's lasting answer to a card: a named action, as the stream's HostNamedAction event carries it, kept in the reader's own repository. A poll's vote is one. See docs/design/RC_ATPROTO.md.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["subject", "name", "createdAt"],
+        "properties": {
+          "subject": { "type": "ref", "ref": "com.atproto.repo.strongRef", "description": "The ee.schimke.rc.card the action is on." },
+          "name": { "type": "string", "maxLength": 64, "description": "The action's name in the card's document, for example vote2." },
+          "value": { "type": "string", "maxLength": 1000, "description": "The action's value, when it carries one." },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

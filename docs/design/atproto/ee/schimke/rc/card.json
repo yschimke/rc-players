@@ -1,0 +1,72 @@
+{
+  "lexicon": 1,
+  "id": "ee.schimke.rc.card",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A Remote Compose card: a .rc document a player draws, given as a changeset against a cached template or as a whole document. See docs/design/RC_ATPROTO.md.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["hash", "text", "createdAt"],
+        "properties": {
+          "template": {
+            "type": "ref",
+            "ref": "#template",
+            "description": "The document the changeset applies to. Absent when the card is a whole document."
+          },
+          "changeset": {
+            "type": "bytes",
+            "maxLength": 16384,
+            "description": "An rc-player-edit-stream changeset (RC_CHANGESETS.md) from the template to the card's first version."
+          },
+          "document": {
+            "type": "blob",
+            "accept": ["application/vnd.remote-compose"],
+            "maxSize": 1000000,
+            "description": "The whole first version, when there is no template or the changeset would be larger."
+          },
+          "edits": {
+            "type": "array",
+            "maxLength": 32,
+            "items": { "type": "bytes", "maxLength": 16384 },
+            "description": "Changesets in order, each from the version before it: the card's edit history. The current version is the first version with every edit applied."
+          },
+          "hash": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "The current version's 64-bit content hash (RcWireIndex.contentHash64), unsigned decimal. A reader checks what it made against it."
+          },
+          "live": {
+            "type": "ref",
+            "ref": "#live",
+            "description": "Present while the card is a live stream (an open poll, a draft being written). Removed when the stream ends, with the final version written as the last edit."
+          },
+          "text": {
+            "type": "string",
+            "maxGraphemes": 300,
+            "maxLength": 3000,
+            "description": "Plain text for readers without a Remote Compose player, and for search and accessibility."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    },
+    "template": {
+      "type": "object",
+      "required": ["uri", "hash"],
+      "properties": {
+        "uri": { "type": "string", "format": "uri", "description": "Where to fetch the template's bytes. Cached by hash, so fetched once per reader." },
+        "hash": { "type": "string", "maxLength": 20, "description": "The template's 64-bit content hash, unsigned decimal." }
+      }
+    },
+    "live": {
+      "type": "object",
+      "required": ["url", "stream"],
+      "properties": {
+        "url": { "type": "string", "format": "uri", "description": "The stream's endpoint: a WebSocket (RC_STREAM.md) or the long-poll binding (RC_STREAM_CHAT.md)." },
+        "stream": { "type": "string", "maxLength": 20, "description": "The stream id, unsigned decimal, for Hello." }
+      }
+    }
+  }
+}
