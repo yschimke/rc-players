@@ -48,9 +48,9 @@ public class RcRecordingEditor internal constructor() {
   /**
    * Plays [fromMicros] to [toMicros] at [rate] times its speed: below 1 a slow-motion replay (0.25
    * is four times slower), above 1 a fast-forward. The documents' versions, input and notes in the
-   * window are spread (or packed) with it. The documents' own animations are not: a player runs
-   * them on the recording's clock, so in a slow-motion window they still run at their own speed.
-   * Windows may not overlap.
+   * window are spread (or packed) with it, and the recording's
+   * [speed][RcStreamRecordingFormat.META_SPEED] says so, so a player runs the documents' own
+   * animations there at [rate] too. Windows may not overlap.
    */
   public fun speed(fromMicros: Long, toMicros: Long, rate: Double) {
     require(rate > 0 && rate.isFinite()) { "Speed $rate" }
@@ -173,20 +173,6 @@ private class RcRecordingRewrite(
   private val inWindow: (Long) -> Boolean = { it in from..to }
 
   fun run(): ByteArray {
-    val out = ArrayList<ByteArray>()
-    val recorder =
-      RcStreamRecorder(
-        sink = { out += it },
-        meta =
-          sources.first().first.meta.let {
-            if (alone) it - RcStreamRecordingFormat.META_VIEWPORT else it
-          } + editor.meta,
-        // What the source kept is kept: text it withheld stays withheld either way.
-        keepText = editor.inputPolicy == RcRecordingEditor.INPUT_KEEP,
-        // Its moves were thinned when it was recorded; thin none of them again.
-        moveIntervalMicros = 0,
-      )
-    this.recorder = recorder
     // One URL names one image in a recording: two recordings that hold different bytes under the
     // same URL cannot be joined without one's documents showing the other's image.
     val assets = LinkedHashMap<String, RcStreamRecording.Asset>()
@@ -198,7 +184,6 @@ private class RcRecordingRewrite(
         }
       }
     }
-    for (asset in assets.values) recorder.asset(0, asset.url, asset.contentType, asset.content)
     for ((index, placed) in sources.withIndex()) {
       val (source, offset) = placed
       val last = index == sources.lastIndex
@@ -228,6 +213,26 @@ private class RcRecordingRewrite(
 
     val ordered = items.withIndex().sortedWith(compareBy({ it.value.micros }, { it.index }))
     val times = timeMap(ordered.map { it.value.micros } + listOf(from, to))
+    val out = ArrayList<ByteArray>()
+    // The source's speeds are made again in the new times, with the edit's own, below.
+    val meta =
+      sources.first().first.meta.let {
+        if (alone) it - RcStreamRecordingFormat.META_VIEWPORT else it
+      } - RcStreamRecordingFormat.META_SPEED + editor.meta
+    val speeds = speeds(times)
+    val recorder =
+      RcStreamRecorder(
+        sink = { out += it },
+        meta =
+          if (speeds.isEmpty()) meta
+          else meta + (RcStreamRecordingFormat.META_SPEED to RcRecordingSpeed.format(speeds)),
+        // What the source kept is kept: text it withheld stays withheld either way.
+        keepText = editor.inputPolicy == RcRecordingEditor.INPUT_KEEP,
+        // Its moves were thinned when it was recorded; thin none of them again.
+        moveIntervalMicros = 0,
+      )
+    this.recorder = recorder
+    for (asset in assets.values) recorder.asset(0, asset.url, asset.contentType, asset.content)
     for ((_, item) in ordered) item.write(times(item.micros))
     recorder.finish(times(to))
     var size = 0
@@ -320,6 +325,46 @@ private class RcRecordingRewrite(
     }
     // One ending where the window does is left shown to the end, so the last frame is not empty.
     if (ended != null && ended < to) items += Item(ended) { output!!.end(it) }
+  }
+
+  /**
+   * The new recording's [RcRecordingSpeed]s, in its [times]: each source's own, where that source
+   * plays, and the edit's [RcRecordingEditor.speed] windows, a stretch in both at the two rates
+   * multiplied, so a slowed replay of a slowed replay is slower still.
+   */
+  private fun speeds(times: (Long) -> Long): List<RcRecordingSpeed> {
+    val all = ArrayList<RcRecordingSpeed>()
+    for ((source, offset) in sources) {
+      for (speed in source.speeds) {
+        val start = speed.fromMicros + offset
+        val end = minOf(speed.toMicros, source.durationMicros) + offset
+        if (end > start) all += RcRecordingSpeed(start, end, speed.rate)
+      }
+    }
+    for (speed in editor.speeds) all += RcRecordingSpeed(speed.from, speed.to, speed.rate)
+    val edges =
+      (all.flatMap { listOf(it.fromMicros, it.toMicros) } + listOf(from, to))
+        .filter { it in from..to }
+        .distinct()
+        .sorted()
+    val speeds = ArrayList<RcRecordingSpeed>()
+    for (i in 1 until edges.size) {
+      val start = edges[i - 1]
+      val end = edges[i]
+      var rate = 1.0
+      for (speed in all) if (speed.fromMicros <= start && end <= speed.toMicros) rate *= speed.rate
+      val newStart = times(start)
+      val newEnd = times(end)
+      if (rate == 1.0 || newEnd <= newStart) continue
+      val last = speeds.lastOrNull()
+      speeds +=
+        if (last != null && last.toMicros == newStart && last.rate == rate) {
+          speeds.removeAt(speeds.lastIndex).copy(toMicros = newEnd)
+        } else {
+          RcRecordingSpeed(newStart, newEnd, rate)
+        }
+    }
+    return speeds
   }
 
   /** [annotation] cut to [start]..[end], or null when none of it is in there. */

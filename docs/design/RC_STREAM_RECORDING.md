@@ -61,7 +61,11 @@ from 0x41): a reader skips a type it does not know.
   recording's pixels, for documents laid out together (a dialog over its screen), each shown on its
   own without one; and `z`, larger on top where they overlap. The recording's `viewport`, also
   `left,top,width,height` in its pixels, is the part a player shows: a crop that leaves every
-  document whole. Anything else as strings.
+  document whole. Its `speed`, as `from,to,rate;…` in its times, lists the stretches whose
+  documents' animations run at `rate` times their own speed (an edit that slowed or sped up part
+  of the recording writes it): a player gives each document, as its animation time, the time since
+  its track's first version with each such stretch counted at its rate. Without it every animation
+  runs at its own speed. Anything else as strings.
 - **Assets.** A document may name an image by URL (the simulator's are addressed by their SHA-256,
   and expire with the session). The recorder keeps each URL's bytes once, for every track, before
   the first version that names it, and a player takes a URL from the recording's assets before
@@ -127,7 +131,8 @@ removing it at its `End`; seeking starts a new receiver per shown track at its k
 each document shown at its start opening there with the version it showed (a keyframe);
 `speed(from, to, rate)` plays a window at `rate` times its speed (0.25 a four-times-slower
 replay, 3 a fast-forward), everything after it moved on, the documents' versions, input and notes
-spread with it (their own animations are not: a player runs those on the recording's clock);
+spread with it, and the new recording's `speed` meta says so, so their own animations slow
+with it (a slowed stretch of a recording that was slowed already is slower still);
 `onlyTrack(id)` keeps one document as a recording of its own, without its `bounds` and `z` and
 without what is in the recording's pixels (input to no document, the recording's notes and
 viewport); `squeezeIdle(maxGap)` cuts every stretch longer than `maxGap` in which nothing is recorded (no
@@ -195,7 +200,8 @@ Images come from the recording's assets.
   and rotary) goes to each track's `input`, and a replay command drives a session with it.
 - **Players**: a scrubber in the web viewer and the CMP player (`RcStreamPlayer` fed from a
   recording), and Swift once its stream replay lands; each draws the input and annotations the
-  way `--rcrec video` does, with markers on its timeline.
+  way `--rcrec video` does, with markers on its timeline, and runs each document's animation clock
+  at the recording's `speed`.
 - **More edits**: a picture-in-picture `concat` (recordings side by side rather than one after
   another, a phone beside its watch), a transition between joined recordings, and the
   version-to-version `--diff` of a track as a log beside the video.
