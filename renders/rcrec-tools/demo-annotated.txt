@@ -1,4 +1,4 @@
-Coffee shop demo: 00:07.06, 21622 bytes
+Coffee shop demo: 00:07.06, 22229 bytes
   source: remote-compose-player --rcrec demo
   device: 360x640
 track 1 "Shop": shown 00:00.00 to the end, 39 versions (5 keyframes, 34 changesets)

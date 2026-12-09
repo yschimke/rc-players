@@ -87,6 +87,14 @@ public object RcStreamRecordingFormat {
    * them). A crop that keeps every document whole: a player shows only this rectangle.
    */
   public const val META_VIEWPORT: String = "viewport"
+
+  /**
+   * The recording's: the stretches whose documents' animations run at another speed, as
+   * `from,to,rate;…` in the recording's times ([RcRecordingSpeed]). An edit that slows part of a
+   * recording writes it, so a player slows the documents' own animations there too; without it,
+   * every animation runs at its own speed.
+   */
+  public const val META_SPEED: String = "speed"
 }
 
 /**

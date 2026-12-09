@@ -11,11 +11,13 @@ import ee.schimke.composeai.rcplayer.protocol.RcDraw3
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcDraw6
 import ee.schimke.composeai.rcplayer.protocol.RcDrawText
+import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
+import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 
@@ -147,6 +149,15 @@ internal object RcRecordingDemo {
 
   private const val CHECKOUT = 7
 
+  /** The roast dot's x, an expression of the animation clock, and how fast it goes (px/s). */
+  private const val ROAST_X = 90
+  private const val ROAST_SPEED = 160f
+  private const val ANIMATION_TIME = RcSystemVariables.ANIMATION_TIME
+  // `FloatExpression` operators, as `RcFloatExpressionEvaluator` numbers them.
+  private const val ADD = 1
+  private const val MUL = 3
+  private const val MOD = 5
+
   private const val SURFACE = 0xFFFFFBFE.toInt()
   private const val PRIMARY = 0xFF6F4E37.toInt()
   private const val ON_PRIMARY = 0xFFFFFFFF.toInt()
@@ -189,6 +200,25 @@ internal object RcRecordingDemo {
     ops.fill(ON_PRIMARY)
     ops.roundRect(250f, 22f, 344f, 56f, 17f)
     ops.text("Cart · ${shop.added.size}", 264f, 45f, PRIMARY, 16f)
+    // A roast in progress: a dot along the bar's foot, round every two seconds of the document's
+    // own animation clock, so a slowed part of the recording shows it slowed too.
+    ops.fill(CARD)
+    ops.rect(20f, 122f, WIDTH - 20f, 124f)
+    ops.fill(ON_PRIMARY)
+    ops.animatedCircle(
+      ROAST_X,
+      listOf(
+        Ops.system(ANIMATION_TIME),
+        RcFloatWord.literal(ROAST_SPEED),
+        Ops.operator(MUL),
+        RcFloatWord.literal(WIDTH - 40f),
+        Ops.operator(MOD),
+        RcFloatWord.literal(20f),
+        Ops.operator(ADD),
+      ),
+      y = 123f,
+      radius = 5f,
+    )
     ops.fill(if (shop.searching) ON_PRIMARY else CARD)
     ops.roundRect(16f, 74f, WIDTH - 16f, 116f, 21f)
     when {
@@ -237,6 +267,12 @@ internal object RcRecordingDemo {
       operations += RcDraw3(RcOpcodes.DRAW_CIRCLE, f(x), f(y), f(radius))
     }
 
+    /** A circle at an x that [expression] works out each frame, as [id]. */
+    fun animatedCircle(id: Int, expression: List<RcFloatWord>, y: Float, radius: Float) {
+      operations += RcFloatExpression(id, expression, animation = null)
+      operations += RcDraw3(RcOpcodes.DRAW_CIRCLE, reference(id), f(y), f(radius))
+    }
+
     fun text(text: String, x: Float, y: Float, argb: Int, size: Float) {
       val id = nextText++
       operations += RcTextData(id, text)
@@ -263,12 +299,25 @@ internal object RcRecordingDemo {
 
     private fun f(value: Float) = RcFloatWord.literal(value)
 
-    private companion object {
+    companion object {
+      /** A reference to [id], a value of the document's or the player's. */
+      fun reference(id: Int) = RcFloatWord(NAN_REFERENCE or id)
+
+      /** One of the values the player supplies ([RcSystemVariables]). */
+      fun system(id: Int) = reference(id)
+
+      /** A `FloatExpression` operator. */
+      fun operator(operator: Int) = RcFloatWord(OPERATOR or OPERATOR_OFFSET or operator)
+
+      private const val NAN_REFERENCE = 0x7fc00000
+      private const val OPERATOR = 0xff800000.toInt()
+      private const val OPERATOR_OFFSET = 0x310000
+
       // `PaintBundle` field ids, as `RcProfileDocuments` writes them.
-      const val PAINT_TEXT_SIZE = 1
-      const val PAINT_COLOR = 4
-      const val PAINT_STYLE = 8
-      const val PAINT_FILL = 0
+      private const val PAINT_TEXT_SIZE = 1
+      private const val PAINT_COLOR = 4
+      private const val PAINT_STYLE = 8
+      private const val PAINT_FILL = 0
     }
   }
 }

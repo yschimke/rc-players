@@ -212,6 +212,32 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcRecordingEditor {
 	public final fun withholdText ()V
 }
 
+public final class ee/schimke/composeai/rcplayer/editstream/RcRecordingSpeed {
+	public static final field Companion Lee/schimke/composeai/rcplayer/editstream/RcRecordingSpeed$Companion;
+	public fun <init> (JJD)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()D
+	public final fun copy (JJD)Lee/schimke/composeai/rcplayer/editstream/RcRecordingSpeed;
+	public static synthetic fun copy$default (Lee/schimke/composeai/rcplayer/editstream/RcRecordingSpeed;JJDILjava/lang/Object;)Lee/schimke/composeai/rcplayer/editstream/RcRecordingSpeed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFromMicros ()J
+	public final fun getRate ()D
+	public final fun getToMicros ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcRecordingSpeed$Companion {
+	public final fun format (Ljava/util/List;)Ljava/lang/String;
+	public final fun parse (Ljava/lang/String;)Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/rcplayer/editstream/RcRecordingSpeedKt {
+	public static final fun animationMicros (Ljava/util/List;JJ)J
+	public static final fun getSpeeds (Lee/schimke/composeai/rcplayer/editstream/RcStreamRecording;)Ljava/util/List;
+}
+
 public final class ee/schimke/composeai/rcplayer/editstream/RcSlotTable {
 	public static final field Companion Lee/schimke/composeai/rcplayer/editstream/RcSlotTable$Companion;
 	public final fun apply ([B)Lee/schimke/composeai/rcplayer/editstream/RcChangesetResult;
@@ -584,6 +610,7 @@ public final class ee/schimke/composeai/rcplayer/editstream/RcStreamRecordingFor
 	public static final field META_BOUNDS Ljava/lang/String;
 	public static final field META_DEVICE Ljava/lang/String;
 	public static final field META_SOURCE Ljava/lang/String;
+	public static final field META_SPEED Ljava/lang/String;
 	public static final field META_STARTED Ljava/lang/String;
 	public static final field META_TITLE Ljava/lang/String;
 	public static final field META_VIEWPORT Ljava/lang/String;

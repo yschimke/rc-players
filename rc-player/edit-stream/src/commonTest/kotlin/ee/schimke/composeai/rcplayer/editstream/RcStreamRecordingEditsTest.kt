@@ -222,6 +222,50 @@ class RcStreamRecordingEditsTest {
   }
 
   @Test
+  fun slowMotionSlowsTheDocumentsAnimationsWithIt() {
+    val original = RcStreamRecording.read(source())
+    assertEquals(emptyList(), original.speeds)
+    val slow = RcStreamRecording.read(original.edit { speed(2 * SECOND, 3 * SECOND, 0.25) })
+    assertEquals(listOf(RcRecordingSpeed(2 * SECOND, 6 * SECOND, 0.25)), slow.speeds)
+    // An animation runs as far in the slowed 13 s as in the source's 10 s: a quarter in 2 s to 6 s.
+    assertEquals(10 * SECOND, slow.speeds.animationMicros(0, 13 * SECOND))
+    assertEquals(3 * SECOND, slow.speeds.animationMicros(0, 6 * SECOND))
+    // 5 s to 9 s: 1 s of it slowed, 3 s not.
+    assertEquals(3_250_000L, slow.speeds.animationMicros(5 * SECOND, 9 * SECOND))
+
+    // Slowed again where it was slowed already: slower still, and the rest moved on.
+    val slower = RcStreamRecording.read(slow.edit { speed(2 * SECOND, 4 * SECOND, 0.5) })
+    assertEquals(
+      listOf(
+        RcRecordingSpeed(2 * SECOND, 6 * SECOND, 0.125),
+        RcRecordingSpeed(6 * SECOND, 8 * SECOND, 0.25),
+      ),
+      slower.speeds,
+    )
+    assertEquals(10 * SECOND, slower.speeds.animationMicros(0, slower.durationMicros))
+
+    // A trim keeps what is left of it, in the window's times; a join, where its recording plays.
+    assertEquals(
+      listOf(RcRecordingSpeed(0, 3 * SECOND, 0.25)),
+      RcStreamRecording.read(slow.edit { trim(3 * SECOND) }).speeds,
+    )
+    assertEquals(
+      listOf(RcRecordingSpeed(13 * SECOND, 17 * SECOND, 0.25)),
+      RcStreamRecording.read(RcStreamRecording.concat(listOf(original, slow), SECOND)).speeds,
+    )
+  }
+
+  @Test
+  fun aSpeedThatCannotBeReadIsSkipped() {
+    assertEquals(
+      listOf(RcRecordingSpeed(0, 10, 0.5), RcRecordingSpeed(20, 30, 2.0)),
+      RcRecordingSpeed.parse("20,30,2;x;0,10,0.5;5,25,0.5;40,30,1;50,60,-1;70,80,NaN"),
+    )
+    val speeds = listOf(RcRecordingSpeed(0, 10, 0.5), RcRecordingSpeed(20, 30, 2.0))
+    assertEquals(speeds, RcRecordingSpeed.parse(RcRecordingSpeed.format(speeds)))
+  }
+
+  @Test
   fun onlyTrackIsADocumentsOwnRecording() {
     val original = RcStreamRecording.read(source())
     val dialog = RcStreamRecording.read(original.edit { onlyTrack(2) })
@@ -280,6 +324,25 @@ class RcStreamRecordingEditsTest {
     assertFailsWith<IllegalArgumentException> {
       RcStreamRecording.concat(listOf(withImage(1), withImage(2)))
     }
+  }
+
+  @Test
+  fun concatEndsARecordingsNotesWithIt() {
+    val out = ArrayList<Byte>()
+    val recorder = RcStreamRecorder(sink = { out.addAll(it.toList()) })
+    recorder.track(0).version(0, document("A"))
+    // A blur for ten seconds on a recording of one.
+    recorder.annotate(
+      0,
+      RcRecordingAnnotation(RcRecordingAnnotation.BLUR, 10 * SECOND, 0f, 0f, 5f, 5f),
+    )
+    recorder.finish(SECOND)
+    val short = RcStreamRecording.read(out.toByteArray())
+    val joined = RcStreamRecording.read(RcStreamRecording.concat(listOf(short, short)))
+    assertEquals(
+      listOf(0L to SECOND, SECOND to SECOND),
+      joined.annotations.map { it.micros to it.value.durationMicros },
+    )
   }
 
   @Test
