@@ -17,7 +17,9 @@
 package ee.schimke.composeai.rccreation.compose.capture
 
 import androidx.annotation.RestrictTo
-import androidx.collection.MutableObjectIntMap
+import ee.schimke.composeai.rccreation.common.RcJournaledMap
+import ee.schimke.composeai.rccreation.common.RcJournaledSet
+import ee.schimke.composeai.rccreation.common.RcRenderJournal
 import ee.schimke.composeai.rccreation.common.Utils
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComponentToken
 import ee.schimke.composeai.rccreation.compose.state.BaseRemoteStateCacheKey
@@ -71,17 +73,110 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
      * Ids of float expressions already written to [document], keyed by their lowered RPN array and
      * optional animation. Used to write each distinct expression only once.
      */
-    internal val floatExpressionIds: MutableObjectIntMap<LoweredFloatExpressionKey> =
-        MutableObjectIntMap()
+    internal val floatExpressionIds: RcJournaledMap<LoweredFloatExpressionKey, Int> =
+        RcJournaledMap(RcRenderJournal.STATE_FLOAT_EXPRESSION_IDS, ::recording)
 
     /**
      * Ids of integer expressions already written to [document], keyed by their lowered RPN array.
      * Used to write each distinct expression only once.
      */
-    internal val intExpressionIds: MutableObjectIntMap<LoweredIntExpressionKey> =
-        MutableObjectIntMap()
+    internal val intExpressionIds: RcJournaledMap<LoweredIntExpressionKey, Int> =
+        RcJournaledMap(RcRenderJournal.STATE_INT_EXPRESSION_IDS, ::recording)
     public var ready: Boolean = true
-    public val remoteVariableToId: MutableObjectIntMap<RemoteStateCacheKey> = MutableObjectIntMap()
+    public val remoteVariableToId: RcJournaledMap<RemoteStateCacheKey, Int> =
+        RcJournaledMap(RcRenderJournal.STATE_VARIABLE_IDS, ::recording)
+
+    /**
+     * LOCAL PATCH (rc-players): what records the parts of a render (`RcRenderJournal`), or null:
+     * what this state shares from one component to the next is reported to it.
+     */
+    public var journal: RcRenderJournal? = null
+        set(value) {
+            field = value
+            value?.register(floatExpressionIds, RcRenderJournal.STATE_FLOAT_EXPRESSION_IDS)
+            value?.register(intExpressionIds, RcRenderJournal.STATE_INT_EXPRESSION_IDS)
+            value?.register(remoteVariableToId, RcRenderJournal.STATE_VARIABLE_IDS)
+            value?.register(floatArrayCache, RcRenderJournal.STATE_FLOAT_ARRAYS)
+            value?.register(longArrayCache, RcRenderJournal.STATE_LONG_ARRAYS)
+            value?.register(emittedNamedVariables, RcRenderJournal.STATE_NAMED_VARIABLES)
+            value?.register(claimedComponentIds, RcRenderJournal.STATE_CLAIMED_COMPONENT_IDS)
+            value?.register(
+                tokenStates,
+                RcRenderJournal.STATE_TOKENS,
+                RcRenderJournal.STATE_LATE_COMPONENT_VALUES,
+            )
+            value?.register(
+                registers,
+                RcRenderJournal.STATE_NEXT_COMPONENT_ID,
+                RcRenderJournal.STATE_LAST_COMPONENT_ID,
+                RcRenderJournal.STATE_DATA_ID_SCOPE,
+            )
+        }
+
+    /** The journal, while a part is recorded. */
+    @PublishedApi internal fun recording(): RcRenderJournal? = journal?.takeIf { it.recording }
+
+    /**
+     * LOCAL PATCH (rc-players): keys the data ids allocated from here on by [key] (0 for none), in
+     * this state's caches and in the writer; see [dataIdScopeKey].
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun setDataIdScope(key: Long) {
+        dataIdScopeKey = key
+        document.dataIdScope(key)
+    }
+
+    /** LOCAL PATCH (rc-players): the data id scope of a named variable: its name, hashed. */
+    @PublishedApi
+    internal fun namedDataIdScope(key: RemoteNamedCacheKey): Long {
+        var h = -0x340d631b7bdddcdbL
+        for (c in key.domain.prefixed(key.name)) {
+            h = (h xor c.code.toLong()) * 0x100000001b3L
+        }
+        return if (h == 0L) 1L else h
+    }
+
+    /**
+     * LOCAL PATCH (rc-players): whether a recorded part can start or end here: no canvas drawing is
+     * open, whose scope would evict what the part caches without the part knowing.
+     */
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public val atPartBoundary: Boolean
+        get() = canvasOperationsScopes.isEmpty()
+
+    /** LOCAL PATCH (rc-players): something a recorded part cannot be copied for. */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun notRecordable(reason: String) {
+        recording()?.uncacheable(reason)
+    }
+
+    private fun readRegister(table: Int, value: Any?) {
+        recording()?.read(table, RcRenderJournal.REGISTER, value)
+    }
+
+    private fun writeRegister(table: Int, value: Any?) {
+        recording()?.write(table, RcRenderJournal.REGISTER, value)
+    }
+
+    private val registers =
+        object : RcRenderJournal.Owner {
+            override fun current(table: Int, key: Any?): Any? =
+                when (table) {
+                    RcRenderJournal.STATE_NEXT_COMPONENT_ID -> nextComponentIdValue
+                    RcRenderJournal.STATE_LAST_COMPONENT_ID -> lastComponentIdValue
+                    RcRenderJournal.STATE_DATA_ID_SCOPE -> dataIdScopeKeyValue
+                    else -> error("Not a creation state register: $table")
+                }
+
+            override fun apply(table: Int, key: Any?, value: Any?) {
+                when (table) {
+                    RcRenderJournal.STATE_NEXT_COMPONENT_ID -> nextComponentIdValue = value as Int
+                    RcRenderJournal.STATE_LAST_COMPONENT_ID -> lastComponentIdValue = value as Int
+                    RcRenderJournal.STATE_DATA_ID_SCOPE -> dataIdScopeKeyValue = value as Long
+                    else -> error("Not a creation state register: $table")
+                }
+            }
+        }
 
     /**
      * LOCAL PATCH (rc-players): the data id scope being written (a component's composition key, 0
@@ -92,7 +187,14 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
      * change to write what it wrote before (rc-players' RC_CHANGESETS.md). Variables and
      * expressions stay shared: they are state, which every component that reads it must share.
      */
-    public var dataIdScopeKey: Long = 0L
+    public var dataIdScopeKey: Long
+        get() = dataIdScopeKeyValue.also { readRegister(RcRenderJournal.STATE_DATA_ID_SCOPE, it) }
+        set(value) {
+            writeRegister(RcRenderJournal.STATE_DATA_ID_SCOPE, value)
+            dataIdScopeKeyValue = value
+        }
+
+    private var dataIdScopeKeyValue: Long = 0L
 
     @PublishedApi
     internal fun scopedCacheKey(key: RemoteStateCacheKey): RemoteStateCacheKey =
@@ -114,9 +216,12 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         override fun hashCode(): Int = 31 * scope.hashCode() + key.hashCode()
     }
 
-    public val floatArrayCache: HashMap<RemoteStateCacheKey, FloatArray> = HashMap()
-    public val longArrayCache: HashMap<RemoteStateCacheKey, LongArray> = HashMap()
-    private val emittedNamedVariables: HashMap<String, RemoteStateCacheKey> = HashMap()
+    public val floatArrayCache: RcJournaledMap<RemoteStateCacheKey, FloatArray> =
+        RcJournaledMap(RcRenderJournal.STATE_FLOAT_ARRAYS, ::recording)
+    public val longArrayCache: RcJournaledMap<RemoteStateCacheKey, LongArray> =
+        RcJournaledMap(RcRenderJournal.STATE_LONG_ARRAYS, ::recording)
+    private val emittedNamedVariables: RcJournaledMap<String, RemoteStateCacheKey> =
+        RcJournaledMap(RcRenderJournal.STATE_NAMED_VARIABLES, ::recording)
 
     /**
      * Per-document emission state for a [RemoteComponentToken] during a single render pass.
@@ -167,20 +272,106 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
     private val tokenComponentStates: HashMap<RemoteComponentToken, TokenComponentState> = HashMap()
 
     /**
+     * LOCAL PATCH (rc-players): a token's state in this render and what was asked of it, as one
+     * cell of a recorded part (`RcRenderJournal`): a component that asks for its own size writes
+     * the value in its own bytes and is copied with it; one that asks for another's depends on that
+     * one's state and leaves it changed.
+     */
+    private data class TokenSnapshot(
+        val requestedMask: Int,
+        val componentId: Int?,
+        val variableIds: List<Int>?,
+        val emittedMask: Int,
+        val canEmitDirectly: Boolean,
+        val inside: Boolean,
+    )
+
+    private fun tokenSnapshot(token: RemoteComponentToken): TokenSnapshot {
+        val state = tokenComponentStates[token]
+        return TokenSnapshot(
+            token.saveRequested(),
+            state?.componentId,
+            state?.variableIds?.toList(),
+            state?.emittedMask ?: 0,
+            state?.canEmitDirectly ?: false,
+            state?.inside ?: false,
+        )
+    }
+
+    private inline fun <T> tracking(token: RemoteComponentToken, block: () -> T): T {
+        val journal = recording() ?: return block()
+        journal.read(RcRenderJournal.STATE_TOKENS, token, tokenSnapshot(token))
+        try {
+            return block()
+        } finally {
+            journal.write(RcRenderJournal.STATE_TOKENS, token, tokenSnapshot(token))
+        }
+    }
+
+    /** LOCAL PATCH (rc-players): see [RemoteComponentToken.observer]. */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public val tokenObserver: RemoteComponentToken.Observer =
+        RemoteComponentToken.Observer { token, before ->
+            recording()?.let {
+                it.read(
+                    RcRenderJournal.STATE_TOKENS,
+                    token,
+                    tokenSnapshot(token).copy(requestedMask = before),
+                )
+                it.write(RcRenderJournal.STATE_TOKENS, token, tokenSnapshot(token))
+            }
+        }
+
+    private val tokenStates =
+        object : RcRenderJournal.Owner {
+            override fun current(table: Int, key: Any?): Any? =
+                if (table == RcRenderJournal.STATE_TOKENS) {
+                    tokenSnapshot(key as RemoteComponentToken)
+                } else {
+                    lateComponentValues.toList()
+                }
+
+            override fun apply(table: Int, key: Any?, value: Any?) {
+                if (table == RcRenderJournal.STATE_LATE_COMPONENT_VALUES) {
+                    lateComponentValues.clear()
+                    @Suppress("UNCHECKED_CAST")
+                    lateComponentValues.addAll(value as List<LateComponentValue>)
+                    return
+                }
+                val token = key as RemoteComponentToken
+                val saved = value as TokenSnapshot
+                token.restoreRequested(saved.requestedMask)
+                if (saved.componentId == null) {
+                    tokenComponentStates.remove(token)
+                    return
+                }
+                val state = tokenComponentStates.getOrPut(token) { TokenComponentState() }
+                state.componentId = saved.componentId
+                saved.variableIds!!.forEachIndexed { i, id -> state.variableIds[i] = id }
+                state.emittedMask = saved.emittedMask
+                state.canEmitDirectly = saved.canEmitDirectly
+                state.inside = saved.inside
+            }
+        }
+
+    /**
      * The [RemoteComponentTokenProvider] currently rendering its content or canvas commands, used
      * to resolve component tokens from scopes that are not tied to a specific modifier node.
      */
     public var currentRenderingNode: RemoteComponentTokenProvider? = null
 
     public override fun resolveComponentToken(): RemoteComponentToken? =
-        currentRenderingNode?.getOrCreateComponentToken()
+        currentRenderingNode?.getOrCreateComponentToken()?.also { it.observer = tokenObserver }
 
     /**
      * Marks the start of [token]'s component body in [document] and emits `ComponentValue`
      * operations for any properties already requested on [token] (either from an earlier expression
      * evaluation in this render pass or recorded on [token] during a prior pass).
      */
-    public fun beginComponentContent(token: RemoteComponentToken, componentId: Int = -1) {
+    public fun beginComponentContent(token: RemoteComponentToken, componentId: Int = -1): Unit =
+        tracking(token) { beginComponentContentTracked(token, componentId) }
+
+    private fun beginComponentContentTracked(token: RemoteComponentToken, componentId: Int) {
         val state = tokenComponentStates.getOrPut(token) { TokenComponentState() }
         if (componentId != -1) {
             state.componentId = componentId
@@ -215,15 +406,17 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
      * reserve a float variable ID instead of emitting directly, leaving the `ComponentValue`
      * operation to be emitted in [endComponentContent] inside [token]'s own container body.
      */
-    public fun disableDirectComponentEmission(token: RemoteComponentToken) {
-        tokenComponentStates[token]?.canEmitDirectly = false
-    }
+    public fun disableDirectComponentEmission(token: RemoteComponentToken): Unit =
+        tracking(token) { tokenComponentStates[token]?.canEmitDirectly = false }
 
     /**
      * Flushes any deferred `ComponentValue` operations reserved for [token] while rendering its
      * children, writing them into [token]'s component body before the container closes.
      */
-    public fun endComponentContent(token: RemoteComponentToken) {
+    public fun endComponentContent(token: RemoteComponentToken): Unit =
+        tracking(token) { endComponentContentTracked(token) }
+
+    private fun endComponentContentTracked(token: RemoteComponentToken) {
         val state = tokenComponentStates[token] ?: return
         state.canEmitDirectly = false
         state.inside = false
@@ -250,7 +443,10 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
      * [RemoteDocumentWriter.allocateFloatId] so [beginComponentContent] or [endComponentContent]
      * binds it to [token]'s component body.
      */
-    internal fun getComponentValue(token: RemoteComponentToken, propIndex: Int): Float {
+    internal fun getComponentValue(token: RemoteComponentToken, propIndex: Int): Float =
+        tracking(token) { getComponentValueTracked(token, propIndex) }
+
+    private fun getComponentValueTracked(token: RemoteComponentToken, propIndex: Int): Float {
         token.markRequested(propIndex)
         val state = tokenComponentStates.getOrPut(token) { TokenComponentState() }
         val existingId = state.variableIds[propIndex]
@@ -269,7 +465,19 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
                 // names. Upstream reserves a variable no `ComponentValue` ever binds.
                 state.emittedMask = state.emittedMask or (1 shl propIndex)
                 val reserved = document.allocateFloatId().id
+                recording()
+                    ?.read(
+                        RcRenderJournal.STATE_LATE_COMPONENT_VALUES,
+                        RcRenderJournal.REGISTER,
+                        lateComponentValues.toList(),
+                    )
                 lateComponentValues.add(LateComponentValue(state.componentId, propIndex, reserved))
+                recording()
+                    ?.write(
+                        RcRenderJournal.STATE_LATE_COMPONENT_VALUES,
+                        RcRenderJournal.REGISTER,
+                        lateComponentValues.toList(),
+                    )
                 reserved
             } else {
                 document.allocateFloatId().id
@@ -300,7 +508,11 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
     }
 
     // LOCAL PATCH (rc-players): see [getComponentValue].
-    private class LateComponentValue(val componentId: Int, val propIndex: Int, val variableId: Int)
+    private data class LateComponentValue(
+        val componentId: Int,
+        val propIndex: Int,
+        val variableId: Int,
+    )
 
     private val lateComponentValues = ArrayList<LateComponentValue>()
 
@@ -325,7 +537,16 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
     // KMP (rc-players): the Kotlin writer takes a component's id from its caller and has no
     // `buffer.lastComponentId` to read while a render is being recorded, so the ids are allocated
     // and the last one recorded is tracked here.
-    private var nextComponentId = -1_000_000
+    private var nextComponentId: Int
+        get() = nextComponentIdValue.also {
+            readRegister(RcRenderJournal.STATE_NEXT_COMPONENT_ID, it)
+        }
+        set(value) {
+            writeRegister(RcRenderJournal.STATE_NEXT_COMPONENT_ID, value)
+            nextComponentIdValue = value
+        }
+
+    private var nextComponentIdValue = -1_000_000
 
     /**
      * The last component (a layout's content section) recorded so far, in document order: the
@@ -335,14 +556,28 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
      */
     @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     @set:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    public var lastComponentId: Int = -1
+    public var lastComponentId: Int
+        get() = lastComponentIdValue.also {
+            readRegister(RcRenderJournal.STATE_LAST_COMPONENT_ID, it)
+        }
+        set(value) {
+            writeRegister(RcRenderJournal.STATE_LAST_COMPONENT_ID, value)
+            lastComponentIdValue = value
+        }
+
+    private var lastComponentIdValue = -1
 
     /** Allocates the id of the next component recorded in this render. */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public fun allocateComponentId(): Int = nextComponentId--
 
     // LOCAL PATCH (rc-players): explicit ids already used in this render; see ComponentIdModifier.
-    private val claimedComponentIds = HashSet<Int>()
+    private val claimedComponentIds =
+        RcJournaledSet<Int>(
+            RcRenderJournal.STATE_CLAIMED_COMPONENT_IDS,
+            ::recording,
+            addReads = true,
+        )
 
     /** Claims [id] for one component of this render; false if another already has it. */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -430,7 +665,7 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         crossinline write: () -> RemoteFloatId,
     ): Int {
         val key = LoweredFloatExpressionKey(array, animation)
-        val existing = floatExpressionIds.getOrDefault(key, -1)
+        val existing = floatExpressionIds[key] ?: -1
         // LOCAL PATCH (rc-players): not an id of a body that has ended; see [readsRetiredId].
         if (existing != -1 && !document.isRetired(existing)) return existing
         val id = write().id
@@ -448,7 +683,7 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         crossinline write: () -> RemoteIntId,
     ): Int {
         val key = LoweredIntExpressionKey(array)
-        val existing = intExpressionIds.getOrDefault(key, -1)
+        val existing = intExpressionIds[key] ?: -1
         // LOCAL PATCH (rc-players): not an id of a body that has ended; see [readsRetiredId].
         if (existing != -1 && !document.isRetired(existing)) return existing
         val id = write().id
@@ -622,10 +857,25 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         crossinline compute: () -> Int,
     ): Int {
         val key = scopedCacheKey(variable)
-        val id = remoteVariableToId.getOrDefault(key, -1)
+        val id = remoteVariableToId[key] ?: -1
         // LOCAL PATCH (rc-players): not an id of a body that has ended; see [readsRetiredId].
         if (id == -1 || document.isRetired(id)) {
-            val nextId = compute()
+            // LOCAL PATCH (rc-players): a named variable's ids are keyed by its name, not by the
+            // component that happens to declare it first: every component that reads it then
+            // writes the same id whichever one declares it.
+            val named = variable as? RemoteNamedCacheKey
+            val outer = dataIdScopeKey
+            val nextId =
+                if (named != null && outer != 0L) {
+                    setDataIdScope(namedDataIdScope(named))
+                    try {
+                        compute()
+                    } finally {
+                        setDataIdScope(outer)
+                    }
+                } else {
+                    compute()
+                }
             if (variable !in floatArrayCache && variable !in longArrayCache) {
                 recordNamedVariable(variable)
             }

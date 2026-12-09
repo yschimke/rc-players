@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import ee.schimke.composeai.rccreation.common.Profile
 import ee.schimke.composeai.rccreation.common.RcPlatformProfiles
+import ee.schimke.composeai.rccreation.common.RcRenderJournal
 import ee.schimke.composeai.rccreation.common.RemoteDocumentWriter
 import ee.schimke.composeai.rccreation.common.RemoteWriter
 import ee.schimke.composeai.rccreation.compose.layout.RemoteCanvas
@@ -21,6 +22,7 @@ import ee.schimke.composeai.rccreation.compose.layout.RemoteComposeApplier
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposeNode
 import ee.schimke.composeai.rccreation.compose.layout.RemoteLayoutDirection
 import ee.schimke.composeai.rccreation.compose.layout.RemoteRootNode
+import ee.schimke.composeai.rccreation.compose.layout.RenderedPart
 import ee.schimke.composeai.rccreation.compose.state.RemoteBoolean
 import ee.schimke.composeai.rccreation.compose.text.platformUses24HourTime
 import kotlin.concurrent.Volatile
@@ -184,6 +186,31 @@ public class RemoteDocumentSession(
         onRenderInputsChanged?.invoke()
     }
 
+    /**
+     * LOCAL PATCH (rc-players): whether [render] writes a component that did not change by copying
+     * the bytes it wrote last time, rather than rendering it again: a version that changed one
+     * component of many costs about that component's render, not the whole document's.
+     *
+     * A component is copied when it is keyed (`LocalKeyedComponentIds`), nothing in it changed
+     * ([changedGroups] would not name it or anything in it), it is written into a
+     * [RemoteDocumentWriter] and nothing it relied on of what the render shares from one component
+     * to the next changed: the ids, the values declared once and reused, the paint the player was
+     * sent last ([RcRenderJournal]). Copied or rendered, the document is byte for byte the one a
+     * render of everything writes. A component that asks for another's size, or the size of one it
+     * holds, a loop, pattern or function, or a render that writes state, is rendered each time.
+     */
+    public var reuseUnchangedComponents: Boolean = false
+        set(value) {
+            field = value
+            if (!value) forEachNode(rootNode) { it.part = null }
+        }
+
+    /** LOCAL PATCH (rc-players): how many components the last [render] copied. */
+    public var reusedComponentCount: Int = 0
+        private set
+
+    private val journal = RcRenderJournal()
+
     /** Applier change count, so a host can skip [render] when nothing was applied. */
     public val changeCount: Long
         get() = applier.changeCount
@@ -226,16 +253,88 @@ public class RemoteDocumentSession(
         // Which nodes read each state, for marking only those changed when it changes.
         val readers = HashMap<Any, MutableSet<RemoteComposeNode>>()
         for (node in staleNodes.exchange(emptySet())) node.changed = true
+        val document = writer as? RemoteDocumentWriter
+        val reuse = reuseUnchangedComponents && document != null
+        reusedComponentCount = 0
+        if (reuse) {
+            markSubtreeChanges(rootNode)
+            document.journal = journal
+            state.journal = journal
+        } else {
+            forEachNode(rootNode) { it.part = null }
+        }
         val remoteCanvas = RemoteCanvas(state)
         remoteCanvas.renderingNode = rootNode
+        // What each read was, and by which node, in order, for the part around it.
+        val readLog = ArrayList<Any?>()
         val snapshot =
             Snapshot.takeMutableSnapshot(
                 readObserver = { value ->
                     reads += value
-                    remoteCanvas.renderingNode?.let { readers.getOrPut(value) { HashSet() } += it }
+                    val node = remoteCanvas.renderingNode
+                    node?.let { readers.getOrPut(value) { HashSet() } += it }
+                    if (reuse) {
+                        readLog += value
+                        readLog += node
+                    }
                 },
-                writeObserver = { writes += it },
+                writeObserver = {
+                    writes += it
+                    if (journal.recording) journal.uncacheable("a render wrote state")
+                },
             )
+        if (reuse) {
+            fun atBoundary() =
+                document.atPartBoundary && state.atPartBoundary && remoteCanvas.flushed
+            remoteCanvas.parts = RenderedPart.Renderer { node, render ->
+                val part = node.part
+                if (node.compositeKey == 0L) {
+                    render()
+                } else if (
+                    part != null &&
+                        !node.subtreeChanged &&
+                        atBoundary() &&
+                        journal.replay(part.recorded)
+                ) {
+                    document.writePart(part.body, part.global)
+                    val read = part.reads
+                    for (i in read.indices step 2) {
+                        val value = read[i]!!
+                        reads += value
+                        (read[i + 1] as RemoteComposeNode?)?.let {
+                            readers.getOrPut(value) { HashSet() } += it
+                        }
+                        readLog += value
+                        readLog += read[i + 1]
+                    }
+                    reusedComponentCount++
+                } else if (!atBoundary()) {
+                    node.part = null
+                    render()
+                } else {
+                    node.part = null
+                    val mark = document.partMark
+                    val logStart = readLog.size
+                    journal.open()
+                    var recorded: RcRenderJournal.Recorded? = null
+                    try {
+                        render()
+                    } finally {
+                        recorded = journal.close()
+                    }
+                    if (recorded != null && atBoundary()) {
+                        val (body, global) = document.bytesSince(mark)
+                        node.part =
+                            RenderedPart(
+                                recorded,
+                                body,
+                                global,
+                                readLog.subList(logStart, readLog.size).toTypedArray(),
+                            )
+                    }
+                }
+            }
+        }
         try {
             snapshot.enter {
                 rootNode.render(state, remoteCanvas)
@@ -261,8 +360,23 @@ public class RemoteDocumentSession(
             changedWhileRendering.store(null)
             snapshot.dispose()
             creationState.document = compositionDocument
+            document?.journal = null
+            state.journal = null
         }
         return writer
+    }
+
+    /** Marks each node whose subtree holds a changed node, itself included. */
+    private fun markSubtreeChanges(node: RemoteComposeNode): Boolean {
+        var changed = node.changed
+        for (child in node.children) if (markSubtreeChanges(child)) changed = true
+        node.subtreeChanged = changed
+        return changed
+    }
+
+    private fun forEachNode(node: RemoteComposeNode, action: (RemoteComposeNode) -> Unit) {
+        action(node)
+        for (child in node.children) forEachNode(child, action)
     }
 
     public fun dispose() {

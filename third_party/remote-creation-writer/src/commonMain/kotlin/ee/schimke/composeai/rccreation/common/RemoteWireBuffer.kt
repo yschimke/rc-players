@@ -58,4 +58,10 @@ public class RemoteWireBuffer(initialCapacity: Int = 256) {
   }
 
   public fun toByteArray(): ByteArray = bytes.copyOf(size)
+
+  /** LOCAL PATCH (rc-players): the bytes written from [from] up to [to]. */
+  public fun copyRange(from: Int, to: Int = size): ByteArray {
+    require(from in 0..to && to <= size)
+    return bytes.copyOfRange(from, to)
+  }
 }

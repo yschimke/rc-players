@@ -168,6 +168,7 @@ public final class ee/schimke/composeai/rccreation/compose/capture/RemoteCompose
 	public fun clipRect-jnVed70 (IIII)V
 	public fun conditionalOperations-n7A2g80 (IIILkotlin/jvm/functions/Function0;)V
 	public fun createBitmap-qvNR12A (II)I
+	public fun dataIdScope (J)V
 	public fun definePattern (I[I)V
 	public fun drawArc-rBh57V4 (IIIIII)V
 	public fun drawBitmap-PnP2M3Y (IIILjava/lang/String;)V
@@ -320,10 +321,13 @@ public final class ee/schimke/composeai/rccreation/compose/capture/RemoteDocumen
 	public final fun getOnRenderInputsChanged ()Lkotlin/jvm/functions/Function0;
 	public final fun getProfile ()Lee/schimke/composeai/rccreation/common/Profile;
 	public final fun getRenderInputsChanged ()Z
+	public final fun getReuseUnchangedComponents ()Z
+	public final fun getReusedComponentCount ()I
 	public final fun render (Lee/schimke/composeai/rccreation/common/RemoteWriter;)Lee/schimke/composeai/rccreation/common/RemoteWriter;
 	public final fun setContent (Lkotlin/jvm/functions/Function2;)V
 	public final fun setOnChangesApplied (Lkotlin/jvm/functions/Function0;)V
 	public final fun setOnRenderInputsChanged (Lkotlin/jvm/functions/Function0;)V
+	public final fun setReuseUnchangedComponents (Z)V
 }
 
 public final class ee/schimke/composeai/rccreation/compose/capture/RemoteImageVector {

@@ -71,12 +71,118 @@ private constructor(
     }
   }
   private val documentProfiles = headerTags.intValue(HeaderTags.DOC_PROFILES) ?: 0
-  private var customComponentsUsed = false
-  private var drawToBitmapUsed = false
-  private var shaderUsed = false
-  private var mesh2DUsed = false
-  private var patternUsed = false
-  private var bitmapFontOnPathUsed = false
+  // LOCAL PATCH (rc-players): what a render reads and writes of the writer's state, while a part
+  // of it is recorded to be copied later (`RcRenderJournal`); null when nothing is recorded.
+  /** What records the parts of a render this writer writes, or null. */
+  public var journal: RcRenderJournal? = null
+    set(value) {
+      field = value
+      value?.register(
+        journalOwner,
+        RcRenderJournal.WRITER_NEXT_DATA_ID,
+        RcRenderJournal.WRITER_NEXT_COMPONENT_ID,
+        RcRenderJournal.WRITER_LAST_COMPONENT_ID,
+        RcRenderJournal.WRITER_PAINT_RESET,
+        RcRenderJournal.WRITER_ID_SCOPE,
+        RcRenderJournal.WRITER_GLOBAL_INSERT_POINT,
+        RcRenderJournal.WRITER_CANVAS_CONTENTS,
+      )
+      value?.register(scopeOrdinals, RcRenderJournal.WRITER_SCOPE_ORDINALS)
+      value?.register(keyedIds, RcRenderJournal.WRITER_KEYED_IDS)
+      value?.register(textIds, RcRenderJournal.WRITER_TEXT_IDS)
+      value?.register(pathIds, RcRenderJournal.WRITER_PATH_IDS)
+      value?.register(namedIds, RcRenderJournal.WRITER_NAMED_IDS)
+      value?.register(textFromFloatIds, RcRenderJournal.WRITER_TEXT_FROM_FLOAT_IDS)
+      value?.register(bitmapUrlIds, RcRenderJournal.WRITER_BITMAP_URL_IDS)
+      value?.register(inlineBitmapIds, RcRenderJournal.WRITER_INLINE_BITMAP_IDS)
+      value?.register(componentValueIds, RcRenderJournal.WRITER_COMPONENT_VALUE_IDS)
+      value?.register(documentIds, RcRenderJournal.WRITER_DOCUMENT_IDS)
+      value?.register(readIds, RcRenderJournal.WRITER_READ_IDS)
+      value?.register(retiredIds, RcRenderJournal.WRITER_RETIRED_IDS)
+      value?.register(usedFeatures, RcRenderJournal.WRITER_FLAGS)
+    }
+
+  private fun recording(): RcRenderJournal? = journal?.takeIf { it.recording }
+
+  /** A field of the writer's that is a cell of [table]: see [journal]. */
+  private inner class Register<T>(private val table: Int, var value: T) {
+    operator fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T {
+      recording()?.read(table, RcRenderJournal.REGISTER, value)
+      return value
+    }
+
+    operator fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, newValue: T) {
+      recording()?.write(table, RcRenderJournal.REGISTER, newValue)
+      value = newValue
+    }
+  }
+
+  private val journalOwner =
+    object : RcRenderJournal.Owner {
+      override fun current(table: Int, key: Any?): Any? = register(table).value
+
+      override fun apply(table: Int, key: Any?, value: Any?) {
+        @Suppress("UNCHECKED_CAST")
+        if (table == RcRenderJournal.WRITER_CANVAS_CONTENTS) {
+          canvasContents.clear()
+          canvasContents.addAll(value as List<Pair<Int, Int>>)
+        } else {
+          (register(table) as Register<Any?>).value = value
+        }
+      }
+    }
+
+  private fun register(table: Int): Register<*> =
+    when (table) {
+      RcRenderJournal.WRITER_NEXT_DATA_ID -> nextDataIdCell
+      RcRenderJournal.WRITER_NEXT_COMPONENT_ID -> nextComponentIdCell
+      RcRenderJournal.WRITER_LAST_COMPONENT_ID -> lastComponentIdCell
+      RcRenderJournal.WRITER_PAINT_RESET -> paintResetPendingCell
+      RcRenderJournal.WRITER_ID_SCOPE -> idScopeCell
+      RcRenderJournal.WRITER_GLOBAL_INSERT_POINT -> globalInsertPointCell
+      RcRenderJournal.WRITER_CANVAS_CONTENTS -> Register(table, canvasContents.toList())
+      else -> error("Not a writer register: $table")
+    }
+
+  /** The features a document needs the header to name, written only once a part is copied. */
+  private val usedFeatures = RcJournaledSet<String>(RcRenderJournal.WRITER_FLAGS, ::recording)
+
+  private var customComponentsUsed: Boolean
+    get() = "custom" in usedFeatures
+    set(_) {
+      usedFeatures += "custom"
+    }
+
+  private var drawToBitmapUsed: Boolean
+    get() = "drawToBitmap" in usedFeatures
+    set(_) {
+      usedFeatures += "drawToBitmap"
+    }
+
+  private var shaderUsed: Boolean
+    get() = "shader" in usedFeatures
+    set(_) {
+      usedFeatures += "shader"
+    }
+
+  private var mesh2DUsed: Boolean
+    get() = "mesh2D" in usedFeatures
+    set(_) {
+      usedFeatures += "mesh2D"
+    }
+
+  private var patternUsed: Boolean
+    get() = "pattern" in usedFeatures
+    set(_) {
+      usedFeatures += "pattern"
+    }
+
+  private var bitmapFontOnPathUsed: Boolean
+    get() = "bitmapFontOnPath" in usedFeatures
+    set(_) {
+      usedFeatures += "bitmapFontOnPath"
+    }
+
   private val bodyBuffer = RemoteWireBuffer()
   private var wire = bodyBuffer
 
@@ -108,25 +214,44 @@ private constructor(
 
   private class Target(val buffer: RemoteWireBuffer, val template: Boolean)
 
+  private fun canvasContentsChanged() {
+    recording()
+      ?.write(
+        RcRenderJournal.WRITER_CANVAS_CONTENTS,
+        RcRenderJournal.REGISTER,
+        canvasContents.toList(),
+      )
+  }
+
   /**
    * Where [globalBuffer] goes in the body: where the root starts, or where the first global section
    * began if that was earlier, as `RemoteComposeWriter.mInsertPoint`. -1 until one of them happens.
    */
-  private var globalInsertPoint = -1
+  private val globalInsertPointCell = Register(RcRenderJournal.WRITER_GLOBAL_INSERT_POINT, -1)
+  private var globalInsertPoint by globalInsertPointCell
   private var headerSize = 0
-  private var nextComponentId = -1
-  private var lastComponentId = -1
-  private var nextDataId = FirstDataId
-  private var paintResetPending = true
+  private val nextComponentIdCell = Register(RcRenderJournal.WRITER_NEXT_COMPONENT_ID, -1)
+  private var nextComponentId by nextComponentIdCell
+  private val lastComponentIdCell = Register(RcRenderJournal.WRITER_LAST_COMPONENT_ID, -1)
+  private var lastComponentId by lastComponentIdCell
+  private val nextDataIdCell = Register(RcRenderJournal.WRITER_NEXT_DATA_ID, FirstDataId)
+  private var nextDataId by nextDataIdCell
+  private val paintResetPendingCell = Register(RcRenderJournal.WRITER_PAINT_RESET, true)
+  private var paintResetPending by paintResetPendingCell
   // LOCAL PATCH (rc-players): keyed by [scoped], so under a data id scope a value is shared only
   // within its scope.
-  private val textIds = mutableMapOf<Any, Int>()
-  private val pathIds = mutableMapOf<Any, Int>()
-  private val namedIds = mutableMapOf<NamedKey, Int>()
-  private val textFromFloatIds = mutableMapOf<Any, Int>()
-  private val bitmapUrlIds = mutableMapOf<String, Int>()
-  private val inlineBitmapIds = mutableMapOf<List<Byte>, Int>()
-  private val componentValueIds = mutableMapOf<Long, Int>()
+  private val textIds = RcJournaledMap<Any, Int>(RcRenderJournal.WRITER_TEXT_IDS, ::recording)
+  private val pathIds = RcJournaledMap<Any, Int>(RcRenderJournal.WRITER_PATH_IDS, ::recording)
+  private val namedIds =
+    RcJournaledMap<NamedKey, Int>(RcRenderJournal.WRITER_NAMED_IDS, ::recording)
+  private val textFromFloatIds =
+    RcJournaledMap<Any, Int>(RcRenderJournal.WRITER_TEXT_FROM_FLOAT_IDS, ::recording)
+  private val bitmapUrlIds =
+    RcJournaledMap<String, Int>(RcRenderJournal.WRITER_BITMAP_URL_IDS, ::recording)
+  private val inlineBitmapIds =
+    RcJournaledMap<List<Byte>, Int>(RcRenderJournal.WRITER_INLINE_BITMAP_IDS, ::recording)
+  private val componentValueIds =
+    RcJournaledMap<Long, Int>(RcRenderJournal.WRITER_COMPONENT_VALUE_IDS, ::recording)
   private val patternDefinitions = mutableListOf<Pair<RemoteWireBuffer, Int>>()
 
   /**
@@ -173,10 +298,10 @@ private constructor(
   private val bodyScopes = mutableListOf<MutableSet<Int>>()
 
   /** The ids of every body that has ended: nothing declared from here on may read one. */
-  private val retiredIds = mutableSetOf<Int>()
+  private val retiredIds = RcJournaledSet<Int>(RcRenderJournal.WRITER_RETIRED_IDS, ::recording)
 
   /** Every id a declaration has been asked about ([inBody]): what has been read so far. */
-  private val readIds = mutableSetOf<Int>()
+  private val readIds = RcJournaledSet<Int>(RcRenderJournal.WRITER_READ_IDS, ::recording)
 
   /** The id [newId] gave out last, until the operation that defines it is written. */
   private var undefinedId = NoId
@@ -185,7 +310,7 @@ private constructor(
    * The ids declared with the document, not in a component: ahead of the root, or in a global
    * section. Every other id is a component's, defined where its component is written.
    */
-  private val documentIds = mutableSetOf<Int>()
+  private val documentIds = RcJournaledSet<Int>(RcRenderJournal.WRITER_DOCUMENT_IDS, ::recording)
 
   /**
    * Whether an id asked about ([inBody]) since the last operation was started is a component's:
@@ -229,9 +354,12 @@ private constructor(
   // into [KeyedDataIdFirst, KeyedDataIdEnd) and probed past collisions: a list item's values keep
   // their ids whatever is inserted before it, and a changed value keeps the id it had. Below 2^16,
   // as a colour expression's alpha and a bitmap font hold ids in 16 bits.
-  private var idScope = 0L
-  private val scopeOrdinals = HashMap<Long, Int>()
-  private val keyedIds = HashSet<Int>()
+  private val idScopeCell = Register(RcRenderJournal.WRITER_ID_SCOPE, 0L)
+  private var idScope by idScopeCell
+  private val scopeOrdinals =
+    RcJournaledMap<Long, Int>(RcRenderJournal.WRITER_SCOPE_ORDINALS, ::recording)
+  private val keyedIds =
+    RcJournaledSet<Int>(RcRenderJournal.WRITER_KEYED_IDS, ::recording, addReads = true)
 
   override fun dataIdScope(scope: Long) {
     idScope = scope
@@ -347,6 +475,7 @@ private constructor(
     if (apiLevel <= 7) {
       operation(LayoutCanvasContent)
       canvasContents.addLast(canvasId to resolveComponentId(-1))
+      canvasContentsChanged()
       wire.writeInt(lastComponentId)
     }
     canvasDepth++
@@ -356,6 +485,7 @@ private constructor(
     canvasDepth--
     if (apiLevel <= 7) {
       canvasContents.removeLast()
+      canvasContentsChanged()
       containerEnd()
     }
     endLayout()
@@ -898,6 +1028,7 @@ private constructor(
     val id = reservedId()
     val parameterIds = IntArray(args.size) { reservedId() }
     parameterIds.forEachIndexed { index, parameterId -> args[index] = Utils.asNan(parameterId) }
+    recording()?.uncacheable("a function")
     functionScopes += FunctionScope(snapshotCaches())
     checkSupported(FunctionDefine)
     wire = target()
@@ -1004,6 +1135,39 @@ private constructor(
     }
     targets.removeAt(targets.lastIndex)
     paintResetPending = true
+  }
+
+  /**
+   * LOCAL PATCH (rc-players): whether a part of the document can start or end here and be copied as
+   * bytes (`RcRenderJournal`): nothing is open but components and canvases, so what the part writes
+   * is in the body and the global section, in order.
+   */
+  public val atPartBoundary: Boolean
+    get() =
+      targets.isEmpty() &&
+        bodyScopes.isEmpty() &&
+        functionScopes.isEmpty() &&
+        patternDefinitions.isEmpty() &&
+        undefinedId == NoId &&
+        !readsComponentId &&
+        wire === bodyBuffer
+
+  /** LOCAL PATCH (rc-players): how many bytes the body and the global section hold. */
+  public val partMark: Long
+    get() = (bodyBuffer.size.toLong() shl 32) or globalBuffer.size.toLong()
+
+  /** LOCAL PATCH (rc-players): what was written to the body and the global section since [mark]. */
+  public fun bytesSince(mark: Long): Pair<ByteArray, ByteArray> =
+    bodyBuffer.copyRange((mark ushr 32).toInt()) to globalBuffer.copyRange(mark.toInt())
+
+  /**
+   * LOCAL PATCH (rc-players): writes a part's bytes again ([bytesSince]), after its effects were
+   * applied (`RcRenderJournal.replay`).
+   */
+  public fun writePart(body: ByteArray, global: ByteArray) {
+    check(atPartBoundary) { "A part is written only where one can start" }
+    bodyBuffer.writeBytes(body)
+    globalBuffer.writeBytes(global)
   }
 
   /** Where an operation written now goes. */
@@ -2264,6 +2428,12 @@ private constructor(
    * read either.
    */
   private fun valueComponentId(componentId: Int): Int {
+    recording()
+      ?.read(
+        RcRenderJournal.WRITER_CANVAS_CONTENTS,
+        RcRenderJournal.REGISTER,
+        canvasContents.toList(),
+      )
     val (canvas, content) = canvasContents.lastOrNull() ?: return componentId
     return if (componentId == canvas) content else componentId
   }
@@ -2366,6 +2536,7 @@ private constructor(
    * cannot be moved. Better to fail here than to write a body that reads an id nothing binds.
    */
   private fun openBody(ids: MutableSet<Int>) {
+    recording()?.uncacheable("a loop, pattern or for-each body")
     val early = ids.filter { it in readIds }
     check(early.isEmpty()) {
       "Something that reads $early was declared before its body was opened. What a pattern, " +

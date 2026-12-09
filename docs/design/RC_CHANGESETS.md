@@ -129,9 +129,15 @@ How far it has come, a step at a time (each a PR on #1088):
    did not change without comparing them, and derives no remap. The creator still renders every
    version whole to find the bytes of what did change; a changeset is checked against it before it
    is sent.
-4. **Next: no whole document.** Each node keeps its operations' span and bytes, only changed nodes
-   render again, and the session writes the changeset itself, as above: the first version is the
-   only whole document the creator ever writes.
+4. **A clean component copies its bytes** (#1114). A session with `reuseUnchangedComponents`
+   records what each keyed node wrote, its bytes and the shared state it read and wrote (id
+   counters, dedup caches, named variables, component tokens, the paint last sent). A node whose
+   subtree did not change copies its bytes when what it read still holds, so a version costs the
+   changed nodes' renders. It still writes a whole document, which the stream then derives against.
+   `RemoteDocumentSessionReuseTest` checks the copied document is byte for byte the one rendering
+   everything writes.
+5. **Next: no whole document.** The session writes the changeset straight from the parts, as
+   above: the first version is the only whole document the creator ever writes.
 
 ### Derived from two documents (today)
 

@@ -61,6 +61,12 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
     // them after each render.
     var changed: Boolean = true
 
+    // LOCAL PATCH (rc-players): whether this node or one below it changed, worked out at the start
+    // of a render that copies what did not change; and what this node's last render wrote, to copy.
+    // See [RemoteDocumentSession.reuseUnchangedComponents].
+    var subtreeChanged: Boolean = true
+    var part: RenderedPart? = null
+
     // LOCAL PATCH (rc-players): whether the writer follows this component with a content section
     // (`LayoutContent`); every layout does, an image does not.
     protected open val writesContentSection: Boolean = true
@@ -188,17 +194,27 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
 }
 
 // LOCAL PATCH (rc-players): renders [node] as the canvas's rendering node, so what its render reads
-// is its own.
+// is its own; under its own data id scope, so the ids of what it declares do not depend on its
+// siblings; and through the canvas's [RemoteCanvas.parts], which copies what it wrote last time
+// when nothing it depends on changed.
 private fun RemoteCanvas.renderAs(
     node: RemoteComposeNode,
     creationState: RemoteComposeCreationState,
 ) {
     val owner = renderingNode
     renderingNode = node
+    val keyed = node.compositeKey != 0L
+    if (keyed) creationState.dataIdScope(node.compositeKey)
     try {
-        node.render(creationState, this)
+        val parts = parts
+        if (parts != null) {
+            parts.render(node) { node.render(creationState, this) }
+        } else {
+            node.render(creationState, this)
+        }
     } finally {
         renderingNode = owner
+        if (keyed) creationState.dataIdScope(owner?.compositeKey ?: 0L)
     }
 }
 
@@ -212,7 +228,14 @@ internal class RemoteRootNode : RemoteComposeNode() {
         // first did: upstream's tokens keep it, and a later render writes those values earlier in
         // their component. What composition requested is kept.
         val requested = HashMap<RemoteComponentToken, Int>()
-        forEachNode { node -> node.componentToken?.let { requested[it] = it.saveRequested() } }
+        forEachNode { node ->
+            node.componentToken?.let {
+                requested[it] = it.saveRequested()
+                // LOCAL PATCH (rc-players): what is requested of it is reported; see
+                // `RemoteComponentToken.observer`.
+                it.observer = creationState.tokenObserver
+            }
+        }
         try {
             // KMP (rc-players): written through a `WriterOp`, where upstream calls `document`
             // here.

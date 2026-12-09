@@ -21,6 +21,7 @@ import androidx.annotation.RestrictTo
 import ee.schimke.composeai.rccreation.common.ConditionalOperations
 import ee.schimke.composeai.rccreation.common.DrawTextOnCircle
 import ee.schimke.composeai.rccreation.common.PaintBundle
+import ee.schimke.composeai.rccreation.common.RcRenderJournal
 import ee.schimke.composeai.rccreation.compose.capture.CanvasOp
 import ee.schimke.composeai.rccreation.compose.capture.CanvasOperationBuffer
 import ee.schimke.composeai.rccreation.compose.capture.PaintBundleWriter
@@ -83,6 +84,15 @@ public class RemoteCanvas(
     // [RemoteDocumentSession.changedGroups].
     internal var renderingNode: RemoteComposeNode? = null
 
+    // LOCAL PATCH (rc-players): renders each node, copying what it wrote last time when it can; see
+    // [RemoteDocumentSession.reuseUnchangedComponents]. Null renders every node.
+    internal var parts: RenderedPart.Renderer? = null
+
+    // LOCAL PATCH (rc-players): whether nothing is recorded and not yet written, so that what is
+    // written next is the next node's.
+    internal val flushed: Boolean
+        get() = buffer.isEmpty
+
     internal val buffer: CanvasOperationBuffer = CanvasOperationBuffer(enableOptimizations)
 
     private var forceSendingPaint: Boolean = false
@@ -96,6 +106,60 @@ public class RemoteCanvas(
     private var paintLost: Boolean = false
 
     private var currentDrawToBitmapId: Int = 0
+
+    // LOCAL PATCH (rc-players): the paint the player was last sent ([tracker], [lastPaint]) and
+    // whether the next one is sent whole ([forceSendingPaint], [paintLost]) carry from one
+    // component's drawing to the next: a recorded part of a render (`RcRenderJournal`) reads them
+    // where it relies on them and leaves them for what follows.
+    private val paintOwner =
+        object : RcRenderJournal.Owner {
+            override fun current(table: Int, key: Any?): Any? =
+                if (table == RcRenderJournal.CANVAS_PAINT) sentPaint() else paintFlags()
+
+            override fun apply(table: Int, key: Any?, value: Any?) {
+                if (table == RcRenderJournal.CANVAS_PAINT) {
+                    val (saved, paint) = value as Pair<*, *>
+                    tracker.restore(saved as PaintTracker.Saved)
+                    lastPaint = paint as RemotePaint?
+                } else {
+                    val (force, lost) = value as Pair<*, *>
+                    forceSendingPaint = force as Boolean
+                    paintLost = lost as Boolean
+                }
+            }
+        }
+
+    init {
+        creationState.journal?.register(
+            paintOwner,
+            RcRenderJournal.CANVAS_PAINT,
+            RcRenderJournal.CANVAS_PAINT_FLAGS,
+        )
+    }
+
+    private fun recordingPaint(): RcRenderJournal? = creationState.journal?.takeIf { it.recording }
+
+    private fun sentPaint(): Pair<PaintTracker.Saved, RemotePaint?> = tracker.save() to lastPaint
+
+    private fun paintFlags(): Pair<Boolean, Boolean> = forceSendingPaint to paintLost
+
+    private fun readSentPaint(value: Pair<PaintTracker.Saved, RemotePaint?>? = null) {
+        recordingPaint()?.let {
+            it.read(RcRenderJournal.CANVAS_PAINT, RcRenderJournal.REGISTER, value ?: sentPaint())
+        }
+    }
+
+    private fun readPaintFlags() {
+        recordingPaint()
+            ?.read(RcRenderJournal.CANVAS_PAINT_FLAGS, RcRenderJournal.REGISTER, paintFlags())
+    }
+
+    private fun wrotePaint() {
+        recordingPaint()?.let {
+            it.write(RcRenderJournal.CANVAS_PAINT, RcRenderJournal.REGISTER, sentPaint())
+            it.write(RcRenderJournal.CANVAS_PAINT_FLAGS, RcRenderJournal.REGISTER, paintFlags())
+        }
+    }
 
     public val drawScope: RemoteDrawScope = RemoteDrawScope(this)
     internal val remote: RemoteAccess = RemoteAccess(drawScope)
@@ -124,6 +188,16 @@ public class RemoteCanvas(
     // outside a draw (a paint has no place among a component's modifiers): `usePaintInternal`
     // then sends it. Upstream's tracker is not told.
     private fun paintWrittenOutsideTracker() {
+        readSentPaint()
+        readPaintFlags()
+        try {
+            paintWrittenOutsideTrackerInternal()
+        } finally {
+            wrotePaint()
+        }
+    }
+
+    private fun paintWrittenOutsideTrackerInternal() {
         // A component's content began since the last paint: the player has no paint of ours.
         if (document.checkAndClearForceSendingNewPaint()) lastPaint = null
         forceSendingPaint = true
@@ -189,25 +263,40 @@ public class RemoteCanvas(
     }
 
     internal fun usePaintInternal(paint: RemotePaint?) {
+        readPaintFlags()
+        try {
+            usePaintTracked(paint)
+        } finally {
+            wrotePaint()
+        }
+    }
+
+    private fun usePaintTracked(paint: RemotePaint?) {
         if (paint == null) {
             // LOCAL PATCH (rc-players): a draw that inherits its paint, after a measurement written
             // outside any draw: the paint it inherits is sent again, unless a component's content
             // began since. See `paintWrittenOutsideTracker`.
             if (paintLost) {
+                readSentPaint()
                 paintLost = false
                 if (document.checkAndClearForceSendingNewPaint()) lastPaint = null
-                usePaintInternal(lastPaint)
+                usePaintTracked(lastPaint)
             }
             return
         }
 
+        // LOCAL PATCH (rc-players): what the player was sent, before this paint replaces it.
+        val prior = recordingPaint()?.let { sentPaint() }
         // LOCAL PATCH (rc-players): see `paintWrittenOutsideTracker`.
         lastPaint = paint
         paintLost = false
         applyingPaint = true
         var paintBundle = PaintBundle()
 
-        tracker.reset(forceSendingPaint || document.checkAndClearForceSendingNewPaint())
+        val whole = forceSendingPaint || document.checkAndClearForceSendingNewPaint()
+        // Sent as a delta, it depends on what the player was sent last.
+        if (!whole) readSentPaint(prior)
+        tracker.reset(whole)
         tracker.updateWithPaint(paint, PaintBundleWriter(paintBundle), creationState)
         // LOCAL PATCH (rc-players): a property of this paint was a measurement, written with its
         // own paint while this one was worked out. Worked out again, whole: the measurement is
