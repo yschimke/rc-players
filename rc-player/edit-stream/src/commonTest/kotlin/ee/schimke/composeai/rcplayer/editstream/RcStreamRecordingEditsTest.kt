@@ -175,6 +175,25 @@ class RcStreamRecordingEditsTest {
   }
 
   @Test
+  fun aTrimDropsATrackAnnotationAfterItsEnd() {
+    val original = RcStreamRecording.read(source())
+    // The dialog (3 s to 5 s) has a note from 4.5 s; the window ends at 4 s, before the dialog
+    // does.
+    val annotated =
+      RcStreamRecording.read(
+        original.edit {
+          annotate(
+            4_500_000,
+            RcRecordingAnnotation(RcRecordingAnnotation.BOX, SECOND, 0f, 0f, 1f, 1f),
+            track = 2,
+          )
+        },
+      )
+    val trimmed = RcStreamRecording.read(annotated.edit { trim(0, 4 * SECOND) })
+    assertTrue(trimmed.tracks[1].annotations.isEmpty())
+  }
+
+  @Test
   fun aTrackEndedBeforeTheWindowIsDropped() {
     val original = RcStreamRecording.read(source())
     val trimmed = RcStreamRecording.read(original.edit { trim(5 * SECOND) })

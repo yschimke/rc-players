@@ -193,7 +193,8 @@ private class RcRecordingRewrite(
     val annotations =
       track.annotations + editor.annotations.filter { it.first == track.id }.map { it.second }
     for (annotation in annotations) {
-      clip(annotation, opened, ended ?: to)?.let { (micros, value) ->
+      // Within the track's time on screen and the window both.
+      clip(annotation, opened, minOf(ended ?: to, to))?.let { (micros, value) ->
         items += Item(micros) { output!!.annotate(it, scaled(micros, value)) }
       }
     }

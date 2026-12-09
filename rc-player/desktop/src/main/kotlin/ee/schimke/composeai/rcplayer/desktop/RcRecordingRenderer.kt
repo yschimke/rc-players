@@ -1,6 +1,7 @@
 package ee.schimke.composeai.rcplayer.desktop
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
@@ -9,6 +10,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.Density
+import ee.schimke.composeai.rcplayer.compose.LocalRcAnimationClock
+import ee.schimke.composeai.rcplayer.compose.RcAnimationClock
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcImageLoader
 import ee.schimke.composeai.rcplayer.compose.RcPlayerTheme
@@ -145,14 +148,23 @@ internal class RcRecordingRenderer(
     private val document = mutableStateOf<RcDocument?>(null)
     private var shownIndex = -1
     private var lastNanos = 0L
+    /**
+     * The document's animation time, the recording's time since the track's first version: the
+     * player would otherwise count from its first frame, so a frame asked for at 5 s alone would
+     * show its animations at 0 rather than as a video's frame there does.
+     */
+    private var animationSeconds = 0f
+    private val clock = RcAnimationClock { animationSeconds }
     private val scene: ImageComposeScene by lazy {
       ImageComposeScene(
         width = bounds.width,
         height = bounds.height,
         density = Density(first?.header?.density?.takeIf { it > 0f } ?: 1f),
       ) {
-        document.value?.let {
-          RcComposePlayer(it, images, Modifier.fillMaxSize(), theme = theme)
+        CompositionLocalProvider(LocalRcAnimationClock provides clock) {
+          document.value?.let {
+            RcComposePlayer(it, images, Modifier.fillMaxSize(), theme = theme)
+          }
         }
       }
     }
@@ -162,6 +174,7 @@ internal class RcRecordingRenderer(
       // A scene's clock only goes forward; a seek back keeps it running from where it was.
       val nanos = max(lastNanos + 1, (micros - (track.startMicros ?: 0)) * 1_000)
       lastNanos = nanos
+      animationSeconds = (micros - (track.startMicros ?: 0)).coerceAtLeast(0) / 1_000_000f
       if (index != shownIndex) {
         document.value = decode(versions[index].value)
         Snapshot.sendApplyNotifications()
@@ -395,7 +408,8 @@ internal class RcRecordingRenderer(
       }
 
   private fun drawToasts(g: Graphics2D, toasts: List<String>) {
-    var y = canvas.height - 24
+    // Over the bottom of what is shown, so a crop keeps them.
+    var y = viewport.y + viewport.height - 24
     for (text in toasts.distinct().takeLast(4).reversed()) {
       y -=
         pill(g, text, viewportLeft() + 16, y, Color(0x30, 0x30, 0x30), Color.WHITE, bottom = true)
