@@ -32,6 +32,8 @@ dependencies {
   implementation(project(":rc-player-runtime"))
   // `--to-kotlin` and `--to-uid`.
   implementation(project(":rc-player-edit"))
+  // `--rcrec`: recordings of RC streams.
+  implementation(project(":rc-player-edit-stream"))
 
   @Suppress("DEPRECATION") implementation(compose.desktop.currentOs)
   @Suppress("DEPRECATION") implementation(compose.runtime)
