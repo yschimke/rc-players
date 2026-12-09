@@ -92,11 +92,16 @@ class RcAtprotoCardTest {
   private fun hash(bytes: ByteArray) = RcWireIndex.of(bytes).contentHash64.toULong()
 
   /** The JSON a PDS stores for the card, as `ee.schimke.rc.card` defines it. */
-  private fun record(templateHash: ULong, changeset: ByteArray, fallback: String): String {
+  private fun record(
+    templateHash: ULong,
+    changeset: ByteArray,
+    cardHash: ULong,
+    fallback: String,
+  ): String {
     val bytes = Base64.getEncoder().withoutPadding().encodeToString(changeset)
     return """{"${'$'}type":"ee.schimke.rc.card",""" +
       """"template":{"uri":"https://rc.example/t/poll4.rc","hash":"$templateHash"},""" +
-      """"changeset":{"${'$'}bytes":"$bytes"},""" +
+      """"changeset":{"${'$'}bytes":"$bytes"},"hash":"$cardHash",""" +
       """"text":"$fallback","createdAt":"2026-12-09T12:00:00Z"}"""
   }
 
@@ -123,7 +128,7 @@ class RcAtprotoCardTest {
       // A reader holding the template makes the card byte for byte.
       assertContentEquals(card, RcChangeset.apply(templateBytes, changeset))
       assertTrue(texts(card).containsAll(listOf(poll.question) + poll.options))
-      val json = record(hash(templateBytes), changeset, poll.question)
+      val json = record(hash(templateBytes), changeset, hash(card), poll.question)
       println(
         "%-32s card %5d B  changeset %4d B  record JSON %4d B"
           .format(poll.question, card.size, changeset.size, json.length),

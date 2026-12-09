@@ -31,9 +31,9 @@ a player draws in the timeline. Three things make the changeset encoding
 
 | card | document | changeset from the template | record JSON (changeset as base64) |
 |---|---:|---:|---:|
-| Lunch today? | 844 B | 116 B | 347 B |
-| Which player should ship next? | 887 B | 159 B | 422 B |
-| Best season for a run? | 856 B | 128 B | 373 B |
+| Lunch today? | 844 B | 116 B | 377 B |
+| Which player should ship next? | 887 B | 159 B | 452 B |
+| Best season for a run? | 856 B | 128 B | 402 B |
 
 A PDS stores records as CBOR, so a stored changeset costs its own bytes rather than their base64
 form. A card is about the size of its text. A changeset names the document it makes by length and
