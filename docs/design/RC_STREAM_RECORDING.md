@@ -28,6 +28,7 @@ payload := a stream message (Start, Document, Changeset, End, Display, Event), b
          | 0x83 Marker   string label
          | 0x84 Index    count, (varint track, varint micros, varint offset, u64 version)*
          | 0x85 Input    u8 kind, its fields (below)
+         | 0x86 Annotation u8 kind, varint duration, f32 x, y, width, height, u32 color, string text
 trailer := u64 offset-of-the-index-record, 'R' 'C' 'R' 'I' 'D' 'X' 00 01
 ```
 
@@ -58,7 +59,9 @@ from 0x41): a reader skips a type it does not know.
 - **Meta** comes first on each track. The recording's: `title`, `source` (what made it), `device`,
   `startedAt` (ISO 8601). A track's: `title`; `bounds`, as `left,top,width,height` in the
   recording's pixels, for documents laid out together (a dialog over its screen), each shown on its
-  own without one; and `z`, larger on top where they overlap. Anything else as strings.
+  own without one; and `z`, larger on top where they overlap. The recording's `viewport`, also
+  `left,top,width,height` in its pixels, is the part a player shows: a crop that leaves every
+  document whole. Anything else as strings.
 - **Assets.** A document may name an image by URL (the simulator's are addressed by their SHA-256,
   and expire with the session). The recorder keeps each URL's bytes once, for every track, before
   the first version that names it, and a player takes a URL from the recording's assets before
@@ -85,6 +88,14 @@ from 0x41): a reader skips a type it does not know.
   - **Moves are thinned**: one pointer's moves less than `moveIntervalMicros` (8 ms) after its last
     kept one (or its down) are dropped. Its down and up are always kept, so a drag starts and ends
     where it did.
+- **Annotations** are notes drawn over the recording for a while: from their record's time for
+  `duration` microseconds, a box (1), a spotlight that dims everything else (2, `highlight`), an
+  arrow from (`x`, `y`) by (`width`, `height`) (3), a caption at (`x`, `y`) (4, `label`), or the area
+  pixelated (5, `blur`), with an optional caption `text` and an ARGB `color`. On a document's track
+  they are in its coordinates and move with it, and go when it ends; on track 0, in the
+  recording's pixels. Like input, they change nothing a player shows of the documents: a player
+  draws them over the documents or skips them, and a reader skips a kind it does not know. A
+  `blur` hides what is under it in what a player draws; the document's own bytes still hold it.
 - **The index** lists each keyframe's track, time, record offset and version hash, and the trailer
   points at it from the file's end, so a player seeks without reading every record.
 
@@ -112,6 +123,18 @@ A player plays one by feeding each track's `downstream` to a stream receiver of 
 message's time, as `RcStreamPlayer` (CMP) takes a live stream, adding it at its first version and
 removing it at its `End`; seeking starts a new receiver per shown track at its keyframe.
 
+`RcStreamRecording.edit { … }` writes a new recording from one: `trim(from, to)` keeps a window,
+each document shown at its start opening there with the version it showed (a keyframe);
+`squeezeIdle(maxGap)` cuts every stretch longer than `maxGap` in which nothing is recorded (no
+version, input, marker or note) down to it, which also shortens a long pause in which the person
+was reading; `withholdText()` and `dropInput()` redact what the person did; `crop(…)` sets the
+viewport; and `marker` and `annotate` add to it. Every time given is the source's, so a time read
+off a player's timeline is the one to give whatever else the edit does. The documents' versions are
+recorded again, so the new file's keyframes, changesets and index are a recorder's own and every
+version still checks against its hash. `Track.versions()` is every version of a track in one pass.
+`RcStreamRecordingEditsTest` trims, squeezes, redacts, crops and annotates a recording of a screen
+and a dialog and reads each back.
+
 `RcStreamRecordingTest` records 70 versions with an image, a rotation, a tap and a marker, and
 reads every version back at its time, checks that the index names each keyframe's record, plays a
 file cut short to its last whole record, and refuses a file that is not a recording. It also
@@ -121,6 +144,35 @@ records a drag, a scroll, keys and text beside a document's versions, checks tha
 are thinned with its ends kept, that typed text is withheld unless kept, and that none of it
 changes what is shown.
 
+## Tools
+
+The Linux viewer (`rc-player/desktop`) edits and draws recordings from the command line, its
+`--rcrec` commands ([`renders/rcrec-tools/`](../../renders/rcrec-tools/) shows them on the demo):
+
+| Command | What it does |
+|---|---|
+| `info <in>` | Its meta, each track's time on screen, versions (keyframes and changesets), input, events and notes, and its markers. |
+| `demo <out>` | Writes a nine-second recording of a shop screen, a dialog over it, taps, a drag, typed text and a wait, to try the rest on. |
+| `trim <in> <out> <from> [to]` | `trim`. |
+| `squeeze <in> <out> <max-gap>` | `squeezeIdle`: a capture's waits cut out. |
+| `redact <in> <out> [--drop-input]` | `withholdText`, or `dropInput`. |
+| `crop <in> <out> <l,t,w,h>` | `crop`: the viewport. |
+| `annotate <in> <out> --add kind=… at=… for=… rect=x,y,w,h [track=n] [color=#rrggbb] [text=…] --marker at=… text=…` | Notes and markers, any number. |
+| `frame <in> <time> <out.png>` | One frame. |
+| `sheet <in> <out.png> [--frames n] [--width px]` | Frames spread over it, each captioned with its time. |
+| `video <in> <out.mp4\|.webm\|.gif\|dir/> [--fps n] [--scale f] [--speed f]` | A video through `ffmpeg` on the `PATH`, or PNG frames to a directory. |
+| `extract <in> <time> <dir>` | Each document shown then, as a `.rc` for the viewer, `--dump` or the inspector. |
+
+Times are `1.5`, `1.5s`, `1500ms` or `00:01.5`. `frame`, `sheet` and `video` play each document in
+a headless CMP scene of its own at its bounds, its clock following the recording's (so a
+document's own animations play), stack them by `z` over a dark backdrop, draw the overlays and
+crop to the viewport (or `--crop`). The overlays, each turned off by its flag: input
+(`--no-input`: a ring where a pointer went down or up, a dot and a trail while it is held, an arrow
+for a scroll, a toast for a key or typed text, saying when it was withheld), annotations
+(`--no-annotations`), the documents' `Event`s and `Display` changes as toasts (`--no-events`), the
+latest marker as a chapter title (`--no-markers`), and the time (`--timecode`, off by default).
+Images come from the recording's assets.
+
 ## Next
 
 - **The simulator** records a screen: a one-way sender of the display's stream source writes to a
@@ -129,4 +181,8 @@ changes what is shown.
   watch beside its phone) are tracks of the one recording. The viewer's input (its control channel's taps, keys
   and rotary) goes to each track's `input`, and a replay command drives a session with it.
 - **Players**: a scrubber in the web viewer and the CMP player (`RcStreamPlayer` fed from a
-  recording), and Swift once its stream replay lands.
+  recording), and Swift once its stream replay lands; each draws the input and annotations the
+  way `--rcrec video` does, with markers on its timeline.
+- **More edits**: `concat` (recordings one after another, their tracks numbered on), `speed` over a
+  window (a slow-motion replay of a tap), a track's `split` to a recording of its own, and the
+  version-to-version `--diff` of a track as a log beside the video.

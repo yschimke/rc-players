@@ -1,0 +1,188 @@
+package ee.schimke.composeai.rcplayer.editstream
+
+import ee.schimke.composeai.rcplayer.editstream.RcStreamRecording.Timed
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcDrawText
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcVersion
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** `RcStreamRecording.edit`: trim, squeeze, redact, crop and annotate a `.rcrec`. */
+class RcStreamRecordingEditsTest {
+  private fun document(text: String): ByteArray =
+    RcDocumentCodec.encode(
+      RcDocument(
+        RcHeader(RcVersion(1, 1, 0)),
+        listOf(
+          RcTextData(42, text),
+          RcDrawText(
+            42,
+            0,
+            text.length,
+            0,
+            text.length,
+            RcFloatWord.literal(0f),
+            RcFloatWord.literal(10f),
+            false,
+          ),
+        ),
+      ),
+    )
+
+  /**
+   * A screen with a version every second for 10 s, a dialog from 3 s to 5 s, a tap at 2.5 s, typed
+   * text at 6 s, a marker at 4 s, nothing at all from 6 s to 9 s but the screen's versions… and an
+   * annotation on the screen from 1 s for 2 s.
+   */
+  private fun source(): ByteArray {
+    val out = ArrayList<Byte>()
+    val recorder =
+      RcStreamRecorder(
+        sink = { out.addAll(it.toList()) },
+        meta = mapOf(RcStreamRecordingFormat.META_TITLE to "Demo"),
+        keepText = true,
+      )
+    val screen = recorder.track(0, mapOf(RcStreamRecordingFormat.META_TITLE to "Screen"))
+    var dialog: RcStreamRecorder.Track? = null
+    for (second in 0..6) {
+      val micros = second * SECOND
+      screen.version(micros, document("Screen $second"))
+      if (second == 1) {
+        screen.annotate(
+          micros,
+          RcRecordingAnnotation(RcRecordingAnnotation.BOX, 2 * SECOND, 1f, 2f, 3f, 4f),
+        )
+      }
+      if (second == 2) {
+        screen.input(micros + SECOND / 2, RcRecordedInput.Pointer(1, 0, 5f, 6f))
+        screen.input(micros + SECOND / 2 + 1, RcRecordedInput.Pointer(3, 0, 5f, 6f))
+      }
+      if (second == 3) {
+        dialog = recorder.track(micros, mapOf(RcStreamRecordingFormat.META_BOUNDS to "0,0,10,10"))
+        dialog.version(micros, document("Dialog"))
+      }
+      if (second == 4) recorder.marker(micros, "four")
+      if (second == 5) dialog!!.end(micros)
+      if (second == 6) screen.input(micros, RcRecordedInput.Text("secret"))
+    }
+    // Nothing more until 9 s, then one last version.
+    screen.version(9 * SECOND, document("Screen 9"))
+    recorder.finish(10 * SECOND)
+    return out.toByteArray()
+  }
+
+  @Test
+  fun trimKeepsTheWindowAndOpensWithWhatWasShown() {
+    val original = RcStreamRecording.read(source())
+    val trimmed = RcStreamRecording.read(original.edit { trim(3_500_000, 7 * SECOND) })
+    assertTrue(trimmed.complete)
+    assertEquals(3_500_000, trimmed.durationMicros)
+    assertEquals("Demo", trimmed.meta[RcStreamRecordingFormat.META_TITLE])
+    val (screen, dialog) = trimmed.tracks
+    // Shown at 3.5 s: the screen's version of 3 s, now at 0.
+    assertContentEquals(original.tracks[0].versionAt(3_500_000), screen.versionAt(0))
+    for (micros in listOf(4, 5, 6).map { it * SECOND }) {
+      assertContentEquals(
+        original.tracks[0].versionAt(micros),
+        screen.versionAt(micros - 3_500_000),
+      )
+    }
+    // The dialog, shown from 3 s to 5 s, now from 0 to 1.5 s.
+    assertEquals(0L, dialog.startMicros)
+    assertEquals(1_500_000L, dialog.endMicros)
+    assertEquals("0,0,10,10", dialog.meta[RcStreamRecordingFormat.META_BOUNDS])
+    assertEquals(listOf(Timed(500_000L, "four")), trimmed.markers)
+    // The tap at 2.5 s is cut; the text at 6 s is kept.
+    assertEquals(listOf(Timed(2_500_000L, RcRecordedInput.Text("secret"))), screen.inputs)
+    // The annotation (1 s to 3 s) is outside it.
+    assertTrue(screen.annotations.isEmpty())
+  }
+
+  @Test
+  fun aTrimCutsAnAnnotationThatCrossesItsStart() {
+    val original = RcStreamRecording.read(source())
+    val trimmed = RcStreamRecording.read(original.edit { trim(2 * SECOND) })
+    val annotation = trimmed.tracks[0].annotations.single()
+    assertEquals(0L, annotation.micros)
+    assertEquals(SECOND, annotation.value.durationMicros)
+    assertEquals(1f, annotation.value.x)
+  }
+
+  @Test
+  fun squeezeCutsTheWaitsAndKeepsEveryVersion() {
+    val original = RcStreamRecording.read(source())
+    val squeezed = RcStreamRecording.read(original.edit { squeezeIdle(SECOND / 2) })
+    // Every gap was at least half a second: ten seconds of them, at most ~0.5 s each.
+    assertTrue(squeezed.durationMicros < 6 * SECOND, "${squeezed.durationMicros}")
+    val before = original.tracks[0].versions().map { it.value }
+    val after = squeezed.tracks[0].versions().map { it.value }
+    assertEquals(before.size, after.size)
+    before.zip(after).forEach { (a, b) -> assertContentEquals(a, b) }
+    // The tap's down and up, a microsecond apart, stay a microsecond apart.
+    val (down, up) = squeezed.tracks[0].inputs.filter { it.value is RcRecordedInput.Pointer }
+    assertEquals(1L, up.micros - down.micros)
+  }
+
+  @Test
+  fun redactionWithholdsTextOrDropsInput() {
+    val original = RcStreamRecording.read(source())
+    val withheld = RcStreamRecording.read(original.edit { withholdText() })
+    assertEquals(
+      RcRecordedInput.Text(null, 6),
+      withheld.tracks[0].inputs.last().value,
+      "its length and time are kept",
+    )
+    assertEquals(3, withheld.tracks[0].inputs.size)
+    val dropped = RcStreamRecording.read(original.edit { dropInput() })
+    assertTrue(dropped.tracks.all { it.inputs.isEmpty() })
+    assertEquals(original.tracks[0].versions().size, dropped.tracks[0].versions().size)
+  }
+
+  @Test
+  fun cropAndAnnotationsAreAddedInTheSourceTimes() {
+    val original = RcStreamRecording.read(source())
+    val edited =
+      RcStreamRecording.read(
+        original.edit {
+          trim(SECOND)
+          crop(0, 0, 100, 50)
+          marker(2 * SECOND, "two")
+          annotate(
+            3 * SECOND,
+            RcRecordingAnnotation(RcRecordingAnnotation.HIGHLIGHT, SECOND, 0f, 0f, 5f, 5f),
+            track = 2,
+          )
+          annotate(
+            4 * SECOND,
+            RcRecordingAnnotation(RcRecordingAnnotation.LABEL, SECOND, 0f, 0f, 0f, 0f, text = "Hi"),
+          )
+        },
+      )
+    assertEquals("0,0,100,50", edited.meta[RcStreamRecordingFormat.META_VIEWPORT])
+    assertEquals(listOf(Timed(SECOND, "two"), Timed(3 * SECOND, "four")), edited.markers)
+    val highlight = edited.tracks[1].annotations.single()
+    assertEquals(2 * SECOND, highlight.micros)
+    assertEquals(RcRecordingAnnotation.HIGHLIGHT, highlight.value.kind)
+    val label = edited.annotations.single()
+    assertEquals(Timed(3 * SECOND, "Hi"), Timed(label.micros, label.value.text))
+  }
+
+  @Test
+  fun aTrackEndedBeforeTheWindowIsDropped() {
+    val original = RcStreamRecording.read(source())
+    val trimmed = RcStreamRecording.read(original.edit { trim(5 * SECOND) })
+    assertEquals(1, trimmed.tracks.size)
+    assertNull(trimmed.tracks[0].endMicros)
+  }
+
+  private companion object {
+    const val SECOND = 1_000_000L
+  }
+}

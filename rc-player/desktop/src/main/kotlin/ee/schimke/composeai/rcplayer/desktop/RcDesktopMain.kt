@@ -22,7 +22,9 @@ private val USAGE =
 """ +
     DECOMPILE_USAGE +
     "\n" +
-    STRUCTURE_USAGE
+    STRUCTURE_USAGE +
+    "\n" +
+    RCREC_USAGE
 
 /**
  * The Linux desktop viewer: the CMP player in a window, opening local `.rc` files.
@@ -30,7 +32,8 @@ private val USAGE =
  * `--render-png` draws one frame headless and exits, which is how the release job smoke-tests the
  * packaged app on a runner without a display. `--to-kotlin` and `--to-uid` turn a document back
  * into source: see [decompileCommand]. `--dump` and `--diff` print a document's structure and
- * explain what changed between two versions of one: see [dumpCommand] and [diffCommand].
+ * explain what changed between two versions of one: see [dumpCommand] and [diffCommand]. `--rcrec`
+ * edits and draws `.rcrec` recordings (trim, crop, annotate, video): see [rcrecCommand].
  */
 public fun main(args: Array<String>) {
   // `--offline` keeps the viewer off the network: `google:` families draw in the default face and
@@ -48,6 +51,7 @@ public fun main(args: Array<String>) {
     "--to-uid" -> exitProcess(decompileCommand(rest.drop(1), uid = true))
     "--dump" -> exitProcess(dumpCommand(rest.drop(1)))
     "--diff" -> exitProcess(diffCommand(rest.drop(1)))
+    "--rcrec" -> exitProcess(rcrecCommand(rest.drop(1)))
     else -> {
       if (rest.size > 1) {
         System.err.println(USAGE)

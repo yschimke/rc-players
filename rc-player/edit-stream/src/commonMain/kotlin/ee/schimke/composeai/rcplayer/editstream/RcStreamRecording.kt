@@ -20,6 +20,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
  *          | 0x83 Marker   (string label)
  *          | 0x84 Index    (count, (varint track, varint micros, varint offset, u64 version)*)
  *          | 0x85 Input    (u8 kind, fields): what the person did, for knowing what went on
+ *          | 0x86 Annotation (u8 kind, varint duration, f32 x, y, width, height, u32 color, string text)
  * trailer := u64 offset-of-the-index-record, 'R' 'C' 'R' 'I' 'D' 'X' 00 01
  * ```
  *
@@ -63,6 +64,7 @@ public object RcStreamRecordingFormat {
   public const val MARKER: Int = 0x83
   public const val INDEX: Int = 0x84
   public const val INPUT: Int = 0x85
+  public const val ANNOTATION: Int = 0x86
 
   /** Conventional meta keys, the recording's and a track's; any others may be added. */
   public const val META_TITLE: String = "title"
@@ -78,6 +80,13 @@ public object RcStreamRecordingFormat {
 
   /** A track's: its stacking order where documents overlap, larger on top (default 0). */
   public const val META_Z: String = "z"
+
+  /**
+   * The recording's: the part of it to show, as `left,top,width,height` in the recording's pixels
+   * (the space of the tracks' [bounds][META_BOUNDS], or a document's own pixels for tracks without
+   * them). A crop that keeps every document whole: a player shows only this rectangle.
+   */
+  public const val META_VIEWPORT: String = "viewport"
 }
 
 /**
@@ -179,6 +188,15 @@ public class RcStreamRecorder(
     }
 
     /**
+     * A note on this document from [micros] ([RcRecordingAnnotation]), in its coordinates. Changes
+     * nothing the recording shows of it.
+     */
+    public fun annotate(micros: Long, annotation: RcRecordingAnnotation) {
+      checkOpen()
+      record(micros, id, RcRecordingAnnotation.encode(annotation))
+    }
+
+    /**
      * The document goes away at [micros] (`End`, done): it is shown no more. A track not ended is
      * shown until the recording's end.
      */
@@ -246,6 +264,17 @@ public class RcStreamRecorder(
     record(micros, track, RcRecordedInput.encode(input, keepText))
     return true
   }
+
+  /**
+   * A note over the whole recording from [micros] ([RcRecordingAnnotation]), in the recording's
+   * pixels; see [Track.annotate] for one on a document.
+   */
+  public fun annotate(micros: Long, annotation: RcRecordingAnnotation): Unit =
+    record(
+      micros,
+      RcStreamRecordingFormat.RECORDING_TRACK,
+      RcRecordingAnnotation.encode(annotation),
+    )
 
   /** A label at [micros], for a player's timeline. */
   public fun marker(micros: Long, label: String): Unit =
@@ -341,6 +370,10 @@ private constructor(
   public val durationMicros: Long,
   /** Whether the file was finished: false for one cut short, played to its last whole record. */
   public val complete: Boolean,
+  /**
+   * Notes over the whole recording, in its pixels; each track has its own ([Track.annotations]).
+   */
+  public val annotations: List<Timed<RcRecordingAnnotation>> = emptyList(),
 ) {
   public data class Timed<out T>(val micros: Long, val value: T)
 
@@ -372,6 +405,8 @@ private constructor(
     /** The recording's end: a track with no `End` is shown up to and including it. */
     private val recordingEndMicros: Long,
     private val limits: RcWireLimits,
+    /** Notes on this document, in its coordinates, with the times they appear. */
+    public val annotations: List<Timed<RcRecordingAnnotation>> = emptyList(),
   ) {
     /** When its first version came: null for a track with none. */
     public val startMicros: Long? =
@@ -432,6 +467,31 @@ private constructor(
       }
       return shown
     }
+
+    /**
+     * Every version this track shows, in order, each with the time it came: the whole stream
+     * applied once, rather than [versionAt] from a keyframe for each.
+     */
+    public fun versions(): List<Timed<ByteArray>> {
+      val receiver = RcStreamReceiver(limits = limits, decode = false)
+      val versions = ArrayList<Timed<ByteArray>>()
+      for ((at, message) in messages) {
+        if (message !is Downstream) continue
+        val update = receiver.receive(message)
+        val expected =
+          when (message) {
+            is RcStreamMessage.Document -> message.to
+            is RcStreamMessage.Changeset -> message.to
+            else -> continue
+          }
+        val version = update.version
+        require(version != null && version.contentHash64 == expected) {
+          "Track $id's version at $at µs does not apply"
+        }
+        versions += Timed(at, version.bytes)
+      }
+      return versions
+    }
   }
 
   /** Every track's keyframes, in the file's order. */
@@ -472,6 +532,7 @@ private constructor(
         val messages = ArrayList<Timed<RcStreamMessage>>()
         val keyframes = ArrayList<Keyframe>()
         val inputs = ArrayList<Timed<RcRecordedInput>>()
+        val annotations = ArrayList<Timed<RcRecordingAnnotation>>()
         var endMicros: Long? = null
       }
 
@@ -480,6 +541,7 @@ private constructor(
       val assets = LinkedHashMap<String, Asset>()
       val markers = ArrayList<Timed<String>>()
       val inputs = ArrayList<Timed<RcRecordedInput>>()
+      val annotations = ArrayList<Timed<RcRecordingAnnotation>>()
       var micros = 0L
       var complete = false
       while (r.remaining > 0) {
@@ -517,6 +579,13 @@ private constructor(
               building.endMicros == null -> building.inputs += Timed(micros, input)
             }
           }
+          RcStreamRecordingFormat.ANNOTATION -> {
+            val annotation = Timed(micros, RcRecordingAnnotation.decode(payload))
+            when {
+              building == null -> annotations += annotation
+              building.endMicros == null -> building.annotations += annotation
+            }
+          }
           RcStreamRecordingFormat.INDEX -> {
             // Finished only once the trailer after the index is whole and names it: a recorder
             // that stopped between the two left a file cut short, which plays all the same.
@@ -538,13 +607,24 @@ private constructor(
       return RcStreamRecording(
         meta,
         tracks.values.map {
-          Track(it.id, it.meta, it.messages, it.keyframes, it.inputs, it.endMicros, micros, limits)
+          Track(
+            it.id,
+            it.meta,
+            it.messages,
+            it.keyframes,
+            it.inputs,
+            it.endMicros,
+            micros,
+            limits,
+            it.annotations,
+          )
         },
         assets,
         markers,
         inputs,
         micros,
         complete,
+        annotations,
       )
     }
   }
