@@ -437,8 +437,12 @@ internal class RcStreamWriter {
   }
 }
 
-internal class RcStreamReader(private val frame: ByteArray) {
-  private var position = 0
+internal class RcStreamReader(private val frame: ByteArray, start: Int = 0) {
+  var position = start
+    private set
+
+  val remaining: Int
+    get() = frame.size - position
 
   fun u8(): Int {
     require(position < frame.size) { "Truncated stream message" }
