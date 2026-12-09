@@ -268,10 +268,21 @@ private constructor(
       if (at > micros) break
       if (message !is Downstream || message is RcStreamMessage.Start) continue
       val update = receiver.receive(message)
-      if (update.upstream.any { it is RcStreamMessage.Resync }) {
-        throw IllegalArgumentException("The recording's changeset at $at µs does not apply")
+      // One-way, a receiver asks for no resync: a version that did not apply makes none.
+      val expected =
+        when (message) {
+          is RcStreamMessage.Document -> message.to
+          is RcStreamMessage.Changeset -> message.to
+          else -> null
+        }
+      if (expected != null) {
+        val version = update.version
+        require(version != null && version.contentHash64 == expected) {
+          "The recording's ${if (message is RcStreamMessage.Document) "document" else "changeset"} " +
+            "at $at µs does not apply"
+        }
+        shown = version.bytes
       }
-      update.version?.let { shown = it.bytes }
     }
     return shown
   }
@@ -300,10 +311,9 @@ private constructor(
         val payload =
           try {
             val delta = r.varint()
-            micros += delta
-            r.bytes()
+            r.bytes().also { micros += delta }
           } catch (e: IllegalArgumentException) {
-            break // Cut short: play what came whole.
+            break // Cut short: play what came whole, and end at its time.
           }
         if (payload.isEmpty()) continue
         when (payload[0].toInt() and 0xff) {

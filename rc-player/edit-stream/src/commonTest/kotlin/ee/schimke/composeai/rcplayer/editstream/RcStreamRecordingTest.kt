@@ -126,6 +126,33 @@ class RcStreamRecordingTest {
     assertContentEquals(document, recording.versionAt(micros))
   }
 
+  /** A version whose bytes are not the ones its hash names is refused, not skipped. */
+  @Test
+  fun aDamagedVersionIsRefused() {
+    val (file, versions) = record()
+    val recording = RcStreamRecording.read(file)
+    val keyframe = recording.keyframes.first()
+    // The keyframe's record: its delta, its length, then the Document, whose last byte is the
+    // document's own. Changed, the document no longer has the hash the Document names.
+    val r = RcStreamReader(file, keyframe.offset.toInt())
+    r.varint()
+    val length = r.varint().toInt()
+    val damaged = file.copyOf()
+    val last = r.position + length - 1
+    damaged[last] = (damaged[last] + 1).toByte()
+    assertFailsWith<IllegalArgumentException> {
+      RcStreamRecording.read(damaged).versionAt(versions.first().first)
+    }
+  }
+
+  /** A record cut off in its payload adds nothing, its time included. */
+  @Test
+  fun aCutRecordAddsNoTime() {
+    val (file, versions) = record(finish = false)
+    val recording = RcStreamRecording.read(file.copyOf(file.size - 3))
+    assertEquals(versions[versions.size - 2].first, recording.durationMicros)
+  }
+
   @Test
   fun anotherFileIsRefused() {
     assertFailsWith<IllegalArgumentException> {
