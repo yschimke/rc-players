@@ -48,8 +48,9 @@ public class RcRecordingEditor internal constructor() {
   /**
    * Plays [fromMicros] to [toMicros] at [rate] times its speed: below 1 a slow-motion replay (0.25
    * is four times slower), above 1 a fast-forward. The documents' versions, input and notes in the
-   * window are spread (or packed) with it, and so are their own animations, whose clock is the
-   * recording's. Windows may not overlap.
+   * window are spread (or packed) with it. The documents' own animations are not: a player runs
+   * them on the recording's clock, so in a slow-motion window they still run at their own speed.
+   * Windows may not overlap.
    */
   public fun speed(fromMicros: Long, toMicros: Long, rate: Double) {
     require(rate > 0 && rate.isFinite()) { "Speed $rate" }
@@ -133,8 +134,8 @@ public fun RcStreamRecording.edit(block: RcRecordingEditor.() -> Unit): ByteArra
  * [recordings] one after another, as the bytes of one recording: each starts where the one before
  * it ended, [gapMicros] later, and a document still shown at the end of its recording ends there,
  * so it does not stay over the next. The tracks are numbered on in order; the assets are every
- * recording's; the meta is the first's. Then [block] edits the whole, as [edit] does, in the joined
- * recording's times.
+ * recording's (two that hold different bytes under one URL are refused); the meta is the first's.
+ * Then [block] edits the whole, as [edit] does, in the joined recording's times.
  */
 public fun RcStreamRecording.Companion.concat(
   recordings: List<RcStreamRecording>,
@@ -186,11 +187,18 @@ private class RcRecordingRewrite(
         moveIntervalMicros = 0,
       )
     this.recorder = recorder
+    // One URL names one image in a recording: two recordings that hold different bytes under the
+    // same URL cannot be joined without one's documents showing the other's image.
+    val assets = LinkedHashMap<String, RcStreamRecording.Asset>()
     for ((source, _) in sources) {
       for (asset in source.assets.values) {
-        recorder.asset(0, asset.url, asset.contentType, asset.content)
+        val held = assets.getOrPut(asset.url) { asset }
+        require(held.content.contentEquals(asset.content)) {
+          "The recordings hold different images under ${asset.url}"
+        }
       }
     }
+    for (asset in assets.values) recorder.asset(0, asset.url, asset.contentType, asset.content)
     for ((index, placed) in sources.withIndex()) {
       val (source, offset) = placed
       val last = index == sources.lastIndex

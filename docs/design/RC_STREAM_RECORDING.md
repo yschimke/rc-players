@@ -126,7 +126,8 @@ removing it at its `End`; seeking starts a new receiver per shown track at its k
 `RcStreamRecording.edit { … }` writes a new recording from one: `trim(from, to)` keeps a window,
 each document shown at its start opening there with the version it showed (a keyframe);
 `speed(from, to, rate)` plays a window at `rate` times its speed (0.25 a four-times-slower
-replay, 3 a fast-forward), everything after it moved on, the documents' own animations with it;
+replay, 3 a fast-forward), everything after it moved on, the documents' versions, input and notes
+spread with it (their own animations are not: a player runs those on the recording's clock);
 `onlyTrack(id)` keeps one document as a recording of its own, without its `bounds` and `z` and
 without what is in the recording's pixels (input to no document, the recording's notes and
 viewport); `squeezeIdle(maxGap)` cuts every stretch longer than `maxGap` in which nothing is recorded (no
@@ -136,8 +137,8 @@ viewport; and `marker` and `annotate` add to it. A document that ends where the 
 left shown to the end rather than ended, so the last frame is not empty.
 `RcStreamRecording.concat(recordings, gap) { … }` joins recordings one after another, each starting
 `gap` after the one before ends; a document still shown at the end of its recording is ended there,
-so it does not stay over the next; the tracks are numbered on, the assets are all of theirs, and
-the meta is the first's. Every time given is the source's, so a time read
+so it does not stay over the next; the tracks are numbered on, the assets are all of theirs (two
+that hold different bytes under one URL are refused), and the meta is the first's. Every time given is the source's, so a time read
 off a player's timeline is the one to give whatever else the edit does. The documents' versions are
 recorded again, so the new file's keyframes, changesets and index are a recorder's own and every
 version still checks against its hash. `Track.versions()` is every version of a track in one pass.

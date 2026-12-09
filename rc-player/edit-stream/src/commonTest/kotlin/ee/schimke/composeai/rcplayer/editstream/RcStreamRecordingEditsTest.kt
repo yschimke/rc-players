@@ -265,6 +265,24 @@ class RcStreamRecordingEditsTest {
   }
 
   @Test
+  fun concatRefusesTwoImagesUnderOneUrl() {
+    fun withImage(content: Byte): RcStreamRecording {
+      val out = ArrayList<Byte>()
+      val recorder = RcStreamRecorder(sink = { out.addAll(it.toList()) })
+      recorder.asset(0, "https://example.test/a.png", "image/png", byteArrayOf(content))
+      recorder.track(0).version(0, document("A"))
+      recorder.finish(SECOND)
+      return RcStreamRecording.read(out.toByteArray())
+    }
+    // The same bytes are kept once.
+    val same = RcStreamRecording.read(RcStreamRecording.concat(listOf(withImage(1), withImage(1))))
+    assertEquals(1, same.assets.size)
+    assertFailsWith<IllegalArgumentException> {
+      RcStreamRecording.concat(listOf(withImage(1), withImage(2)))
+    }
+  }
+
+  @Test
   fun aTrackEndedBeforeTheWindowIsDropped() {
     val original = RcStreamRecording.read(source())
     val trimmed = RcStreamRecording.read(original.edit { trim(5 * SECOND) })
