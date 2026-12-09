@@ -1101,6 +1101,7 @@ public final class ee/schimke/composeai/rccreation/common/RemoteDocumentWriter :
 	public fun getComponentIdForCache ()I
 	public final fun getDocumentApiLevel ()I
 	public final fun getJournal ()Lee/schimke/composeai/rccreation/common/RcRenderJournal;
+	public final fun getPartFormat ()Ljava/lang/Object;
 	public final fun getPartMark ()J
 	public fun getRcPaint ()Lee/schimke/composeai/rccreation/common/RcPaint;
 	public fun idLookup (FF)I

@@ -183,6 +183,65 @@ class RcDocumentHostTest {
     }
   }
 
+  /** A finished document keeps each display's final version for the players that come later. */
+  @Test
+  fun aFinishedDocumentKeepsEachDisplaysFinalVersion() = runBlocking {
+    withTimeout(60_000) {
+      val scope = CoroutineScope(coroutineContext)
+      val host =
+        scope.rcDocumentHost(RemoteCreationDisplayInfo(400, 300, 160)) {
+          val display = LocalRcStreamDisplay.current
+          RemoteText(if (display?.locale?.startsWith("fr") == true) "Bonjour".rs else "Hello".rs)
+        }
+      val french = Player(host, this)
+      french.awaitText("Hello")
+      val display = RcStreamMessage.Display(800, 600, 2f, locale = "fr-FR")
+      french.upstream.send(display)
+      french.awaitText("Bonjour")
+
+      // The French player's stream ends with the document; its display is not dropped for that.
+      host.finish()
+      french.job.join()
+      assertEquals(RcStreamMessage.END_DONE, french.player.endReason)
+
+      val late = RcStreamReceiver()
+      host.connect(display = display).collect { late.receive(it) }
+      assertEquals(RcStreamMessage.END_DONE, late.endReason)
+      assertEquals(listOf("Bonjour"), late.current!!.texts())
+    }
+  }
+
+  /** [RcDocumentHost.forgetHistory] also drops the history of displays nobody is on now. */
+  @Test
+  fun forgettingHistoryAlsoForgetsDisplaysNobodyIsOn() = runBlocking {
+    val count = mutableIntStateOf(0)
+    withTimeout(60_000) {
+      val scope = CoroutineScope(coroutineContext)
+      val host =
+        scope.rcDocumentHost(RemoteCreationDisplayInfo(400, 300, 160)) {
+          RemoteText("Count ${count.intValue}".rs)
+        }
+      val french = Player(host, this)
+      french.awaitText("Count 0")
+      french.upstream.send(RcStreamMessage.Display(800, 600, 2f, locale = "fr-FR"))
+      while (host.displays() != 2) delay(5)
+      for (n in 1..3) {
+        count.intValue = n
+        french.awaitText("Count $n")
+      }
+      french.job.cancel()
+      french.job.join()
+      while (host.displays() != 1) delay(5)
+
+      val before = RcDocumentHostSaved.read(host.save(), RcStreamOptions())
+      assertTrue(before[1].second.keptVersions > 1, "the idle display kept its versions")
+      host.forgetHistory()
+      val after = RcDocumentHostSaved.read(host.save(), RcStreamOptions())
+      assertEquals(listOf(1, 1), after.map { it.second.keptVersions })
+      host.close()
+    }
+  }
+
   private class Player(host: RcDocumentHost, scope: CoroutineScope) {
     val player = RcStreamReceiver()
     val upstream = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)

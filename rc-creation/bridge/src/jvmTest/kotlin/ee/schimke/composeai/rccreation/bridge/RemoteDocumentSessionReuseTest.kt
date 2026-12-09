@@ -21,6 +21,9 @@ import ee.schimke.composeai.rccreation.bridge.tokotlin.generated.NamedValuesSamp
 import ee.schimke.composeai.rccreation.bridge.tokotlin.generated.TextSampleDp
 import ee.schimke.composeai.rccreation.bridge.tokotlin.generated.TextSampleLegacy
 import ee.schimke.composeai.rccreation.bridge.tokotlin.generated.VariableLengthsSampleDp
+import ee.schimke.composeai.rccreation.common.CreationDisplayInfo
+import ee.schimke.composeai.rccreation.common.Profile
+import ee.schimke.composeai.rccreation.common.RcPlatformProfiles
 import ee.schimke.composeai.rccreation.common.RemoteDocumentWriter
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
 import ee.schimke.composeai.rccreation.compose.capture.RemoteDocumentSession
@@ -106,7 +109,8 @@ class RemoteDocumentSessionReuseTest {
             RemoteCanvas { drawRect(RemotePaint { color = RemoteColor(Color.Gray) }) }
           }
         },
-      ) { render ->
+      ) { renderWith ->
+        suspend fun render() = renderWith { RemoteDocumentWriter(400, 800) }
         render()
         val edits: List<() -> Unit> =
           listOf(
@@ -209,7 +213,8 @@ class RemoteDocumentSessionReuseTest {
               key(2) { RemoteBox { sample() } }
             }
           },
-        ) { render ->
+        ) { renderWith ->
+          suspend fun render() = renderWith { RemoteDocumentWriter(400, 800) }
           render()
           Snapshot.withMutableSnapshot { header.value = "Changed" }
           reused += render()
@@ -234,7 +239,8 @@ class RemoteDocumentSessionReuseTest {
             for (i in labels.indices) key(i) { RemoteText(labels[i].value.rs) }
           }
         },
-      ) { render ->
+      ) { renderWith ->
+        suspend fun render() = renderWith { RemoteDocumentWriter(400, 800) }
         reused += render()
         Snapshot.withMutableSnapshot { labels[3].value = "Changed" }
         reused += render()
@@ -248,6 +254,40 @@ class RemoteDocumentSessionReuseTest {
   }
 
   /**
+   * A writer of another API level encodes a component differently (a canvas's wrapper at 7): its
+   * render copies nothing recorded for the other, and writes what rendering everything writes.
+   */
+  @Test
+  fun aWriterOfAnotherApiLevelCopiesNothing() = runBlocking {
+    val reused = ArrayList<Int>()
+    withTimeout(60_000) {
+      sessions(
+        content = {
+          RemoteColumn {
+            for (i in 0 until 4) {
+              key(i) {
+                RemoteText("Row $i".rs)
+                RemoteCanvas { drawRect(RemotePaint { color = RemoteColor(Color.Gray) }) }
+              }
+            }
+          }
+        },
+      ) { render ->
+        fun writer(profile: Profile) = {
+          RemoteDocumentWriter(CreationDisplayInfo(400, 800, 160), null, profile)
+        }
+        reused += render(writer(RcPlatformProfiles.ANDROIDX8))
+        reused += render(writer(RcPlatformProfiles.ANDROIDX7))
+        reused += render(writer(RcPlatformProfiles.ANDROIDX7))
+      }
+    }
+    // Recorded at 8, rendered afresh at 7, then copied at 7.
+    assertEquals(0, reused[0])
+    assertEquals(0, reused[1])
+    assertTrue(reused[2] > 0, "copied at the same level: ${reused[2]}")
+  }
+
+  /**
    * Runs two sessions of [content] on one recomposer, one copying what did not change; [block]'s
    * render renders both, checks they wrote the same bytes, and answers how many components the
    * copying one copied.
@@ -255,7 +295,7 @@ class RemoteDocumentSessionReuseTest {
   private suspend fun sessions(
     content: @Composable () -> Unit,
     versions: MutableList<Pair<ByteArray, RcCapturedChanges>>? = null,
-    block: suspend (suspend () -> Int) -> Unit,
+    block: suspend (suspend (writer: () -> RemoteDocumentWriter) -> Int) -> Unit,
   ) =
     withContext(Dispatchers.Default.limitedParallelism(1)) {
       val clock = BroadcastFrameClock()
@@ -272,15 +312,15 @@ class RemoteDocumentSessionReuseTest {
       }
       var frame = 0L
       var version = 0
-      suspend fun render(): Int {
+      suspend fun render(writer: () -> RemoteDocumentWriter): Int {
         Snapshot.sendApplyNotifications()
         delay(5)
         while (recomposer.hasPendingWork) {
           clock.sendFrame(++frame)
           delay(5)
         }
-        val expected = whole.render(RemoteDocumentWriter(400, 800)).encodeToByteArray()
-        val actual = copying.render(RemoteDocumentWriter(400, 800)).encodeToByteArray()
+        val expected = whole.render(writer()).encodeToByteArray()
+        val actual = copying.render(writer()).encodeToByteArray()
         assertContentEquals(expected, actual, "version $version")
         versions?.add(
           actual to RcCapturedChanges(copying.keyedComponentIds, copying.changedComponentIds),
@@ -289,7 +329,7 @@ class RemoteDocumentSessionReuseTest {
         return copying.reusedComponentCount
       }
       try {
-        block { render() }
+        block { writer -> render(writer) }
       } finally {
         copying.dispose()
         whole.dispose()

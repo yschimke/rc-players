@@ -1152,6 +1152,13 @@ private constructor(
         !readsComponentId &&
         wire === bodyBuffer
 
+  /**
+   * LOCAL PATCH (rc-players): what decides how this writer encodes a part (its API level and
+   * profile): a part recorded under one is copied only into a writer with an equal one.
+   */
+  public val partFormat: Any
+    get() = listOf(apiLevel, profile)
+
   /** LOCAL PATCH (rc-players): how many bytes the body and the global section hold. */
   public val partMark: Long
     get() = (bodyBuffer.size.toLong() shl 32) or globalBuffer.size.toLong()

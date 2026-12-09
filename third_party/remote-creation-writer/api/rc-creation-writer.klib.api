@@ -1361,6 +1361,8 @@ final class ee.schimke.composeai.rccreation.common/RemoteDocumentWriter : ee.sch
         final fun <get-componentIdForCache>(): kotlin/Int // ee.schimke.composeai.rccreation.common/RemoteDocumentWriter.componentIdForCache.<get-componentIdForCache>|<get-componentIdForCache>(){}[0]
     final val documentApiLevel // ee.schimke.composeai.rccreation.common/RemoteDocumentWriter.documentApiLevel|{}documentApiLevel[0]
         final fun <get-documentApiLevel>(): kotlin/Int // ee.schimke.composeai.rccreation.common/RemoteDocumentWriter.documentApiLevel.<get-documentApiLevel>|<get-documentApiLevel>(){}[0]
+    final val partFormat // ee.schimke.composeai.rccreation.common/RemoteDocumentWriter.partFormat|{}partFormat[0]
+        final fun <get-partFormat>(): kotlin/Any // ee.schimke.composeai.rccreation.common/RemoteDocumentWriter.partFormat.<get-partFormat>|<get-partFormat>(){}[0]
     final val partMark // ee.schimke.composeai.rccreation.common/RemoteDocumentWriter.partMark|{}partMark[0]
         final fun <get-partMark>(): kotlin/Long // ee.schimke.composeai.rccreation.common/RemoteDocumentWriter.partMark.<get-partMark>|<get-partMark>(){}[0]
     final val rcPaint // ee.schimke.composeai.rccreation.common/RemoteDocumentWriter.rcPaint|{}rcPaint[0]
