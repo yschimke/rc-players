@@ -44,6 +44,10 @@ kotlin {
       implementation(project(":rc-player-edit"))
       // Skia, to encode and decode the round trip's embedded image.
       @Suppress("DEPRECATION") implementation(compose.desktop.currentOs)
+      // `RcStreamInteractionTest` runs its player against the creator over a real WebSocket.
+      implementation(libs.ktor.server.cio)
+      implementation(libs.ktor.server.websockets)
+      implementation(libs.ktor.client.cio)
     }
     commonMain.dependencies {
       api(project(":rc-creation-compose"))

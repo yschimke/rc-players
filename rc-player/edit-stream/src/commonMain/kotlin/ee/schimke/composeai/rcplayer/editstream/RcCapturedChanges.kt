@@ -20,6 +20,18 @@ public class RcCapturedChanges(
   /** Whether every id keeps its meaning from the version before: no remap is derived. */
   public val stableIds: Boolean = true,
 ) {
+  /**
+   * What changed from the version before this one to the version after [next]: a component is
+   * unchanged only if it was keyed and unchanged in both, and ids are stable only if both kept
+   * them. This is how changes buffered over several versions make one changeset across all of them.
+   */
+  public fun then(next: RcCapturedChanges): RcCapturedChanges =
+    RcCapturedChanges(
+      keyedComponents = keyedComponents intersect next.keyedComponents,
+      changedComponents = changedComponents union next.changedComponents,
+      stableIds = stableIds && next.stableIds,
+    )
+
   /** Whether the component with id [componentId], and everything in it, is unchanged. */
   internal fun unchanged(componentId: Int): Boolean =
     componentId in keyedComponents && componentId !in changedComponents

@@ -41,6 +41,9 @@ import kotlinx.coroutines.withContext
  * [features] says what this player can apply: by default changesets that move ids.
  *
  * [onUpstream] is called on the main thread; hand each message to the transport.
+ *
+ * [onEnd] is called when the creator ends the stream for good (`End`, with its reason): the last
+ * version stays on screen, and the stream cannot be resumed, so the transport need not reconnect.
  */
 @Composable
 @ExperimentalRcPlayerApi
@@ -55,11 +58,13 @@ public fun RcStreamPlayer(
   systemColors: (name: String) -> Color? = rememberRcPlatformSystemColors(),
   customComponents: RcCustomComponentRegistry = RcCustomComponentRegistry.Empty,
   features: Int = RcStreamMessage.FEATURE_REMAP,
+  onEnd: (reason: Int) -> Unit = {},
 ) {
   val receiver = remember(downstream, features) { RcStreamReceiver(features) }
   var document by remember(downstream) { mutableStateOf<RcLiveDocument?>(null) }
   val upstream by rememberUpdatedState(onUpstream)
   val events by rememberUpdatedState(onEvent)
+  val ended by rememberUpdatedState(onEnd)
 
   var size by remember { mutableStateOf(IntSize.Zero) }
   val density = LocalDensity.current
@@ -84,6 +89,7 @@ public fun RcStreamPlayer(
       val update = withContext(Dispatchers.Default) { receiver.receive(message) }
       update.upstream.forEach { upstream(it) }
       if (message is RcStreamMessage.Start) greetings++
+      if (update.ended) ended(update.endReason)
       val version = update.version ?: return@collect
       val live = document
       if (live == null) document = RcLiveDocument(version) else live.show(version, update.remap)

@@ -41,6 +41,9 @@ import ee.schimke.composeai.rccreation.compose.state.rememberNamedRemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.rememberNamedRemoteString
 import ee.schimke.composeai.rccreation.compose.state.rf
 import ee.schimke.composeai.rccreation.compose.state.rs
+import ee.schimke.composeai.rcplayer.editstream.RcCapturedChanges
+import ee.schimke.composeai.rcplayer.editstream.RcChangeset
+import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -90,8 +93,10 @@ class RemoteDocumentSessionReuseTest {
     var nextId = 12
     val random = Random(7)
     val reused = ArrayList<Int>()
+    val versions = ArrayList<Pair<ByteArray, RcCapturedChanges>>()
     withTimeout(120_000) {
       sessions(
+        versions = versions,
         content = {
           val title = rememberNamedRemoteString("title", "Shopping")
           val gap = rememberNamedRemoteFloat("gap", 4.rf)
@@ -126,6 +131,47 @@ class RemoteDocumentSessionReuseTest {
     }
     // A label or tint changes one row of a dozen: the rest are copied.
     assertTrue(reused.count { it > 0 } > 30, "$reused")
+    editsBetweenAnyTwo(versions)
+  }
+
+  /**
+   * Every pair of [versions], not only consecutive ones, as an edit of two documents: what a player
+   * that was away for the versions between them is sent. Derived from the two alone, and with what
+   * the creator saw change over each version between them merged ([RcCapturedChanges.then]); both
+   * make the later version from the earlier.
+   */
+  private fun editsBetweenAnyTwo(versions: List<Pair<ByteArray, RcCapturedChanges>>) {
+    val indexed = versions.map { RcWireIndex.of(it.first) }
+    var comparedAll = 0
+    var idsMoved = 0
+    for (i in indexed.indices) {
+      var merged: RcCapturedChanges? = null
+      for (j in i + 1 until indexed.size) {
+        merged = merged?.then(versions[j].second) ?: versions[j].second
+        val from = indexed[i].bytes
+        val to = indexed[j].bytes
+        assertContentEquals(to, RcChangeset.apply(from, RcChangeset.derive(from, to)), "$i to $j")
+        // Checked, it always makes the later version; it should rarely need to compare everything.
+        val checked = RcChangeset.deriveChecked(indexed[i], indexed[j], remap = true, merged)
+        assertContentEquals(to, RcChangeset.apply(from, checked), "$i to $j, hinted")
+        // Which the hint made: as given, with ids allowed to move, or neither.
+        fun makes(c: RcCapturedChanges) = runCatching {
+          val hinted = RcChangeset.derive(indexed[i], indexed[j], remap = true, captured = c)
+          RcChangeset.apply(from, hinted).contentEquals(to)
+        }
+          .getOrDefault(false)
+        if (!makes(merged)) {
+          val moved = RcCapturedChanges(merged.keyedComponents, merged.changedComponents, false)
+          if (makes(moved)) idsMoved++ else comparedAll++
+        }
+      }
+    }
+    val pairs = indexed.size * (indexed.size - 1) / 2
+    println("EDITS $pairs pairs: $idsMoved needed ids to move, $comparedAll compared everything")
+    // Each step's hint is right once ids may move. Over a span of several, which ids moved is
+    // inferred from the two documents alone, and now and then differently than step by step: those
+    // few compare everything, and are as right.
+    assertTrue(comparedAll * 50 < pairs, "$comparedAll of $pairs pairs compared everything")
   }
 
   /**
@@ -208,6 +254,7 @@ class RemoteDocumentSessionReuseTest {
    */
   private suspend fun sessions(
     content: @Composable () -> Unit,
+    versions: MutableList<Pair<ByteArray, RcCapturedChanges>>? = null,
     block: suspend (suspend () -> Int) -> Unit,
   ) =
     withContext(Dispatchers.Default.limitedParallelism(1)) {
@@ -235,6 +282,9 @@ class RemoteDocumentSessionReuseTest {
         val expected = whole.render(RemoteDocumentWriter(400, 800)).encodeToByteArray()
         val actual = copying.render(RemoteDocumentWriter(400, 800)).encodeToByteArray()
         assertContentEquals(expected, actual, "version $version")
+        versions?.add(
+          actual to RcCapturedChanges(copying.keyedComponentIds, copying.changedComponentIds),
+        )
         version++
         return copying.reusedComponentCount
       }

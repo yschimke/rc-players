@@ -75,5 +75,11 @@ public fun rcStreamClose(stream: String) {
   streams.remove(stream)
 }
 
+/**
+ * The reason [stream] was ended with (`End`: 0 done, 1 error, 2 replaced, 3 gone), or -1 while it
+ * may continue. An ended stream cannot be resumed: the page need not reconnect.
+ */
+@JsExport public fun rcStreamEnded(stream: String): Int = streams[stream]?.receiver?.endReason ?: -1
+
 /** Why the last [rcStreamReceive] made no version, when it could not; null otherwise. */
 @JsExport public fun rcStreamLastError(): String? = lastError

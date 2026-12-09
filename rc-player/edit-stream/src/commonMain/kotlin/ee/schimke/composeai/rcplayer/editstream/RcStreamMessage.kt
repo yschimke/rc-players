@@ -88,7 +88,11 @@ public sealed class RcStreamMessage {
       "Changeset(seq=$seq, from=${hex(from)}, to=${hex(to)}, ${changeset.size} bytes)"
   }
 
-  /** The creator stops: [END_DONE], [END_ERROR] or [END_REPLACED]. */
+  /**
+   * The stream is over for good: [END_DONE], [END_ERROR], [END_REPLACED] or [END_GONE]. A player
+   * does not resume it: nothing it holds of the stream is named again, and a [Start] of the same
+   * stream after this is a new one. A connection that closes without an `End` may be resumed.
+   */
   public data class End(val reason: Int = END_DONE) : Downstream() {
     override fun write(out: RcStreamWriter) {
       out.u8(END)
@@ -171,9 +175,17 @@ public sealed class RcStreamMessage {
     /** [Hello.features]: the player rewrites id fields, so a changeset may move ids. */
     public const val FEATURE_REMAP: Int = 1
 
+    /** [End.reason]: the document is finished; the last version sent is its final state. */
     public const val END_DONE: Int = 0
+    /** [End.reason]: the creator failed. */
     public const val END_ERROR: Int = 1
+    /** [End.reason]: another subscription replaced this one. */
     public const val END_REPLACED: Int = 2
+    /**
+     * [End.reason]: the document no longer exists: what the player shows of it is stale, and
+     * reconnecting finds nothing.
+     */
+    public const val END_GONE: Int = 3
 
     /** [Resync.reason]: a changeset named a `from` the player does not hold. */
     public const val RESYNC_UNKNOWN_FROM: Int = 1

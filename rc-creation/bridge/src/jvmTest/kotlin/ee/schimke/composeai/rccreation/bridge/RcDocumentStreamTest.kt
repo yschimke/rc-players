@@ -93,6 +93,49 @@ class RcDocumentStreamTest {
   }
 
   /**
+   * Every part of a player's `Display` reaches the content: font scale through `LocalDensity` and
+   * [LocalRcStreamDisplay], and a change of the locale alone, which changes no size, composes it
+   * again.
+   */
+  @Test
+  fun aLocaleOrFontScaleChangeComposesTheContentForIt() = runBlocking {
+    val upstream = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)
+    val player = RcStreamReceiver()
+    val stream =
+      rcDocumentStream(
+        RemoteCreationDisplayInfo(400, 300, 160),
+        upstream = upstream.receiveAsFlow(),
+      ) {
+        val display = LocalRcStreamDisplay.current
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        RemoteColumn {
+          RemoteText((if (display?.locale == "de-DE") "Hallo" else "Hello").rs)
+          RemoteText("Font $fontScale".rs)
+        }
+      }
+    val texts = ArrayList<List<String>>()
+    withTimeout(30_000) {
+      val job = launch {
+        stream.collect { message ->
+          val update = player.receive(message)
+          update.upstream.forEach { upstream.send(it) }
+          player.ack(update)?.let { upstream.send(it) }
+          update.version?.let { texts += it.texts() }
+        }
+      }
+      suspend fun awaitTexts(expected: List<String>) {
+        while (texts.lastOrNull() != expected) kotlinx.coroutines.delay(5)
+      }
+      awaitTexts(listOf("Hello", "Font 1.0"))
+      upstream.send(RcStreamMessage.Display(400, 300, 1f, fontScale = 1.3f, locale = "en-US"))
+      awaitTexts(listOf("Hello", "Font 1.3"))
+      upstream.send(RcStreamMessage.Display(400, 300, 1f, fontScale = 1.3f, locale = "de-DE"))
+      awaitTexts(listOf("Hallo", "Font 1.3"))
+      job.cancel()
+    }
+  }
+
+  /**
    * With [oneWay] and nothing upstream the flow still starts whole and follows the composition: a
    * player that never answers receives every version, the first as a document.
    */

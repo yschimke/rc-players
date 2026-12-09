@@ -3,8 +3,10 @@ package ee.schimke.composeai.rccreation.bridge
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import ee.schimke.composeai.rccreation.common.CreationDisplayInfo
 import ee.schimke.composeai.rccreation.common.Profile
@@ -46,8 +48,9 @@ import kotlinx.coroutines.withContext
  * - `Ack`s pace the stream: while a player has [RcStreamOptions.maxInFlight] versions it has not
  *   acknowledged, changes are only noted, and the next message covers all of them;
  * - a `Display` composes [content] again for that display;
- * - each `Event` (a host action the player reported) goes to [onPlayerEvent], on the composition's
- *   own thread, which is how a click in the player changes state here.
+ * - each `Event` (a host action the player reported) runs, on the composition's own thread, the
+ *   handler the content declared for it through [LocalRcHostBridge] (`action(name) { … }`), or
+ *   otherwise goes to [onPlayerEvent]: that is how a click in the player changes state here.
  *
  * Without an upstream, pass [oneWay]: the player recovers at keyframes instead.
  *
@@ -84,9 +87,6 @@ public fun rcDocumentStream(
   applyNotifications: Boolean = true,
   content: @Composable @RemoteComposable () -> Unit,
 ): Flow<RcStreamMessage.Downstream> = channelFlow {
-  val keyedContent: @Composable @RemoteComposable () -> Unit = {
-    CompositionLocalProvider(LocalKeyedComponentIds provides keyedComponentIds, content = content)
-  }
   val thread = Dispatchers.Default.limitedParallelism(1)
   withContext(thread) {
     val source = RcStreamSource(options)
@@ -107,13 +107,17 @@ public fun rcDocumentStream(
       else null
     if (applyNotifications) launch { for (apply in applies) Snapshot.sendApplyNotifications() }
 
-    val displays = MutableStateFlow(display)
+    // What the player last asked for; every change, of size, density, font scale, theme or
+    // locale, composes the content again for it.
+    val displays = MutableStateFlow<RcStreamMessage.Display?>(null)
+    val bridge = RcStreamBridge()
     if (!oneWay) {
       launch {
         upstream.collect { message ->
           when (message) {
-            is RcStreamMessage.Display -> displays.value = message.toDisplayInfo(display)
-            is RcStreamMessage.Event -> onPlayerEvent(message.event)
+            is RcStreamMessage.Display -> displays.value = message
+            is RcStreamMessage.Event ->
+              if (!bridge.dispatch(message.event)) onPlayerEvent(message.event)
             else -> sendAll { sender.onUpstream(message) }
           }
         }
@@ -121,8 +125,10 @@ public fun rcDocumentStream(
     }
 
     try {
-      displays.collectLatest { current ->
-        compose(current, profile, encodePng, keyedContent, keyedComponentIds) { bytes, captured ->
+      displays.collectLatest { asked ->
+        val current = asked?.toDisplayInfo(display) ?: display
+        val shown = streamContent(asked, keyedComponentIds, bridge, content)
+        compose(current, profile, encodePng, shown, keyedComponentIds) { bytes, captured ->
           sendAll { source.publish(bytes, captured)[sender].orEmpty() }
         }
       }
@@ -144,7 +150,7 @@ public fun rcDocumentStream(
  * cancelled. Renders are conflated: a version is rendered after a batch of changes is applied, or
  * when a state only a render reads changes, and a slow [publish] skips the versions in between.
  */
-private suspend fun compose(
+internal suspend fun compose(
   display: RemoteCreationDisplayInfo,
   profile: Profile,
   encodePng: ((ImageBitmap) -> ByteArray?)?,
@@ -212,8 +218,40 @@ private fun writerFor(display: RemoteCreationDisplayInfo, profile: Profile): Rem
     profile,
   )
 
+/**
+ * [content] as a stream composes it: with keyed component ids as asked, the display the player
+ * asked for, if it has, as [LocalRcStreamDisplay], and [bridge] as [LocalRcHostBridge], so an
+ * action's handler runs when a player reports it.
+ */
+internal fun streamContent(
+  display: RcStreamMessage.Display?,
+  keyedComponentIds: Boolean,
+  bridge: RcStreamBridge,
+  content: @Composable @RemoteComposable () -> Unit,
+): @Composable @RemoteComposable () -> Unit = {
+  CompositionLocalProvider(
+    LocalKeyedComponentIds provides keyedComponentIds,
+    LocalRcStreamDisplay provides display,
+    LocalRcHostBridge provides bridge,
+    content = content,
+  )
+}
+
+/**
+ * What the player this composition renders for asked for, with `Display`: its size, density, font
+ * scale, theme and locale. Size, density and font scale already apply (the document is laid out for
+ * them, and `LocalDensity` is the player's); read this for what only the content can apply, such as
+ * strings for [RcStreamMessage.Display.locale] or colours for [RcStreamMessage.Display.dark]. Null
+ * until a player says, and outside a stream.
+ */
+@ExperimentalRcCreationApi
+public val LocalRcStreamDisplay: ProvidableCompositionLocal<RcStreamMessage.Display?> =
+  staticCompositionLocalOf {
+    null
+  }
+
 /** The display a player asked for, keeping what it cannot say from [base]. */
-private fun RcStreamMessage.Display.toDisplayInfo(
+internal fun RcStreamMessage.Display.toDisplayInfo(
   base: RemoteCreationDisplayInfo,
 ): RemoteCreationDisplayInfo =
   RemoteCreationDisplayInfo(
