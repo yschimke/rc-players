@@ -27,7 +27,8 @@ payload := a stream message (Start, Document, Changeset, End, Display, Event), b
          | 0x82 Asset    string url, string contentType, bytes content
          | 0x83 Marker   string label
          | 0x84 Index    count, (varint track, varint micros, varint offset, u64 version)*
-         | 0x85 Input    u8 kind, its fields (below)
+         | 0x85 Input    u8 kind, its fields (below), [u64 peer]
+         | 0x86 Peer     u64 peer, u8 present, count, (string key, string value)*
 trailer := u64 offset-of-the-index-record, 'R' 'C' 'R' 'I' 'D' 'X' 00 01
 ```
 
@@ -85,6 +86,16 @@ from 0x41): a reader skips a type it does not know.
   - **Moves are thinned**: one pointer's moves less than `moveIntervalMicros` (8 ms) after its last
     kept one (or its down) are dropped. Its down and up are always kept, so a drag starts and ends
     where it did.
+- **Rooms.** A recording of an RC stream room ([RC_STREAM_ROOMS.md](RC_STREAM_ROOMS.md)), as one
+  of its peers saw it, says who was there and who did what:
+  - a **Peer** record on track 0 for each peer that joined (`present` 1) or left (0), with the meta
+    it joined with (its name);
+  - each track's meta has `peer`, its document's creator, as 16 hex digits;
+  - an **Input** may end with the `u64` peer that did it. Without one it is the recording's own
+    person's. A reader that predates rooms reads the input and ignores the peer.
+
+  `RcRoomRecorder` writes them from a room node's events, and `RcStreamRecording.read` gives
+  `peers`, and each input's `peer`.
 - **The index** lists each keyframe's track, time, record offset and version hash, and the trailer
   points at it from the file's end, so a player seeks without reading every record.
 

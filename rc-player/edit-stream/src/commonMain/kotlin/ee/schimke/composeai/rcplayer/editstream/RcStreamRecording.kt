@@ -63,6 +63,7 @@ public object RcStreamRecordingFormat {
   public const val MARKER: Int = 0x83
   public const val INDEX: Int = 0x84
   public const val INPUT: Int = 0x85
+  public const val PEER: Int = 0x86
 
   /** Conventional meta keys, the recording's and a track's; any others may be added. */
   public const val META_TITLE: String = "title"
@@ -78,6 +79,15 @@ public object RcStreamRecordingFormat {
 
   /** A track's: its stacking order where documents overlap, larger on top (default 0). */
   public const val META_Z: String = "z"
+
+  /**
+   * A track's, in a room's recording (docs/design/RC_STREAM_ROOMS.md): the peer that creates its
+   * document, as [peerId] writes it.
+   */
+  public const val META_PEER: String = "peer"
+
+  /** A room peer's id as meta writes it: 16 hex digits. */
+  public fun peerId(peer: Long): String = peer.toULong().toString(16).padStart(16, '0')
 }
 
 /**
@@ -171,11 +181,12 @@ public class RcStreamRecorder(
 
     /**
      * What the person did to this document ([RcRecordedInput]), in its coordinates; false for a
-     * move dropped as too soon after the last. Changes nothing the recording shows.
+     * move dropped as too soon after the last. Changes nothing the recording shows. In a room,
+     * [peer] is who did it (0 for the recording's own person).
      */
-    public fun input(micros: Long, input: RcRecordedInput): Boolean {
+    public fun input(micros: Long, input: RcRecordedInput, peer: Long = 0L): Boolean {
       checkOpen()
-      return recordInput(micros, id, input)
+      return recordInput(micros, id, input, peer)
     }
 
     /**
@@ -226,10 +237,35 @@ public class RcStreamRecorder(
    * What the person did that went to no document (a hardware back button, a tap outside every
    * document); see [Track.input].
    */
-  public fun input(micros: Long, input: RcRecordedInput): Boolean =
-    recordInput(micros, RcStreamRecordingFormat.RECORDING_TRACK, input)
+  public fun input(micros: Long, input: RcRecordedInput, peer: Long = 0L): Boolean =
+    recordInput(micros, RcStreamRecordingFormat.RECORDING_TRACK, input, peer)
 
-  private fun recordInput(micros: Long, track: Int, input: RcRecordedInput): Boolean {
+  /**
+   * In a room's recording (docs/design/RC_STREAM_ROOMS.md): [peer] joined ([present]) or left the
+   * room at [micros], described by [meta].
+   */
+  public fun peer(
+    micros: Long,
+    peer: Long,
+    present: Boolean,
+    meta: Map<String, String> = emptyMap(),
+  ) {
+    check(!finished) { "The recording is finished" }
+    record(
+      micros,
+      RcStreamRecordingFormat.RECORDING_TRACK,
+      RcStreamWriter()
+        .apply {
+          u8(RcStreamRecordingFormat.PEER)
+          u64(peer)
+          u8(if (present) 1 else 0)
+          meta(meta)
+        }
+        .toByteArray(),
+    )
+  }
+
+  private fun recordInput(micros: Long, track: Int, input: RcRecordedInput, peer: Long): Boolean {
     check(!finished) { "The recording is finished" }
     if (input is RcRecordedInput.Pointer) {
       val key = track to input.pointer
@@ -243,7 +279,7 @@ public class RcStreamRecorder(
         else -> lastMoves.remove(key)
       }
     }
-    record(micros, track, RcRecordedInput.encode(input, keepText))
+    record(micros, track, RcRecordedInput.encode(input, keepText, peer))
     return true
   }
 
@@ -337,12 +373,21 @@ private constructor(
   public val markers: List<Timed<String>>,
   /** What the person did that went to no document; each track has its own ([Track.inputs]). */
   public val inputs: List<Timed<RcRecordedInput>>,
+  /** In a room's recording, who joined and left, in order. */
+  public val peers: List<Timed<Presence>>,
   /** The time of the last record. */
   public val durationMicros: Long,
   /** Whether the file was finished: false for one cut short, played to its last whole record. */
   public val complete: Boolean,
 ) {
-  public data class Timed<out T>(val micros: Long, val value: T)
+  /**
+   * [value] at [micros]. For input in a room's recording, [peer] is who did it; 0 for the
+   * recording's own person, and for everything else.
+   */
+  public data class Timed<out T>(val micros: Long, val value: T, val peer: Long = 0L)
+
+  /** A room peer joined ([present]) or left, described by [meta]. */
+  public data class Presence(val peer: Long, val present: Boolean, val meta: Map<String, String>)
 
   public class Asset(
     public val url: String,
@@ -480,6 +525,7 @@ private constructor(
       val assets = LinkedHashMap<String, Asset>()
       val markers = ArrayList<Timed<String>>()
       val inputs = ArrayList<Timed<RcRecordedInput>>()
+      val peers = ArrayList<Timed<Presence>>()
       var micros = 0L
       var complete = false
       while (r.remaining > 0) {
@@ -511,11 +557,18 @@ private constructor(
           RcStreamRecordingFormat.MARKER ->
             markers += Timed(micros, RcStreamReader(payload, 1).string())
           RcStreamRecordingFormat.INPUT -> {
-            val input = RcRecordedInput.decode(payload) ?: continue
+            val (input, peer) = RcRecordedInput.decode(payload) ?: continue
             when {
-              building == null -> inputs += Timed(micros, input)
-              building.endMicros == null -> building.inputs += Timed(micros, input)
+              building == null -> inputs += Timed(micros, input, peer)
+              building.endMicros == null -> building.inputs += Timed(micros, input, peer)
             }
+          }
+          RcStreamRecordingFormat.PEER -> {
+            if (building != null) continue
+            val p = RcStreamReader(payload, 1)
+            val peer = p.u64()
+            val present = p.u8() == 1
+            peers += Timed(micros, Presence(peer, present, p.meta()))
           }
           RcStreamRecordingFormat.INDEX -> {
             // Finished only once the trailer after the index is whole and names it: a recorder
@@ -543,6 +596,7 @@ private constructor(
         assets,
         markers,
         inputs,
+        peers,
         micros,
         complete,
       )

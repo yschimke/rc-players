@@ -52,8 +52,11 @@ public sealed interface RcRecordedInput {
     private const val KEY_UP = 7
     private const val TEXT = 8
 
-    /** The `Input` record's payload for [input], withholding typed text unless [keepText]. */
-    internal fun encode(input: RcRecordedInput, keepText: Boolean): ByteArray =
+    /**
+     * The `Input` record's payload for [input], withholding typed text unless [keepText]. In a
+     * room, [peer] (who did it) follows the input's fields; a reader that predates it ignores it.
+     */
+    internal fun encode(input: RcRecordedInput, keepText: Boolean, peer: Long = 0L): ByteArray =
       RcStreamWriter()
         .apply {
           u8(RcStreamRecordingFormat.INPUT)
@@ -89,23 +92,29 @@ public sealed interface RcRecordedInput {
               if (text != null) string(text)
             }
           }
+          if (peer != 0L) u64(peer)
         }
         .toByteArray()
 
-    /** The input in an `Input` record's [payload], or null for a kind this reader does not know. */
-    internal fun decode(payload: ByteArray): RcRecordedInput? {
+    /**
+     * The input in an `Input` record's [payload] and who did it (0 when unsaid), or null for a kind
+     * this reader does not know.
+     */
+    internal fun decode(payload: ByteArray): Pair<RcRecordedInput, Long>? {
       val r = RcStreamReader(payload, 1)
-      return when (val kind = r.u8()) {
-        in Pointer.DOWN..POINTER_LAST -> Pointer(kind, r.varint().toInt(), r.f32(), r.f32())
-        SCROLL -> Scroll(r.f32(), r.f32(), r.f32(), r.f32())
-        KEY_DOWN,
-        KEY_UP -> Key(kind == KEY_DOWN, r.varint().toInt(), r.varint().toInt(), r.u8() == 1)
-        TEXT -> {
-          val length = r.varint().toInt()
-          Text(if (r.u8() == 1) r.string() else null, length)
-        }
-        else -> null
-      }
+      val input =
+        when (val kind = r.u8()) {
+          in Pointer.DOWN..POINTER_LAST -> Pointer(kind, r.varint().toInt(), r.f32(), r.f32())
+          SCROLL -> Scroll(r.f32(), r.f32(), r.f32(), r.f32())
+          KEY_DOWN,
+          KEY_UP -> Key(kind == KEY_DOWN, r.varint().toInt(), r.varint().toInt(), r.u8() == 1)
+          TEXT -> {
+            val length = r.varint().toInt()
+            Text(if (r.u8() == 1) r.string() else null, length)
+          }
+          else -> null
+        } ?: return null
+      return input to if (r.remaining >= 8) r.u64() else 0L
     }
   }
 }

@@ -384,6 +384,13 @@ downstream message's `encode()` becomes a binary WebSocket message, and each bin
 received becomes upstream with `RcStreamMessage.decodeUpstream`. Nothing here is tied to a WebSocket library. A CMP client does the reverse with
 `RcStreamPlayer`, and a browser with `rc-player-edit-stream-js` ([The browser](#the-browser)).
 
+### Rooms: many creators and players
+
+A stream is one creator and one player per document. [RC_STREAM_ROOMS.md](RC_STREAM_ROOMS.md) adds
+**rooms**: any number of peers on links, each of which may create documents and play any other's,
+joining and leaving while it runs. Each document still travels as this protocol, one session per
+hop, in frames that say which document they belong to.
+
 ## Over gRPC and Android's binder
 
 `:rc-player-edit-stream-grpc` carries the session as a gRPC service, `rc.stream.v1.RcStream`
