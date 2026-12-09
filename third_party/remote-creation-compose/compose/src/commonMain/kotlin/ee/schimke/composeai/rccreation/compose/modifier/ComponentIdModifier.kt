@@ -109,6 +109,7 @@ internal inline fun keyedComponentId(key: Long, claim: (Int) -> Boolean): Int? {
 internal fun ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCreationState.dataIdScope(
     key: Long,
 ) {
+    dataIdScopeKey = key
     (document as? ee.schimke.composeai.rccreation.compose.capture.RemoteComposeWriterAdapter)
         ?.delegate
         ?.dataIdScope(key)

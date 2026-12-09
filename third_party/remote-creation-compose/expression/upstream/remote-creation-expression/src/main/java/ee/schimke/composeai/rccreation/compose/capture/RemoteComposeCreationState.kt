@@ -25,6 +25,7 @@ import ee.schimke.composeai.rccreation.compose.state.MeshExpressionLowering
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteInt
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteValue
+import ee.schimke.composeai.rccreation.compose.state.RemoteColorConstantCacheKey
 import ee.schimke.composeai.rccreation.compose.state.RemoteConstantCacheKey
 import ee.schimke.composeai.rccreation.compose.state.RemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.RemoteInt
@@ -81,6 +82,38 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         MutableObjectIntMap()
     public var ready: Boolean = true
     public val remoteVariableToId: MutableObjectIntMap<RemoteStateCacheKey> = MutableObjectIntMap()
+
+    /**
+     * LOCAL PATCH (rc-players): the data id scope being written (a component's composition key, 0
+     * for none), set with the writer's `dataIdScope`. Under one, a constant is shared only within
+     * it: shared between components, it would be declared by whichever wrote it first, and a
+     * component that did not change would write different bytes when another one before it began to
+     * use the same constant. A document that changes by changesets needs a component that did not
+     * change to write what it wrote before (rc-players' RC_CHANGESETS.md). Variables and
+     * expressions stay shared: they are state, which every component that reads it must share.
+     */
+    public var dataIdScopeKey: Long = 0L
+
+    @PublishedApi
+    internal fun scopedCacheKey(key: RemoteStateCacheKey): RemoteStateCacheKey =
+        if (
+            dataIdScopeKey != 0L &&
+                (key is RemoteConstantCacheKey || key is RemoteColorConstantCacheKey)
+        ) {
+            ScopedConstantCacheKey(dataIdScopeKey, key)
+        } else {
+            key
+        }
+
+    /** LOCAL PATCH (rc-players): [key] within [scope]; see [dataIdScopeKey]. */
+    private class ScopedConstantCacheKey(val scope: Long, val key: RemoteStateCacheKey) :
+        RemoteStateCacheKey by key {
+        override fun equals(other: Any?): Boolean =
+            other is ScopedConstantCacheKey && other.scope == scope && other.key == key
+
+        override fun hashCode(): Int = 31 * scope.hashCode() + key.hashCode()
+    }
+
     public val floatArrayCache: HashMap<RemoteStateCacheKey, FloatArray> = HashMap()
     public val longArrayCache: HashMap<RemoteStateCacheKey, LongArray> = HashMap()
     private val emittedNamedVariables: HashMap<String, RemoteStateCacheKey> = HashMap()
@@ -569,6 +602,7 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
         floatExpressionIds.clear()
         intExpressionIds.clear()
         remoteVariableToId.clear()
+        dataIdScopeKey = 0L
         floatArrayCache.clear()
         longArrayCache.clear()
         emittedNamedVariables.clear()
@@ -584,15 +618,16 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
      * @param compute allocator invoked on cache miss
      */
     public inline fun getOrPutVariableId(
-        key: RemoteStateCacheKey,
+        variable: RemoteStateCacheKey,
         crossinline compute: () -> Int,
     ): Int {
+        val key = scopedCacheKey(variable)
         val id = remoteVariableToId.getOrDefault(key, -1)
         // LOCAL PATCH (rc-players): not an id of a body that has ended; see [readsRetiredId].
         if (id == -1 || document.isRetired(id)) {
             val nextId = compute()
-            if (key !in floatArrayCache && key !in longArrayCache) {
-                recordNamedVariable(key)
+            if (variable !in floatArrayCache && variable !in longArrayCache) {
+                recordNamedVariable(variable)
             }
             remoteVariableToId.put(key, nextId)
             recordScopedVariableKey(key)
