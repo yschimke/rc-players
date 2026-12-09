@@ -189,7 +189,10 @@ public fun main() {
   val requestedDensity = parseDensityParameter(queryParameter("density"))
   ComposeViewport(viewportContainerId = "rcPlayer") {
     CompositionLocalProvider(LocalRcPlayerExtensions provides playerExtensions) {
-      WithRequestedDensity(requestedDensity) { PlayerContent(theme) }
+      WithRequestedDensity(requestedDensity) {
+        val stream = queryParameter("stream")
+        if (stream != null) StreamContent(stream, theme) else PlayerContent(theme)
+      }
     }
   }
 }
@@ -366,7 +369,7 @@ private suspend fun fetchBytes(url: String): ByteArray =
  */
 private val manifestTypefaces = RcManifestTypefaceLoader(::fetchBytes)
 
-private suspend fun loadHostTypefaces(): RcTypefaceLoader {
+internal suspend fun loadHostTypefaces(): RcTypefaceLoader {
   val rawBase = queryParameter("fontsBase") ?: DEFAULT_FONTS_BASE
   // A page-supplied parameter, so the scheme check stays here rather than moving into shared code:
   // it is about what this *page* may be pointed at, not about how a manifest is shaped.
@@ -710,7 +713,7 @@ private fun reportFailure(message: String, hostId: String?): Unit =
       "error: message }))",
   )
 
-private fun postPlayerEvent(event: RcPlayerEvent) {
+internal fun postPlayerEvent(event: RcPlayerEvent) {
   when (event) {
     is RcPlayerEvent.DebugMessage -> postDebugMessage(event.message, event.value, event.flags)
     is RcPlayerEvent.HostAction -> postHostAction(event.actionId)

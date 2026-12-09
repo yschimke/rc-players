@@ -26,6 +26,7 @@ kotlin {
     commonTest.dependencies { implementation(kotlin("test")) }
     wasmJsMain.dependencies {
       implementation(project(":rc-player-compose"))
+      implementation(project(":rc-player-edit-stream"))
       // Off unless a page asks for it with `?extensions=3d`; see RcHostParameters.kt.
       implementation(project(":rc-player-3d"))
       @Suppress("DEPRECATION") implementation(compose.runtime)
