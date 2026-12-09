@@ -21,7 +21,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** `.rcrec` (docs/design/RC_STREAM_RECORDING.md): a stream recorded, read back and sought. */
+/**
+ * `.rcrec` (docs/design/RC_STREAM_RECORDING.md): documents' streams recorded, read back and sought,
+ * one alone and several that open and end at different times.
+ */
 class RcStreamRecordingTest {
   private fun screen(rows: Int, clock: String): ByteArray {
     val operations = ArrayList<RcOperation>()
@@ -55,13 +58,14 @@ class RcStreamRecordingTest {
         meta = mapOf(RcStreamRecordingFormat.META_TITLE to "Clock", "device" to "phone"),
       )
     recorder.asset(0, "https://example.test/a.png", "image/png", byteArrayOf(1, 2, 3))
+    val track = recorder.track(0, mapOf(RcStreamRecordingFormat.META_TITLE to "Screen"))
     val versions = ArrayList<Pair<Long, ByteArray>>()
     for (i in 0 until 70) {
       val micros = i * 100_000L
       val document = screen(rows = 1 + i % 5, clock = "10:${(i % 60).toString().padStart(2, '0')}")
-      if (recorder.version(micros, document)) versions += micros to document
-      if (i == 10) recorder.display(micros + 1, Display(915, 412, 2.625f, 1f, false, "en-US"))
-      if (i == 20) recorder.event(micros + 1, Event(RcStreamEvent.HostAction(7)))
+      if (track.version(micros, document)) versions += micros to document
+      if (i == 10) track.display(micros + 1, Display(915, 412, 2.625f, 1f, false, "en-US"))
+      if (i == 20) track.event(micros + 1, Event(RcStreamEvent.HostAction(7)))
       if (i == 40) recorder.marker(micros + 1, "halfway")
     }
     if (finish) recorder.finish(7_000_000)
@@ -74,6 +78,11 @@ class RcStreamRecordingTest {
     val recording = RcStreamRecording.read(file)
     assertTrue(recording.complete)
     assertEquals("Clock", recording.meta[RcStreamRecordingFormat.META_TITLE])
+    val track = recording.tracks.single()
+    assertEquals(1, track.id)
+    assertEquals("Screen", track.meta[RcStreamRecordingFormat.META_TITLE])
+    assertEquals(0L, track.startMicros)
+    assertNull(track.endMicros, "not ended: shown to the recording's end")
     assertEquals("phone", recording.meta["device"])
     assertContentEquals(
       byteArrayOf(1, 2, 3),
@@ -82,21 +91,22 @@ class RcStreamRecordingTest {
     assertEquals(listOf(RcStreamRecording.Timed(4_000_001L, "halfway")), recording.markers)
     assertEquals(7_000_000, recording.durationMicros)
     // Every version, by its changesets from the keyframe before it.
-    assertNull(recording.versionAt(-1))
+    assertNull(track.versionAt(-1))
     for ((micros, document) in versions) {
-      assertContentEquals(document, recording.versionAt(micros), "at $micros")
-      assertContentEquals(document, recording.versionAt(micros + 50_000), "after $micros")
+      assertContentEquals(document, track.versionAt(micros), "at $micros")
+      assertContentEquals(document, track.versionAt(micros + 50_000), "after $micros")
     }
-    val downstream = recording.downstream.map { it.value }
-    // One-way: a keyframe now and then, the rest changesets, and End once.
+    assertContentEquals(versions.last().second, track.versionAt(recording.durationMicros))
+    val downstream = track.downstream.map { it.value }
+    // One-way: a keyframe now and then, the rest changesets, and no End: it was not ended.
     val documents = downstream.count { it is Document }
     // A keyframe at least every 30 versions, and sooner once the changesets outgrow a document.
     assertTrue(documents in 3 until versions.size / 2, "keyframes: $documents")
     assertTrue(downstream.count { it is Changeset } >= versions.size - documents)
-    assertEquals(End(RcStreamMessage.END_DONE), downstream.last())
+    assertTrue(downstream.none { it is End })
     assertEquals(documents, recording.keyframes.size)
-    assertTrue(recording.messages.any { it.value is Display })
-    assertTrue(recording.messages.any { it.value == Event(RcStreamEvent.HostAction(7)) })
+    assertTrue(track.messages.any { it.value is Display })
+    assertTrue(track.messages.any { it.value == Event(RcStreamEvent.HostAction(7)) })
   }
 
   @Test
@@ -106,13 +116,99 @@ class RcStreamRecordingTest {
     val trailer = RcStreamRecordingFormat.TRAILER_MAGIC
     assertContentEquals(trailer, file.copyOfRange(file.size - trailer.size, file.size))
     for (keyframe in recording.keyframes) {
-      // A record at the offset: its delta, its length, then a Document.
+      // A record at the offset: its delta, its track, its length, then a Document.
       val r = RcStreamReader(file, keyframe.offset.toInt())
       r.varint()
+      assertEquals(keyframe.track.toLong(), r.varint())
       val payload = r.bytes()
       val document = RcStreamMessage.decode(payload) as Document
       assertEquals(keyframe.version, document.to)
     }
+    assertEquals(recording.keyframes, index(file))
+  }
+
+  /** The keyframes the trailer's index lists. */
+  private fun index(file: ByteArray): List<RcStreamRecording.Keyframe> {
+    val trailer = RcStreamRecordingFormat.TRAILER_MAGIC
+    val at = RcStreamReader(file, file.size - trailer.size - 8).u64()
+    val r = RcStreamReader(file, at.toInt())
+    r.varint()
+    assertEquals(RcStreamRecordingFormat.RECORDING_TRACK.toLong(), r.varint())
+    val p = RcStreamReader(r.bytes(), 1)
+    return List(p.varint().toInt()) {
+      RcStreamRecording.Keyframe(p.varint().toInt(), p.varint(), p.varint(), p.u64())
+    }
+  }
+
+  /**
+   * Three documents on one timeline: a screen for the whole recording, a dialog that opens late and
+   * ends early, and a toast that opens after the dialog has gone and is never ended. Each changes
+   * on its own, their versions interleave, and each reads back at its own times.
+   */
+  @Test
+  fun documentsThatOpenLateAndEndEarlyReadBackEachAtItsTimes() {
+    val out = ArrayList<Byte>()
+    val recorder = RcStreamRecorder(sink = { out.addAll(it.toList()) })
+    val main = recorder.track(0, mapOf(RcStreamRecordingFormat.META_TITLE to "Screen"))
+    val expected = HashMap<Int, ArrayList<Pair<Long, ByteArray>>>()
+    fun RcStreamRecorder.Track.at(micros: Long, document: ByteArray) {
+      if (version(micros, document)) expected.getOrPut(id) { ArrayList() } += micros to document
+    }
+    var dialog: RcStreamRecorder.Track? = null
+    var toast: RcStreamRecorder.Track? = null
+    for (i in 0 until 100) {
+      val micros = i * 100_000L
+      main.at(micros, screen(rows = 3 + i % 4, clock = "screen $i"))
+      when (i) {
+        20 ->
+          dialog =
+            recorder.track(
+              micros,
+              mapOf(
+                RcStreamRecordingFormat.META_TITLE to "Dialog",
+                RcStreamRecordingFormat.META_BOUNDS to "40,200,320,240",
+                RcStreamRecordingFormat.META_Z to "1",
+              ),
+            )
+        50 -> dialog!!.end(micros + 1)
+        70 -> toast = recorder.track(micros + 1, mapOf(RcStreamRecordingFormat.META_Z to "2"))
+      }
+      if (i in 20 until 50 && i % 2 == 0) dialog!!.at(micros, screen(rows = 1, clock = "dialog $i"))
+      if (i >= 70 && i % 3 == 0) toast!!.at(micros + 2, screen(rows = 0, clock = "toast $i"))
+    }
+    assertFailsWith<IllegalStateException> { dialog!!.version(9_000_000, screen(1, "late")) }
+    recorder.finish(10_000_000)
+
+    val recording = RcStreamRecording.read(out.toByteArray())
+    assertTrue(recording.complete)
+    assertEquals(listOf(1, 2, 3), recording.tracks.map { it.id })
+    assertEquals(listOf("Screen", "Dialog", null), recording.tracks.map { it.meta["title"] })
+    val (_, d, t) = recording.tracks
+    assertEquals("40,200,320,240", d.meta[RcStreamRecordingFormat.META_BOUNDS])
+    assertEquals(2_000_000L, d.startMicros)
+    assertEquals(5_000_001L, d.endMicros)
+    assertEquals(7_200_002L, t.startMicros)
+    assertNull(t.endMicros)
+    assertEquals(End(RcStreamMessage.END_DONE), d.downstream.last().value)
+
+    // Each track's versions at their times, whatever the others did between.
+    for (track in recording.tracks) {
+      val versions = expected.getValue(track.id)
+      for ((micros, document) in versions) {
+        assertContentEquals(document, track.versionAt(micros), "track ${track.id} at $micros")
+      }
+      assertTrue(track.keyframes.isNotEmpty())
+      assertTrue(track.keyframes.all { it.track == track.id })
+    }
+
+    // Who is shown when: the dialog from its first version until its end, the toast to the end.
+    assertEquals(listOf(1), recording.versionsAt(1_000_000).map { it.first.id })
+    assertEquals(listOf(1, 2), recording.versionsAt(4_999_999).map { it.first.id })
+    assertEquals(listOf(1), recording.versionsAt(5_000_001).map { it.first.id })
+    assertNull(d.versionAt(6_000_000))
+    assertEquals(listOf(1), recording.versionsAt(7_200_001).map { it.first.id })
+    assertEquals(listOf(1, 3), recording.versionsAt(10_000_000).map { it.first.id })
+    assertEquals(recording.keyframes, index(out.toByteArray()))
   }
 
   @Test
@@ -123,7 +219,7 @@ class RcStreamRecordingTest {
     assertFalse(recording.complete)
     // The last version's record was cut; the one before it is the last shown.
     val (micros, document) = versions[versions.size - 2]
-    assertContentEquals(document, recording.versionAt(micros))
+    assertContentEquals(document, recording.tracks.single().versionAt(micros))
   }
 
   /** A version whose bytes are not the ones its hash names is refused, not skipped. */
@@ -132,16 +228,17 @@ class RcStreamRecordingTest {
     val (file, versions) = record()
     val recording = RcStreamRecording.read(file)
     val keyframe = recording.keyframes.first()
-    // The keyframe's record: its delta, its length, then the Document, whose last byte is the
-    // document's own. Changed, the document no longer has the hash the Document names.
+    // The keyframe's record: its delta, its track, its length, then the Document, whose last byte
+    // is the document's own. Changed, the document no longer has the hash the Document names.
     val r = RcStreamReader(file, keyframe.offset.toInt())
+    r.varint()
     r.varint()
     val length = r.varint().toInt()
     val damaged = file.copyOf()
     val last = r.position + length - 1
     damaged[last] = (damaged[last] + 1).toByte()
     assertFailsWith<IllegalArgumentException> {
-      RcStreamRecording.read(damaged).versionAt(versions.first().first)
+      RcStreamRecording.read(damaged).tracks.single().versionAt(versions.first().first)
     }
   }
 
