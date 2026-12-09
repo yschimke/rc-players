@@ -317,6 +317,8 @@ private constructor(
     public val keyframes: List<Keyframe>,
     /** When the track's `End` came: null for one shown until the recording's end. */
     public val endMicros: Long?,
+    /** The recording's end: a track with no `End` is shown up to and including it. */
+    private val recordingEndMicros: Long,
     private val limits: RcWireLimits,
   ) {
     /** When its first version came: null for a track with none. */
@@ -329,10 +331,14 @@ private constructor(
         (message as? Downstream)?.let { Timed(micros, it) }
       }
 
-    /** Whether the track shows a version at [micros]: from its first version until its end. */
+    /**
+     * Whether the track shows a version at [micros]: from its first version until its `End`, or
+     * through the recording's end when it has none.
+     */
     public fun shownAt(micros: Long): Boolean {
       val start = startMicros ?: return false
-      return micros >= start && (endMicros == null || micros < endMicros)
+      if (micros < start) return false
+      return if (endMicros != null) micros < endMicros else micros <= recordingEndMicros
     }
 
     /**
@@ -471,7 +477,7 @@ private constructor(
       return RcStreamRecording(
         meta,
         tracks.values.map {
-          Track(it.id, it.meta, it.messages, it.keyframes, it.endMicros, limits)
+          Track(it.id, it.meta, it.messages, it.keyframes, it.endMicros, micros, limits)
         },
         assets,
         markers,

@@ -208,6 +208,9 @@ class RcStreamRecordingTest {
     assertNull(d.versionAt(6_000_000))
     assertEquals(listOf(1), recording.versionsAt(7_200_001).map { it.first.id })
     assertEquals(listOf(1, 3), recording.versionsAt(10_000_000).map { it.first.id })
+    // Nothing is shown after the recording's end, an unended track included.
+    assertEquals(emptyList(), recording.versionsAt(10_000_001))
+    assertNull(t.versionAt(10_000_001))
     assertEquals(recording.keyframes, index(out.toByteArray()))
   }
 
