@@ -1,9 +1,11 @@
 package ee.schimke.composeai.rcplayer.compose
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Canvas
@@ -11,41 +13,56 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.unit.Density
-import ee.schimke.composeai.rcplayer.edit.RcEditEncoder
 import ee.schimke.composeai.rcplayer.edit.RcEditStreamScenarios
+import ee.schimke.composeai.rcplayer.editstream.RcChangeset
+import ee.schimke.composeai.rcplayer.editstream.RcIdRemap
+import ee.schimke.composeai.rcplayer.editstream.RcSlotTable
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
-import ee.schimke.composeai.rcplayer.editstream.applyEdits
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
+import ee.schimke.composeai.rcplayer.protocol.RcColumnLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCustomLayout
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
+import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
+import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.jetbrains.skia.Image
 
 /**
- * [RcLiveDocument] on the edit-stream sequences `rc-player-edit` derives edits for: each version
- * the edits make is the document a full reload decodes, draws the same pixels, and costs less to
- * get to the screen. The measurements docs/design/RC_EDIT_STREAM.md quotes are printed and written
+ * [RcLiveDocument] on the stream sequences `rc-player-edit` measures changesets on: each version a
+ * changeset makes is the document a full reload decodes, draws the same pixels, and costs less to
+ * get to the screen. The measurements docs/design/RC_CHANGESETS.md quotes are printed and written
  * to `build/reports/edit-stream/cmp.md`.
  */
 @OptIn(ExperimentalRcPlayerApi::class)
 class RcLiveDocumentTest {
   private val scenarios = RcEditStreamScenarios.all
 
-  private fun editsOf(frames: List<ByteArray>): List<ByteArray> {
-    val encoder = RcEditEncoder()
-    return frames.map(encoder::encode)
-  }
+  /** Each frame's changeset from the one before; the first frame is sent whole. */
+  private fun changesetsOf(frames: List<ByteArray>): List<ByteArray> =
+    listOf(ByteArray(0)) +
+      (1 until frames.size).map { RcChangeset.derive(frames[it - 1], frames[it]) }
 
   @Test
   fun eachVersionIsTheDocumentAFullReloadDecodes() {
     for ((name, frames) in scenarios) {
-      val edits = editsOf(frames)
-      val live = RcLiveDocument.fromEdits(edits[0])
+      val changesets = changesetsOf(frames)
+      val live = RcLiveDocument(frames[0])
       for (k in 1 until frames.size) {
-        live.applyEdits(edits[k])
+        live.applyChangeset(changesets[k])
         assertContentEquals(frames[k], live.bytes, "$name/$k")
         assertEquals(RcDocumentCodec.decode(frames[k]), live.prepared.document, "$name/$k")
       }
@@ -56,15 +73,15 @@ class RcLiveDocumentTest {
   fun aLiveDocumentDrawsWhatAFullReloadDraws() {
     for (name in listOf("toggle", "scroll", "insert-row", "mixed", "unrelated")) {
       val frames = scenarios.getValue(name)
-      val edits = editsOf(frames)
-      val live = RcLiveDocument.fromEdits(edits[0])
+      val changesets = changesetsOf(frames)
+      val live = RcLiveDocument(frames[0])
       var bytes by mutableStateOf(frames[0])
       val reload = scene { RcComposePlayer(bytes) }
       val incremental = scene { RcComposePlayer(live) }
       try {
         for (k in 1 until 12) {
           bytes = frames[k]
-          live.applyEdits(edits[k])
+          live.applyChangeset(changesets[k])
           val expected = reload.render(k * FRAME_NANOS).pixels()
           val actual = incremental.render(k * FRAME_NANOS).pixels()
           assertContentEquals(expected, actual, "$name/$k: pixels differ")
@@ -76,10 +93,183 @@ class RcLiveDocumentTest {
     }
   }
 
+  /** A column of five texts; the first reads [first]. A layout, so each text is its own node. */
+  private fun column(first: String): ByteArray {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val texts = listOf(first, "two", "three", "four", "five")
+    val operations = ArrayList<RcOperation>()
+    texts.forEachIndexed { i, text -> operations += RcTextData(42 + i, text) }
+    operations += RcRootLayout(1)
+    operations += RcLayoutContent(2)
+    operations += RcColumnLayout(3, -1, 1, 1, RcFloatWord.literal(0f))
+    operations += RcLayoutContent(4)
+    texts.indices.forEach { i ->
+      operations +=
+        RcTextLayout(
+          componentId = 10 + i,
+          animationId = -1,
+          textId = 42 + i,
+          color = 0xff000000.toInt(),
+          fontSize = RcFloatWord.literal(12f),
+          fontStyle = 0,
+          fontWeight = RcFloatWord.literal(400f),
+          fontFamilyId = -1,
+          textAlignAndFlags = RcTextLayout.ALIGN_LEFT,
+          overflow = 1,
+          maxLines = 1,
+        )
+      operations += end
+    }
+    repeat(4) { operations += end }
+    return RcDocumentCodec.encode(
+      RcDocument(RcHeader(RcVersion(1, 1, 0), legacyWidth = 100, legacyHeight = 100), operations),
+    )
+  }
+
+  @Test
+  fun aVersionThatChangesOnlyValuesRecomposesOnlyWhatReadsThem() {
+    val frames = List(4) { column("one $it") }
+    val changesets = changesetsOf(frames)
+    val live = RcLiveDocument(frames[0])
+    var bytes by mutableStateOf(frames[0])
+    val reload = scene { RcComposePlayer(bytes) }
+    val incremental = scene { RcComposePlayer(live) }
+    try {
+      reload.render(0)
+      incremental.render(0)
+      var shown = reload.render(0).pixels()
+      for (k in 1 until frames.size) {
+        val (reloaded, updated) =
+          countingCompositions(RENDER_LAYOUT_NODE) { count ->
+            bytes = frames[k]
+            Snapshot.sendApplyNotifications()
+            var before = count()
+            reload.render(k * FRAME_NANOS)
+            val reloaded = count() - before
+            live.applyChangeset(changesets[k])
+            Snapshot.sendApplyNotifications()
+            before = count()
+            incremental.render(k * FRAME_NANOS)
+            reloaded to count() - before
+          }
+        // Only the first text changed: the version is taken in place.
+        assertTrue(live.values != null, "$k: not taken as values only")
+        assertTrue(reloaded >= 5, "$k: a reload composes every text, not $reloaded nodes")
+        assertTrue(updated <= 2, "$k: values only recomposed $updated of $reloaded nodes")
+        val expected = reload.render((k + 1) * FRAME_NANOS).pixels()
+        assertContentEquals(expected, incremental.render((k + 1) * FRAME_NANOS).pixels(), "$k")
+        // The text did change on screen, so equal pixels mean the new value was drawn.
+        assertTrue(!expected.contentEquals(shown), "$k: the version drew what the last did")
+        shown = expected
+      }
+    } finally {
+      reload.close()
+      incremental.close()
+    }
+  }
+
+  @Test
+  fun aComponentAnEditRenumbersKeepsWhatItRemembered() {
+    // v1: a text (100) and a custom component (101). v2 inserts a text at 101 and the edits move
+    // the custom component to 102: it keeps its key, and so what it remembered.
+    val remembered = ArrayList<Any>()
+    val registry =
+      RcCustomComponentRegistry(
+        "probe" to
+          { _, modifier ->
+            val probe = androidx.compose.runtime.remember { Any() }
+            androidx.compose.runtime.SideEffect { remembered += probe }
+            androidx.compose.foundation.layout.Box(
+              modifier.then(androidx.compose.ui.Modifier.size(androidx.compose.ui.unit.Dp(10f))),
+            )
+          },
+      )
+    val v1 = probeColumn(listOf(100 to "one"), probeId = 101)
+    val v2 = probeColumn(listOf(100 to "one", 101 to "inserted"), probeId = 102)
+    val live = RcLiveDocument(v1)
+    val scene = scene { RcComposePlayer(live, customComponents = registry) }
+    try {
+      scene.render(0)
+      scene.render(FRAME_NANOS)
+      val first = remembered.last()
+      live.show(RcWireIndex.of(v2), RcIdRemap.of(intArrayOf(101), intArrayOf(102)))
+      Snapshot.sendApplyNotifications()
+      scene.render(2 * FRAME_NANOS)
+      scene.render(3 * FRAME_NANOS)
+      assertTrue(live.prepared.layout != null)
+      assertTrue(remembered.last() === first, "the renumbered component was composed afresh")
+    } finally {
+      scene.close()
+    }
+  }
+
+  /**
+   * A version that adds a row and changes nothing the player state indexes keeps the state, and
+   * every layout node it did not change: the same instances, which the player does not compose
+   * again. A version that renumbers ids starts a state of its own.
+   */
+  @Test
+  fun aVersionThatAddsARowKeepsTheStateAndEveryOtherNode() {
+    val v1 = probeColumn(listOf(100 to "one", 101 to "two"), probeId = 102)
+    val v2 = probeColumn(listOf(100 to "one", 101 to "two", 103 to "three"), probeId = 102)
+    val live = RcLiveDocument(v1)
+    val first = live.prepared
+    live.show(RcWireIndex.of(v2), RcIdRemap.Identity)
+    val second = live.prepared
+    assertTrue(second !== first)
+    assertTrue(second.stateBase === first, "the state is kept")
+    fun nodes(prepared: RcPreparedDocument) =
+      HashMap<Int, ee.schimke.composeai.rcplayer.runtime.RcLayoutNode>().also { nodes ->
+        rcVisitLayout(prepared.layout!!) { nodes[it.componentId] = it }
+      }
+    val before = nodes(first)
+    val after = nodes(second)
+    for (id in listOf(100, 101, 102)) assertTrue(after[id] === before[id], "component $id")
+    assertTrue(after[3] !== before[3], "the column changed")
+
+    val renumbered = probeColumn(listOf(100 to "one", 101 to "two"), probeId = 104)
+    live.show(RcWireIndex.of(renumbered), RcIdRemap.of(intArrayOf(102), intArrayOf(104)))
+    assertTrue(live.prepared.stateBase === live.prepared, "a renumbering needs a state of its own")
+  }
+
+  private fun probeColumn(texts: List<Pair<Int, String>>, probeId: Int): ByteArray {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val operations = ArrayList<RcOperation>()
+    operations += RcTextData(42, "probe")
+    texts.forEachIndexed { i, (_, text) -> operations += RcTextData(43 + i, text) }
+    operations += RcRootLayout(1)
+    operations += RcLayoutContent(2)
+    operations += RcColumnLayout(3, -1, 1, 1, RcFloatWord.literal(0f))
+    operations += RcLayoutContent(4)
+    texts.forEachIndexed { i, (componentId, _) ->
+      operations +=
+        RcTextLayout(
+          componentId = componentId,
+          animationId = -1,
+          textId = 43 + i,
+          color = 0xff000000.toInt(),
+          fontSize = RcFloatWord.literal(12f),
+          fontStyle = 0,
+          fontWeight = RcFloatWord.literal(400f),
+          fontFamilyId = -1,
+          textAlignAndFlags = RcTextLayout.ALIGN_LEFT,
+          overflow = 1,
+          maxLines = 1,
+        )
+      operations += end
+    }
+    operations += RcCustomLayout(probeId, 0, 42, emptyList())
+    operations += end
+    repeat(4) { operations += end }
+    return RcDocumentCodec.encode(
+      RcDocument(RcHeader(RcVersion(1, 1, 0), legacyWidth = 100, legacyHeight = 100), operations),
+    )
+  }
+
   @Test
   fun aUrlImageWhoseIdMovedIsNotLoadedAgain() {
     val frames = scenarios.getValue("insert-row")
-    val edits = editsOf(frames)
+    val changesets = changesetsOf(frames)
     val loads = AtomicInteger()
     val loader =
       object : RcImageLoader {
@@ -88,14 +278,14 @@ class RcLiveDocumentTest {
           return solid(Color.Red)
         }
       }
-    val live = RcLiveDocument.fromEdits(edits[0])
+    val live = RcLiveDocument(frames[0])
     val scene = scene(loader) { RcComposePlayer(live) }
     try {
       scene.render(0)
       scene.render(FRAME_NANOS)
       assertEquals(1, loads.get())
       for (k in 1 until frames.size) {
-        live.applyEdits(edits[k])
+        live.applyChangeset(changesets[k])
         scene.render((k + 1) * FRAME_NANOS)
       }
       // The avatar's id moved with every inserted row; its URL did not.
@@ -123,7 +313,7 @@ class RcLiveDocumentTest {
       )
       appendLine("|---|---:|---:|---:|---:|---:|")
       for ((name, frames) in scenarios) {
-        val edits = editsOf(frames)
+        val changesets = changesetsOf(frames)
         val pairs = frames.size - 1
         val reloadPrepare =
           time {
@@ -131,27 +321,30 @@ class RcLiveDocumentTest {
           } / pairs
         val livePrepare =
           time {
-            var index = RcWireIndex.of(frames[0])
-            var prepared = RcPreparedDocument(index.document())
+            val table = RcSlotTable.of(frames[0])
+            var prepared = RcPreparedDocument(table.index().document())
             for (k in 1..pairs) {
-              index = index.applyEdits(edits[k])
+              table.apply(changesets[k])
+              val index = table.index()
               prepared = RcPreparedDocument(index.document(), prepared)
             }
           } / pairs
         // How many of each version's operations are the previous version's decoded instances.
         var reused = 0L
         var total = 0L
-        var index = RcWireIndex.of(frames[0])
+        val table = RcSlotTable.of(frames[0])
+        var index = table.index()
         for (k in 1..pairs) {
           val before =
             java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
           before.addAll(index.document().operations)
-          index = index.applyEdits(edits[k])
+          table.apply(changesets[k])
+          index = table.index()
           reused += index.document().operations.count { it in before }
           total += index.document().operations.size
         }
         val reloadFrame = frameTime(frames)
-        val liveFrame = liveFrameTime(frames, edits)
+        val liveFrame = liveFrameTime(frames, changesets)
         appendLine(
           "| $name | ${"%.0f".format(reloadPrepare)} | ${"%.0f".format(livePrepare)} | " +
             "${100 * reused / total}% | ${"%.0f".format(reloadFrame)} | " +
@@ -178,7 +371,7 @@ class RcLiveDocumentTest {
     }
   }
 
-  private fun liveFrameTime(frames: List<ByteArray>, edits: List<ByteArray>): Double {
+  private fun liveFrameTime(frames: List<ByteArray>, changesets: List<ByteArray>): Double {
     val scene = scene {
       // A new live document each run, created outside the timed part.
       RcComposePlayer(currentLive)
@@ -187,12 +380,12 @@ class RcLiveDocumentTest {
       var t = 0L
       return median(
         before = {
-          currentLive = RcLiveDocument.fromEdits(edits[0])
+          currentLive = RcLiveDocument(frames[0])
           scene.render(++t * FRAME_NANOS).close()
         },
       ) {
         for (k in 1 until frames.size) {
-          currentLive.applyEdits(edits[k])
+          currentLive.applyChangeset(changesets[k])
           scene.render(++t * FRAME_NANOS).close()
         }
       } / (frames.size - 1)
@@ -233,7 +426,7 @@ class RcLiveDocumentTest {
 
   private fun time(block: () -> Unit): Double = median(block = block)
 
-  private companion object {
+  internal companion object {
     const val FRAME_NANOS = 16_666_667L
 
     fun solid(color: Color): ImageBitmap =
@@ -249,5 +442,24 @@ class RcLiveDocumentTest {
 
         override fun cached(bitmap: RcBitmapData): ImageBitmap = SOLID_IMAGE
       }
+  }
+
+  /**
+   * A version that gains a layout tree keeps its values but not its state: the player observes a
+   * tree's values one by one and a canvas's as a whole, and sets that up with the state.
+   */
+  @Test
+  fun aVersionThatGainsALayoutTakesAStateOfItsOwn() {
+    val text = RcTextData(42, "Hello")
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    fun encode(operations: List<RcOperation>) =
+      RcDocumentCodec.encode(RcDocument(RcHeader(RcVersion(1, 1, 0)), operations))
+    val canvas = encode(listOf(text))
+    val layout = encode(listOf(text, RcRootLayout(1), RcLayoutContent(2), end, end))
+    val live = RcLiveDocument(canvas)
+    val before = live.shown
+    live.applyChangeset(RcChangeset.derive(canvas, layout))
+    assertTrue(live.shown.layout != null)
+    assertTrue(live.shown.stateBase !== before.stateBase)
   }
 }

@@ -1,10 +1,9 @@
 # RC changesets: a document's next version as Compose-style edits
 
-**Status:** design. The implementation is in review (#1088): changesets as the stream's one
-encoding (`rc-player-edit-stream`), played by the CMP player on Android, the JVM and Wasm
-(`RcStreamPlayer`, `RcLiveDocument`) and by a browser page through the Wasm receiver
-(`rc-player-edit-stream-js`), derived from two documents. Capturing them from the recomposition and
-the Swift port come next (below). The session protocol that carries changesets is
+**Status:** the stream's one encoding (`rc-player-edit-stream`), played by the CMP player on
+Android, the JVM and Wasm (`RcStreamPlayer`, `RcLiveDocument`) and by a browser page through the
+Wasm receiver (`rc-player-edit-stream-js`). Derived from two documents today; captured from the
+recomposition and ported to Swift next (below). The session protocol that carries changesets is
 [RC_STREAM.md](RC_STREAM.md).
 
 The `.rc` format does not change: every version a changeset makes is an ordinary document, byte for
@@ -22,7 +21,7 @@ table is, and a changeset edits it in place with the same cursor operations. A p
 one knows which groups changed without comparing anything, and holds the version as a slot table
 that the next changeset edits again.
 
-It replaces the byte edits of rc-players 4.7.0 (`RcEdits`, `editsTo`, `RcEditEncoder`): a flat
+It replaced the byte edits of rc-players 4.7.0 (`RcEdits`, `editsTo`, `RcEditEncoder`): a flat
 diff of operations by shape (Myers), with copies, patches and inserts. Both were measured side by
 side (below). The byte edits were smaller on unkeyed canvases and the changesets on keyed lists,
 but only the changesets say what changed, and only they can be emitted by a recomposition directly,

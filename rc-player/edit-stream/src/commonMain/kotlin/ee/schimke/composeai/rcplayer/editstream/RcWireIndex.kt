@@ -11,10 +11,10 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireScanSink
 
 /**
  * A document's bytes with its top-level operations found: each operation's byte span, where its id
- * fields are, and (on demand) the operation decoded. It is what both ends of an edit stream hold
- * between frames. [RcWireIndex.of] scans a whole document once; [applyEdits] makes the next one's
- * index from this one, scanning only the bytes the edits wrote and reusing every unchanged
- * operation's span, id fields and decoded form.
+ * fields are, and (on demand) the operation decoded. It is what both ends of a stream hold between
+ * versions. [RcWireIndex.of] scans a whole document once; an [RcSlotTable] makes the next one's
+ * index from this one ([RcSlotTable.index]), scanning only the bytes a changeset wrote and reusing
+ * every unchanged operation's span, id fields and decoded form.
  *
  * Operation 0 is the header. A `Skip` is an operation of its own whose span covers what it skipped,
  * so the spans tile [bytes] exactly.
@@ -39,7 +39,7 @@ internal constructor(
   private var hash: Int?,
   /**
    * The limits the document was scanned under, kept for what comes after: operations decoded later
-   * and the operations an edit list inserts or patches are held to the same ones.
+   * and the operations a changeset inserts or rewrites are held to the same ones.
    */
   internal val limits: RcWireLimits,
 ) {
@@ -68,9 +68,9 @@ internal constructor(
     RcWireIdField.read(bytes, idFieldOffset(index, field), idFieldKind(index, field))
 
   /**
-   * Operation [index], decoded. Decoded once and kept; an index made by [applyEdits] hands back the
-   * previous index's instance for every operation whose bytes the edits left as they were, so a
-   * player can tell what changed by identity.
+   * Operation [index], decoded. Decoded once and kept; an index made by [RcSlotTable.index] hands
+   * back the previous index's instance for every operation whose bytes a changeset left as they
+   * were, so a player can tell what changed by identity.
    */
   public fun operation(index: Int): RcOperation {
     decoded[index]?.let {
@@ -151,7 +151,17 @@ internal constructor(
     return if (h == UNKNOWN_SHAPE) h + 1 else h
   }
 
-  /** [contentHash] of [bytes]; what an edit list names the document it makes by. */
+  /**
+   * [hash64] of the whole document: what a stream names a version by (`from`, `to`, `held`; see
+   * docs/design/RC_STREAM.md). [contentHash] is its two halves xored.
+   */
+  public val contentHash64: Long
+    get() = hash64Cache ?: hash64(bytes, 0, bytes.size).also { hash64Cache = it }
+
+  /** [contentHash64], once worked out: here, or by whoever made the bytes ([RcSlotTable]). */
+  internal var hash64Cache: Long? = null
+
+  /** [contentHash] of [bytes]; what a changeset names the document it makes by. */
   public val contentHash: Int
     get() = hash ?: contentHash(bytes, 0, bytes.size).also { hash = it }
 
@@ -164,7 +174,7 @@ internal constructor(
     }
 
     /**
-     * The 32-bit hash an edit list names a document by: [hash64] of `bytes[from until to]`, its two
+     * The 32-bit hash a changeset names a document by: [hash64] of `bytes[from until to]`, its two
      * halves xored.
      */
     public fun contentHash(bytes: ByteArray, from: Int, to: Int): Int =
@@ -209,7 +219,7 @@ internal constructor(
     /**
      * What every scanned run is held to; its [RcWireLimits.maxOperations] counts the whole index,
      * copied and scanned runs together, as a document decoded in one piece is counted, however many
-     * runs an edit list makes it from.
+     * runs a changeset makes it from.
      */
     private val limits: RcWireLimits = RcWireLimits(),
   ) {

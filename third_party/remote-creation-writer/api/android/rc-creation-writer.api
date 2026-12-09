@@ -938,6 +938,7 @@ public final class ee/schimke/composeai/rccreation/common/RemoteDocumentWriter :
 	public fun createFloatId ()F
 	public fun createOffscreenBitmap (I)I
 	public fun createTextFromFloat (FSSI)I
+	public fun dataIdScope (J)V
 	public fun definePattern (I[I)V
 	public fun drawArc (FFFFFF)V
 	public fun drawBitmap (IFFFFI)V
@@ -1606,6 +1607,7 @@ public abstract interface class ee/schimke/composeai/rccreation/common/RemoteWri
 	public abstract fun createOffscreenBitmap (I)I
 	public static synthetic fun createOffscreenBitmap$default (Lee/schimke/composeai/rccreation/common/RemoteWriter;IILjava/lang/Object;)I
 	public abstract fun createTextFromFloat (FSSI)I
+	public fun dataIdScope (J)V
 	public abstract fun definePattern (I[I)V
 	public abstract fun drawArc (FFFFFF)V
 	public abstract fun drawBitmap (IFFFFI)V
@@ -1725,6 +1727,7 @@ public final class ee/schimke/composeai/rccreation/common/RemoteWriter$DefaultIm
 	public static fun beginGlobal (Lee/schimke/composeai/rccreation/common/RemoteWriter;)V
 	public static fun conditionalOperations (Lee/schimke/composeai/rccreation/common/RemoteWriter;IFFLkotlin/jvm/functions/Function0;)V
 	public static synthetic fun createOffscreenBitmap$default (Lee/schimke/composeai/rccreation/common/RemoteWriter;IILjava/lang/Object;)I
+	public static fun dataIdScope (Lee/schimke/composeai/rccreation/common/RemoteWriter;J)V
 	public static fun drawComponentToBitmap (Lee/schimke/composeai/rccreation/common/RemoteWriter;I)V
 	public static fun drawComponentToBitmap (Lee/schimke/composeai/rccreation/common/RemoteWriter;II)V
 	public static synthetic fun drawMesh2D$default (Lee/schimke/composeai/rccreation/common/RemoteWriter;IIIILjava/lang/Object;)V

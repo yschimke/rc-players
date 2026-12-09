@@ -31,6 +31,14 @@ internal class RcFloatAnimation(description: List<RcFloatWord>) {
     initialValue = if (wrap.isNaN()) value else value % wrap
   }
 
+  /**
+   * Takes over [other]'s endpoints as they are: the same tween, in the next version of a document.
+   */
+  fun adopt(other: RcFloatAnimation) {
+    initialValue = other.initialValue
+    targetValue = other.targetValue
+  }
+
   fun setTarget(value: Float) {
     targetValue = value
     if (!wrap.isNaN()) {
@@ -245,6 +253,14 @@ internal class RcSpringAnimation(description: List<RcFloatWord>) {
   private var lastTime = 0f
   private var position = 0f
   private var velocity = 0f
+
+  /** Takes over [other]'s motion: the same spring, carried into the next version of a document. */
+  fun adopt(other: RcSpringAnimation) {
+    target = other.target
+    lastTime = other.lastTime
+    position = other.position
+    velocity = other.velocity
+  }
 
   init {
     require(description[0].value == 0f) { "Spring animation parameter[0] must be 0" }

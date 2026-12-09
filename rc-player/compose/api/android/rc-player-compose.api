@@ -386,17 +386,12 @@ public final class ee/schimke/composeai/rcplayer/compose/RcLayoutAnimationsKt {
 
 public final class ee/schimke/composeai/rcplayer/compose/RcLiveDocument {
 	public static final field $stable I
-	public static final field Companion Lee/schimke/composeai/rcplayer/compose/RcLiveDocument$Companion;
 	public fun <init> ([B)V
-	public final fun applyEdits ([B)V
+	public final fun applyChangeset ([B)V
 	public final fun getBytes ()[B
 	public final fun getContentHash ()I
 	public final fun getPrepared ()Lee/schimke/composeai/rcplayer/compose/RcPreparedDocument;
 	public final fun replace ([B)V
-}
-
-public final class ee/schimke/composeai/rcplayer/compose/RcLiveDocument$Companion {
-	public final fun fromEdits ([B)Lee/schimke/composeai/rcplayer/compose/RcLiveDocument;
 }
 
 public final class ee/schimke/composeai/rcplayer/compose/RcLiveDocumentKt {
@@ -1113,6 +1108,10 @@ public final class ee/schimke/composeai/rcplayer/compose/RcSpannableString {
 	public final fun annotate (Lee/schimke/composeai/rcplayer/compose/RcCustomComponent;)Landroidx/compose/ui/text/AnnotatedString;
 	public final fun getLinkStyle ()Landroidx/compose/ui/text/SpanStyle;
 	public final fun getRenderer ()Lkotlin/jvm/functions/Function4;
+}
+
+public final class ee/schimke/composeai/rcplayer/compose/RcStreamPlayerKt {
+	public static final fun RcStreamPlayer (Lkotlinx/coroutines/flow/Flow;Lkotlin/jvm/functions/Function1;Landroidx/compose/ui/Modifier;Lee/schimke/composeai/rcplayer/compose/RcPlayerTheme;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcTypefaceLoader;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcCustomComponentRegistry;ILandroidx/compose/runtime/Composer;II)V
 }
 
 public final class ee/schimke/composeai/rcplayer/compose/RcTextRun {

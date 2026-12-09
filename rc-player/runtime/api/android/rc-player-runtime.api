@@ -937,6 +937,7 @@ public final class ee/schimke/composeai/rcplayer/runtime/RcPlayerState {
 	public synthetic fun <init> (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/runtime/RcTimeSource;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;JLee/schimke/composeai/rcplayer/runtime/RcParticleExecutionLimits;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lee/schimke/composeai/rcplayer/runtime/RcPlayerStateSeed;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/runtime/RcTimeSource;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;JLee/schimke/composeai/rcplayer/runtime/RcParticleExecutionLimits;)V
 	public synthetic fun <init> (Lee/schimke/composeai/rcplayer/runtime/RcPlayerStateSeed;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/runtime/RcTimeSource;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;JLee/schimke/composeai/rcplayer/runtime/RcParticleExecutionLimits;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun absorb (Lee/schimke/composeai/rcplayer/runtime/RcPlayerStateSeed;)Z
 	public final fun adoptFloat (IF)V
 	public final fun applyAddMesh2D (Lee/schimke/composeai/rcplayer/protocol/RcAddMesh2D;)Lee/schimke/composeai/rcplayer/runtime/RcMesh2DGeometry;
 	public final fun applyColorAttribute (Lee/schimke/composeai/rcplayer/protocol/RcColorAttribute;)V
@@ -960,6 +961,7 @@ public final class ee/schimke/composeai/rcplayer/runtime/RcPlayerState {
 	public final fun beginPaint ()V
 	public final fun binaryData (I)Lee/schimke/composeai/rcplayer/protocol/RcBinaryData;
 	public final fun boolean (I)Ljava/lang/Boolean;
+	public final fun carryFrom (Lee/schimke/composeai/rcplayer/runtime/RcPlayerState;Lkotlin/jvm/functions/Function1;)V
 	public final fun clearNamedValue (Ljava/lang/String;)V
 	public final fun color (I)I
 	public final fun compareParticles (Lee/schimke/composeai/rcplayer/protocol/RcParticleCompare;Lkotlin/jvm/functions/Function0;)V
@@ -1018,6 +1020,7 @@ public final class ee/schimke/composeai/rcplayer/runtime/RcPlayerState {
 	public final fun publishComponentSizeChange (IFF)Z
 	public final fun publishTouchPosition (FF)Z
 	public final fun readsComponentSizeOnly (I)Z
+	public final fun redeclare (Ljava/util/List;)Z
 	public final fun requestWakeIn (Lee/schimke/composeai/rcplayer/protocol/RcWakeIn;)V
 	public final fun resolve-jeHuU8k (I)F
 	public final fun seedParticles (Lee/schimke/composeai/rcplayer/protocol/RcParticleDefine;)V
@@ -1047,6 +1050,7 @@ public final class ee/schimke/composeai/rcplayer/runtime/RcPlayerStateKt {
 
 public final class ee/schimke/composeai/rcplayer/runtime/RcPlayerStateSeed {
 	public fun <init> (Lee/schimke/composeai/rcplayer/protocol/RcDocument;)V
+	public final fun continuesInPlace (Lee/schimke/composeai/rcplayer/runtime/RcPlayerStateSeed;)Z
 	public final fun getDocument ()Lee/schimke/composeai/rcplayer/protocol/RcDocument;
 }
 

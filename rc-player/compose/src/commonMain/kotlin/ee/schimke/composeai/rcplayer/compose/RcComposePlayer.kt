@@ -56,6 +56,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
@@ -583,24 +584,29 @@ internal fun RcComposePlayerResolved(
   onStateChanged: ((RcPlayerState) -> Unit)? = null,
   observeNamedValues: Boolean = true,
   drawOperationLimit: IntState? = null,
+  valueChanges: RcValueChanges? = null,
 ) {
   val document = prepared.document
+  // The version the player state belongs to: what the state, and everything built over it, is
+  // remembered on. A stream's next version that changed only layout and plain values keeps it, and
+  // the state takes the version in place below ([RcPreparedDocument.stateBase]).
+  val base = prepared.stateBase
   val latestEventSink by rememberUpdatedState(onEvent)
   val latestSystemColors by rememberUpdatedState(systemColors)
   val latestOnStateChanged by rememberUpdatedState(onStateChanged)
   val latestTimeSource by rememberUpdatedState(LocalRcTimeSource.current)
   val latestHapticFeedback by rememberUpdatedState(LocalHapticFeedback.current)
   val soundHost = LocalRcSoundHost.current
-  val soundDispatcher = remember(document) { RcSoundHostDispatcher(soundHost) }
+  val soundDispatcher = remember(base) { RcSoundHostDispatcher(soundHost) }
   SideEffect { soundDispatcher.updateHost(soundHost) }
   var invalidationVersion by remember { mutableIntStateOf(0) }
   // Per-value invalidation (see [RcValueVersions]): a document laid out as a tree recomposes,
   // measures and draws only what read a value that moved. A canvas document invalidates the whole
   // player, as before.
   val perValueInvalidation = RcValueVersions.enabled && prepared.layout != null
-  val valueVersions = remember(document) { RcValueVersions() }
-  var wakeIntervalSeconds by remember(document) { mutableStateOf<Float?>(null) }
-  var nextFrameRequestVersion by remember(document) { mutableIntStateOf(0) }
+  val valueVersions = remember(base) { RcValueVersions() }
+  var wakeIntervalSeconds by remember(base) { mutableStateOf<Float?>(null) }
+  var nextFrameRequestVersion by remember(base) { mutableIntStateOf(0) }
   // Keyed on the document alone. `namedValues` is deliberately *not* in the key: a host rebuilding
   // an equal map in a parent recomposition would otherwise construct a fresh `RcPlayerState` and
   // discard running animation timelines, mid-drag touch state and every variable a document action
@@ -610,50 +616,85 @@ internal fun RcComposePlayerResolved(
   // The exact map handed to the constructor, kept so the bridge below knows what the state
   // actually holds rather than re-reading the holder. Computed in its own `remember` immediately
   // before the state's, so both see the same snapshot of `namedValues`.
-  val seededNamedValues = remember(document) { namedValues.toMap() }
+  val seededNamedValues = remember(base) { namedValues.toMap() }
+  // The state of the version last shown, unkeyed, for the next version of a stream to carry from.
+  val keptState = remember { arrayOfNulls<RcPlayerState>(1) }
   val state =
-    remember(document) {
+    remember(base) {
       RcPlayerState(
-        // Copied from what the prepared document scanned once, rather than scanned per player.
-        prepared.stateSeed,
-        // Seeded once, from whatever the map holds when this document is first composed.
-        seededNamedValues,
-        eventSink = { latestEventSink(it) },
-        // A value the top level's own evaluation moved reaches what read it through
-        // [RcValueVersions.publish], and geometry through `onValuesChanged`: the whole player is
-        // invalidated only for a change outside both (an action).
-        onInvalidated = {
-          if (!(perValueInvalidation && valueVersions.suppressed)) invalidationVersion += 1
-        },
-        effectSink = { effect ->
-          when (effect) {
-            is RcPlayerEffect.HapticFeedback ->
-              latestHapticFeedback.performAndroidXHaptic(effect.type)
-            is RcPlayerEffect.WakeIn -> {
-              val current = wakeIntervalSeconds
-              if (!effect.seconds.isNaN() && (current == null || effect.seconds < current)) {
-                wakeIntervalSeconds = effect.seconds
+          // Copied from what the prepared document scanned once, rather than scanned per player.
+          base.stateSeed,
+          // Seeded once, from whatever the map holds when this document is first composed.
+          seededNamedValues,
+          eventSink = { latestEventSink(it) },
+          // A value the top level's own evaluation moved reaches what read it through
+          // [RcValueVersions.publish], and geometry through `onValuesChanged`: the whole player is
+          // invalidated only for a change outside both (an action).
+          onInvalidated = {
+            if (!(perValueInvalidation && valueVersions.suppressed)) invalidationVersion += 1
+          },
+          effectSink = { effect ->
+            when (effect) {
+              is RcPlayerEffect.HapticFeedback ->
+                latestHapticFeedback.performAndroidXHaptic(effect.type)
+              is RcPlayerEffect.WakeIn -> {
+                val current = wakeIntervalSeconds
+                if (!effect.seconds.isNaN() && (current == null || effect.seconds < current)) {
+                  wakeIntervalSeconds = effect.seconds
+                }
               }
+              RcPlayerEffect.NextFrame -> nextFrameRequestVersion += 1
             }
-            RcPlayerEffect.NextFrame -> nextFrameRequestVersion += 1
-          }
-        },
-        // Read through `latestTimeSource` for the reason `systemColorLookup` is below: a host that
-        // provides a new source must not discard the running document's state.
-        timeSource = RcForwardingTimeSource { latestTimeSource },
-        soundSink = soundDispatcher::dispatch,
-        // Read through `latestSystemColors`, never captured directly: a host's lookup is usually a
-        // capturing lambda, so a parent recomposition hands us a fresh instance. Keying the state
-        // on it would rebuild `RcPlayerState` — discarding variables an action changed,
-        // touch-expression state and running animation timelines — because a colour callback that
-        // resolves the same palette happened to be reallocated.
-        //
-        // The `Color` -> ARGB conversion happens here, at the module boundary: `RcPlayerState`
-        // lives in `:rc-player-runtime`, which has no Compose UI dependency, and packed ARGB really
-        // is the wire value there. See [toRcArgb].
-        systemColorLookup = { name -> latestSystemColors(name)?.toRcArgb() },
-      )
+          },
+          // Read through `latestTimeSource` for the reason `systemColorLookup` is below: a host
+          // that
+          // provides a new source must not discard the running document's state.
+          timeSource = RcForwardingTimeSource { latestTimeSource },
+          soundSink = soundDispatcher::dispatch,
+          // Read through `latestSystemColors`, never captured directly: a host's lookup is usually
+          // a
+          // capturing lambda, so a parent recomposition hands us a fresh instance. Keying the state
+          // on it would rebuild `RcPlayerState` — discarding variables an action changed,
+          // touch-expression state and running animation timelines — because a colour callback that
+          // resolves the same palette happened to be reallocated.
+          //
+          // The `Color` -> ARGB conversion happens here, at the module boundary: `RcPlayerState`
+          // lives in `:rc-player-runtime`, which has no Compose UI dependency, and packed ARGB
+          // really
+          // is the wire value there. See [toRcArgb].
+          systemColorLookup = { name -> latestSystemColors(name)?.toRcArgb() },
+        )
+        .also { next ->
+          // The next version of a stream's document keeps what the last one's actions changed.
+          val continues = prepared.continues
+          val last = keptState[0]
+          if (continues != null && last != null) next.carryFrom(last, continues::map)
+        }
     }
+  SideEffect { keptState[0] = state }
+  // A later version with the same state base: the state takes it in place, before anything reads
+  // it below, and keeps everything it holds. What reads a value the version changed is invalidated
+  // in this composition, as for [valueChanges].
+  val absorbed = remember(state) { arrayOf(base) }
+  if (absorbed[0] !== prepared) {
+    check(state.absorb(prepared.stateSeed)) { "Not a version the state can take in place" }
+    absorbed[0] = prepared
+    if (!perValueInvalidation) SideEffect { invalidationVersion += 1 }
+  }
+  // Versions of a stream that changed only values ([RcLiveDocument.values]): written into this
+  // state as the document's own declarations, before the top level evaluates below, so what reads
+  // them is invalidated in this same composition and nothing else is rebuilt.
+  val appliedValues = remember(state) { arrayOfNulls<RcValueChanges>(1) }
+  if (valueChanges !== appliedValues[0]) {
+    val before = appliedValues[0]?.declarations.orEmpty()
+    val changed =
+      valueChanges?.declarations.orEmpty().filter { (key, operation) -> before[key] !== operation }
+    appliedValues[0] = valueChanges
+    if (changed.isNotEmpty()) {
+      check(state.redeclare(changed.values.toList())) { "Not only values: ${changed.values}" }
+      if (!perValueInvalidation) SideEffect { invalidationVersion += 1 }
+    }
+  }
   var hostValueVersion by remember(state) { mutableIntStateOf(0) }
   remember(state) {
     valueVersions.state = state
@@ -862,7 +903,7 @@ internal fun RcComposePlayerResolved(
   // after [QUIET_FRAMES_BEFORE_IDLE] frames, or [QUIET_TICKS_BEFORE_IDLE] seconds, in which nothing
   // drawn read the clock. An animation that has ended (a "live" badge that is gone) then stops
   // asking for frames, and a branch that shows again reads the clock again and raises it.
-  var clockReads by remember(document) { mutableIntStateOf(CLOCK_READS_NONE) }
+  var clockReads by remember(prepared.lineage) { mutableIntStateOf(CLOCK_READS_NONE) }
   val noteClockReads: () -> Unit = {
     val reads =
       when {
@@ -890,16 +931,19 @@ internal fun RcComposePlayerResolved(
     remember(state) {
       mutableIntStateOf(0).also { version -> state.onRepaint = { version.intValue += 1 } }
     }
-  var frameOriginNanos by remember(document) { mutableLongStateOf(Long.MIN_VALUE) }
+  // The clock's holders are kept for as long as a stream plays (`prepared.lineage`): its next
+  // version carries on at the time the last one reached, as its state does (`carryFrom`).
+  var frameOriginNanos by remember(prepared.lineage) { mutableLongStateOf(Long.MIN_VALUE) }
   // The latest frame time any loop below was handed, un-rebased, so a restarted animation loop can
   // tell how long the player sat idle.
-  val lastFrameNanos = remember(document) { longArrayOf(Long.MIN_VALUE) }
+  val lastFrameNanos = remember(prepared.lineage) { longArrayOf(Long.MIN_VALUE) }
   // The wall clock as of the last frame the player was granted, as Compose samples time once per
   // frame: every pass over the document reads this one value, rather than the clock again. A pass
   // that is not a frame (a host value landing, a component's geometry) then moves nothing the clock
   // drives, and a document held by its animation policy (`LocalRcInfiniteAnimationPolicy`), which
   // is granted no frames, stays exactly where it is.
-  val frameEpochMillis = remember(document) { longArrayOf(latestTimeSource.currentTimeMillis()) }
+  val frameEpochMillis =
+    remember(prepared.lineage) { longArrayOf(latestTimeSource.currentTimeMillis()) }
   val recordFrame: (Long) -> Unit = { nanos ->
     if (frameOriginNanos == Long.MIN_VALUE) frameOriginNanos = nanos
     lastFrameNanos[0] = nanos
@@ -946,7 +990,7 @@ internal fun RcComposePlayerResolved(
   // animation is running. Whatever moves a target later — an action, a host value, a clock tick —
   // re-evaluates the expression during composition or draw, and [wakeFloatAnimations] restarts the
   // loop from there.
-  val floatAnimationLoop = remember(document) { RcFloatAnimationLoop() }
+  val floatAnimationLoop = remember(prepared.lineage) { RcFloatAnimationLoop() }
   val wakeFloatAnimations: () -> Unit = {
     if (
       documentDeclaresFloatAnimation &&
@@ -1036,23 +1080,32 @@ internal fun RcComposePlayerResolved(
       }
     }
   }
-  val inlineImages = remember(prepared) { prepared.inlineImagesForPlayer() }
+  // A version taken in place declares the same images as its state base (they are among what
+  // [RcPlayerStateSeed.continuesInPlace] compares), so it keeps the base's: the same map, which
+  // every component is composed with.
+  val inlineImages = remember(base) { base.inlineImagesForPlayer() }
   val images =
-    rememberRcImages(document, linkedDocument, inlineImages, prepared.externalBitmaps) {
+    rememberRcImages(base.document, base.linked, inlineImages, base.externalBitmaps) {
       invalidationVersion += 1
     }
   val touchExpressions = prepared.touchExpressions
   val offscreenTargets =
-    remember(document, drawOperationLimit) {
+    remember(base, drawOperationLimit) {
       RcOffscreenTargetPool(
-        componentBuffers = prepared.componentOffscreenBuffers,
+        componentBuffers = base.componentOffscreenBuffers,
         drawOperationLimit = drawOperationLimit,
       )
     }
   DisposableEffect(offscreenTargets) { onDispose { offscreenTargets.dispose() } }
   val playerExtensions = LocalRcPlayerExtensions.current
   val extensionSessions =
-    remember(document, state, playerExtensions) {
+    // Extensions may read anything in the document, so a version taken in place keeps its
+    // sessions only when there are none.
+    remember(
+      if (playerExtensions.extensions.isEmpty()) base else prepared,
+      state,
+      playerExtensions,
+    ) {
       RcExtensionSessions.create(playerExtensions, document, state)
     }
   DisposableEffect(extensionSessions) { onDispose { extensionSessions?.dispose() } }
@@ -1153,7 +1206,7 @@ internal fun RcComposePlayerResolved(
       }
     val visibilityFunctions =
       remember(
-        linkedDocument,
+        base,
         state,
         textMeasurer,
         images,
@@ -1178,16 +1231,24 @@ internal fun RcComposePlayerResolved(
           extensionSessions,
         )
       }
+    // Kept across versions taken in place: the functions are looked up in the version shown.
+    visibilityFunctions.retarget(linkedDocument.operations)
     val invalidate: () -> Unit = remember(state) { { invalidationVersion += 1 } }
+    // Embedded documents are binary data, the same in every version taken in place.
     val embeddedHost =
-      remember(prepared, drawOperationLimit) {
+      remember(base, drawOperationLimit) {
         RcEmbeddedHostContext(
-          prepared = prepared,
+          prepared = base,
           systemColors = { latestSystemColors(it) },
           onEvent = { latestEventSink(it) },
           drawOperationLimit = drawOperationLimit,
         )
       }
+    // What a component reads of the version through a composition local, through one object kept
+    // across the versions taken in place: a new value would compose every component again. A
+    // component the version did not change reads the same answers from either version.
+    val versionView = remember(base) { RcVersionView() }
+    versionView.prepared = prepared
     if (latestOnStateChanged != null) {
       SideEffect { latestOnStateChanged?.invoke(state) }
     }
@@ -1195,7 +1256,7 @@ internal fun RcComposePlayerResolved(
       { scope, probe ->
         CompositionLocalProvider(
           LocalRcLookaheadScope provides scope,
-          LocalRcPlainComponents provides prepared.plainComponents,
+          LocalRcPlainComponents provides versionView.plainComponents,
           LocalRcLayoutVersion provides version,
           LocalRcFrameTime provides frameTime,
           LocalRcLayoutAnimationActivity provides layoutAnimationActivity,
@@ -1212,6 +1273,7 @@ internal fun RcComposePlayerResolved(
           LocalRcOffscreenTargets provides offscreenTargets,
           LocalRcTouchExpressions provides touchExpressions,
           LocalRcVisibilityFunctions provides visibilityFunctions,
+          LocalRcStableKeys provides versionView.stableKey,
           LocalRcComponentCaptures provides captures,
           LocalRcExtensionSessions provides extensionSessions,
           LocalRcEmbeddedHost provides embeddedHost,
@@ -1711,25 +1773,29 @@ private fun RenderLayoutNodeContent(
             ),
           ) {
             node.children.forEach {
-              RenderLayoutNode(
-                it,
-                state = state,
-                textMeasurer = textMeasurer,
-                images = images,
-                theme = theme,
-              )
+              key(rcStableKey(it.componentId)) {
+                RenderLayoutNode(
+                  it,
+                  state = state,
+                  textMeasurer = textMeasurer,
+                  images = images,
+                  theme = theme,
+                )
+              }
             }
           }
         is RcLayoutNode.Content -> {
           val content: @Composable () -> Unit = {
             node.children.forEach {
-              RenderLayoutNode(
-                it,
-                state = state,
-                textMeasurer = textMeasurer,
-                images = images,
-                theme = theme,
-              )
+              key(rcStableKey(it.componentId)) {
+                RenderLayoutNode(
+                  it,
+                  state = state,
+                  textMeasurer = textMeasurer,
+                  images = images,
+                  theme = theme,
+                )
+              }
             }
           }
           if (visibility == 2) Box(effectiveModifier) { content() } else content()
@@ -1942,17 +2008,19 @@ private fun RenderLayoutNodeContent(
             verticalAlignment = rowAlignment(node.operation.verticalPositioning),
           ) {
             node.content.children.forEachIndexed { index, child ->
-              RenderLayoutNode(
-                child,
-                modifier =
-                  rowWeightModifier(child, state).let { weight ->
-                    alignedRow?.let { weight.then(rcRowAnchorModifier(it, index)) } ?: weight
-                  },
-                state = state,
-                textMeasurer = textMeasurer,
-                images = images,
-                theme = theme,
-              )
+              key(rcStableKey(child.componentId)) {
+                RenderLayoutNode(
+                  child,
+                  modifier =
+                    rowWeightModifier(child, state).let { weight ->
+                      alignedRow?.let { weight.then(rcRowAnchorModifier(it, index)) } ?: weight
+                    },
+                  state = state,
+                  textMeasurer = textMeasurer,
+                  images = images,
+                  theme = theme,
+                )
+              }
             }
           }
         }
@@ -1979,14 +2047,16 @@ private fun RenderLayoutNodeContent(
             horizontalAlignment = columnAlignment(node.operation.horizontalPositioning),
           ) {
             node.content.children.forEach { child ->
-              RenderLayoutNode(
-                child,
-                modifier = columnWeightModifier(child, state),
-                state = state,
-                textMeasurer = textMeasurer,
-                images = images,
-                theme = theme,
-              )
+              key(rcStableKey(child.componentId)) {
+                RenderLayoutNode(
+                  child,
+                  modifier = columnWeightModifier(child, state),
+                  state = state,
+                  textMeasurer = textMeasurer,
+                  images = images,
+                  theme = theme,
+                )
+              }
             }
           }
         }
@@ -2067,15 +2137,17 @@ private fun RenderLayoutNodeContent(
               // and
               // that was true before the switch animated too.
               children.forEachIndexed { index, child ->
-                if (index != target || contentVisibility == 0) {
-                  RenderLayoutNode(
-                    child,
-                    forceGone = true,
-                    state = state,
-                    textMeasurer = textMeasurer,
-                    images = images,
-                    theme = theme,
-                  )
+                key(rcStableKey(child.componentId)) {
+                  if (index != target || contentVisibility == 0) {
+                    RenderLayoutNode(
+                      child,
+                      forceGone = true,
+                      state = state,
+                      textMeasurer = textMeasurer,
+                      images = images,
+                      theme = theme,
+                    )
+                  }
                 }
               }
               if (contentVisibility != 0 && children.isNotEmpty()) {
@@ -2095,7 +2167,7 @@ private fun RenderLayoutNodeContent(
                     },
                 ) { index ->
                   val child = children[index]
-                  key(child.componentId) {
+                  key(rcStableKey(child.componentId)) {
                     RenderLayoutNode(
                       child,
                       ignoreOwnVisibility = true,
@@ -2535,7 +2607,7 @@ private fun RenderLayoutNodeContent(
                 remember(children) { children.any { it.sharedElementComponents().isNotEmpty() } },
             ) { index ->
               val child = children[index]
-              key(child.componentId) {
+              key(rcStableKey(child.componentId)) {
                 RenderLayoutNode(
                   child,
                   ignoreOwnVisibility = true,
@@ -2928,9 +3000,12 @@ private fun RcCollapsibleLayout(
   Layout(
     content = {
       children.forEachIndexed { index, child ->
-        CompositionLocalProvider(LocalRcPlacementGate provides gates[index]) {
-          // Keep one measurable per wire child even when its visibility modifier resolves to gone.
-          RcLayoutChild(child, state, textMeasurer, images, theme)
+        key(rcStableKey(child.componentId)) {
+          CompositionLocalProvider(LocalRcPlacementGate provides gates[index]) {
+            // Keep one measurable per wire child even when its visibility modifier resolves to
+            // gone.
+            RcLayoutChild(child, state, textMeasurer, images, theme)
+          }
         }
       }
     },
@@ -6083,7 +6158,7 @@ private class RcFloatFunctionRuntime(
  * runs in an offscreen-buffer scope of its own, as core's `AnimateMeasure` does.
  */
 internal class RcVisibilityFunctions(
-  private val operations: List<RcLinkedNode>,
+  private var operations: List<RcLinkedNode>,
   private val state: RcPlayerState,
   private val textMeasurer: TextMeasurer,
   private val images: MutableMap<Int, ImageBitmap>,
@@ -6096,18 +6171,31 @@ internal class RcVisibilityFunctions(
   private val documentFonts: RcDocumentFonts = RcDocumentFonts.Empty,
   private val extensionSessions: RcExtensionSessions? = null,
 ) {
+  private var definitionsCache: Map<Int, RcLinkedNode.Container>? = null
+
+  /**
+   * Looks functions up in [next] from now on: a version the player took in place (see
+   * [RcPreparedDocument.stateBase]).
+   */
+  fun retarget(next: List<RcLinkedNode>) {
+    if (next === operations) return
+    operations = next
+    definitionsCache = null
+  }
+
   /** Every function the document defines, wherever it sits; found on first use. */
-  val definitions: Map<Int, RcLinkedNode.Container> by lazy {
-    buildMap {
-      fun collect(nodes: List<RcLinkedNode>) {
-        for (node in nodes) {
-          if (node !is RcLinkedNode.Container) continue
-          (node.operation as? RcFloatFunctionDefine)?.let { put(it.id, node) }
-          collect(node.children)
-        }
+  val definitions: Map<Int, RcLinkedNode.Container>
+    get() = definitionsCache ?: definitionsOf().also { definitionsCache = it }
+
+  private fun definitionsOf(): Map<Int, RcLinkedNode.Container> = buildMap {
+    fun collect(nodes: List<RcLinkedNode>) {
+      for (node in nodes) {
+        if (node !is RcLinkedNode.Container) continue
+        (node.operation as? RcFloatFunctionDefine)?.let { put(it.id, node) }
+        collect(node.children)
       }
-      collect(operations)
     }
+    collect(operations)
   }
 
   /** How deep each function is running: a nested component can animate with the same one. */
@@ -9872,3 +9960,13 @@ private fun rcHasComposedDescendant(
       )
     }
 }
+
+/**
+ * The key a child is composed under, by component id: [RcPreparedDocument.stableKey] of the
+ * document being played, so a stream's edit that renumbers a component keeps its composition.
+ */
+internal val LocalRcStableKeys = staticCompositionLocalOf<(Int) -> Long> { { it.toLong() } }
+
+@Composable
+@ReadOnlyComposable
+private fun rcStableKey(componentId: Int): Long = LocalRcStableKeys.current(componentId)

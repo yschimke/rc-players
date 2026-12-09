@@ -1,11 +1,14 @@
 package ee.schimke.composeai.rcplayer.runtime
 
+import ee.schimke.composeai.rcplayer.protocol.RcAddMesh2D
 import ee.schimke.composeai.rcplayer.protocol.RcBinaryData
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBooleanConstant
+import ee.schimke.composeai.rcplayer.protocol.RcClickArea
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDynamicFloatList
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatList
@@ -17,10 +20,22 @@ import ee.schimke.composeai.rcplayer.protocol.RcLongConstant
 import ee.schimke.composeai.rcplayer.protocol.RcMapRcDocVariables
 import ee.schimke.composeai.rcplayer.protocol.RcMatrixConstant
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcParticleDefine
 import ee.schimke.composeai.rcplayer.protocol.RcPathData
 import ee.schimke.composeai.rcplayer.protocol.RcRootContentBehavior
+import ee.schimke.composeai.rcplayer.protocol.RcRootContentDescription
+import ee.schimke.composeai.rcplayer.protocol.RcSoundData
+import ee.schimke.composeai.rcplayer.protocol.RcSoundExpression
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextFromFloat
+import ee.schimke.composeai.rcplayer.protocol.RcTextLookup
+import ee.schimke.composeai.rcplayer.protocol.RcTextLookupInt
+import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
+import ee.schimke.composeai.rcplayer.protocol.RcTextSubtext
+import ee.schimke.composeai.rcplayer.protocol.RcTextTransform
+import ee.schimke.composeai.rcplayer.protocol.RcTheme
 import ee.schimke.composeai.rcplayer.protocol.RcTouchExpression
 
 /**
@@ -47,7 +62,43 @@ public class RcPlayerStateSeed(public val document: RcDocument) {
   internal val docVariableMappings: Map<Int, List<RcMapRcDocVariables>> =
     rcDocVariableMappingsOf(document)
 
-  private val values = RcSeedValues().also { it.load(document) }
+  internal val values = RcSeedValues().also { it.load(document) }
+
+  /**
+   * The operations a state indexes beyond its plain value declarations ([rcIndexedByState]), in
+   * document order: what must be unchanged for a state to take a later version in place.
+   */
+  private val structure: List<RcOperation> by lazy {
+    document.operations.filter(::rcIndexedByState)
+  }
+
+  /**
+   * Whether a state of this document can take [next] in place ([RcPlayerState.absorb]): the same
+   * header, the same operations of every kind a state indexes (expressions, touch expressions,
+   * component values, images, paths, lists, named variables, sound, particles, computed texts and
+   * the rest), the same system ids claimed, and plain values (constants, colours, texts) that
+   * differ only at the document's own ids, never at a system or a named variable's. Layout and
+   * paint operations may differ in any way: the state holds nothing of them.
+   */
+  public fun continuesInPlace(next: RcPlayerStateSeed): Boolean {
+    if (next === this) return true
+    if (document.header != next.document.header) return false
+    if (claimedSystemIds != next.claimedSystemIds) return false
+    if (structure != next.structure) return false
+    val named = values.variableNames.values.mapTo(HashSet()) { it.id }
+    fun ownId(id: Int): Boolean =
+      id in RcFirstDocumentId until RcFirstOperatorId &&
+        id !in RcSystemVariables.ALL &&
+        id !in named
+    val a = values
+    val b = next.values
+    return sameExceptOwn(a.floats, b.floats, ::ownId) &&
+      sameExceptOwn(a.integers, b.integers, ::ownId) &&
+      sameExceptOwn(a.colors, b.colors, ::ownId) &&
+      sameExceptOwn(a.baseTexts, b.baseTexts, ::ownId) &&
+      sameExceptOwn(a.booleans, b.booleans, ::ownId) &&
+      sameExceptOwn(a.longs, b.longs, ::ownId)
+  }
 
   internal fun copyInto(target: RcSeedValues) {
     target.floats.putAll(values.floats)
@@ -116,6 +167,58 @@ internal class RcSeedValues(
     }
   }
 }
+
+/** Whether [a] and [b] differ only at ids [own] accepts. */
+private fun <V> sameExceptOwn(a: Map<Int, V>, b: Map<Int, V>, own: (Int) -> Boolean): Boolean {
+  for ((id, value) in a) if (b[id] != value && !own(id)) return false
+  for (id in b.keys) if (id !in a && !own(id)) return false
+  return true
+}
+
+/**
+ * Whether a state indexes [operation] beyond the plain values it loads: everything [RcPlayerState]
+ * and [RcPlayerStateSeed] read from a document's operations other than the constants, colours and
+ * texts [RcSeedValues] loads as values. A theme and every computed text is here, because where a
+ * text is computed depends on the theme around it.
+ */
+internal fun rcIndexedByState(operation: RcOperation): Boolean =
+  when (operation) {
+    is RcFloatConstant,
+    is RcIntegerConstant,
+    is RcColorConstant,
+    is RcTextData,
+    is RcBooleanConstant,
+    is RcLongConstant -> false
+    is RcFloatExpression,
+    is RcIntegerExpression,
+    is RcComponentValue,
+    is RcBinaryData,
+    is RcMapRcDocVariables,
+    is RcRootContentBehavior,
+    is RcRootContentDescription,
+    is RcClickArea,
+    is RcDynamicFloatList,
+    is RcTouchExpression,
+    is RcParticleDefine,
+    is RcSoundData,
+    is RcSoundExpression,
+    is RcAddMesh2D,
+    is RcPathData,
+    is RcMatrixConstant,
+    is RcIdList,
+    is RcFloatList,
+    is RcIdMap,
+    is RcBitmapData,
+    is RcNamedVariable,
+    is RcTheme,
+    is RcTextMerge,
+    is RcTextSubtext,
+    is RcTextTransform,
+    is RcTextFromFloat,
+    is RcTextLookup,
+    is RcTextLookupInt -> true
+    else -> false
+  }
 
 /** [document]'s `ComponentValue`s by the component they read. */
 internal fun rcComponentValuesOf(document: RcDocument): Map<Int, List<RcComponentValue>> =

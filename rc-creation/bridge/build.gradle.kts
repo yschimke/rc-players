@@ -48,6 +48,8 @@ kotlin {
     commonMain.dependencies {
       api(project(":rc-creation-compose"))
       api(project(":rc-player-protocol"))
+      // `rcDocumentStream`: the stream session and the edit derivation (docs/design/RC_STREAM.md).
+      api(project(":rc-player-edit-stream"))
       @Suppress("DEPRECATION") api(compose.runtime)
       @Suppress("DEPRECATION") api(compose.ui)
     }

@@ -1,12 +1,11 @@
 # RC streams: live documents between a creator and its players
 
-**Status:** design. The Kotlin implementation is in review (#1088): the session protocol and both
-ends (`rc-player-edit-stream`), the CMP player on Android, the JVM and Wasm (`RcStreamPlayer`), CMP
-creation (`rcDocumentStream`) and the browser's Wasm receiver (`rc-player-edit-stream-js`); "Done"
-under [Order of work](#order-of-work) means done there. Swift is next. A version after the first
-travels as a changeset, Compose's change list for a document: [RC_CHANGESETS.md](RC_CHANGESETS.md)
-has the encoding, how changesets are made and measured, and how the Android simulator's display
-lists fit.
+**Status:** implemented in Kotlin: the session protocol and both ends (`rc-player-edit-stream`),
+the CMP player on Android, the JVM and Wasm (`RcStreamPlayer`), CMP creation (`rcDocumentStream`)
+and the browser's Wasm receiver (`rc-player-edit-stream-js`). Swift is next. A version after the
+first travels as a changeset, Compose's change list for a document:
+[RC_CHANGESETS.md](RC_CHANGESETS.md) has the encoding, how changesets are made and measured, and
+how the Android simulator's display lists fit.
 
 This document covers:
 

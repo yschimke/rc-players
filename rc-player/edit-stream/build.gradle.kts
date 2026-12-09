@@ -6,11 +6,10 @@ plugins {
   id("composeai.maven-publishing")
 }
 
-// `:rc-player-edit-stream` — a document as edits from the one before it: the compact edit list's
-// wire encoding, and its replay onto the previous document's bytes. Small and Compose-free, so the
-// players can depend on it: it needs only `protocol`, to find each operation's span and id fields.
-// Deriving the edits is server-side work and lives in `:rc-player-edit`
-// (docs/design/RC_EDIT_STREAM.md).
+// `:rc-player-edit-stream` — a document as a changeset from the one before it, its application on a
+// slot table, its derivation from two documents, and the stream session. Small and Compose-free, so
+// the players can depend on it: it needs only `protocol`, to find each operation's span and id
+// fields (docs/design/RC_CHANGESETS.md).
 
 kotlin {
   explicitApi()

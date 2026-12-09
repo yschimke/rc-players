@@ -98,7 +98,7 @@ public data class RcComponentGeometry(
 /** Typed runtime values for the CMP player; independent from AndroidX `RemoteContext`. */
 public class RcPlayerState
 private constructor(
-  public val document: RcDocument,
+  document: RcDocument,
   namedValues: Map<String, RcNamedValue>,
   private val eventSink: (RcPlayerEvent) -> Unit,
   private val onInvalidated: () -> Unit,
@@ -193,6 +193,261 @@ private constructor(
     particleRandomSeed = RcFloatExpressionEvaluator.DEFAULT_RANDOM_SEED,
     particleLimits = RcParticleExecutionLimits(),
   )
+
+  /** The document this state plays: the one it was built for, or the last it [absorb]ed. */
+  public var document: RcDocument = document
+    private set
+
+  /** What this state was seeded from, for [carryFrom]; null when it scanned its own document. */
+  private var seed: RcPlayerStateSeed? = seed
+
+  /**
+   * Takes [next], the seed of a later version of this state's document, in place: the next version
+   * of a stream that changed its layout and its plain value declarations (constants, colours and
+   * texts added, changed or removed) but nothing else this state indexes ([RcPlayerStateSeed.
+   * continuesInPlace]). Everything the state holds carries over as it is: what actions set, the
+   * clock, animations, touches. A value whose declaration changed takes the new declaration, as
+   * [redeclare] does, and one the version no longer declares is forgotten.
+   *
+   * A player that keeps its state keeps everything it built over it too, so a component the version
+   * did not change need not be composed again.
+   *
+   * Returns false, having changed nothing, when [next] changed more than that, or this state was
+   * not built from a seed: then the version needs a state of its own.
+   */
+  public fun absorb(next: RcPlayerStateSeed): Boolean {
+    val current = seed ?: return false
+    if (next === current) return true
+    if (!current.continuesInPlace(next)) return false
+    val before = declared ?: current.values
+    val after = next.values
+    val numeric = HashSet<Int>()
+    numeric += before.floats.keys
+    numeric += before.integers.keys
+    numeric += after.floats.keys
+    numeric += after.integers.keys
+    for (id in numeric) {
+      val float = after.floats[id]
+      val integer = after.integers[id]
+      if (before.floats[id] == float && before.integers[id] == integer) continue
+      if (setFloatOverride(id, enabled = false)) expressionMemos.remove(id)
+      overriddenIntegers.remove(id)
+      if (float != null) storeFloat(id, float) else floats.remove(id)
+      if (integer != null) integers[id] = integer else integers.remove(id)
+    }
+    absorbValues(before.colors, after.colors) { id, argb ->
+      if (argb != null) setColor(id, argb) else if (id !in colorOverrides) colors.remove(id)
+    }
+    absorbValues(before.baseTexts, after.baseTexts) { id, text ->
+      textOverrides.remove(id)
+      if (text != null) {
+        baseTexts[id] = text
+        texts[id] = text
+      } else {
+        baseTexts.remove(id)
+        texts.remove(id)
+      }
+    }
+    absorbValues(before.booleans, after.booleans) { id, value ->
+      if (value != null) booleans[id] = value else booleans.remove(id)
+    }
+    absorbValues(before.longs, after.longs) { id, value ->
+      if (value != null) longs[id] = value else longs.remove(id)
+    }
+    documentLongIds = after.longs.keys.toSet()
+    document = next.document
+    seed = next
+    declared = null
+    // Where each computed text is computed is read from the document's nesting, which the version
+    // may have moved.
+    textProducersCache = null
+    return true
+  }
+
+  /**
+   * Calls [apply] for each id whose value differs between [before] and [after], null if removed.
+   */
+  private inline fun <V> absorbValues(
+    before: Map<Int, V>,
+    after: Map<Int, V>,
+    apply: (id: Int, value: V?) -> Unit,
+  ) {
+    for ((id, value) in after) if (before[id] != value) apply(id, value)
+    for (id in before.keys) if (id !in after) apply(id, null)
+  }
+
+  /**
+   * Takes over what [previous], a state of the version before this one, was changed to at run time,
+   * so a document that changes by edits keeps it (docs/design/RC_STREAM.md, "Keep the player's
+   * state"). [mapId] moves an id of [previous]'s document to this one's, as the edits renumbered
+   * it.
+   *
+   * What carries is what the player owns: a value a document action set (`ValueIntegerChange`,
+   * `ValueFloatChange`, `ValueStringChange` and their expression forms). Each carries only while
+   * its declaration is unchanged: the same constant, or still an expression. A version that changed
+   * a value's declaration means the new one, so that value starts from it. Both states must have
+   * been built from seeds ([RcPlayerStateSeed]); otherwise nothing carries.
+   *
+   * Call it right after construction, before the state is first read.
+   */
+  public fun carryFrom(previous: RcPlayerState, mapId: (Int) -> Int) {
+    // Only a document's own ids, the range a changeset renumbers: below it are the player's
+    // system variables, above it NaN-boxed expression operators. Neither is the document's to keep.
+    fun carriable(id: Int): Boolean =
+      id in RcFirstDocumentId until RcFirstOperatorId && id !in RcSystemVariables.ALL
+    val before = previous.declared ?: previous.seed?.values ?: return
+    val after = seed?.values ?: return
+    fun declaredAlike(id: Int, next: Int, old: Map<Int, *>, new: Map<Int, *>): Boolean =
+      when {
+        !carriable(id) || !carriable(next) -> false
+        old.containsKey(id) -> new.containsKey(next) && old[id] == new[next]
+        else -> !new.containsKey(next)
+      }
+    for (id in previous.overriddenIntegers) {
+      val next = mapId(id)
+      val value = previous.integers.peek(id) ?: continue
+      if (!declaredAlike(id, next, before.integers, after.integers)) continue
+      if ((id in previous.integerExpressions) != (next in integerExpressions)) continue
+      overriddenIntegers.add(next)
+      integers[next] = value
+      floats[next] = value.toFloat()
+    }
+    for (id in previous.overriddenFloats) {
+      val next = mapId(id)
+      val value = previous.floats.peek(id) ?: continue
+      if (!declaredAlike(id, next, before.floats, after.floats)) continue
+      if ((id in previous.floatExpressions) != (next in floatExpressions)) continue
+      setFloatOverride(next, enabled = true)
+      floats[next] = value
+    }
+    for ((id, value) in previous.textOverrides) {
+      val next = mapId(id)
+      if (!declaredAlike(id, next, before.baseTexts, after.baseTexts)) continue
+      textOverrides[next] = value
+      texts[next] = value
+    }
+    // The clock: the document's "time since load" and the frame it was last at, so time-driven
+    // values neither jump back to zero nor report a whole frame's delta at the first frame.
+    documentLoadTimeMillis = previous.documentLoadTimeMillis
+    frameTimeSeconds = previous.frameTimeSeconds
+    frameEpochMillis = previous.frameEpochMillis
+    lastAnimationTimeSeconds = previous.lastAnimationTimeSeconds
+    // A tween or spring under way, where the expression it animates is unchanged. Ids inside an
+    // expression move with the remap too, so an expression that names a moved id compares unequal
+    // and starts afresh: a value it now eases toward may be another's.
+    for ((id, runtime) in previous.floatExpressionRuntimes) {
+      if (!runtime.hasAnimation) continue
+      val next = mapId(id)
+      if (!carriable(id) || !carriable(next)) continue
+      val expression = floatExpressions[next] ?: continue
+      if (expression != previous.floatExpressions[id]?.copy(id = next)) continue
+      floatExpressionRuntime(expression).adopt(runtime)
+      previous.floats.peek(id)?.let { floats[next] = it }
+    }
+    // Where a drag left each touch-driven value, while its touch expression is unchanged.
+    for (operation in previous.document.operations) {
+      if (operation !is RcTouchExpression) continue
+      val next = mapId(operation.id)
+      if (!carriable(operation.id) || !carriable(next)) continue
+      if (touchExpressions[next] != operation.copy(id = next)) continue
+      previous.floats.peek(operation.id)?.let { floats[next] = it }
+    }
+  }
+
+  /**
+   * The declarations as [redeclare] changed them since [seed]: what [carryFrom] compares a next
+   * version's against. Null until the first redeclaration, when the seed's are copied.
+   */
+  private var declared: RcSeedValues? = null
+
+  /**
+   * Takes new values for declarations this document already has: the next version of a stream that
+   * changed only values (a text, a number, a colour), so that this state, and everything the player
+   * built over it, plays that version too. Each takes effect as the document's own declaration
+   * would: a value an action set is replaced by it, since the document now means the new one.
+   *
+   * Returns false, having changed nothing, when any of [operations] is not a value declaration of a
+   * document id: then the version needs a state of its own.
+   */
+  public fun redeclare(operations: List<RcOperation>): Boolean {
+    val values = seed?.values ?: return false
+    if (operations.any { !redeclarable(it) }) return false
+    val declared =
+      declared
+        ?: RcSeedValues().also {
+          it.floats.putAll(values.floats)
+          it.integers.putAll(values.integers)
+          it.colors.putAll(values.colors)
+          it.baseTexts.putAll(values.baseTexts)
+          it.booleans.putAll(values.booleans)
+          it.longs.putAll(values.longs)
+          declared = it
+        }
+    for (operation in operations) {
+      when (operation) {
+        is RcFloatConstant -> {
+          val id = operation.id
+          val value = operation.value.value
+          declared.floats[id] = value
+          declared.integers[id] = value.toInt()
+          if (setFloatOverride(id, enabled = false)) expressionMemos.remove(id)
+          overriddenIntegers.remove(id)
+          storeFloat(id, value)
+          integers[id] = value.toInt()
+        }
+        is RcIntegerConstant -> {
+          declared.integers[operation.id] = operation.value
+          declared.floats[operation.id] = operation.value.toFloat()
+          overriddenIntegers.remove(operation.id)
+          if (setFloatOverride(operation.id, enabled = false)) expressionMemos.remove(operation.id)
+          setInteger(operation.id, operation.value)
+        }
+        is RcColorConstant -> {
+          declared.colors[operation.id] = operation.argb
+          setColor(operation.id, operation.argb)
+        }
+        is RcTextData -> {
+          declared.baseTexts[operation.id] = operation.text
+          baseTexts[operation.id] = operation.text
+          textOverrides.remove(operation.id)
+          texts[operation.id] = operation.text
+        }
+        is RcBooleanConstant -> {
+          declared.booleans[operation.id] = operation.value
+          booleans[operation.id] = operation.value
+        }
+        is RcLongConstant -> {
+          declared.longs[operation.id] = operation.value
+          longs[operation.id] = operation.value
+        }
+        else -> error("Not redeclarable: $operation")
+      }
+    }
+    return true
+  }
+
+  private fun redeclarable(operation: RcOperation): Boolean {
+    val id =
+      when (operation) {
+        is RcFloatConstant -> operation.id
+        is RcIntegerConstant -> operation.id
+        is RcColorConstant -> operation.id
+        is RcTextData -> operation.id
+        is RcBooleanConstant -> operation.id
+        is RcLongConstant -> operation.id
+        else -> return false
+      }
+    // A system variable is the player's; a named one is the host's to set too, and its value
+    // decides what clearing the host's override restores: both take a state of their own.
+    return id in RcFirstDocumentId until RcFirstOperatorId &&
+      id !in RcSystemVariables.ALL &&
+      variableNames.values.none { it.id == id }
+  }
+
+  /** This document's touch expressions by id, for [carryFrom]. */
+  private val touchExpressions: Map<Int, RcTouchExpression> by lazy {
+    document.operations.filterIsInstance<RcTouchExpression>().associateBy { it.id }
+  }
 
   /**
    * Called with the id of every value the player reads ([valueReadObserver]): through an accessor,
@@ -548,7 +803,7 @@ private constructor(
   private var hostDensity: Float = 1f
   private var hostFontScale: Float = 1f
 
-  private val documentLoadTimeMillis = timeSource.currentTimeMillis()
+  private var documentLoadTimeMillis = timeSource.currentTimeMillis()
   private var frameTimeSeconds: Float = 0f
   private var frameEpochMillis: Long = documentLoadTimeMillis
   /**
@@ -1935,7 +2190,12 @@ private constructor(
    * other op ran, or how often, is the draw's to know, so such a text is sent as the last frame
    * left it.
    */
-  private val textProducers: Map<Int, RcOperation> by lazy {
+  private var textProducersCache: Map<Int, RcOperation>? = null
+
+  private val textProducers: Map<Int, RcOperation>
+    get() = textProducersCache ?: textProducersOf().also { textProducersCache = it }
+
+  private fun textProducersOf(): Map<Int, RcOperation> {
     val producers = mutableMapOf<Int, MutableList<RcOperation>>()
     val scoped = mutableSetOf<Int>()
     var theme = RcTheme.UNSPECIFIED
@@ -1975,7 +2235,7 @@ private constructor(
       qualifies[id] = result
       return result
     }
-    producers.keys
+    return producers.keys
       .filter { qualifies(it, mutableSetOf()) }
       .associateWith { producers.getValue(it).single() }
   }
@@ -2732,3 +2992,9 @@ private const val UNSET_INPUT = 0x7fc0dead
 
 /** Random (39, 40, 42), registers (56–63), commands (64–69) and loop variables (70–72). */
 private val UNMEMOIZABLE_OPERATORS: Set<Int> = setOf(39, 40, 42) + (56..72)
+
+/** The first id a document allocates; below it are the player's system variables. */
+internal const val RcFirstDocumentId = 42
+
+/** NaN-boxed words from here up are expression operators, not ids. */
+internal const val RcFirstOperatorId = 0x300000

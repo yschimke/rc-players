@@ -1668,6 +1668,26 @@ public fun RemoteFloat(
     )
 
 /**
+ * A [value] declared under an id of its own (`DATA_FLOAT`) and read by reference, where `value.rf`
+ * is written into each operation that reads it.
+ *
+ * For a document that changes by edits (rc-players' `RC_STREAM.md`): when [value] comes from state,
+ * a new value changes only this declaration, so a player can take the version in place and update
+ * only what reads it. A literal in a layout or modifier operation changes that operation, and the
+ * player rebuilds its tree. Each call declares a new one: call it where the value is read, not in a
+ * `remember`.
+ *
+ * @param value The value.
+ * @return A [RemoteFloat] reading the declaration.
+ */
+@Suppress("RememberInCompositionDetector")
+public fun DeclaredRemoteFloat(value: Float): RemoteFloat =
+    MutableRemoteFloatImpl(
+        cacheKey = RemoteStateInstanceKey(),
+        idProvider = { creationState -> creationState.document.addFloatConstant(value) },
+    )
+
+/**
  * Creates a [MutableRemoteFloat] initialized with [initialValue].
  *
  * @param initialValue The initial [Float] value.

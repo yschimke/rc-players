@@ -21,6 +21,7 @@ import androidx.compose.runtime.ComposeNode
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisallowComposableCalls
 import androidx.compose.runtime.Updater
+import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.remember
 import ee.schimke.composeai.rccreation.common.RemoteModifierData
 import ee.schimke.composeai.rccreation.compose.capture.LocalRemoteDensity
@@ -29,9 +30,12 @@ import ee.schimke.composeai.rccreation.compose.capture.RemoteComponentTokenProvi
 import ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCreationState
 import ee.schimke.composeai.rccreation.compose.capture.RemoteDensity
 import ee.schimke.composeai.rccreation.compose.capture.WriterOp
+import ee.schimke.composeai.rccreation.compose.modifier.LocalKeyedComponentIds
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
+import ee.schimke.composeai.rccreation.compose.modifier.dataIdScope
 import ee.schimke.composeai.rccreation.compose.modifier.drawWithContent
 import ee.schimke.composeai.rccreation.compose.modifier.hasDrawWithContent
+import ee.schimke.composeai.rccreation.compose.modifier.keyedComponentId
 import ee.schimke.composeai.rccreation.compose.modifier.requestedComponentId
 import ee.schimke.composeai.rccreation.compose.modifier.toRemoteModifierData
 import ee.schimke.composeai.rccreation.compose.state.InternalRemoteStateScope
@@ -46,6 +50,16 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
     var layoutDirection: RemoteLayoutDirection = RemoteLayoutDirection.Ltr
     var componentToken: RemoteComponentToken? = null
     private var renderedComponentId: Int = 0
+
+    // LOCAL PATCH (rc-players): where this node was composed, when `LocalKeyedComponentIds` is on;
+    // 0 when it is off. See `keyedComponentId`.
+    var compositeKey: Long = 0L
+
+    // LOCAL PATCH (rc-players): whether this node may render differently than at the last render:
+    // it is new, its call site recomposed, its children changed, or a state its own render read
+    // changed. A live session reports these ([RemoteDocumentSession.changedGroups]) and clears
+    // them after each render.
+    var changed: Boolean = true
 
     // LOCAL PATCH (rc-players): whether the writer follows this component with a content section
     // (`LayoutContent`); every layout does, an image does not.
@@ -97,14 +111,25 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
         creationState: RemoteComposeCreationState,
     ): RemoteModifierData {
         // LOCAL PATCH (rc-players): honour an explicit id (`RemoteModifier.componentId`) once.
+        // LOCAL PATCH (rc-players): or one from its composition key (`LocalKeyedComponentIds`),
+        // with its content section's id beside it.
+        val keyed =
+            if (modifier.requestedComponentId == null && compositeKey != 0L) {
+                keyedComponentId(compositeKey, creationState::claimComponentId)
+            } else {
+                null
+            }
         renderedComponentId =
-            modifier.requestedComponentId?.takeIf(creationState::claimComponentId)
+            keyed
+                ?: modifier.requestedComponentId?.takeIf(creationState::claimComponentId)
                 ?: creationState.allocateComponentId()
         // LOCAL PATCH (rc-players): the content section's id is assigned now too, so what this
         // component's descendants and later siblings read as the last component is known while
         // recording, not only when the writer replays. A component written without a content
         // section (an image) is itself the last one.
-        val contentId = if (writesContentSection) creationState.allocateComponentId() else -1
+        val contentId =
+            if (!writesContentSection) -1
+            else if (keyed != null) keyed - 1 else creationState.allocateComponentId()
         creationState.lastComponentId = if (writesContentSection) contentId else renderedComponentId
         val data = scope.toRemoteModifierData(modifier)
         data.componentId = renderedComponentId
@@ -126,6 +151,8 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
         if (supportsComponentToken) {
             creationState.currentRenderingNode = this
         }
+        // LOCAL PATCH (rc-players): what this node's children declare is keyed by this node.
+        creationState.dataIdScope(compositeKey)
         componentToken?.let { creationState.beginComponentContent(it, renderedComponentId) }
         try {
             if (modifier.hasDrawWithContent()) {
@@ -148,14 +175,30 @@ internal abstract class RemoteComposeNode : RemoteComponentTokenProvider {
             componentToken?.let { creationState.disableDirectComponentEmission(it) }
 
             if (!reversed) {
-                children.fastForEach { it.render(creationState, remoteCanvas) }
+                children.fastForEach { remoteCanvas.renderAs(it, creationState) }
             } else {
-                children.fastForEachReversed { it.render(creationState, remoteCanvas) }
+                children.fastForEachReversed { remoteCanvas.renderAs(it, creationState) }
             }
         } finally {
             componentToken?.let { creationState.endComponentContent(it) }
             creationState.currentRenderingNode = previousNode
+            creationState.dataIdScope((previousNode as? RemoteComposeNode)?.compositeKey ?: 0L)
         }
+    }
+}
+
+// LOCAL PATCH (rc-players): renders [node] as the canvas's rendering node, so what its render reads
+// is its own.
+private fun RemoteCanvas.renderAs(
+    node: RemoteComposeNode,
+    creationState: RemoteComposeCreationState,
+) {
+    val owner = renderingNode
+    renderingNode = node
+    try {
+        node.render(creationState, this)
+    } finally {
+        renderingNode = owner
     }
 }
 
@@ -206,10 +249,19 @@ internal inline fun <T : RemoteComposeNode> RemoteComposeNode(
 ) {
     val remoteDensity = LocalRemoteDensity.current
     val layoutDirection = LocalRemoteLayoutDirection.current
+    // LOCAL PATCH (rc-players): the node's composition key, for keyed component ids.
+    val compositeKey =
+        if (LocalKeyedComponentIds.current)
+            // A platform type (a `Long` on the JVM): its hash is enough for a probed slot.
+            currentCompositeKeyHashCode.hashCode().toLong().let { if (it == 0L) 1L else it }
+        else 0L
     ComposeNode<T, RemoteComposeApplier>(factory) {
         update()
         set(remoteDensity) { this.remoteDensity = it }
         set(layoutDirection) { this.layoutDirection = it }
+        set(compositeKey) { this.compositeKey = it }
+        // LOCAL PATCH (rc-players): runs whenever this call site recomposes.
+        reconcile { changed = true }
     }
 }
 
@@ -222,6 +274,12 @@ internal inline fun <T : RemoteComposeNode> RemoteComposeNode(
     val remoteDensity = LocalRemoteDensity.current
     val layoutDirection = LocalRemoteLayoutDirection.current
     val componentToken = remember { RemoteComponentToken() }
+    // LOCAL PATCH (rc-players): the node's composition key, for keyed component ids.
+    val compositeKey =
+        if (LocalKeyedComponentIds.current)
+            // A platform type (a `Long` on the JVM): its hash is enough for a probed slot.
+            currentCompositeKeyHashCode.hashCode().toLong().let { if (it == 0L) 1L else it }
+        else 0L
     ComposeNode<T, RemoteComposeApplier>(
         factory,
         {
@@ -229,6 +287,9 @@ internal inline fun <T : RemoteComposeNode> RemoteComposeNode(
             set(remoteDensity) { this.remoteDensity = it }
             set(layoutDirection) { this.layoutDirection = it }
             set(componentToken) { this.componentToken = it }
+            set(compositeKey) { this.compositeKey = it }
+            // LOCAL PATCH (rc-players): runs whenever this call site recomposes.
+            reconcile { changed = true }
         },
     ) {
         CompositionLocalProvider(

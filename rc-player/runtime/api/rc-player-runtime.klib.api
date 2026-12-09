@@ -1185,8 +1185,6 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerState { // ee.schimke.
         final fun <get-animationTimeSeconds>(): kotlin/Float // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.animationTimeSeconds.<get-animationTimeSeconds>|<get-animationTimeSeconds>(){}[0]
     final val clickAreas // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.clickAreas|{}clickAreas[0]
         final fun <get-clickAreas>(): kotlin.collections/List<ee.schimke.composeai.rcplayer.protocol/RcClickArea> // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.clickAreas.<get-clickAreas>|<get-clickAreas>(){}[0]
-    final val document // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.document|{}document[0]
-        final fun <get-document>(): ee.schimke.composeai.rcplayer.protocol/RcDocument // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.document.<get-document>|<get-document>(){}[0]
     final val frameWallClockMillis // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.frameWallClockMillis|{}frameWallClockMillis[0]
         final fun <get-frameWallClockMillis>(): kotlin/Long // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.frameWallClockMillis.<get-frameWallClockMillis>|<get-frameWallClockMillis>(){}[0]
     final val hasActiveFloatAnimations // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.hasActiveFloatAnimations|{}hasActiveFloatAnimations[0]
@@ -1208,6 +1206,8 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerState { // ee.schimke.
 
     final var clockReadCount // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.clockReadCount|{}clockReadCount[0]
         final fun <get-clockReadCount>(): kotlin/Long // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.clockReadCount.<get-clockReadCount>|<get-clockReadCount>(){}[0]
+    final var document // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.document|{}document[0]
+        final fun <get-document>(): ee.schimke.composeai.rcplayer.protocol/RcDocument // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.document.<get-document>|<get-document>(){}[0]
     final var onRepaint // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.onRepaint|{}onRepaint[0]
         final fun <get-onRepaint>(): kotlin/Function0<kotlin/Unit>? // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.onRepaint.<get-onRepaint>|<get-onRepaint>(){}[0]
         final fun <set-onRepaint>(kotlin/Function0<kotlin/Unit>?) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.onRepaint.<set-onRepaint>|<set-onRepaint>(kotlin.Function0<kotlin.Unit>?){}[0]
@@ -1219,6 +1219,7 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerState { // ee.schimke.
         final fun <set-valueReadObserver>(kotlin/Function1<kotlin/Int, kotlin/Unit>?) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.valueReadObserver.<set-valueReadObserver>|<set-valueReadObserver>(kotlin.Function1<kotlin.Int,kotlin.Unit>?){}[0]
 
     final fun <#A1: kotlin/Any?> withNamedFloatOverride(kotlin/String, kotlin/Float, kotlin/Function0<#A1>): #A1 // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.withNamedFloatOverride|withNamedFloatOverride(kotlin.String;kotlin.Float;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
+    final fun absorb(ee.schimke.composeai.rcplayer.runtime/RcPlayerStateSeed): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.absorb|absorb(ee.schimke.composeai.rcplayer.runtime.RcPlayerStateSeed){}[0]
     final fun adoptFloat(kotlin/Int, kotlin/Float) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.adoptFloat|adoptFloat(kotlin.Int;kotlin.Float){}[0]
     final fun applyAddMesh2D(ee.schimke.composeai.rcplayer.protocol/RcAddMesh2D): ee.schimke.composeai.rcplayer.runtime/RcMesh2DGeometry // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.applyAddMesh2D|applyAddMesh2D(ee.schimke.composeai.rcplayer.protocol.RcAddMesh2D){}[0]
     final fun applyColorAttribute(ee.schimke.composeai.rcplayer.protocol/RcColorAttribute) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.applyColorAttribute|applyColorAttribute(ee.schimke.composeai.rcplayer.protocol.RcColorAttribute){}[0]
@@ -1239,6 +1240,7 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerState { // ee.schimke.
     final fun beginPaint() // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.beginPaint|beginPaint(){}[0]
     final fun binaryData(kotlin/Int): ee.schimke.composeai.rcplayer.protocol/RcBinaryData? // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.binaryData|binaryData(kotlin.Int){}[0]
     final fun boolean(kotlin/Int): kotlin/Boolean? // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.boolean|boolean(kotlin.Int){}[0]
+    final fun carryFrom(ee.schimke.composeai.rcplayer.runtime/RcPlayerState, kotlin/Function1<kotlin/Int, kotlin/Int>) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.carryFrom|carryFrom(ee.schimke.composeai.rcplayer.runtime.RcPlayerState;kotlin.Function1<kotlin.Int,kotlin.Int>){}[0]
     final fun clearNamedValue(kotlin/String) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.clearNamedValue|clearNamedValue(kotlin.String){}[0]
     final fun color(kotlin/Int): kotlin/Int // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.color|color(kotlin.Int){}[0]
     final fun compareParticles(ee.schimke.composeai.rcplayer.protocol/RcParticleCompare, kotlin/Function0<kotlin/Unit>) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.compareParticles|compareParticles(ee.schimke.composeai.rcplayer.protocol.RcParticleCompare;kotlin.Function0<kotlin.Unit>){}[0]
@@ -1280,6 +1282,7 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerState { // ee.schimke.
     final fun publishComponentSizeChange(kotlin/Int, kotlin/Float, kotlin/Float): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.publishComponentSizeChange|publishComponentSizeChange(kotlin.Int;kotlin.Float;kotlin.Float){}[0]
     final fun publishTouchPosition(kotlin/Float, kotlin/Float): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.publishTouchPosition|publishTouchPosition(kotlin.Float;kotlin.Float){}[0]
     final fun readsComponentSizeOnly(kotlin/Int): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readsComponentSizeOnly|readsComponentSizeOnly(kotlin.Int){}[0]
+    final fun redeclare(kotlin.collections/List<ee.schimke.composeai.rcplayer.protocol/RcOperation>): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.redeclare|redeclare(kotlin.collections.List<ee.schimke.composeai.rcplayer.protocol.RcOperation>){}[0]
     final fun requestWakeIn(ee.schimke.composeai.rcplayer.protocol/RcWakeIn) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.requestWakeIn|requestWakeIn(ee.schimke.composeai.rcplayer.protocol.RcWakeIn){}[0]
     final fun resolve(ee.schimke.composeai.rcplayer.protocol/RcFloatWord): kotlin/Float // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.resolve|resolve(ee.schimke.composeai.rcplayer.protocol.RcFloatWord){}[0]
     final fun seedParticles(ee.schimke.composeai.rcplayer.protocol/RcParticleDefine) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.seedParticles|seedParticles(ee.schimke.composeai.rcplayer.protocol.RcParticleDefine){}[0]
@@ -1303,6 +1306,8 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerStateSeed { // ee.schi
 
     final val document // ee.schimke.composeai.rcplayer.runtime/RcPlayerStateSeed.document|{}document[0]
         final fun <get-document>(): ee.schimke.composeai.rcplayer.protocol/RcDocument // ee.schimke.composeai.rcplayer.runtime/RcPlayerStateSeed.document.<get-document>|<get-document>(){}[0]
+
+    final fun continuesInPlace(ee.schimke.composeai.rcplayer.runtime/RcPlayerStateSeed): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerStateSeed.continuesInPlace|continuesInPlace(ee.schimke.composeai.rcplayer.runtime.RcPlayerStateSeed){}[0]
 }
 
 final class ee.schimke.composeai.rcplayer.runtime/RcRasterizedText { // ee.schimke.composeai.rcplayer.runtime/RcRasterizedText|null[0]

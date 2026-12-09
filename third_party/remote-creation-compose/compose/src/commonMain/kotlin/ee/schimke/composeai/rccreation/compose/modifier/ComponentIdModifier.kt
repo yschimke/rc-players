@@ -16,6 +16,9 @@
 
 package ee.schimke.composeai.rccreation.compose.modifier
 
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.staticCompositionLocalOf
+
 // LOCAL PATCH (rc-players): an explicit component id for the component this modifier decorates.
 // Upstream allocates every component id from a counter, so ids are positional: an insertion
 // renumbers every later component, and nothing outside the document can name one. A host that
@@ -51,3 +54,62 @@ internal val RemoteModifier.requestedComponentId: Int?
         foldIn<Int?>(null) { requested, element ->
             requested ?: (element as? ComponentIdModifier)?.id
         }
+
+// LOCAL PATCH (rc-players): component ids from composition keys, for documents that change by edits
+// (rc-players' docs/design/RC_STREAM.md). Positional ids renumber every later component when one is
+// inserted or removed, so a player cannot tell which component is which across versions and an edit
+// list rewrites every later component. With this on, a component's id comes from where it is in the
+// composition (`currentCompositeKeyHashCode`), so a list keyed by item (`key(item.id)`) gives each
+// item the same id in every version.
+
+/**
+ * Whether components composed under it take their ids from their composition keys rather than from
+ * the document's counter. Off by default: the ids, and so the bytes, are then exactly what
+ * AndroidX's creation writes.
+ *
+ * Siblings with the same composition key (a loop without `key`) share a hash; they take the next
+ * free ids in render order, as positional ids would. An explicit [componentId] still wins.
+ */
+public val LocalKeyedComponentIds: ProvidableCompositionLocal<Boolean> = staticCompositionLocalOf {
+    false
+}
+
+/** The first keyed id: keyed ids count down from here in pairs (a component, its content). */
+internal const val KeyedComponentIdTop: Int = -1_500_000
+
+/** How many keyed pairs fit between [KeyedComponentIdTop] and [MaxExplicitComponentId]. */
+internal const val KeyedComponentIdSlots: Int = (KeyedComponentIdTop - MaxExplicitComponentId) / 2
+
+/** How far a collision probes before the component falls back to an allocated id. */
+internal const val KeyedComponentIdProbes: Int = 1024
+
+/**
+ * The keyed id pair for [key] that [claim] accepts first, probing from the key's own slot: the
+ * component's id, and the one below it for its content section. Null if every probe is taken.
+ */
+internal inline fun keyedComponentId(key: Long, claim: (Int) -> Boolean): Int? {
+    val mixed = key xor (key ushr 29) xor (key ushr 47)
+    val home = ((mixed % KeyedComponentIdSlots) + KeyedComponentIdSlots) % KeyedComponentIdSlots
+    for (probe in 0 until KeyedComponentIdProbes) {
+        val slot = ((home + probe) % KeyedComponentIdSlots).toInt()
+        val id = KeyedComponentIdTop - 2 * slot
+        if (claim(id)) {
+            claim(id - 1)
+            return id
+        }
+    }
+    return null
+}
+
+/**
+ * LOCAL PATCH (rc-players): the data ids allocated from here on are keyed by [key] (a component's
+ * composition key, 0 for none): see `RemoteWriter.dataIdScope`. Only with `LocalKeyedComponentIds`,
+ * whose keys are the only non-zero ones.
+ */
+internal fun ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCreationState.dataIdScope(
+    key: Long,
+) {
+    (document as? ee.schimke.composeai.rccreation.compose.capture.RemoteComposeWriterAdapter)
+        ?.delegate
+        ?.dataIdScope(key)
+}

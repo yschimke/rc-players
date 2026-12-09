@@ -5,8 +5,8 @@ plugins {
 }
 
 // `:rc-player-edit-stream-js`'s optimized Wasm module, as a Maven artifact: a page that plays with
-// the TypeScript player loads it to replay edit lists, and Gradle is how the hosts that serve such
-// a page (android-simulator's service) resolve their assets. As `remote-compose-player-js-dist`.
+// the TypeScript player receives a stream with it, and Gradle is how the hosts that serve such a
+// page (android-simulator's service) resolve their assets. As `remote-compose-player-js-dist`.
 
 val wasmEdits = configurations.dependencyScope("wasmEdits")
 
@@ -24,7 +24,7 @@ val wasmEditsFiles =
 
 val jsDistZip =
   tasks.register<Zip>("jsDistZip") {
-    description = "Packages the edit-stream replay Wasm module for publication."
+    description = "Packages the stream receiver Wasm module for publication."
     group = "distribution"
     from(wasmEditsFiles)
     archiveBaseName.set("rc-player-edit-stream-js")
@@ -51,6 +51,6 @@ composeAiMavenPublishing {
     artifactId = "rc-player-edit-stream-js-dist",
     displayName = "Remote Compose Player — Edit Stream replay (browser Wasm module)",
     description =
-      "The edit stream's replay built to a browser Wasm module (rcEdits.mjs, rcEdits.wasm): a page applies each edit list to get the next Remote Compose document's bytes for the TypeScript player. Published so tooling can stage it as a static asset.",
+      "The stream receiver built to a browser Wasm module (rcEdits.mjs, rcEdits.wasm): a page hands it each stream frame to get the next Remote Compose document's bytes for the TypeScript player. Published so tooling can stage it as a static asset.",
   )
 }

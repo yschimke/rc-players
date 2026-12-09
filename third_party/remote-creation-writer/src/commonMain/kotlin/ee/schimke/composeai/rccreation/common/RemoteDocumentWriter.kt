@@ -215,9 +215,52 @@ private constructor(
 
   /** An id for what the next operation defines. */
   private fun newId(): Int {
-    val id = nextDataId++
+    val id = allocateId()
     undefinedId = id
     return id
+  }
+
+  // LOCAL PATCH (rc-players): keyed data ids. A document that changes by edits (rc-players'
+  // RC_STREAM.md) keeps an id for each value only if inserting or removing a component elsewhere
+  // does not renumber it, which a counter does. Under a scope (the composition key of the
+  // component being rendered, `dataIdScope`), an id is the scope and its order within it, hashed
+  // into [KeyedDataIdFirst, KeyedDataIdEnd) and probed past collisions: a list item's values keep
+  // their ids whatever is inserted before it, and a changed value keeps the id it had. Below 2^16,
+  // as a colour expression's alpha and a bitmap font hold ids in 16 bits.
+  private var idScope = 0L
+  private val scopeOrdinals = HashMap<Long, Int>()
+  private val keyedIds = HashSet<Int>()
+
+  override fun dataIdScope(scope: Long) {
+    idScope = scope
+  }
+
+  private fun allocateId(): Int {
+    if (idScope != 0L) {
+      val ordinal = scopeOrdinals[idScope] ?: 0
+      scopeOrdinals[idScope] = ordinal + 1
+      keyedDataId(idScope, ordinal)?.let {
+        return it
+      }
+    }
+    while (true) {
+      val id = nextDataId++
+      if (id !in keyedIds) return id
+    }
+  }
+
+  private fun keyedDataId(scope: Long, ordinal: Int): Int? {
+    var h = scope xor (ordinal.toLong() * -0x61c8864680b583ebL)
+    h = (h xor (h ushr 33)) * -0xae502812aa7333L
+    h = h xor (h ushr 33)
+    val slots = KeyedDataIdEnd - KeyedDataIdFirst
+    val home = ((h % slots) + slots) % slots
+    for (probe in 0 until KeyedDataIdProbes) {
+      val id = KeyedDataIdFirst + ((home + probe) % slots).toInt()
+      // Not one the counter gave out already; the counter skips the keyed ones.
+      if (id >= nextDataId && keyedIds.add(id)) return id
+    }
+    return null
   }
 
   /**
@@ -225,7 +268,7 @@ private constructor(
    * body's: what defines it is written there, and so is whatever reads it.
    */
   private fun reservedId(): Int {
-    val id = nextDataId++
+    val id = allocateId()
     bodyScopes.lastOrNull()?.add(id)
     return id
   }
@@ -2496,6 +2539,9 @@ private constructor(
 
     /** The first id a writer gives out, as `RemoteComposeState.START_ID`. */
     private const val FirstDataId = 42
+    private const val KeyedDataIdFirst = 0x8000
+    private const val KeyedDataIdEnd = 0x10000
+    private const val KeyedDataIdProbes = 1024
     private const val Header = 0
     private const val PaintValues = 40
     private const val DataBitmap = 101

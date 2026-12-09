@@ -79,6 +79,10 @@ public class RemoteCanvas(
 
     internal val tracker: PaintTracker = PaintTracker()
 
+    // LOCAL PATCH (rc-players): the node rendering now, whose render reads are its own. See
+    // [RemoteDocumentSession.changedGroups].
+    internal var renderingNode: RemoteComposeNode? = null
+
     internal val buffer: CanvasOperationBuffer = CanvasOperationBuffer(enableOptimizations)
 
     private var forceSendingPaint: Boolean = false

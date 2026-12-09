@@ -1,0 +1,215 @@
+package ee.schimke.composeai.rccreation.bridge
+
+import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.graphics.ImageBitmap
+import ee.schimke.composeai.rccreation.common.CreationDisplayInfo
+import ee.schimke.composeai.rccreation.common.Profile
+import ee.schimke.composeai.rccreation.common.RcPlatformProfiles
+import ee.schimke.composeai.rccreation.common.RemoteDocumentWriter
+import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
+import ee.schimke.composeai.rccreation.compose.capture.RemoteDocumentSession
+import ee.schimke.composeai.rccreation.compose.capture.wireValue
+import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
+import ee.schimke.composeai.rccreation.compose.modifier.LocalKeyedComponentIds
+import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
+import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
+import ee.schimke.composeai.rcplayer.editstream.RcStreamSource
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * [content] as an RC stream (docs/design/RC_STREAM.md): the messages a player needs to follow it as
+ * its state changes. Collecting the flow composes [content] once and keeps it composed; the first
+ * version goes out whole and every later one as a changeset from the version the player holds.
+ *
+ * [upstream] is what the player says back:
+ * - `Hello` and `Resync` decide what the next message starts from;
+ * - `Ack`s pace the stream: while a player has [RcStreamOptions.maxInFlight] versions it has not
+ *   acknowledged, changes are only noted, and the next message covers all of them;
+ * - a `Display` composes [content] again for that display;
+ * - each `Event` (a host action the player reported) goes to [onPlayerEvent], on the composition's
+ *   own thread, which is how a click in the player changes state here.
+ *
+ * Without an upstream, pass [oneWay]: the player recovers at keyframes instead.
+ *
+ * With [keyedComponentIds] (the default), components take their ids from their composition keys
+ * (`LocalKeyedComponentIds`), so a component keeps its id from one version to the next wherever its
+ * key does: key list items by identity (`key(item.id)`) and removing one is a skip of its
+ * operations, not a rewrite of every component after it, and a player keeps each item's state.
+ *
+ * A player takes a version in place, recomposing only what reads a changed value, when the version
+ * changes only value declarations. A text from state is one already (`"Count $n".rs`). A colour or
+ * number from state is written as a literal into the operation that reads it unless it is declared:
+ * read it through `DeclaredRemoteColor(argb)`, `DeclaredRemoteFloat(value)` or
+ * `DeclaredRemoteInt(value)`, where it changes, and the stream sends a change of that state as a
+ * change of the declaration alone.
+ *
+ * The content runs as `RcEmbeddedPlayer`'s does (docs/design/RC_CREATION_BRIDGE.md): on a
+ * recomposer, single thread and frame clock of its own, so it never waits on a UI frame.
+ *
+ * With [applyNotifications] (the default), snapshot writes made anywhere are noticed: the flow
+ * sends apply notifications itself while it is collected. Turn it off where a UI already sends them
+ * on its own thread (an app, a UI test): sending them here would run that UI's apply observers on
+ * this flow's thread.
+ */
+@ExperimentalRcCreationApi
+public fun rcDocumentStream(
+  display: RemoteCreationDisplayInfo,
+  upstream: Flow<RcStreamMessage.Upstream> = emptyFlow(),
+  oneWay: Boolean = false,
+  options: RcStreamOptions = RcStreamOptions(),
+  profile: Profile = RcPlatformProfiles.ANDROIDX,
+  encodePng: ((ImageBitmap) -> ByteArray?)? = null,
+  onPlayerEvent: (RcStreamEvent) -> Unit = {},
+  keyedComponentIds: Boolean = true,
+  applyNotifications: Boolean = true,
+  content: @Composable @RemoteComposable () -> Unit,
+): Flow<RcStreamMessage.Downstream> = channelFlow {
+  val keyedContent: @Composable @RemoteComposable () -> Unit = {
+    CompositionLocalProvider(LocalKeyedComponentIds provides keyedComponentIds, content = content)
+  }
+  val thread = Dispatchers.Default.limitedParallelism(1)
+  withContext(thread) {
+    val source = RcStreamSource(options)
+    val sender = source.connect(oneWay)
+    // Each batch is made and sent under one lock, so messages leave in the order the sender
+    // numbered them, and a full buffer suspends the composition rather than ending the stream.
+    val outbound = Mutex()
+    suspend fun ProducerScope<RcStreamMessage.Downstream>.sendAll(
+      messages: () -> List<RcStreamMessage.Downstream>,
+    ) = outbound.withLock { messages().forEach { send(it) } }
+    sendAll { sender.start() }
+
+    // Snapshot writes from outside a composition (a callback, another thread) reach the recomposer
+    // only once applied; nothing else in a headless process sends the notification.
+    val applies = Channel<Unit>(Channel.CONFLATED)
+    val writes =
+      if (applyNotifications) Snapshot.registerGlobalWriteObserver { applies.trySend(Unit) }
+      else null
+    if (applyNotifications) launch { for (apply in applies) Snapshot.sendApplyNotifications() }
+
+    val displays = MutableStateFlow(display)
+    if (!oneWay) {
+      launch {
+        upstream.collect { message ->
+          when (message) {
+            is RcStreamMessage.Display -> displays.value = message.toDisplayInfo(display)
+            is RcStreamMessage.Event -> onPlayerEvent(message.event)
+            else -> sendAll { sender.onUpstream(message) }
+          }
+        }
+      }
+    }
+
+    try {
+      displays.collectLatest { current ->
+        compose(current, profile, encodePng, keyedContent) { bytes ->
+          sendAll { source.publish(bytes)[sender].orEmpty() }
+        }
+      }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (error: Throwable) {
+      trySend(RcStreamMessage.End(RcStreamMessage.END_ERROR))
+      throw error
+    } finally {
+      writes?.dispose()
+      applies.close()
+      sender.close()
+    }
+  }
+}
+
+/**
+ * Composes [content] for [display] and calls [publish] with each version it renders, until
+ * cancelled. Renders are conflated: a version is rendered after a batch of changes is applied, or
+ * when a state only a render reads changes, and a slow [publish] skips the versions in between.
+ */
+private suspend fun compose(
+  display: RemoteCreationDisplayInfo,
+  profile: Profile,
+  encodePng: ((ImageBitmap) -> ByteArray?)?,
+  content: @Composable @RemoteComposable () -> Unit,
+  publish: suspend (ByteArray) -> Unit,
+) {
+  val scope = CoroutineScope(kotlin.coroutines.coroutineContext)
+  var frameTime = 0L
+  lateinit var clock: BroadcastFrameClock
+  clock = BroadcastFrameClock {
+    scope.launch {
+      frameTime += FRAME_NANOS
+      clock.sendFrame(frameTime)
+    }
+  }
+  val recomposer = Recomposer(scope.coroutineContext + clock)
+  val session = RemoteDocumentSession(display, recomposer, profile = profile, encodePng = encodePng)
+  val renders = Channel<Unit>(Channel.CONFLATED)
+  session.onChangesApplied = { renders.trySend(Unit) }
+  session.onRenderInputsChanged = { renders.trySend(Unit) }
+  try {
+    kotlinx.coroutines.coroutineScope {
+      launch {
+        var last: ByteArray? = null
+        for (render in renders) {
+          recomposer.currentState.first { it <= Recomposer.State.Idle }
+          val bytes = session.render(writerFor(display, profile)).encodeToByteArray()
+          if (last?.contentEquals(bytes) != true) publish(bytes)
+          last = bytes
+        }
+      }
+      // The recomposer runs before the content is set: content composed before it started was
+      // composed again as soon as it did, and rendered twice.
+      launch { session.setContent(content) }
+      withContext(clock) { recomposer.runRecomposeAndApplyChanges() }
+    }
+  } finally {
+    renders.close()
+    session.dispose()
+    recomposer.cancel()
+  }
+}
+
+private fun writerFor(display: RemoteCreationDisplayInfo, profile: Profile): RemoteDocumentWriter =
+  RemoteDocumentWriter(
+    CreationDisplayInfo(
+      display.width,
+      display.height,
+      (display.density * 160f).toInt(),
+      display.densityBehavior.wireValue,
+    ),
+    null,
+    profile,
+  )
+
+/** The display a player asked for, keeping what it cannot say from [base]. */
+private fun RcStreamMessage.Display.toDisplayInfo(
+  base: RemoteCreationDisplayInfo,
+): RemoteCreationDisplayInfo =
+  RemoteCreationDisplayInfo(
+    width = widthPx.coerceAtLeast(1),
+    height = heightPx.coerceAtLeast(1),
+    densityDpi = (density * 160f).toInt().coerceAtLeast(1),
+    fontScale = fontScale.takeIf { it > 0f } ?: 1f,
+    isInspectionMode = base.isInspectionMode,
+    densityBehavior = base.densityBehavior,
+  )
+
+private const val FRAME_NANOS = 16_666_667L
