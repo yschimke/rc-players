@@ -101,7 +101,7 @@ internal class RcWearLiveRuntime(
     var session: RcWearLiveSession? = null
     var template: ByteArray? = null
     var raw: WearWidgetRawContent? = null
-    var deliveredHash: Int? = null
+    var deliveredTemplate: ByteArray? = null
     var lastPushAt: Long = Long.MIN_VALUE / 2
     var requested = 0L
     var completed = 0L
@@ -190,7 +190,7 @@ internal class RcWearLiveRuntime(
   }
 
   private fun delivered(e: Entry, raw: WearWidgetRawContent): WearWidgetRawContent {
-    e.deliveredHash = e.template?.contentHashCode()
+    e.deliveredTemplate = e.template
     return raw
   }
 
@@ -245,7 +245,7 @@ internal class RcWearLiveRuntime(
         e.completed = target
         return RcWearUpdateOutcome.UNPLAYABLE
       }
-      if (e.template?.contentHashCode() == e.deliveredHash) {
+      if (e.template != null && e.template.contentEquals(e.deliveredTemplate)) {
         e.completed = target
         return RcWearUpdateOutcome.UNCHANGED
       }
@@ -411,15 +411,19 @@ internal class RcWearLiveRuntime(
   fun follow(widget: RcLiveWearWidget, id: WidgetInstanceId): Flow<RcStreamMessage.Downstream> =
     channelFlow {
         val channel = this
-        val sender =
+        // Set as soon as the follower is registered, so cancellation at any point after that,
+        // even while the first render is still being made, unregisters it.
+        var sender: RcStreamSender? = null
+        try {
           withContext(thread) {
             val e = entry(id)
             e.widget = widget
             val source = e.source ?: RcStreamSource().also { e.source = it }
             if (source.latest == null) e.template?.let { source.publish(it) }
-            val sender = source.connect(oneWay = true)
-            e.followers[sender] = channel
-            sender.start().forEach { channel.trySend(it) }
+            val connected = source.connect(oneWay = true)
+            e.followers[connected] = channel
+            sender = connected
+            connected.start().forEach { channel.trySend(it) }
             val params = e.params ?: store.loadParams(context, id)?.also { e.params = it }
             if (params != null) {
               val session = ensureSession(e, widget, params)
@@ -427,14 +431,16 @@ internal class RcWearLiveRuntime(
               session.settle(e.policy.firstFrameBudget)
               if (!session.isClean || e.template == null) renderNow(e)
             }
-            sender
           }
-        awaitClose {
-          scope.launch {
-            val e = entry(id)
-            e.followers.remove(sender)
-            sender.close()
-            maybePark(e)
+          awaitClose()
+        } finally {
+          sender?.let { connected ->
+            scope.launch {
+              val e = entry(id)
+              e.followers.remove(connected)
+              connected.close()
+              maybePark(e)
+            }
           }
         }
       }

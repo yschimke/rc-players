@@ -390,6 +390,45 @@ class RcLiveWearWidgetTest {
     assertNotNull(runtime.answer(widget, other))
   }
 
+  @Test
+  fun aFollowerThatLeavesWhileLoadingDoesNotKeepTheSessionWarm() = runBlocking {
+    val runtime = newRuntime()
+    val backing = MutableStateFlow("a")
+    val widget =
+      TextWidget(RcLivePolicy(firstFrameBudget = 5.seconds, requestWindow = 200.milliseconds)) {
+        val data = remember { storeLike(backing) }
+        val value by data.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    awaitParked(runtime)
+    // Start arrives at once; taking only it cancels the follower while the wake's load is held.
+    val first =
+      withTimeout(5.seconds) {
+        RcWearWidgetUpdates(context).follow(widget, params.instanceId).take(1).toList()
+      }
+    assertTrue(first.single() is RcStreamMessage.Start)
+    awaitParked(runtime)
+  }
+
+  @Test
+  fun aChangedDocumentWithAnEqualHashIsStillPushed() = runBlocking {
+    // "Aa" and "BB" have the same String/byte polynomial hash, so the templates' hashes collide.
+    assertEquals("Aa".toByteArray().contentHashCode(), "BB".toByteArray().contentHashCode())
+    val runtime = newRuntime()
+    val source = MutableStateFlow("Aa")
+    val widget =
+      TextWidget(RcLivePolicy(minPushInterval = 0.milliseconds)) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    val outcome =
+      RcWearWidgetUpdates(context).update(widget, params.instanceId) { source.value = "BB" }
+    assertEquals(RcWearUpdateOutcome.PUSHED, outcome[params.instanceId])
+    assertTrue(host.delivered.last().shows("BB"))
+  }
+
   private companion object {
     /** How long a store-like flow's read takes: long enough that "without waiting" is clear on CI. */
     const val READ_MS = 1_000L
