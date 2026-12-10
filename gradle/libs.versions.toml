@@ -189,6 +189,8 @@ rc-creation-fork-remote-foundation = "1.0.0-alpha08"
 rc-creation-fork-wear-remote = "1.0.0-alpha17"
 # Glance Wear, for `rc-widget/wear`. Moves with `compose-remote`.
 glance-wear = "1.0.0-alpha24"
+# Lifecycle-aware collection for `rc-widget/wear-live` content (`collectAsStateWithLifecycle`).
+androidx-lifecycle = "2.11.1"
 kotlinx-coroutines = "1.11.0"
 # The lifecycle Compose Multiplatform resolves on desktop; `rc-creation-bridge`'s tests run a
 # document host under a `ViewModel` and `collectAsStateWithLifecycle` with it.
@@ -311,6 +313,7 @@ compose-remote-creation-expression = { module = "androidx.compose.remote:remote-
 compose-remote-foundation = { module = "androidx.compose.remote.foundation:foundation", version.ref = "compose-remote-foundation" }
 glance-wear = { module = "androidx.glance.wear:wear", version.ref = "glance-wear" }
 glance-wear-core = { module = "androidx.glance.wear:wear-core", version.ref = "glance-wear" }
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }
 # `ObjectIntMap` / `IntObjectMap` in the vendored embedded player's public signatures. Compose pulls
 # collection in transitively, but the player names the types directly so it declares them itself.
 androidx-collection = { module = "androidx.collection:collection", version.ref = "androidx-collection" }

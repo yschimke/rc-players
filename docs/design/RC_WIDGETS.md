@@ -22,6 +22,7 @@ works without a server, and the server-side pieces run the same code.
 | `rc-widget/launcher-cmp` | `rc-widget-launcher-cmp` | Android | Launcher widgets authored through the CMP creation API. |
 | `rc-widget/launcher` | `rc-widget-launcher` | Android | Launcher widgets authored through AndroidX's creation API. |
 | `rc-widget/wear` | `rc-widget-wear` | Android | Wear OS widgets through Glance Wear. |
+| `rc-widget/wear-live` | `rc-widget-wear-live` | Android | Live Wear OS widgets: a retained, parked composition per instance ([RC_WEAR_WIDGET_SESSIONS.md](RC_WEAR_WIDGET_SESSIONS.md)). |
 
 ```
 rc-player-edit ─▶ rc-widget-core ─▶ rc-widget-creation            (rc-creation-compose, every target)
@@ -209,6 +210,8 @@ capture (`captureLauncherWidget`, the AndroidX profiles, `RcLauncherWidgets`) an
   `HostFramedWearWidgetDocument`.
 - **`RcWearFrameStore`** keeps the frames the watch's host last reported, so the app draws a card as
   its widget will look.
+- Long-lived, resumable widget compositions (effects, `DataStore` flows, changesets, updates woken from
+  outside the service) are proposed in [RC_WEAR_WIDGET_SESSIONS.md](RC_WEAR_WIDGET_SESSIONS.md).
 - **`RcWearWidgetConfiguration`** implements Glance Wear's provider-configuration contract (the
   request a configuration activity is started with) and lists placed widgets, for an app that
   configures each widget on the watch.

@@ -275,6 +275,10 @@ include(":rc-widget-wear")
 
 project(":rc-widget-wear").projectDir = file("rc-widget/wear")
 
+include(":rc-widget-wear-live")
+
+project(":rc-widget-wear-live").projectDir = file("rc-widget/wear-live")
+
 include(":rc-player-wasm")
 
 project(":rc-player-wasm").projectDir = file("rc-player/wasm")

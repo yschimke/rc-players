@@ -35,6 +35,7 @@ object PublishedArtifactIds {
       ":rc-widget-launcher-cmp" to "rc-widget-launcher-cmp",
       ":rc-widget-launcher" to "rc-widget-launcher",
       ":rc-widget-wear" to "rc-widget-wear",
+      ":rc-widget-wear-live" to "rc-widget-wear-live",
       ":rc-creation-writer" to "rc-creation-writer",
       ":rc-creation-expression" to "rc-creation-expression",
       ":rc-creation-compose" to "rc-creation-compose",

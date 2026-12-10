@@ -315,6 +315,7 @@ on the device. A server can also serve them. The design is in
 | `rc-widget/launcher-cmp` | `rc-widget-launcher-cmp` | Launcher widgets authored through rc-players' CMP creation API (`rc-widget-creation`): `captureLauncherWidget` captures on the device without a `Context`, over `rc-widget-launcher-core`. Package `ee.schimke.composeai.rcwidget.launcher.cmp`. |
 | `rc-widget/launcher` | `rc-widget-launcher` | Launcher widgets authored through AndroidX's creation API (`rc-widget-creation-androidx`): the AndroidX capture profiles, `captureLauncherWidget` and `RcLauncherWidgets`, over `rc-widget-launcher-core`. Same artifact and package as ever. |
 | `rc-widget/wear` | `rc-widget-wear` | Wear OS widgets through Glance Wear, on AndroidX's creation API (`rc-widget-creation-androidx`): templates captured once and instantiated per widget and watch, taps that open the app, the host-framed document, remembered frames, and the provider-configuration contract. |
+| `rc-widget/wear-live` | `rc-widget-wear-live` | Live Wear OS widgets: a retained, lifecycle-parked composition per widget instance on rc-players' creation API, so effects and `collectAsStateWithLifecycle` work in widget content; an immediate first frame with a bounded wait (`WaitFor`), coalesced updates woken from outside the service (`RcWearWidgetUpdates`), and a changeset stream for in-app followers. See [RC_WEAR_WIDGET_SESSIONS.md](docs/design/RC_WEAR_WIDGET_SESSIONS.md). |
 
 ### The browser host (`rc-player/wasm`)
 
