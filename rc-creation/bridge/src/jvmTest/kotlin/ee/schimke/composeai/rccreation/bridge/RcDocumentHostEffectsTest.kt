@@ -344,8 +344,8 @@ class RcDocumentHostEffectsTest {
       assertEquals(listOf("Start", "Changeset"), second.kinds())
       assertEquals(listOf("start"), model.effects, "the content was not composed again")
 
-      // A player that kept nothing (RcStreamPlayer remembers its receiver in the composition, so
-      // one recreated with the activity starts empty) gets the document whole.
+      // A player that kept nothing (an RcStreamPlayer left to its default receiver, recreated with
+      // the activity) gets the document whole.
       val fresh = Player(recreated.host, this)
       fresh.awaitText("Rotate")
       assertEquals(listOf("Start", "Document"), fresh.kinds())

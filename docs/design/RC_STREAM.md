@@ -529,8 +529,10 @@ version after a player's first an edit-stream changeset):
   recreated after a configuration change that kept its `RcStreamReceiver` in the `ViewModel` gets
   one changeset, the content is not composed again, and clearing the `ViewModel` stops the
   document, its players' streams completing without `End` as for a creator that went away.
-  `RcStreamPlayer` remembers its receiver in its composition, so a player recreated with its
-  activity is sent the whole document again.
+  `RcStreamPlayer` takes the receiver as `receiver`: one kept in the `ViewModel` is drawn from at
+  once by the player recreated with the activity, which resumes from it (`rc-player/stream-sample`
+  keeps its binder channel and receiver in a `ViewModel` so). Left to its default, the receiver
+  lives with the call, and a recreated player is sent the whole document again.
 
 ### Player: applying updates inside a live composition
 
