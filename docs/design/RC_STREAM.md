@@ -420,7 +420,13 @@ carries it: HTTP/2 between machines, in-process, and on Android the binder betwe
 no whole document, and gets NOT_FOUND for an unknown document. `RcStreamBinderTest` binds a player
 to a creator `Service` under Robolectric and follows it over the binder. `RcStreamInteractionTest`
 runs its 240 steps over gRPC as well: through 11 creator restarts, each player is sent one whole
-document, when it first connects.
+document, when it first connects. `RcDocumentHostGrpcTest` serves a real `rcDocumentHost`: a player
+that cancels its call frees it on the server at once, and subscribing again with the version it
+holds gets one changeset; content that fails ends the call with `End(error)`, which the player
+does not retry; and a creator restarted from `save()` is followed again by changeset.
+`CreatorServiceTest` (`rc-player/stream-sample`) binds to the sample's `CreatorService` under
+Robolectric: taps change its state, a player that unbinds and binds again is sent no whole
+document, and destroying the service drops the call with UNAVAILABLE.
 
 ## Kotlin
 
@@ -491,6 +497,33 @@ player can also key its own per-component state on the id.
 
 No new document operations are needed. The ids are ordinary component ids, so every player reads
 the document as before.
+
+### Effects, flows and owners
+
+The content is ordinary Compose on the host's own recomposer, thread and frame clock, and
+`RcDocumentHostEffectsTest` checks it behaves as in an app (all with keyed ids, so every version
+after a player's first is a changeset captured from the recomposition):
+
+- **Effects.** A `LaunchedEffect` starts once and keeps running while players come and go: a
+  player back after missing four versions gets one changeset. A keyed one restarts when its key
+  changes; closing the document cancels every effect and disposes every `DisposableEffect`.
+  `withFrameNanos` runs on the host's clock, with no UI frame.
+- **Content that throws** ends every player's stream with `End(error)`, whether it threw while
+  composing or in an effect, and leaves the scope the host was started in running. An effect's
+  error used to cancel the host instead, so players saw the creator go away and reconnected to a
+  document that was gone.
+- **Flows.** `collectAsState` follows its flow with or without a player connected.
+  `collectAsStateWithLifecycle` needs a `LocalLifecycleOwner`, which the host does not provide
+  (without one the content fails as above): provide the creator's own, a `Service`'s say. Stopped,
+  it stops collecting and the document keeps the value it showed; resumed, a connected player gets
+  one changeset. It observes the lifecycle on `Dispatchers.Main`, which Android has and a JVM
+  server must install.
+- **A `ViewModel` owner.** `viewModelScope.rcDocumentHost { … }` outlives the activity: a player
+  recreated after a configuration change that kept its `RcStreamReceiver` in the `ViewModel` gets
+  one changeset, the content is not composed again, and clearing the `ViewModel` stops the
+  document, its players' streams completing without `End` as for a creator that went away.
+  `RcStreamPlayer` remembers its receiver in its composition, so a player recreated with its
+  activity is sent the whole document again.
 
 ### Player: applying updates inside a live composition
 

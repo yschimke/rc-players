@@ -23,6 +23,8 @@ android {
     versionName = "1.0"
   }
   kotlin { jvmToolchain(17) }
+  // `CreatorServiceTest` binds to the real `CreatorService` under Robolectric.
+  testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 
 dependencies {
@@ -31,7 +33,12 @@ dependencies {
   implementation(project(":rc-player-edit-stream-grpc"))
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.compose.foundation.cmp)
+  testImplementation(kotlin("test"))
+  testImplementation(libs.junit)
+  testImplementation(libs.robolectric)
 }
+
+apply(from = rootProject.file("gradle/robolectric-platforms.gradle.kts"))
 
 kotlin {
   compilerOptions {
