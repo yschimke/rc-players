@@ -316,9 +316,11 @@ internal class RcWearLiveRuntime(
   private fun onChanged(e: Entry) {
     if (e.followers.isNotEmpty()) renderForFollowers(e)
     // A change inside a host request's window, after the answer went out (a collector restarted on
-    // wake that emits without holding the frame, say), is pushed if it changes the document.
-    else if (e.warm && e.answering == 0 && e.pass == null && now() < e.warmUntil) revalidate(e)
+    // wake that emits without holding the frame, say), is pushed if it changes the document,
+    // whether or not followers are also watching.
+    if (e.warm && e.answering == 0 && e.pass == null && now() < e.warmUntil) revalidate(e)
   }
+
 
   private fun renderForFollowers(e: Entry) {
     if (e.followerRender?.isActive == true) return
@@ -360,13 +362,15 @@ internal class RcWearLiveRuntime(
       return
     e.warm = false
     e.session?.park()
+    // Sessions created past the cap while the others were warm are reclaimed once they park.
+    evict(e.policy.maxSessions)
     if (entries.values.none { it.warm }) {
       writeObserver?.dispose()
       writeObserver = null
     }
   }
 
-  private suspend fun evict(maxSessions: Int, keep: Entry) {
+  private suspend fun evict(maxSessions: Int, keep: Entry? = null) {
     val live = entries.values.filter { it.session != null }
     var excess = live.size - maxSessions
     for (e in live) {

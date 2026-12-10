@@ -429,6 +429,34 @@ class RcLiveWearWidgetTest {
     assertTrue(host.delivered.last().shows("BB"))
   }
 
+  @Test
+  fun sessionsPastTheCapAreReclaimedOnceTheyPark() = runBlocking {
+    val runtime = newRuntime()
+    val widget = TextWidget(RcLivePolicy(maxSessions = 1, requestWindow = 200.milliseconds)) { "x" }
+    runtime.answer(widget, params)
+    runtime.answer(widget, paramsFor(8))
+    assertEquals(2, runtime.retainedSessions(), "over the cap while both are warm")
+    withTimeout(5.seconds) { while (runtime.retainedSessions() > 1) delay(20) }
+  }
+
+  @Test
+  fun aChangeInTheRequestWindowIsPushedWhileFollowed() = runBlocking {
+    val runtime = newRuntime()
+    val source = MutableStateFlow("one")
+    val widget =
+      TextWidget(RcLivePolicy(requestWindow = 5.seconds, minPushInterval = 0.milliseconds)) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    val follower = async { RcWearWidgetUpdates(context).follow(widget, params.instanceId).toList() }
+    delay(300)
+    assertTrue(assertNotNull(runtime.answer(widget, params)).rcDocument.shows("one"))
+    source.value = "two"
+    withTimeout(5.seconds) { while (host.delivered.none { it.shows("two") }) delay(20) }
+    follower.cancel()
+  }
+
   private companion object {
     /** How long a store-like flow's read takes: long enough that "without waiting" is clear on CI. */
     const val READ_MS = 1_000L
