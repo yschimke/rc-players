@@ -273,8 +273,18 @@ internal class RcWearLiveRuntime(
       val wait = e.lastPushAt + e.policy.minPushInterval.inWholeMilliseconds - now()
       if (wait > 0) {
         delay(wait)
-        // What changed while held back goes out in this push.
-        if (!session.isClean) renderNow(e)
+        // What changed while held back goes out in this push, unless it can't be played or the
+        // host already has it.
+        if (!session.isClean) {
+          if (renderNow(e) == null) {
+            e.completed = target
+            return RcWearUpdateOutcome.UNPLAYABLE
+          }
+          if (e.template?.contentEquals(e.deliveredTemplate) == true) {
+            e.completed = target
+            return RcWearUpdateOutcome.UNCHANGED
+          }
+        }
       }
       e.lastPushAt = now()
       e.delivering = true
@@ -325,7 +335,10 @@ internal class RcWearLiveRuntime(
     params: WearWidgetParams,
   ): RcWearLiveSession {
     e.session?.takeIf { it.params == params }?.let { return it }
-    e.session?.dispose()
+    e.session?.let { old ->
+      e.session = null
+      old.dispose()
+    }
     e.raw = null
     val session = RcWearLiveSession(params, widget, scope, e.policy.frameBudget)
     session.onChanged = { onChanged(e) }
@@ -404,10 +417,25 @@ internal class RcWearLiveRuntime(
     for (e in live) {
       if (excess <= 0) break
       // Never one being answered or started: its request would resume on a disposed session.
-      if (e === keep || e.answering > 0 || e.sessionLock.isLocked || e.warm || e.pass != null || e.followers.isNotEmpty()) continue
-      e.session?.dispose()
-      e.session = null
-      excess--
+      if (
+        e === keep ||
+          e.answering > 0 ||
+          e.warm ||
+          e.pass != null ||
+          e.followers.isNotEmpty() ||
+          !e.sessionLock.tryLock()
+      )
+        continue
+      try {
+        // Cleared before disposal suspends, so a request arriving meanwhile starts a new session
+        // rather than warming this one.
+        val session = e.session ?: continue
+        e.session = null
+        session.dispose()
+        excess--
+      } finally {
+        e.sessionLock.unlock()
+      }
     }
   }
 
@@ -485,7 +513,10 @@ internal class RcWearLiveRuntime(
       entries.remove(id.flattenToString())?.let { e ->
         e.parkJob?.cancel()
         e.revalidating?.cancel()
-        e.session?.dispose()
+        e.session?.let { session ->
+          e.session = null
+          session.dispose()
+        }
         e.followers.values.forEach { it.close() }
       }
       releaseWriteObserverIfCold()

@@ -513,8 +513,34 @@ class RcLiveWearWidgetTest {
     answers.forEach { assertNotNull(it) }
   }
 
+  @Test
+  fun contentThatTurnsUnplayableWhileHeldBackIsNotPushed() = runBlocking {
+    val runtime = newRuntime()
+    val source = MutableStateFlow("one")
+    val widget =
+      TextWidget(RcLivePolicy(minPushInterval = 1.seconds, requestWindow = 200.milliseconds)) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    val updates = RcWearWidgetUpdates(context)
+    assertEquals(
+      RcWearUpdateOutcome.PUSHED,
+      updates.update(widget, params.instanceId) { source.value = "two" }[params.instanceId],
+    )
+    val pushes = host.delivered.size
+    val held = async { updates.update(widget, params.instanceId) { source.value = "three" } }
+    delay(300)
+    // While the pass waits out minPushInterval: past what a widget document may carry.
+    source.value = UNPLAYABLE_TEXT
+    assertEquals(RcWearUpdateOutcome.UNPLAYABLE, held.await()[params.instanceId])
+    assertEquals(pushes, host.delivered.size, "the host keeps the document it has")
+  }
+
   private companion object {
     /** How long a store-like flow's read takes: long enough that "without waiting" is clear on CI. */
     const val READ_MS = 1_000L
+
+    val UNPLAYABLE_TEXT = "x".repeat(2_000_000)
   }
 }
