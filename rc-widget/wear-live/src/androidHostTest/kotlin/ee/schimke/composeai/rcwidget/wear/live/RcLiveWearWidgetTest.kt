@@ -82,6 +82,9 @@ class RcLiveWearWidgetTest {
   private inner class FakeHost : RcWearLiveHost {
     val delivered = CopyOnWriteArrayList<ByteArray>()
     lateinit var runtime: RcWearLiveRuntime
+    /** The params the host asks with, as it would after a resize. */
+    var hostParams: WearWidgetParams? = null
+
     /** Runs inside each delivery, before the widget is asked for its data. */
     var duringDelivery: suspend () -> Unit = {}
 
@@ -94,7 +97,7 @@ class RcLiveWearWidgetTest {
       instanceId: WidgetInstanceId,
     ) {
       duringDelivery()
-      delivered += assertNotNull(runtime.answer(widget, params)).rcDocument
+      delivered += assertNotNull(runtime.answer(widget, hostParams ?: params)).rcDocument
     }
   }
 
@@ -623,12 +626,16 @@ class RcLiveWearWidgetTest {
       runBlocking { release.await() }
     }
     mainHeld.await()
+    host.hostParams = paramsFor(7, small = true)
     val resize = async(Dispatchers.Default) { runtime.answer(widget, paramsFor(7, small = true)) }
     delay(2_500)
     release.complete(Unit)
     assertNotNull(resize.await())
     val outcome = update.await()[params.instanceId]
     assertTrue(outcome != RcWearUpdateOutcome.FAILED, "update outcome $outcome")
+    // The first request's session and the resize's; the update's retry reuses the resized one
+    // rather than starting another at the old size.
+    assertEquals(2, runtime.sessionsStarted)
   }
 
   @Test

@@ -289,7 +289,10 @@ internal class RcWearLiveRuntime(
       // then starts over on the new one rather than rendering a session that is going away.
       var attempts = 0
       pass@ while (true) {
-        val session = currentSession(e, widget, params) ?: return finish(e, target, RcWearUpdateOutcome.UNCHANGED)
+        // The latest params: a retry after a resize uses the resized session, not the old size.
+        val session =
+          currentSession(e, widget, e.params ?: params)
+            ?: return finish(e, target, RcWearUpdateOutcome.UNCHANGED)
         warm(e, Duration.ZERO)
         Snapshot.sendApplyNotifications()
         session.settle(e.policy.updateSettleBudget)
@@ -387,6 +390,7 @@ internal class RcWearLiveRuntime(
       throw failure
     }
     e.session = session
+    sessionsStarted++
     // The new session is about to answer: it is never the one evicted to make room for itself.
     evict(e.policy.maxSessions, keep = e)
     return session
@@ -406,8 +410,12 @@ internal class RcWearLiveRuntime(
     e.followerRender =
       scope.launch {
         val session = e.session ?: return@launch
-        session.settle(e.policy.firstFrameBudget)
-        if (!session.isClean) renderIfCurrent(e, session)
+        // Repeats while followers watch and the session changed again during the last render:
+        // such a change found this job active and was not scheduled separately.
+        do {
+          session.settle(e.policy.firstFrameBudget)
+          if (!session.isClean && renderIfCurrent(e, session) == null) return@launch
+        } while (!session.isClean && e.session === session && e.followers.isNotEmpty())
       }
   }
 
@@ -585,6 +593,10 @@ internal class RcWearLiveRuntime(
     }
 
   internal suspend fun observesWrites(): Boolean = withContext(thread) { writeObserver != null }
+
+  /** For tests: how many sessions have been started, across instances. */
+  internal var sessionsStarted = 0
+    private set
 
   internal suspend fun retainedSessions(): Int =
     withContext(thread) { entries.values.count { it.session != null } }
