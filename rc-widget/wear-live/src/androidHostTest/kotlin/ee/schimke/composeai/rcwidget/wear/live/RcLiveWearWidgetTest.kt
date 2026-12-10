@@ -595,6 +595,71 @@ class RcLiveWearWidgetTest {
     withTimeout(5.seconds) { source.subscriptionCount.first { it == 0 } }
   }
 
+  @Test
+  fun anUpdateOverlappingAResizeIsNotFailed(): Unit = runBlocking {
+    val runtime = newRuntime()
+    val backing = MutableStateFlow("a")
+    val widget =
+      TextWidget(RcLivePolicy(requestWindow = 200.milliseconds)) {
+        val data = remember { storeLike(backing) }
+        val value by data.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    awaitParked(runtime)
+    // The update wakes the session and settles it, waiting on the store's read...
+    val update =
+      async(Dispatchers.Default) {
+        RcWearWidgetUpdates(context).update(widget, params.instanceId) { backing.value = "b" }
+      }
+    delay(200)
+    // ...while the host resizes the widget, replacing that session. The main thread is held so the
+    // replacement stays mid-way (old session detached, new one not started) until the update has
+    // finished settling.
+    val mainHeld = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    launch(main) {
+      mainHeld.complete(Unit)
+      runBlocking { release.await() }
+    }
+    mainHeld.await()
+    val resize = async(Dispatchers.Default) { runtime.answer(widget, paramsFor(7, small = true)) }
+    delay(2_500)
+    release.complete(Unit)
+    assertNotNull(resize.await())
+    val outcome = update.await()[params.instanceId]
+    assertTrue(outcome != RcWearUpdateOutcome.FAILED, "update outcome $outcome")
+  }
+
+  @Test
+  fun removingAWidgetWhileItsSessionStartsLeavesNothingBehind(): Unit = runBlocking {
+    val runtime = newRuntime()
+    val source = MutableStateFlow("a")
+    val widget =
+      TextWidget(RcLivePolicy()) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    // Hold the main thread so the request's session start suspends on its lifecycle hop, and
+    // remove the widget meanwhile.
+    val mainHeld = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    launch(main) {
+      mainHeld.complete(Unit)
+      runBlocking { release.await() }
+    }
+    mainHeld.await()
+    val request = async(Dispatchers.Default) { runtime.answer(widget, params) }
+    delay(300)
+    val removal = launch(Dispatchers.Default) { runtime.forget(params.instanceId) }
+    delay(300)
+    release.complete(Unit)
+    request.await()
+    removal.join()
+    withTimeout(5.seconds) { source.subscriptionCount.first { it == 0 } }
+    assertTrue(storeDir.walk().none { it.isFile }, "saved files: ${storeDir.walk().toList()}")
+  }
+
   private companion object {
     /** How long a store-like flow's read takes: long enough that "without waiting" is clear on CI. */
     const val READ_MS = 1_000L

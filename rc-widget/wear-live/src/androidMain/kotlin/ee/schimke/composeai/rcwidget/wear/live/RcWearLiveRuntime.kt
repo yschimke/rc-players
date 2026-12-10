@@ -126,6 +126,8 @@ internal class RcWearLiveRuntime(
      * would let a second request with other params (a resize) dispose it mid-start.
      */
     val sessionLock = Mutex()
+    /** Set under [sessionLock] when the widget is removed: nothing may start or render it again. */
+    var removed = false
 
     val policy: RcLivePolicy
       get() = widget?.policy ?: DEFAULT_POLICY
@@ -172,6 +174,7 @@ internal class RcWearLiveRuntime(
     widget: RcLiveWearWidget,
     params: WearWidgetParams,
   ): WearWidgetRawContent? {
+      if (e.removed) return null
       if (e.params != params) {
         e.params = params
         store.saveParams(params)
@@ -210,6 +213,29 @@ internal class RcWearLiveRuntime(
     e.deliveredTemplate = e.template
     return raw
   }
+
+  private fun finish(e: Entry, target: Long, outcome: RcWearUpdateOutcome): RcWearUpdateOutcome {
+    e.completed = target
+    return outcome
+  }
+
+  /** [e]'s session for [params], started if need be; null once the widget is removed. */
+  private suspend fun currentSession(
+    e: Entry,
+    widget: RcLiveWearWidget,
+    params: WearWidgetParams,
+  ): RcWearLiveSession? = e.sessionLock.withLock { if (e.removed) null else ensureSession(e, widget, params) }
+
+  private class Render(val raw: WearWidgetRawContent?)
+
+  /**
+   * Renders [session] if it is still [e]'s; null if a host request replaced it, or the widget was
+   * removed, while the caller was settling it.
+   */
+  private suspend fun renderIfCurrent(e: Entry, session: RcWearLiveSession): Render? =
+    e.sessionLock.withLock {
+      if (e.removed || e.session !== session) null else Render(renderNow(e))
+    }
 
   /**
    * After answering early (from disk, or before held content was ready): once the session settles
@@ -259,33 +285,41 @@ internal class RcWearLiveRuntime(
         e.completed = target
         return RcWearUpdateOutcome.PULL_REQUESTED
       }
-      val session = e.sessionLock.withLock { ensureSession(e, widget, params) }
-      warm(e, Duration.ZERO)
-      Snapshot.sendApplyNotifications()
-      session.settle(e.policy.updateSettleBudget)
-      if (renderNow(e) == null) {
-        e.completed = target
-        return RcWearUpdateOutcome.UNPLAYABLE
-      }
-      if (e.template != null && e.template.contentEquals(e.deliveredTemplate)) {
-        e.completed = target
-        return RcWearUpdateOutcome.UNCHANGED
-      }
-      val wait = e.lastPushAt + e.policy.minPushInterval.inWholeMilliseconds - now()
-      if (wait > 0) {
-        delay(wait)
-        // What changed while held back goes out in this push, unless it can't be played or the
-        // host already has it.
-        if (!session.isClean) {
-          if (renderNow(e) == null) {
-            e.completed = target
-            return RcWearUpdateOutcome.UNPLAYABLE
-          }
-          if (e.template?.contentEquals(e.deliveredTemplate) == true) {
-            e.completed = target
-            return RcWearUpdateOutcome.UNCHANGED
+      // A host request may replace the session (a resize) while this pass settles it: the pass
+      // then starts over on the new one rather than rendering a session that is going away.
+      var attempts = 0
+      pass@ while (true) {
+        val session = currentSession(e, widget, params) ?: return finish(e, target, RcWearUpdateOutcome.UNCHANGED)
+        warm(e, Duration.ZERO)
+        Snapshot.sendApplyNotifications()
+        session.settle(e.policy.updateSettleBudget)
+        val first = renderIfCurrent(e, session)
+        if (first == null) {
+          if (++attempts < MAX_PASS_ATTEMPTS) continue@pass
+          return finish(e, target, RcWearUpdateOutcome.FAILED)
+        }
+        if (first.raw == null) return finish(e, target, RcWearUpdateOutcome.UNPLAYABLE)
+        if (e.template != null && e.template.contentEquals(e.deliveredTemplate)) {
+          return finish(e, target, RcWearUpdateOutcome.UNCHANGED)
+        }
+        val wait = e.lastPushAt + e.policy.minPushInterval.inWholeMilliseconds - now()
+        if (wait > 0) {
+          delay(wait)
+          // What changed while held back goes out in this push, unless it can't be played or the
+          // host already has it.
+          if (!session.isClean) {
+            val again = renderIfCurrent(e, session)
+            if (again == null) {
+              if (++attempts < MAX_PASS_ATTEMPTS) continue@pass
+              return finish(e, target, RcWearUpdateOutcome.FAILED)
+            }
+            if (again.raw == null) return finish(e, target, RcWearUpdateOutcome.UNPLAYABLE)
+            if (e.template?.contentEquals(e.deliveredTemplate) == true) {
+              return finish(e, target, RcWearUpdateOutcome.UNCHANGED)
+            }
           }
         }
+        break
       }
       e.lastPushAt = now()
       e.delivering = true
@@ -373,7 +407,7 @@ internal class RcWearLiveRuntime(
       scope.launch {
         val session = e.session ?: return@launch
         session.settle(e.policy.firstFrameBudget)
-        if (!session.isClean) renderNow(e)
+        if (!session.isClean) renderIfCurrent(e, session)
       }
   }
 
@@ -495,10 +529,12 @@ internal class RcWearLiveRuntime(
             connected.start().forEach { channel.trySend(it) }
             val params = e.params ?: store.loadParams(context, id)?.also { e.params = it }
             if (params != null) {
-              val session = e.sessionLock.withLock { ensureSession(e, widget, params) }
-              warm(e, Duration.ZERO)
-              session.settle(e.policy.firstFrameBudget)
-              if (!session.isClean || e.template == null) renderNow(e)
+              val session = currentSession(e, widget, params)
+              if (session != null) {
+                warm(e, Duration.ZERO)
+                session.settle(e.policy.firstFrameBudget)
+                if (!session.isClean || e.template == null) renderIfCurrent(e, session)
+              }
             }
           }
           awaitClose()
@@ -519,11 +555,17 @@ internal class RcWearLiveRuntime(
   suspend fun forget(id: WidgetInstanceId) =
     withContext(thread) {
       entries.remove(id.flattenToString())?.let { e ->
-        e.parkJob?.cancel()
-        e.revalidating?.cancel()
-        e.session?.let { session ->
-          e.session = null
-          session.dispose()
+        // Waits out a request or session start in flight, so none publishes a session into the
+        // removed entry or saves its files again after they are deleted below.
+        e.sessionLock.withLock {
+          e.removed = true
+          e.parkJob?.cancel()
+          e.revalidating?.cancel()
+          e.followerRender?.cancel()
+          e.session?.let { session ->
+            e.session = null
+            session.dispose()
+          }
         }
         e.followers.values.forEach { it.close() }
       }
@@ -568,5 +610,7 @@ internal class RcWearLiveRuntime(
   private companion object {
     const val TAG = "RcWearLive"
     val DEFAULT_POLICY = RcLivePolicy()
+    /** Times an update pass starts over because its session was replaced under it. */
+    const val MAX_PASS_ATTEMPTS = 3
   }
 }
