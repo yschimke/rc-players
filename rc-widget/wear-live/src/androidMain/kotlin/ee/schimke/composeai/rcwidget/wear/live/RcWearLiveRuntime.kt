@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Where a live widget's documents go, and which of its instances the watch has placed. */
@@ -117,6 +119,12 @@ internal class RcWearLiveRuntime(
     var source: RcStreamSource? = null
     val followers = LinkedHashMap<RcStreamSender, SendChannel<RcStreamMessage.Downstream>>()
     var followerRender: Job? = null
+    /**
+     * Held while a host request is answered and while a session is created or replaced: starting
+     * one suspends (its lifecycle moves on the main thread), so the single-thread dispatcher alone
+     * would let a second request with other params (a resize) dispose it mid-start.
+     */
+    val sessionLock = Mutex()
 
     val policy: RcLivePolicy
       get() = widget?.policy ?: DEFAULT_POLICY
@@ -155,6 +163,14 @@ internal class RcWearLiveRuntime(
   ): WearWidgetRawContent? {
       // Our own push asking for what it just rendered: not a host request, so it wakes nothing.
       if (e.delivering && e.session?.params == params) e.raw?.let { return delivered(e, it) }
+      return e.sessionLock.withLock { answerLocked(e, widget, params) }
+  }
+
+  private suspend fun answerLocked(
+    e: Entry,
+    widget: RcLiveWearWidget,
+    params: WearWidgetParams,
+  ): WearWidgetRawContent? {
       if (e.params != params) {
         e.params = params
         store.saveParams(params)
@@ -242,7 +258,7 @@ internal class RcWearLiveRuntime(
         e.completed = target
         return RcWearUpdateOutcome.PULL_REQUESTED
       }
-      val session = ensureSession(e, widget, params)
+      val session = e.sessionLock.withLock { ensureSession(e, widget, params) }
       warm(e, Duration.ZERO)
       Snapshot.sendApplyNotifications()
       session.settle(e.policy.updateSettleBudget)
@@ -442,7 +458,7 @@ internal class RcWearLiveRuntime(
             connected.start().forEach { channel.trySend(it) }
             val params = e.params ?: store.loadParams(context, id)?.also { e.params = it }
             if (params != null) {
-              val session = ensureSession(e, widget, params)
+              val session = e.sessionLock.withLock { ensureSession(e, widget, params) }
               warm(e, Duration.ZERO)
               session.settle(e.policy.firstFrameBudget)
               if (!session.isClean || e.template == null) renderNow(e)

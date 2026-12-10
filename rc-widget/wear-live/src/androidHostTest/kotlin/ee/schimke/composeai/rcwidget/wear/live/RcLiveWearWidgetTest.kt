@@ -63,8 +63,8 @@ class RcLiveWearWidgetTest {
 
   private val params = paramsFor(7)
 
-  private fun paramsFor(id: Int) =
-    RcWearHost.Default.large.let { frame ->
+  private fun paramsFor(id: Int, small: Boolean = false) =
+    RcWearHost.Default.let { if (small) it.small else it.large }.let { frame ->
       WearWidgetParams(
         WidgetInstanceId("widgets", id),
         frame.type.glanceType,
@@ -488,6 +488,18 @@ class RcLiveWearWidgetTest {
     assertTrue(runtime.observesWrites())
     runtime.forget(params.instanceId)
     assertTrue(!runtime.observesWrites())
+  }
+
+  @Test
+  fun overlappingRequestsWithOtherParamsDoNotDisposeASessionMidStart() = runBlocking {
+    val runtime = newRuntime()
+    val widget = TextWidget(RcLivePolicy()) { "x" }
+    // A resize: the same instance asked for at two sizes at once.
+    val answers =
+      listOf(params, paramsFor(7, small = true), params, paramsFor(7, small = true))
+        .map { p -> async(Dispatchers.Default) { runtime.answer(widget, p) } }
+        .awaitAll()
+    answers.forEach { assertNotNull(it) }
   }
 
   private companion object {
