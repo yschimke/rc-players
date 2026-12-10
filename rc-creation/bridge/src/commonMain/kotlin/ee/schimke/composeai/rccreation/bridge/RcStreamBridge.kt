@@ -16,24 +16,35 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
  */
 @OptIn(ExperimentalRcCreationApi::class)
 internal class RcStreamBridge : RcHostBridge by RcDocumentBridge {
-  /** The handlers of the actions the content declares now, by name; used on the stream's thread. */
-  private val handlers = HashMap<String, () -> Unit>()
+  /**
+   * The handlers of the actions the content declares now, by name, each name's most recent
+   * declaration last; used on the stream's thread. Two call sites may declare one name (a list's
+   * rows, say): the newest runs, and when it leaves the one before it runs again.
+   */
+  private val handlers = HashMap<String, ArrayList<() -> Unit>>()
 
   @Composable
   override fun action(name: String, handler: () -> Unit): RemoteAction {
     val current = rememberUpdatedState(handler)
     DisposableEffect(name) {
       val registered = { current.value() }
-      handlers[name] = registered
-      onDispose { if (handlers[name] === registered) handlers.remove(name) }
+      val declared = handlers.getOrPut(name) { ArrayList() }
+      declared += registered
+      onDispose {
+        declared.remove(registered)
+        if (declared.isEmpty() && handlers[name] === declared) handlers.remove(name)
+      }
     }
     return hostAction(name.rs)
   }
 
-  /** Runs the handler [event] names, if the content declares one; false when it does not. */
+  /**
+   * Runs the handler [event] names, if the content declares one; false when it does not. What the
+   * handler throws is thrown from here: the content failed.
+   */
   fun dispatch(event: RcStreamEvent): Boolean {
     if (event !is RcStreamEvent.HostNamedAction) return false
-    val handler = handlers[event.name] ?: return false
+    val handler = handlers[event.name]?.lastOrNull() ?: return false
     handler()
     return true
   }

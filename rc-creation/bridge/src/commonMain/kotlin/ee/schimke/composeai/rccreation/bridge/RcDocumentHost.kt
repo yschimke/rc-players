@@ -235,10 +235,7 @@ internal constructor(
             launch {
               upstream.collect { message ->
                 when (message) {
-                  is RcStreamMessage.Event ->
-                    withContext(thread) {
-                      if (!on.bridge.dispatch(message.event)) onPlayerEvent(message.event)
-                    }
+                  is RcStreamMessage.Event -> dispatch(on, message.event)
                   is RcStreamMessage.Display -> deliver { move(message) }
                   else -> deliver { sender.onUpstream(message) }
                 }
@@ -311,10 +308,27 @@ internal constructor(
    * composition for [display] as one arriving on a connection would be.
    */
   public suspend fun event(event: RcStreamEvent, display: RcStreamMessage.Display? = null) {
-    withContext(thread) {
-      val on = variants[display] ?: variants.getValue(null)
-      if (!on.bridge.dispatch(event)) onPlayerEvent(event)
-    }
+    dispatch(withContext(thread) { variants[display] ?: variants.getValue(null) }, event)
+  }
+
+  /**
+   * Runs [event]'s action handler in [variant]'s composition, or [onPlayerEvent]. A handler that
+   * throws is the content failing, as an effect that throws is: the document ends with `End(error)`
+   * for every player, not just the one whose tap ran it.
+   */
+  private suspend fun dispatch(variant: Variant, event: RcStreamEvent) {
+    val failed =
+      withContext(thread) {
+        try {
+          if (!variant.bridge.dispatch(event)) onPlayerEvent(event)
+          false
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (error: Throwable) {
+          true
+        }
+      }
+    if (failed) close(RcStreamMessage.END_ERROR)
   }
 
   /** [variant] lost a player: stopped once none is left, unless it is the host's own. */

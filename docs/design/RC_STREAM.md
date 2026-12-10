@@ -501,8 +501,8 @@ the document as before.
 ### Effects, flows and owners
 
 The content is ordinary Compose on the host's own recomposer, thread and frame clock, and
-`RcDocumentHostEffectsTest` checks it behaves as in an app (all with keyed ids, so every version
-after a player's first is a changeset captured from the recomposition):
+`RcDocumentHostEffectsTest` and `RcDocumentHostActionsTest` check it behaves as in an app (every
+version after a player's first an edit-stream changeset):
 
 - **Effects.** A `LaunchedEffect` starts once and keeps running while players come and go: a
   player back after missing four versions gets one changeset. A keyed one restarts when its key
@@ -512,6 +512,13 @@ after a player's first is a changeset captured from the recomposition):
   composing or in an effect, and leaves the scope the host was started in running. An effect's
   error used to cancel the host instead, so players saw the creator go away and reconnected to a
   document that was gone.
+- **Action lambdas.** A tap runs the handler the content declares now: one that captures a
+  recomposed value sees the newest. Where two call sites declare one name, the newest runs, and the
+  other again once it leaves. A tap on an action the content no longer declares (it raced the
+  removal) goes to `onPlayerEvent`. Each display's composition has its own handlers, so a player's
+  tap runs in the composition it is on. A handler may launch work in a `rememberCoroutineScope`,
+  which ends with the call site. Handlers keep working for a player that resumes, and after a
+  restart from `save()`. A handler that throws fails the content as an effect does.
 - **Flows.** `collectAsState` follows its flow with or without a player connected.
   `collectAsStateWithLifecycle` needs a `LocalLifecycleOwner`, which the host does not provide
   (without one the content fails as above): provide the creator's own, a `Service`'s say. Stopped,
