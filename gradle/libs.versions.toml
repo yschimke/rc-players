@@ -192,7 +192,7 @@ glance-wear = "1.0.0-alpha24"
 kotlinx-coroutines = "1.11.0"
 # The lifecycle Compose Multiplatform resolves on desktop; `rc-creation-bridge`'s tests run a
 # document host under a `ViewModel` and `collectAsStateWithLifecycle` with it.
-androidx-lifecycle = "2.11.0"
+androidx-lifecycle = "2.11.1"
 kotlinx-datetime = "0.8.0"
 kotlinx-serialization = "1.13.0"
 okio = "3.18.2"
