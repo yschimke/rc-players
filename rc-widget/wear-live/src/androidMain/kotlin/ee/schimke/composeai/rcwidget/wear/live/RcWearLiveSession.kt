@@ -27,6 +27,7 @@ import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -206,15 +207,20 @@ internal class RcWearLiveSession(
     )
   }
 
-  suspend fun dispose() {
-    // Tearing the content down applies changes too; nothing should render a session going away.
-    onChanged = null
-    setLifecycle(Lifecycle.State.DESTROYED)
-    session.dispose()
-    recomposer.cancel()
-    runner?.cancel()
-    refills?.cancel()
-  }
+  /**
+   * Tears the session down. Not cancellable: a caller cancelled midway (a request that went away)
+   * would otherwise leave the composition, its recomposer and its collectors running, unreachable.
+   */
+  suspend fun dispose() =
+    withContext(NonCancellable) {
+      // Tearing the content down applies changes too; nothing should render a session going away.
+      onChanged = null
+      setLifecycle(Lifecycle.State.DESTROYED)
+      session.dispose()
+      recomposer.cancel()
+      runner?.cancel()
+      refills?.cancel()
+    }
 
   // Lifecycle observers (`repeatOnLifecycle`) are added on the main thread, so the registry is only
   // ever touched there.

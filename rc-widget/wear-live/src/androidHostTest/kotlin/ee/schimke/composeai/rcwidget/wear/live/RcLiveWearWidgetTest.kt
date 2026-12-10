@@ -565,6 +565,36 @@ class RcLiveWearWidgetTest {
     assertTrue(assertNotNull(runtime.answer(widget, params)).rcDocument.shows("started"))
   }
 
+  @Test
+  fun aResizeCancelledWhileTheOldSessionIsDisposedStillDisposesIt(): Unit = runBlocking {
+    val runtime = newRuntime()
+    val source = MutableStateFlow("a")
+    val widget =
+      TextWidget(RcLivePolicy(requestWindow = 200.milliseconds)) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    assertEquals(1, source.subscriptionCount.value)
+    // Hold the main thread so the old session's disposal suspends on its lifecycle hop, and
+    // cancel the resize request there.
+    val mainHeld = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    launch(main) {
+      mainHeld.complete(Unit)
+      runBlocking { release.await() }
+    }
+    mainHeld.await()
+    val resize =
+      launch(Dispatchers.Default) { runtime.answer(widget, paramsFor(7, small = true)) }
+    delay(300)
+    resize.cancel()
+    release.complete(Unit)
+    resize.join()
+    // The old composition is gone, and with it its collector.
+    withTimeout(5.seconds) { source.subscriptionCount.first { it == 0 } }
+  }
+
   private companion object {
     /** How long a store-like flow's read takes: long enough that "without waiting" is clear on CI. */
     const val READ_MS = 1_000L
