@@ -202,9 +202,14 @@ internal class RcWearLiveRuntime(
     if (e.revalidating?.isActive == true) return
     e.revalidating =
       scope.launch {
-        val left = (e.warmUntil - now()).coerceAtLeast(0L).milliseconds
-        val session = e.session ?: return@launch
-        if (session.settle(left)) refresh(e)
+        // Repeats while the request window is open and something changed during the last pass,
+        // after it read its document (while the push was in flight, say).
+        do {
+          val left = (e.warmUntil - now()).coerceAtLeast(0L).milliseconds
+          val session = e.session ?: return@launch
+          if (!session.settle(left)) return@launch
+          refresh(e)
+        } while (e.session?.isClean == false && now() < e.warmUntil)
       }
   }
 
@@ -272,6 +277,9 @@ internal class RcWearLiveRuntime(
       return RcWearUpdateOutcome.FAILED
     } finally {
       e.pass = null
+      // A change that landed after this pass read its document, inside a host request's window,
+      // still reaches the host.
+      if (e.session?.isClean == false && now() < e.warmUntil) revalidate(e)
       maybePark(e)
     }
   }
@@ -364,6 +372,10 @@ internal class RcWearLiveRuntime(
     e.session?.park()
     // Sessions created past the cap while the others were warm are reclaimed once they park.
     evict(e.policy.maxSessions)
+    releaseWriteObserverIfCold()
+  }
+
+  private fun releaseWriteObserverIfCold() {
     if (entries.values.none { it.warm }) {
       writeObserver?.dispose()
       writeObserver = null
@@ -459,6 +471,7 @@ internal class RcWearLiveRuntime(
         e.session?.dispose()
         e.followers.values.forEach { it.close() }
       }
+      releaseWriteObserverIfCold()
       store.forget(id)
     }
 
@@ -472,6 +485,8 @@ internal class RcWearLiveRuntime(
       val e = entries[id.flattenToString()]
       e != null && !e.warm && e.session?.isParked != false
     }
+
+  internal suspend fun observesWrites(): Boolean = withContext(thread) { writeObserver != null }
 
   internal suspend fun retainedSessions(): Int =
     withContext(thread) { entries.values.count { it.session != null } }

@@ -80,6 +80,8 @@ class RcLiveWearWidgetTest {
   private inner class FakeHost : RcWearLiveHost {
     val delivered = CopyOnWriteArrayList<ByteArray>()
     lateinit var runtime: RcWearLiveRuntime
+    /** Runs inside each delivery, before the widget is asked for its data. */
+    var duringDelivery: suspend () -> Unit = {}
 
     override suspend fun activeInstances(context: Context, widget: RcLiveWearWidget) =
       listOf(params.instanceId)
@@ -89,6 +91,7 @@ class RcLiveWearWidgetTest {
       widget: RcLiveWearWidget,
       instanceId: WidgetInstanceId,
     ) {
+      duringDelivery()
       delivered += assertNotNull(runtime.answer(widget, params)).rcDocument
     }
   }
@@ -455,6 +458,36 @@ class RcLiveWearWidgetTest {
     source.value = "two"
     withTimeout(5.seconds) { while (host.delivered.none { it.shows("two") }) delay(20) }
     follower.cancel()
+  }
+
+  @Test
+  fun aChangeWhileAPushIsInFlightIsPushedAfterIt() = runBlocking {
+    val runtime = newRuntime()
+    val source = MutableStateFlow("one")
+    val widget =
+      TextWidget(RcLivePolicy(requestWindow = 5.seconds, minPushInterval = 0.milliseconds)) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    host.duringDelivery = {
+      host.duringDelivery = {}
+      // After the pass read "two", before the host has it.
+      source.value = "three"
+      delay(200)
+    }
+    source.value = "two"
+    withTimeout(5.seconds) { while (host.delivered.none { it.shows("three") }) delay(20) }
+  }
+
+  @Test
+  fun removingTheLastWarmWidgetReleasesTheWriteObserver() = runBlocking {
+    val runtime = newRuntime()
+    val widget = TextWidget(RcLivePolicy(requestWindow = 5.seconds)) { "x" }
+    runtime.answer(widget, params)
+    assertTrue(runtime.observesWrites())
+    runtime.forget(params.instanceId)
+    assertTrue(!runtime.observesWrites())
   }
 
   private companion object {
