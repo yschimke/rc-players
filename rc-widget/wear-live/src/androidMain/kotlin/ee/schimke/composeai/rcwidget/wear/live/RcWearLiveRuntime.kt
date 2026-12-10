@@ -155,7 +155,12 @@ internal class RcWearLiveRuntime(
         answer(e, widget, params)
       } finally {
         e.answering--
-        maybePark(e)
+        // A change that landed while the answer was rendering (and so was not scheduled on its
+        // own) still reaches the host, as after an update pass.
+        if (e.answering == 0 && e.session?.isClean == false && now() < e.warmUntil) revalidate(e)
+        // Cleanup runs even for a request cancelled mid-wake, which would otherwise leave the
+        // session warm with no park job to stop it.
+        withContext(NonCancellable) { maybePark(e) }
       }
     }
 

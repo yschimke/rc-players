@@ -149,13 +149,18 @@ internal class RcWearLiveSession(
       if (clock.hasAwaiters) nextFrame()
     }
 
-  /** Stops the composition doing anything until the next [warm]. */
+  /**
+   * Stops the composition doing anything until the next [warm]. Not cancellable: a park cut short
+   * (its caller's request went away) would leave collectors running with nothing left to stop them.
+   */
   suspend fun park() =
-    transitions.withLock {
-      isWarm = false
-      framesLeft = 0
-      setLifecycle(Lifecycle.State.CREATED)
-      readiness.park()
+    withContext(NonCancellable) {
+      transitions.withLock {
+        isWarm = false
+        framesLeft = 0
+        setLifecycle(Lifecycle.State.CREATED)
+        readiness.park()
+      }
     }
 
   /** Whether collectors are stopped: the lifecycle has reached `CREATED`. */
