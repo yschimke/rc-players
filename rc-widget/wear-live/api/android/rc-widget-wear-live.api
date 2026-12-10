@@ -1,0 +1,59 @@
+public final class ee/schimke/composeai/rcwidget/wear/live/RcLivePolicy {
+	public static final field $stable I
+	public fun <init> ()V
+	public synthetic fun <init> (JJJIJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JJJIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getFirstFrameBudget-UwyO8pc ()J
+	public final fun getFrameBudget ()I
+	public final fun getMaxSessions ()I
+	public final fun getMinPushInterval-UwyO8pc ()J
+	public final fun getRequestWindow-UwyO8pc ()J
+	public final fun getUpdateSettleBudget-UwyO8pc ()J
+}
+
+public abstract class ee/schimke/composeai/rcwidget/wear/live/RcLiveWearWidget : androidx/glance/wear/GlanceWearWidget {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (Lee/schimke/composeai/rcwidget/wear/live/RcLivePolicy;)V
+	public synthetic fun <init> (Lee/schimke/composeai/rcwidget/wear/live/RcLivePolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public abstract fun Content (Landroidx/glance/wear/core/WearWidgetParams;Landroidx/compose/runtime/Composer;I)V
+	public fun fallback (Landroid/content/Context;Landroidx/glance/wear/core/WearWidgetParams;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getBackground ()Lee/schimke/composeai/rcwidget/creation/RcWearBackground;
+	public final fun getPolicy ()Lee/schimke/composeai/rcwidget/wear/live/RcLivePolicy;
+	public fun onRemoved (Landroid/content/Context;Landroidx/glance/wear/core/ActiveWearWidgetHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun provideWidgetData (Landroid/content/Context;Landroidx/glance/wear/core/WearWidgetParams;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class ee/schimke/composeai/rcwidget/wear/live/RcWearUpdateOutcome : java/lang/Enum {
+	public static final field FAILED Lee/schimke/composeai/rcwidget/wear/live/RcWearUpdateOutcome;
+	public static final field PULL_REQUESTED Lee/schimke/composeai/rcwidget/wear/live/RcWearUpdateOutcome;
+	public static final field PUSHED Lee/schimke/composeai/rcwidget/wear/live/RcWearUpdateOutcome;
+	public static final field UNCHANGED Lee/schimke/composeai/rcwidget/wear/live/RcWearUpdateOutcome;
+	public static final field UNPLAYABLE Lee/schimke/composeai/rcwidget/wear/live/RcWearUpdateOutcome;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lee/schimke/composeai/rcwidget/wear/live/RcWearUpdateOutcome;
+	public static fun values ()[Lee/schimke/composeai/rcwidget/wear/live/RcWearUpdateOutcome;
+}
+
+public final class ee/schimke/composeai/rcwidget/wear/live/RcWearWidgetUpdates {
+	public static final field $stable I
+	public fun <init> (Landroid/content/Context;)V
+	public final fun follow (Lee/schimke/composeai/rcwidget/wear/live/RcLiveWearWidget;Landroidx/glance/wear/core/WidgetInstanceId;)Lkotlinx/coroutines/flow/Flow;
+	public final fun requestUpdate (Lee/schimke/composeai/rcwidget/wear/live/RcLiveWearWidget;Landroidx/glance/wear/core/WidgetInstanceId;)V
+	public static synthetic fun requestUpdate$default (Lee/schimke/composeai/rcwidget/wear/live/RcWearWidgetUpdates;Lee/schimke/composeai/rcwidget/wear/live/RcLiveWearWidget;Landroidx/glance/wear/core/WidgetInstanceId;ILjava/lang/Object;)V
+	public final fun update (Lee/schimke/composeai/rcwidget/wear/live/RcLiveWearWidget;Landroidx/glance/wear/core/WidgetInstanceId;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun update$default (Lee/schimke/composeai/rcwidget/wear/live/RcWearWidgetUpdates;Lee/schimke/composeai/rcwidget/wear/live/RcLiveWearWidget;Landroidx/glance/wear/core/WidgetInstanceId;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class ee/schimke/composeai/rcwidget/wear/live/RcWidgetReadiness {
+	public static final field $stable I
+	public final fun getHolds ()Lkotlinx/coroutines/flow/StateFlow;
+}
+
+public final class ee/schimke/composeai/rcwidget/wear/live/RcWidgetReadinessKt {
+	public static final fun WaitFor (ZLandroidx/compose/runtime/Composer;I)V
+	public static final fun collectAsWidgetState (Lkotlinx/coroutines/flow/Flow;Ljava/lang/Object;Landroidx/lifecycle/Lifecycle$State;Landroidx/compose/runtime/Composer;II)Landroidx/compose/runtime/State;
+	public static final fun getLocalRcWidgetReadiness ()Landroidx/compose/runtime/ProvidableCompositionLocal;
+	public static final fun produceWidgetState (Ljava/lang/Object;[Ljava/lang/Object;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)Landroidx/compose/runtime/State;
+}
+

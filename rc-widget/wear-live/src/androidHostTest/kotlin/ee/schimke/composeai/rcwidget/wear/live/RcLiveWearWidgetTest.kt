@@ -1,0 +1,273 @@
+@file:Suppress("RestrictedApi", "RestrictedApiAndroidX")
+@file:OptIn(ExperimentalCoroutinesApi::class, DelicateCoroutinesApi::class)
+
+package ee.schimke.composeai.rcwidget.wear.live
+
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.glance.wear.core.WearWidgetParams
+import androidx.glance.wear.core.WidgetInstanceId
+import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
+import ee.schimke.composeai.rccreation.compose.layout.RemoteText
+import ee.schimke.composeai.rccreation.compose.state.rs
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
+import ee.schimke.composeai.rcwidget.RcWearHost
+import ee.schimke.composeai.rcplayer.edit.RcTargetProfiles
+import ee.schimke.composeai.rcplayer.edit.validateFor
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.newSingleThreadContext
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class RcLiveWearWidgetTest {
+  private val context: Context = RuntimeEnvironment.getApplication()
+  private val main = newSingleThreadContext("test-main")
+  private lateinit var storeDir: File
+  private lateinit var host: FakeHost
+
+  private val params =
+    RcWearHost.Default.large.let { frame ->
+      WearWidgetParams(
+        WidgetInstanceId("widgets", 7),
+        frame.type.glanceType,
+        frame.widthDp,
+        frame.heightDp,
+        frame.horizontalPaddingDp,
+        frame.verticalPaddingDp,
+        frame.cornerRadiusDp,
+      )
+    }
+
+  /** Delivers as Glance Wear's push does: by asking the widget for its data again. */
+  private inner class FakeHost : RcWearLiveHost {
+    val delivered = CopyOnWriteArrayList<ByteArray>()
+    lateinit var runtime: RcWearLiveRuntime
+
+    override suspend fun activeInstances(context: Context, widget: RcLiveWearWidget) =
+      listOf(params.instanceId)
+
+    override suspend fun deliver(
+      context: Context,
+      widget: RcLiveWearWidget,
+      instanceId: WidgetInstanceId,
+    ) {
+      delivered += assertNotNull(runtime.answer(widget, params)).rcDocument
+    }
+  }
+
+  private fun newRuntime(): RcWearLiveRuntime =
+    RcWearLiveRuntime(context, host, RcWearLiveStore(storeDir)).also {
+      host.runtime = it
+      RcWearLive.install(it)
+    }
+
+  @BeforeTest
+  fun setUp() {
+    Dispatchers.setMain(main)
+    storeDir = File(context.cacheDir, "rc-wear-live-test-${System.nanoTime()}")
+    host = FakeHost()
+  }
+
+  @AfterTest
+  fun tearDown() {
+    RcWearLive.install(null)
+    Dispatchers.resetMain()
+    main.close()
+    storeDir.deleteRecursively()
+  }
+
+  private fun ByteArray.shows(text: String): Boolean =
+    String(this, Charsets.ISO_8859_1).contains(text)
+
+  private class TextWidget(
+    policy: RcLivePolicy,
+    private val text: @Composable () -> String,
+  ) : RcLiveWearWidget(policy) {
+    @Composable
+    @RemoteComposable
+    override fun Content(params: WearWidgetParams) {
+      RemoteText(text().rs)
+    }
+  }
+
+  @Test
+  fun theFirstFrameWaitsForAShortLoad() = runBlocking {
+    val runtime = newRuntime()
+    val widget =
+      TextWidget(RcLivePolicy(firstFrameBudget = 2.seconds)) {
+        val value by produceWidgetState("loading") {
+          delay(50)
+          value = "loaded"
+        }
+        value
+      }
+    val raw = assertNotNull(runtime.answer(widget, params))
+    assertTrue(raw.rcDocument.shows("loaded"))
+  }
+
+  @Test
+  fun aSlowLoadIsAnsweredAtOnceAndPushedWhenItLands() = runBlocking {
+    val runtime = newRuntime()
+    val widget =
+      TextWidget(RcLivePolicy(firstFrameBudget = 50.milliseconds, requestWindow = 5.seconds)) {
+        val value by produceWidgetState("loading") {
+          delay(400)
+          value = "loaded"
+        }
+        value
+      }
+    val first = assertNotNull(runtime.answer(widget, params))
+    assertTrue(first.rcDocument.shows("loading"))
+    withTimeout(5.seconds) { while (host.delivered.isEmpty()) delay(20) }
+    assertEquals(1, host.delivered.size)
+    assertTrue(host.delivered.single().shows("loaded"))
+  }
+
+  @Test
+  fun concurrentUpdatesCoalesceIntoOnePush() = runBlocking {
+    val runtime = newRuntime()
+    val source = MutableStateFlow("a")
+    val widget =
+      TextWidget(RcLivePolicy(minPushInterval = 0.milliseconds)) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    assertTrue(assertNotNull(runtime.answer(widget, params)).rcDocument.shows("a"))
+    val updates = RcWearWidgetUpdates(context)
+    source.value = "b"
+    val outcomes = (1..5).map { async(Dispatchers.Default) { updates.update(widget) } }.awaitAll()
+    assertEquals(1, host.delivered.size, "one push for five concurrent updates")
+    assertTrue(host.delivered.single().shows("b"))
+    assertTrue(outcomes.all { it[params.instanceId] in setOf(RcWearUpdateOutcome.PUSHED, RcWearUpdateOutcome.UNCHANGED) })
+  }
+
+  @Test
+  fun anUnchangedDocumentIsNotPushed() = runBlocking {
+    val runtime = newRuntime()
+    val widget = TextWidget(RcLivePolicy()) { "same" }
+    runtime.answer(widget, params)
+    val outcome = RcWearWidgetUpdates(context).update(widget, params.instanceId)
+    assertEquals(RcWearUpdateOutcome.UNCHANGED, outcome[params.instanceId])
+    assertEquals(0, host.delivered.size)
+  }
+
+  @Test
+  fun aParkedSessionStopsCollecting() = runBlocking {
+    val runtime = newRuntime()
+    val source = MutableStateFlow("a")
+    val widget =
+      TextWidget(RcLivePolicy(requestWindow = 200.milliseconds)) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    assertEquals(1, source.subscriptionCount.value, "collecting while warm")
+    withTimeout(5.seconds) { source.subscriptionCount.first { it == 0 } }
+    assertTrue(!runtime.isWarm(params.instanceId), "parked after the request window")
+    // A change while parked is picked up at the next wake.
+    source.value = "b"
+    val outcome = RcWearWidgetUpdates(context).update(widget, params.instanceId)
+    assertEquals(RcWearUpdateOutcome.PUSHED, outcome[params.instanceId])
+    assertTrue(host.delivered.last().shows("b"))
+    assertTrue(!runtime.isWarm(params.instanceId), "parked again once the update is delivered")
+  }
+
+  @Test
+  fun aRestartedProcessAnswersFromTheSavedDocument() = runBlocking {
+    val first = newRuntime()
+    first.answer(TextWidget(RcLivePolicy()) { "saved" }, params)
+    // A new process: a fresh runtime over the same files, and content that takes a while.
+    val second = newRuntime()
+    val slow =
+      TextWidget(RcLivePolicy(firstFrameBudget = 5.seconds, requestWindow = 5.seconds)) {
+        val value by produceWidgetState("loading") {
+          delay(300)
+          value = "fresh"
+        }
+        value
+      }
+    val started = System.nanoTime()
+    val raw = assertNotNull(second.answer(slow, params))
+    assertTrue(raw.rcDocument.shows("saved"), "answered from disk")
+    assertTrue((System.nanoTime() - started) / 1_000_000 < 300, "without waiting for the load")
+    withTimeout(5.seconds) { while (host.delivered.isEmpty()) delay(20) }
+    assertTrue(host.delivered.last().shows("fresh"), "revalidated and pushed")
+  }
+
+  @Test
+  fun contentThatNeverGoesIdleIsStillRendered() = runBlocking {
+    val runtime = newRuntime()
+    var frames = 0
+    val widget =
+      TextWidget(RcLivePolicy(frameBudget = 10, firstFrameBudget = 5.seconds)) {
+        LaunchedEffect(Unit) { while (true) withFrameNanos { frames++ } }
+        "spinning"
+      }
+    val raw = withTimeout(5.seconds) { assertNotNull(runtime.answer(widget, params)) }
+    assertTrue(raw.rcDocument.shows("spinning"))
+    assertTrue(frames <= 10, "ran $frames frames")
+  }
+
+  @Test
+  fun aFollowerGetsTheDocumentThenChangesets() = runBlocking {
+    val runtime = newRuntime()
+    val source = MutableStateFlow("one")
+    val widget =
+      TextWidget(RcLivePolicy()) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    val messages = async {
+      RcWearWidgetUpdates(context).follow(widget, params.instanceId).take(3).toList()
+    }
+    delay(300)
+    source.value = "two"
+    val received = withTimeout(5.seconds) { messages.await() }
+    assertTrue(received[0] is RcStreamMessage.Start)
+    assertTrue(received[1] is RcStreamMessage.Document)
+    assertTrue(received[2] is RcStreamMessage.Changeset, "then ${received[2]}")
+  }
+
+  @Test
+  fun theDocumentPlaysAsAWearWidget() = runBlocking {
+    // The live path ends in rc-widget-wear's own instantiate, so a live widget plays wherever a
+    // template does.
+    val runtime = newRuntime()
+    val raw = assertNotNull(runtime.answer(TextWidget(RcLivePolicy()) { "Kitchen" }, params))
+    val document = RcDocumentCodec.decode(raw.rcDocument, RcWireLimits())
+    assertEquals(emptyList(), document.validateFor(RcTargetProfiles.WEAR_WIDGETS))
+  }
+}

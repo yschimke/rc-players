@@ -1,8 +1,11 @@
 # Wear widget sessions: long-lived, resumable compositions behind a Glance Wear widget
 
-**Status:** proposal. Nothing here is built yet. It builds on `RemoteDocumentSession` (the fork's
-retained composition), the stream (RC_STREAM.md), changesets (RC_CHANGESETS.md) and `rc-widget-wear`
-(RC_WIDGETS.md).
+**Status:** Proposal A, phase 1, is built as `rc-widget/wear-live` (`rc-widget-wear-live`). It
+works with Glance Wear's current AIDL and uses rc-players' own creation API, which is the only one
+with a retained session. [Phase 1 as built](#phase-1-as-built) describes what it does and where it
+differs from this proposal. Proposals B, C and D, and phase 2, are still proposals. This builds on
+`RemoteDocumentSession` (the fork's retained composition), the stream (RC_STREAM.md), changesets
+(RC_CHANGESETS.md) and `rc-widget-wear` (RC_WIDGETS.md).
 
 The goal is a Wear widget whose content is ordinary Compose code:
 
@@ -529,6 +532,85 @@ visibility (most power), then provisional content, then value-only updates.
 | `RcWearWidgetUpdates.update` from a worker, FCM or a receiver | a session warms, `mutate` runs, settle, render, hash check, push or pull | returns, and the caller's component finishes |
 | the app shows the widget's card | the session is warm while the in-app player follows | the player leaves the composition |
 | anything else | **nothing**: the recomposer is suspended, lifecycle collectors are cancelled, there are no bindings | – |
+
+## Phase 1 as built
+
+`rc-widget/wear-live` implements Proposal A against today's AIDL. This is the public surface:
+
+```kotlin
+class Forecast : RcLiveWearWidget(RcLivePolicy(firstFrameBudget = 250.milliseconds)) {
+  @Composable @RemoteComposable
+  override fun Content(params: WearWidgetParams) {
+    val settings by settingsStore.data.collectAsWidgetState(initial = null) // holds the first frame
+    val ui by repo.state.collectAsStateWithLifecycle()                        // follows the session
+    WaitFor(ui !is UiState.Loading)
+    RemoteText((settings?.title ?: "…").rs)
+  }
+}
+
+class ForecastService : GlanceWearWidgetService() { override val widget = Forecast() }
+
+// From a CoroutineWorker, FCM or a Data Layer listener: suspends until delivered.
+RcWearWidgetUpdates(context).update(Forecast()) { settingsStore.updateData { it.copy(units = C) } }
+// From the foreground app after a write: coalesced, does not wait.
+RcWearWidgetUpdates(context).requestUpdate(Forecast())
+// An in-app card or a companion: the document, then a changeset per change, while collected.
+RcWearWidgetUpdates(context).follow(Forecast(), instanceId)
+```
+
+What it does:
+
+- **One coordinator per process** (`RcWearLiveRuntime`) runs on a single thread and owns every
+  session. Host requests, updates and followers all go through it. Each update raises a generation.
+  One pass at a time renders the newest state and delivers it, and every caller covered by that
+  pass resumes. A caller that is cancelled stops waiting, but the pass it joined carries on.
+- **First frame.** A request is answered in this order:
+  1. the last render, when nothing changed and no recomposition is pending;
+  2. otherwise the saved template, instantiated for the params and revalidated in the request
+     window;
+  3. otherwise after settling: no `WaitFor` holds and the recomposer is idle, up to
+     `firstFrameBudget`.
+  A load that lands later inside `requestWindow` is pushed.
+- **Parking.** The session's frame clock sends frames only while the session is warm. Its lifecycle
+  is `RESUMED` while warm and `CREATED` while parked, so `collectAsStateWithLifecycle` stops. The
+  global snapshot write observer, which a headless process needs before collector writes reach a
+  recomposer, is registered only while some session is warm. A change made while parked waits for
+  the next wake.
+- **The runaway guard.** `frameBudget` caps the frames between two idle points. Content that never
+  goes idle is rendered as it stands once the budget is spent.
+- **Delivery** goes through `GlanceWearWidget.triggerUpdate`: a push on API 37+, a pull request
+  before. The push asks `provideWidgetData` again, which is answered from the fresh render without
+  extending the session's warm time. A template equal to the one last delivered is not sent, and
+  pushes to one instance are at least `minPushInterval` apart.
+- **Saved state.** The params (in Glance Wear's request encoding) and the last template are stored
+  under `noBackupFilesDir/rc-wear-live`, written to a temporary file and renamed into place.
+  `onRemoved` deletes them.
+- **The document path** is `rc-widget-wear`'s own. Content is composed inside
+  `RcWearTemplateContainer` (the CMP binding) and rendered as a template. Then
+  `RcWearWidgetTemplate.instantiate` writes the watch's frame in and adapts the result to the Wear
+  widget profile. A live widget therefore plays wherever a template does.
+
+Where it differs from the proposal:
+
+- **A recomposer per session, not one shared.** They all run on one thread. A suspended recomposer
+  costs nothing, and per-session idle and frame budgets are simpler to get right.
+- **Followers are one-way and see the template's default frame** (a large Default host). That is
+  right for an in-app card. A follower that needs a specific watch's frame waits for a stream
+  `Display` message.
+- **Not yet built:** saveable UI state across process death (`SaveableStateRegistry`), an hourly
+  push budget, and a debug-build warning for `requestUpdate` from a background process.
+
+The tests (`RcLiveWearWidgetTest`, Robolectric) cover:
+- a short load landing in the first frame;
+- a slow load answered at once and pushed when it lands;
+- five concurrent updates making one push;
+- an unchanged document not being pushed;
+- a parked session ending its collector, and a change made while parked going out at the next
+  update, after which the session parks again;
+- a restarted process answering from the saved template and pushing the fresh one;
+- content that never goes idle being rendered within its frame budget;
+- a follower getting `Start`, a `Document`, then a `Changeset`;
+- the document validating against the Wear widget profile.
 
 ## Open questions
 

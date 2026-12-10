@@ -93,6 +93,7 @@ jobs:
             :rc-widget-launcher-cmp:testAndroidHostTest \
             :rc-widget-launcher:testAndroidHostTest \
             :rc-widget-wear:testAndroidHostTest \
+            :rc-widget-wear-live:testAndroidHostTest \
             :rc-widget-core:checkKotlinAbi \
             :rc-widget-creation:checkKotlinAbi \
             :rc-widget-creation-androidx:checkKotlinAbi \
@@ -103,6 +104,7 @@ jobs:
             :rc-widget-launcher-cmp:verifyCreationApiIsolation \
             :rc-widget-launcher:verifyCreationApiIsolation \
             :rc-widget-wear:checkKotlinAbi \
+            :rc-widget-wear-live:checkKotlinAbi \
             :rc-player-trace:checkKotlinAbi \
             :rc-player-protocol:checkKotlinAbi \
             :rc-player-runtime:checkKotlinAbi \
