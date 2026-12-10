@@ -31,6 +31,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,6 +44,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -96,8 +98,11 @@ class RcLiveWearWidgetTest {
     }
   }
 
+  private val runtimes = mutableListOf<RcWearLiveRuntime>()
+
   private fun newRuntime(): RcWearLiveRuntime =
     RcWearLiveRuntime(context, host, RcWearLiveStore(storeDir)).also {
+      runtimes += it
       host.runtime = it
       RcWearLive.install(it)
     }
@@ -111,6 +116,8 @@ class RcLiveWearWidgetTest {
 
   @AfterTest
   fun tearDown() {
+    // Sessions dispose on the test's main dispatcher: let them finish before it is reset.
+    runBlocking { runtimes.forEach { it.close().join() } }
     RcWearLive.install(null)
     Dispatchers.resetMain()
     main.close()
@@ -535,6 +542,27 @@ class RcLiveWearWidgetTest {
     source.value = UNPLAYABLE_TEXT
     assertEquals(RcWearUpdateOutcome.UNPLAYABLE, held.await()[params.instanceId])
     assertEquals(pushes, host.delivered.size, "the host keeps the document it has")
+  }
+
+  @Test
+  fun aRequestCancelledWhileItsSessionStartsLeavesNothingHalfBuilt() = runBlocking {
+    val runtime = newRuntime()
+    val widget = TextWidget(RcLivePolicy()) { "started" }
+    // Hold the main thread, so the session's start suspends on its lifecycle hop, and cancel the
+    // request there.
+    val mainHeld = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    launch(main) {
+      mainHeld.complete(Unit)
+      runBlocking { release.await() }
+    }
+    mainHeld.await()
+    val request = launch(Dispatchers.Default) { runtime.answer(widget, params) }
+    delay(300)
+    request.cancel()
+    release.complete(Unit)
+    request.join()
+    assertTrue(assertNotNull(runtime.answer(widget, params)).rcDocument.shows("started"))
   }
 
   private companion object {

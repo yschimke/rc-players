@@ -220,7 +220,16 @@ internal class RcWearLiveSession(
   // ever touched there.
   private suspend fun setLifecycle(state: Lifecycle.State) =
     withContext(Dispatchers.Main.immediate) {
-      if (registry.currentState != Lifecycle.State.DESTROYED) registry.currentState = state
+      val current = registry.currentState
+      when {
+        current == Lifecycle.State.DESTROYED -> Unit
+        // Disposed before its start reached CREATED: the registry can't go straight there.
+        current == Lifecycle.State.INITIALIZED && state == Lifecycle.State.DESTROYED -> {
+          registry.currentState = Lifecycle.State.CREATED
+          registry.currentState = state
+        }
+        else -> registry.currentState = state
+      }
     }
 
   class Rendered(val template: ByteArray, val captured: RcCapturedChanges, val settled: Boolean)

@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -342,9 +343,16 @@ internal class RcWearLiveRuntime(
     e.raw = null
     val session = RcWearLiveSession(params, widget, scope, e.policy.frameBudget)
     session.onChanged = { onChanged(e) }
-    e.session = session
     e.warm = false
-    session.start()
+    // Published only once started: a start that fails or is cancelled (its request went away
+    // mid-lifecycle hop) leaves no half-built session for the next request to reuse.
+    try {
+      session.start()
+    } catch (failure: Throwable) {
+      withContext(NonCancellable) { session.dispose() }
+      throw failure
+    }
+    e.session = session
     // The new session is about to answer: it is never the one evicted to make room for itself.
     evict(e.policy.maxSessions, keep = e)
     return session
@@ -539,9 +547,14 @@ internal class RcWearLiveRuntime(
   internal suspend fun retainedSessions(): Int =
     withContext(thread) { entries.values.count { it.session != null } }
 
-  fun close() {
+  /** Disposes every session; the returned job completes once they are. */
+  fun close(): Job =
     scope.launch {
       entries.values.forEach { e ->
+        e.parkJob?.cancel()
+        e.revalidating?.cancel()
+        e.followerRender?.cancel()
+        e.pass?.cancel()
         val session = e.session
         e.session = null
         session?.dispose()
@@ -551,7 +564,6 @@ internal class RcWearLiveRuntime(
       writeObserver = null
       applies.close()
     }
-  }
 
   private companion object {
     const val TAG = "RcWearLive"
