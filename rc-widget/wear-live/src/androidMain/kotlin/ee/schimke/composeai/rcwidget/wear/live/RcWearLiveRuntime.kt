@@ -304,12 +304,20 @@ internal class RcWearLiveRuntime(
     e.session?.dispose()
     e.raw = null
     val session = RcWearLiveSession(params, widget, scope, e.policy.frameBudget)
-    session.onChanged = { if (e.followers.isNotEmpty()) renderForFollowers(e) }
+    session.onChanged = { onChanged(e) }
     e.session = session
     e.warm = false
     session.start()
-    evict(e.policy.maxSessions)
+    // The new session is about to answer: it is never the one evicted to make room for itself.
+    evict(e.policy.maxSessions, keep = e)
     return session
+  }
+
+  private fun onChanged(e: Entry) {
+    if (e.followers.isNotEmpty()) renderForFollowers(e)
+    // A change inside a host request's window, after the answer went out (a collector restarted on
+    // wake that emits without holding the frame, say), is pushed if it changes the document.
+    else if (e.warm && e.answering == 0 && e.pass == null && now() < e.warmUntil) revalidate(e)
   }
 
   private fun renderForFollowers(e: Entry) {
@@ -358,12 +366,12 @@ internal class RcWearLiveRuntime(
     }
   }
 
-  private suspend fun evict(maxSessions: Int) {
+  private suspend fun evict(maxSessions: Int, keep: Entry) {
     val live = entries.values.filter { it.session != null }
     var excess = live.size - maxSessions
     for (e in live) {
       if (excess <= 0) break
-      if (e.warm || e.pass != null || e.followers.isNotEmpty()) continue
+      if (e === keep || e.warm || e.pass != null || e.followers.isNotEmpty()) continue
       e.session?.dispose()
       e.session = null
       excess--
@@ -460,7 +468,11 @@ internal class RcWearLiveRuntime(
 
   fun close() {
     scope.launch {
-      entries.values.forEach { it.session?.dispose() }
+      entries.values.forEach { e ->
+        val session = e.session
+        e.session = null
+        session?.dispose()
+      }
       entries.clear()
       writeObserver?.dispose()
       writeObserver = null

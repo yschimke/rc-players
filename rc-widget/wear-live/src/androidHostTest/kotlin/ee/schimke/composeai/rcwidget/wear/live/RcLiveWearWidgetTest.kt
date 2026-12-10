@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.glance.wear.core.WearWidgetParams
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.glance.wear.core.WidgetInstanceId
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
@@ -60,10 +61,12 @@ class RcLiveWearWidgetTest {
   private lateinit var storeDir: File
   private lateinit var host: FakeHost
 
-  private val params =
+  private val params = paramsFor(7)
+
+  private fun paramsFor(id: Int) =
     RcWearHost.Default.large.let { frame ->
       WearWidgetParams(
-        WidgetInstanceId("widgets", 7),
+        WidgetInstanceId("widgets", id),
         frame.type.glanceType,
         frame.widthDp,
         frame.heightDp,
@@ -355,6 +358,36 @@ class RcLiveWearWidgetTest {
     assertTrue(raw.rcDocument.shows("a"), "the last render")
     withTimeout(5.seconds) { while (host.delivered.isEmpty()) delay(20) }
     assertTrue(host.delivered.last().shows("c"), "then the fresh value")
+  }
+
+  @Test
+  fun aPlainLifecycleCollectorIsPushedWhenItCatchesUpOnWake() = runBlocking {
+    val runtime = newRuntime()
+    val backing = MutableStateFlow("a")
+    val widget =
+      TextWidget(RcLivePolicy(requestWindow = 3.seconds)) {
+        // Holds nothing: the answer can't wait for it, so its catch-up value is pushed.
+        val data = remember { storeLike(backing) }
+        val value by data.collectAsStateWithLifecycle("?")
+        value
+      }
+    runtime.answer(widget, params)
+    withTimeout(5.seconds) { while (host.delivered.none { it.shows("a") }) delay(20) }
+    awaitParked(runtime)
+    host.delivered.clear()
+    backing.value = "c"
+    assertTrue(assertNotNull(runtime.answer(widget, params)).rcDocument.shows("a"))
+    withTimeout(5.seconds) { while (host.delivered.isEmpty()) delay(20) }
+    assertTrue(host.delivered.last().shows("c"))
+  }
+
+  @Test
+  fun aNewSessionIsNotEvictedToMakeRoomForItself(): Unit = runBlocking {
+    val runtime = newRuntime()
+    val widget = TextWidget(RcLivePolicy(maxSessions = 1, requestWindow = 5.seconds)) { "x" }
+    val other = paramsFor(8)
+    assertNotNull(runtime.answer(widget, params))
+    assertNotNull(runtime.answer(widget, other))
   }
 
   private companion object {

@@ -570,7 +570,10 @@ What it does:
      window;
   3. otherwise after settling: no `WaitFor` holds and the recomposer is idle, up to
      `firstFrameBudget`.
-  A load that lands later inside `requestWindow` is pushed.
+  A load that lands later inside `requestWindow` is pushed. So is any other change the session
+  composes in that window after the answer went out, such as a plain `collectAsStateWithLifecycle`
+  that holds nothing but catches up after a wake. It is rendered, and pushed if the document
+  differs.
 - **Waiting at each wake, for the first value only.** `collectAsWidgetState` holds the frame
   again at every wake, not just the first. Parking stopped its collector, so the value it last
   showed may be stale (a `DataStore` written while parked). The hold is taken before the lifecycle
@@ -582,6 +585,10 @@ What it does:
   thread for the lifecycle), and a session never parks while a request is being answered.
   `produceWidgetState` runs once per composition, not per wake; use `collectAsWidgetState` for data
   that should be read fresh each time.
+- **Session cap.** Past `maxSessions`, the least recently used cold sessions are disposed. A
+  session being created for a request is never the one evicted, so the cap can be exceeded briefly
+  while every other session is warm. A disposed session's teardown renders nothing, and its
+  recomposer-state collector is cancelled with it.
 - **Parking.** The session's frame clock sends frames only while the session is warm. Its lifecycle
   is `RESUMED` while warm and `CREATED` while parked, so `collectAsStateWithLifecycle` stops. The
   global snapshot write observer, which a headless process needs before collector writes reach a

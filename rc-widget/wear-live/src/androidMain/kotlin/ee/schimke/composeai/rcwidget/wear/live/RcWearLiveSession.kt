@@ -98,6 +98,8 @@ internal class RcWearLiveSession(
   val isIdle: Boolean
     get() = recomposer.currentState.value <= Recomposer.State.Idle
 
+  private var refills: Job? = null
+
   init {
     session.reuseUnchangedComponents = true
     session.onChangesApplied = { changed() }
@@ -112,7 +114,7 @@ internal class RcWearLiveSession(
   /** Starts composing. The recomposer runs before the content is set, as `rcDocumentStream`'s. */
   suspend fun start() {
     runner = scope.launch(clock) { recomposer.runRecomposeAndApplyChanges() }
-    scope.launch {
+    refills = scope.launch {
       recomposer.currentState.collect { state ->
         if (state <= Recomposer.State.Idle && isWarm) framesLeft = frameBudget
       }
@@ -205,10 +207,13 @@ internal class RcWearLiveSession(
   }
 
   suspend fun dispose() {
+    // Tearing the content down applies changes too; nothing should render a session going away.
+    onChanged = null
     setLifecycle(Lifecycle.State.DESTROYED)
     session.dispose()
     recomposer.cancel()
     runner?.cancel()
+    refills?.cancel()
   }
 
   // Lifecycle observers (`repeatOnLifecycle`) are added on the main thread, so the registry is only
