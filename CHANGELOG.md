@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.10.0](https://github.com/yschimke/rc-players/compare/v4.9.0...v4.10.0) (2026-12-10)
+
+
+### Features
+
+* **rcrec:** slow motion slows the documents' own animations ([#1131](https://github.com/yschimke/rc-players/issues/1131)) ([97b6c14](https://github.com/yschimke/rc-players/commit/97b6c1450d374aac04da7a873f5dba618762443d))
+* **rcrec:** tools to edit, annotate and render RC stream recordings ([#1129](https://github.com/yschimke/rc-players/issues/1129)) ([d873def](https://github.com/yschimke/rc-players/commit/d873def17754d159d9ac92caa8540c6ab470cf0a))
+
+
+### Bug Fixes
+
+* **deps:** update dependency canvas to v3.2.5 ([#1136](https://github.com/yschimke/rc-players/issues/1136)) ([79d5f8a](https://github.com/yschimke/rc-players/commit/79d5f8a98e880a827159b6aa98f0b6b6dba94f8d))
+* **rcrec:** run the scene's frame clock at the recording's speeds too ([#1132](https://github.com/yschimke/rc-players/issues/1132)) ([4649333](https://github.com/yschimke/rc-players/commit/46493331274746739a0fb61a935193eb300810c5))
+
 ## [4.9.0](https://github.com/yschimke/rc-players/compare/v4.8.0...v4.9.0) (2026-12-09)
 
 
