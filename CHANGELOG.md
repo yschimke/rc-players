@@ -1,5 +1,20 @@
 # Changelog
 
+## [4.11.0](https://github.com/yschimke/rc-players/compare/v4.10.0...v4.11.0) (2026-12-10)
+
+
+### Features
+
+* live Wear widget sessions (rc-widget-wear-live) ([#1137](https://github.com/yschimke/rc-players/issues/1137)) ([500b0fe](https://github.com/yschimke/rc-players/commit/500b0fe5ea7fdb08242e14f58474659a301114ef))
+* **player:** let RcStreamPlayer take a hoisted RcStreamReceiver ([#1142](https://github.com/yschimke/rc-players/issues/1142)) ([bc57eee](https://github.com/yschimke/rc-players/commit/bc57eee74fb5c7b6a4f560f2777fabdc2534da41))
+
+
+### Bug Fixes
+
+* **bridge:** end players with End(error) when creator content, effects or action handlers throw ([#1138](https://github.com/yschimke/rc-players/issues/1138)) ([a61ee87](https://github.com/yschimke/rc-players/commit/a61ee871797b8a301a43b4d479feb022724472e4))
+* **deps:** update androidx to v2.11.1 ([#1140](https://github.com/yschimke/rc-players/issues/1140)) ([9a59952](https://github.com/yschimke/rc-players/commit/9a5995239530e66bc54b272733bf983e24c82bed))
+* unbreak the version catalog on main and deflake RcChatTest and a wasm Skia test ([#1141](https://github.com/yschimke/rc-players/issues/1141)) ([7a92bd5](https://github.com/yschimke/rc-players/commit/7a92bd5f261f86cad94c04ecd8639e8352587a3b))
+
 ## [4.10.0](https://github.com/yschimke/rc-players/compare/v4.9.0...v4.10.0) (2026-12-10)
 
 
