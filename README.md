@@ -2,7 +2,7 @@
 
 Published by the scheduled `Conformance` workflow. This branch carries **only** reports — no source, no corpus — so a score can be linked to and compared over time without the run artifacts, which expire.
 
-**Latest run: [`2026-12-09`](runs/2026-12-09/README.md)**
+**Latest run: [`2026-12-10`](runs/2026-12-10/README.md)**
 
 |  | `cmp` |
 | --- | ---: |
@@ -16,6 +16,7 @@ Of 169 frames where `cmp` disagrees with the reference image, 140 are frames a r
 
 | run | `androidx-jvm` golds | `cmp` golds | `native-appkit` golds | `typescript` golds | commit |
 | --- | ---: | ---: | ---: | ---: | --- |
+| [`2026-12-10`](runs/2026-12-10/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | `4649333` |
 | [`2026-12-09`](runs/2026-12-09/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | `92233b1` |
 | [`2026-12-08`](runs/2026-12-08/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | `9c3b642` |
 | [`2026-12-07`](runs/2026-12-07/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | `0a4b878` |
@@ -45,7 +46,6 @@ Of 169 frames where `cmp` disagrees with the reference image, 140 are frames a r
 | [`2026-11-13`](runs/2026-11-13/README.md) | — | 294 / 353 | 311 / 353 | 352 / 353 | `a06ea07` |
 | [`2026-11-12`](runs/2026-11-12/README.md) | — | 294 / 353 | 311 / 353 | 352 / 353 | `07a8a30` |
 | [`2026-11-11`](runs/2026-11-11/README.md) | — | 294 / 353 | 311 / 353 | 352 / 353 | `347993e` |
-| [`2026-11-10`](runs/2026-11-10/README.md) | — | 294 / 353 | 311 / 353 | 352 / 353 | `e4c360e` |
 
 `history.csv` holds every row, including runs older than the table above.
 
