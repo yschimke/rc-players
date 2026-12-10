@@ -351,6 +351,176 @@ object RcWearWidgetUpdates {
   nobody has looked at in a day. Do not use them to start rendering.
 - **`onRemoved`** drops the session, its stream source and its persisted snapshot.
 
+## Developer patterns
+
+### Asking for a slightly later first frame
+
+A developer never names a time. They say only that the content is *not ready yet*, using whatever
+state they already have. The library owns the budget, because the budget is a power decision: 0 ms
+when it can answer from a warm session or from disk, about 250 ms for a cold first frame, and never
+long enough for the network.
+
+Three tiers, cheapest first:
+
+1. **Nothing to declare: synchronous initial values.** A repository that exposes a `StateFlow`
+   seeded from memory (`stateIn(processScope, SharingStarted.Eagerly, cached)`) gives
+   `collectAsStateWithLifecycle()` a real first value during composition. The first frame is
+   correct without any waiting. This is the pattern to recommend.
+2. **`WaitFor(condition)`, a composable shaped like `BackHandler(enabled)`.** It holds the first
+   frame while `condition` is false, up to the budget, and works with any loading idiom:
+
+   ```kotlin
+   val ui by viewModelLikeState.collectAsStateWithLifecycle()   // UiState.Loading | Ready
+   WaitFor(ui !is UiState.Loading)
+   val prefs by settingsStore.data.collectAsStateWithLifecycle(initialValue = null)
+   WaitFor(prefs != null)
+   ```
+
+   `WaitFor` registers a hold in `LocalWidgetReadiness` while its condition is false and releases it
+   when the condition turns true or when it leaves composition. The first frame is rendered when
+   there are no holds and the recomposer is idle, or when the budget runs out, whichever comes
+   first. `collectAsWidgetState` and `produceWidgetState` (above) are `WaitFor` built in.
+3. **A suspend hook before composing, for coroutine code that is not Compose.**
+   `override suspend fun prepare(context, params)` runs before the first composition of a wake, under
+   the same budget (`withTimeoutOrNull`). It suits "warm the in-memory cache from disk". It does not
+   suit "fetch from the network": a fetch belongs in a worker that then signals an update.
+
+No implicit "quiescence" detection, such as watching effect dispatchers until they go quiet. It
+cannot tell an I/O wait that is about to finish from a collector that will wait forever, so it
+would make every frame pay the whole budget.
+
+### Signalling that an update is needed
+
+Every trigger reduces to one call. There are two forms:
+
+```kotlin
+interface RcWearWidgetUpdates {
+  /** Fire and forget: mark dirty and coalesce. Only from a process that is already awake (foreground UI). */
+  fun requestUpdate(widget: KClass<out RcLiveWearWidget>, instanceId: WidgetInstanceId? = null)
+  /** Await delivery inside the caller's execution window (worker, receiver, listener service). */
+  suspend fun update(widget: KClass<out RcLiveWearWidget>, instanceId: WidgetInstanceId? = null): RcWearUpdateResult
+}
+```
+
+- **A WorkManager refresh job.** Fetch, write the store, then await the update inside `doWork`, so
+  the worker's window covers the render and the push:
+
+  ```kotlin
+  override suspend fun doWork(): Result {
+    val fresh = api.forecast() ?: return Result.retry()
+    forecastStore.updateData { fresh }
+    widgetUpdates.update(ForecastWidget::class)   // skipped if the document hash is unchanged
+    return Result.success()
+  }
+  ```
+
+  Use constraints (network, battery not low) and periods of 15 minutes or more. Use
+  `onEvents`-based staleness to skip the work entirely when nobody has looked at the widget.
+- **A ViewModel with write-behind caching.** The in-memory state is the UI's. The widget follows
+  what is **persisted**, so the signal belongs to the flusher, not to each edit:
+
+  ```kotlin
+  private val pending = MutableStateFlow<Settings?>(null)
+  init {
+    viewModelScope.launch {
+      pending.filterNotNull().debounce(500).collect { s ->
+        store.updateData { s }
+        widgetUpdates.requestUpdate(SettingsWidget::class)  // app is foreground: fire and forget is fine
+      }
+    }
+  }
+  ```
+
+  Flush on `ProcessLifecycleOwner` `ON_STOP` as well, because a write-behind cache that dies with
+  the process loses the edit and the widget update with it. If the repository is the single source
+  of truth (a process-wide `StateFlow` that both the ViewModel and the widget read), a warm widget
+  session would see unflushed edits. That is fine to show in an in-app follower, but pushes to SysUI
+  still happen only at the coalesced moments.
+- **A store that announces its own writes.** `forecastStore.notifying(widgetUpdates,
+  ForecastWidget::class)` wraps `updateData` so that a successful write calls `requestUpdate`. Use it
+  when writes come from many places; the coalescing below keeps it cheap.
+- **FCM, Data Layer, alarms.** These are the worker pattern: write, then `update(...)` inside the
+  callback's window.
+
+`requestUpdate` from a background context with no component running is a bug: the process may be
+frozen before the coalesced render runs. Debug builds log it, using `ProcessLifecycleOwner` state as
+the check.
+
+### Many triggers at once
+
+All triggers go to one **coordinator** per process, an actor on the widget recomposer's
+single-threaded dispatcher. Nothing else touches sessions.
+
+- **One state machine per instance:** `Clean → Dirty → Rendering → Delivering → Clean`. A trigger
+  only increments the instance's `requestedGeneration` and wakes the coordinator. A trigger that
+  arrives while it is rendering or delivering leaves the instance dirty, so exactly one more pass
+  follows, never one per trigger.
+- **Awaiters share a pass.** `update()` records the generation at the moment of the call and
+  resumes when a pass whose generation is greater than or equal to it has been delivered (or skipped
+  as unchanged). Five concurrent workers get one render and one push.
+- **Never send an older version after a newer one.** Each rendered document carries its
+  generation. Deliveries for an instance are serialized (one in flight). A result is sent only if
+  it is still the newest. A host pull (`onWidgetRequest`) is answered from the newest rendered
+  version, or joins the pass in flight, and never starts a second render.
+- **Data writes stay atomic where they already are.** `DataStore.updateData` is a serialized
+  transform. Read-modify-write outside it is the developer's race, not the coordinator's.
+  Composition state is changed only on the coordinator's dispatcher or through
+  `Snapshot.withMutableSnapshot`.
+- **Cancellation is per awaiter.** A worker stopped by the system cancels its own await, not the
+  pass. If no awaiter is left and no window is open, the pass finishes the render it is in, parks,
+  and leaves the instance dirty for the next wake.
+- **Param changes.** The session key includes the params hash, so a resize while a pass is running
+  makes that pass's result stale, and it is dropped.
+- **Rate limit and budget.** A token bucket per instance sits in front of delivery. Over budget,
+  the instance stays dirty and is folded into the next allowed pass.
+- **One process.** Workers and listeners run in the widget's process by default. An app that
+  splits processes routes triggers to the widget process (a bound service) and uses multi-process
+  `DataStore`. The coordinator does not span processes.
+
+## The system contract: today's AIDL first, changes later
+
+### Phase 1: nothing changes in SysUI
+
+Everything in Proposals A, B and D, the patterns above and the coordinator works with the current
+AIDL. Phase 1 uses only:
+
+- `IWearWidgetProvider.onWidgetRequest` / `IWearWidgetCallback.updateWidgetContent` with a whole
+  document;
+- `IWearWidgetUpdateRequester.requestUpdate` (push, API 37+) through `GlanceWearWidget.triggerUpdate`,
+  and the legacy `TileUpdateRequesterService` pull below 37;
+- `onAdded` / `onRemoved` / `onEvents` as hints.
+
+The limits phase 1 accepts:
+
+- whole documents to SysUI on every update, even when the content hash shows only a small change
+  (changesets go only to followers);
+- no way to say "this is a placeholder, a better frame is coming", so a late load costs a second
+  push;
+- no live visibility, so "warm while visible" is impossible and warmth comes only from requests and
+  triggers;
+- pull-only devices update only when the host chooses to bind.
+
+Changes to the content's extras `Bundle` stay additive and are ignored by today's host. The library
+may already write keys such as `rc.content_hash` and `rc.generation` there, so phase 2 needs no
+change on the app side.
+
+### Phase 2: proposed contract changes, each negotiated and each falling back to phase 1
+
+Each change is gated on a host capability (`RendererVersion` or the provider `API_VERSION`). Older
+hosts keep the phase 1 behaviour.
+
+| change | what it removes | sketch |
+|---|---|---|
+| **Changeset updates** (Proposal C) | whole-document decode and binder copies | `base_hash` and `changeset` in the content proto; resync error leads to a whole document |
+| **Provisional content** | a second full push for a late load | `provisional = true` with a deadline: the host shows it, and keeps the binding (or the request) open until the follow-up arrives or the deadline passes |
+| **Live visibility** | guessing; batched after-the-fact `onEvents` | `onVisibilityChanged(instance, visible)`, so a session is warm only while the widget is on screen and parked otherwise |
+| **Value-only updates** | recomposing and resending for a changed number | push `RcNamedValues` for an instance; the host writes them into the document it holds (Proposal D, through the system) |
+| **Acknowledged hash** | pushing what the host already shows | the host's callback returns the content hash it holds; the coordinator skips equal pushes and picks the changeset base |
+| **Update budget feedback** | the app guessing the rate limit | the host reports remaining push budget, or throttles with an explicit error the coordinator backs off on |
+
+Order of value: acknowledged hash and changesets first (largest steady-state saving), then live
+visibility (most power), then provisional content, then value-only updates.
+
 ## What runs, and when
 
 | moment | what runs | how it ends |
