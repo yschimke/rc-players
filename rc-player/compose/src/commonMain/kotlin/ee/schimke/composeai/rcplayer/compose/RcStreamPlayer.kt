@@ -40,6 +40,13 @@ import kotlinx.coroutines.withContext
  *
  * [features] says what this player can apply: by default changesets that move ids.
  *
+ * [receiver] holds the version shown, and says which in its `Hello` when the stream starts, so the
+ * creator sends only what that version lacks: nothing, or one changeset. By default it lives as
+ * long as this call does. Hoist it, into a `ViewModel` say, and a player recreated with its
+ * activity shows the version it held at once and resumes from it, rather than being sent the whole
+ * document again. A hoisted receiver already holds its [features]; one receiver serves one player
+ * at a time.
+ *
  * [onUpstream] is called on the main thread; hand each message to the transport.
  *
  * [onEnd] is called when the creator ends the stream for good (`End`, with its reason): the last
@@ -58,10 +65,15 @@ public fun RcStreamPlayer(
   systemColors: (name: String) -> Color? = rememberRcPlatformSystemColors(),
   customComponents: RcCustomComponentRegistry = RcCustomComponentRegistry.Empty,
   features: Int = RcStreamMessage.FEATURE_REMAP,
+  receiver: RcStreamReceiver = remember(downstream, features) { RcStreamReceiver(features) },
   onEnd: (reason: Int) -> Unit = {},
 ) {
-  val receiver = remember(downstream, features) { RcStreamReceiver(features) }
-  var document by remember(downstream) { mutableStateOf<RcLiveDocument?>(null) }
+  // What a hoisted receiver already holds is shown at once: when it holds the newest version the
+  // creator sends nothing more, and the player would otherwise stay blank.
+  var document by
+    remember(downstream, receiver) {
+      mutableStateOf(receiver.current?.let { RcLiveDocument(it) })
+    }
   val upstream by rememberUpdatedState(onUpstream)
   val events by rememberUpdatedState(onEvent)
   val ended by rememberUpdatedState(onEnd)
@@ -84,7 +96,7 @@ public fun RcStreamPlayer(
   var greetings by remember(downstream) { mutableStateOf(0) }
   LaunchedEffect(display, greetings) { if (display != null && greetings > 0) upstream(display) }
 
-  LaunchedEffect(receiver) {
+  LaunchedEffect(downstream, receiver) {
     downstream.collect { message ->
       val update = withContext(Dispatchers.Default) { receiver.receive(message) }
       update.upstream.forEach { upstream(it) }
