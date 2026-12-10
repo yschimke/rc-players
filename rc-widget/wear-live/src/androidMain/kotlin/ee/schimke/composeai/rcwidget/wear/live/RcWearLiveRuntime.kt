@@ -109,6 +109,8 @@ internal class RcWearLiveRuntime(
     /** A pass is handing the document to the host, which asks for it again (Glance's push). */
     var delivering = false
     var warm = false
+    /** Host requests being answered: a session never parks under one. */
+    var answering = 0
     var warmUntil = 0L
     var parkJob: Job? = null
     var revalidating: Job? = null
@@ -137,8 +139,22 @@ internal class RcWearLiveRuntime(
     withContext(thread) {
       val e = entry(params.instanceId)
       e.widget = widget
+      e.answering++
+      try {
+        answer(e, widget, params)
+      } finally {
+        e.answering--
+        maybePark(e)
+      }
+    }
+
+  private suspend fun answer(
+    e: Entry,
+    widget: RcLiveWearWidget,
+    params: WearWidgetParams,
+  ): WearWidgetRawContent? {
       // Our own push asking for what it just rendered: not a host request, so it wakes nothing.
-      if (e.delivering && e.session?.params == params) e.raw?.let { return@withContext delivered(e, it) }
+      if (e.delivering && e.session?.params == params) e.raw?.let { return delivered(e, it) }
       if (e.params != params) {
         e.params = params
         store.saveParams(params)
@@ -147,7 +163,14 @@ internal class RcWearLiveRuntime(
       val session = ensureSession(e, widget, params)
       warm(e, e.policy.requestWindow)
 
-      e.raw?.takeIf { hadSession && session.isIdle && session.isClean }?.let { return@withContext delivered(e, it) }
+      e.raw
+        ?.takeIf { hadSession && session.isIdle && session.isClean }
+        ?.let {
+          // Woken parked: the last render is sent now, and a subscription's fresh value, when it
+          // comes, is pushed if it changed anything.
+          if (session.readiness.holds.value > 0) revalidate(e)
+          return delivered(e, it)
+        }
 
       if (!hadSession) {
         val saved = e.template ?: store.loadTemplate(e.id)
@@ -156,15 +179,15 @@ internal class RcWearLiveRuntime(
           e.template = saved
           e.raw = raw
           revalidate(e)
-          return@withContext delivered(e, raw)
+          return delivered(e, raw)
         }
       }
 
       val settled = session.settle(e.policy.firstFrameBudget)
       val raw = renderNow(e)
       if (!settled) revalidate(e)
-      raw?.let { delivered(e, it) }
-    }
+      return raw?.let { delivered(e, it) }
+  }
 
   private fun delivered(e: Entry, raw: WearWidgetRawContent): WearWidgetRawContent {
     e.deliveredHash = e.template?.contentHashCode()
@@ -319,7 +342,14 @@ internal class RcWearLiveRuntime(
   }
 
   private suspend fun maybePark(e: Entry) {
-    if (!e.warm || now() < e.warmUntil || e.pass != null || e.followers.isNotEmpty()) return
+    if (
+      !e.warm ||
+        now() < e.warmUntil ||
+        e.answering > 0 ||
+        e.pass != null ||
+        e.followers.isNotEmpty()
+    )
+      return
     e.warm = false
     e.session?.park()
     if (entries.values.none { it.warm }) {
@@ -417,6 +447,13 @@ internal class RcWearLiveRuntime(
   /** For tests: whether [id]'s session is warm, and how many sessions are retained. */
   internal suspend fun isWarm(id: WidgetInstanceId): Boolean =
     withContext(thread) { entries[id.flattenToString()]?.warm == true }
+
+  /** For tests: whether [id]'s session has finished parking (its collectors are stopped). */
+  internal suspend fun isParked(id: WidgetInstanceId): Boolean =
+    withContext(thread) {
+      val e = entries[id.flattenToString()]
+      e != null && !e.warm && e.session?.isParked != false
+    }
 
   internal suspend fun retainedSessions(): Int =
     withContext(thread) { entries.values.count { it.session != null } }

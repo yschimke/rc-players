@@ -571,6 +571,17 @@ What it does:
   3. otherwise after settling: no `WaitFor` holds and the recomposer is idle, up to
      `firstFrameBudget`.
   A load that lands later inside `requestWindow` is pushed.
+- **Waiting at each wake, for the first value only.** `collectAsWidgetState` holds the frame
+  again at every wake, not just the first. Parking stopped its collector, so the value it last
+  showed may be stale (a `DataStore` written while parked). The hold is taken before the lifecycle
+  restarts collectors, and it is released by that subscription's **first** value, after the value
+  has been applied as a snapshot change, so `settle` also waits for it to be composed. Later values
+  are ordinary changes and are never waited for, so a flow that keeps emitting cannot hold a wake
+  open. A host request that wakes a parked session is answered at once with the last render, and
+  the fresh value is pushed if it differs. Waking and parking are serialized (each hops to the main
+  thread for the lifecycle), and a session never parks while a request is being answered.
+  `produceWidgetState` runs once per composition, not per wake; use `collectAsWidgetState` for data
+  that should be read fresh each time.
 - **Parking.** The session's frame clock sends frames only while the session is warm. Its lifecycle
   is `RESUMED` while warm and `CREATED` while parked, so `collectAsStateWithLifecycle` stops. The
   global snapshot write observer, which a headless process needs before collector writes reach a
@@ -607,6 +618,9 @@ The tests (`RcLiveWearWidgetTest`, Robolectric) cover:
 - an unchanged document not being pushed;
 - a parked session ending its collector, and a change made while parked going out at the next
   update, after which the session parks again;
+- a wake waiting for a store-like flow's first value (a write made while parked is pushed, not
+  reported unchanged), a flow that keeps emitting not holding the wake past its first value, and a
+  host request on wake answered at once and then pushed the fresh value;
 - a restarted process answering from the saved template and pushing the fresh one;
 - content that never goes idle being rendered within its frame budget;
 - a follower getting `Start`, a `Document`, then a `Changeset`;

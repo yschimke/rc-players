@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
@@ -128,21 +130,34 @@ internal class RcWearLiveSession(
     }
   }
 
+  // Waking and parking each hop to the main thread for the lifecycle, so they could interleave: a
+  // park finishing after a wake would cancel the wake's holds. One at a time, in the order asked.
+  private val transitions = Mutex()
+
   /** Lets the composition run: frames flow and lifecycle collectors start. */
-  suspend fun warm() {
-    isWarm = true
-    framesLeft = frameBudget
-    starved.value = false
-    setLifecycle(Lifecycle.State.RESUMED)
-    if (clock.hasAwaiters) nextFrame()
-  }
+  suspend fun warm() =
+    transitions.withLock {
+      isWarm = true
+      framesLeft = frameBudget
+      starved.value = false
+      // Before collectors restart, so each one's first value is waited for.
+      readiness.wake()
+      setLifecycle(Lifecycle.State.RESUMED)
+      if (clock.hasAwaiters) nextFrame()
+    }
 
   /** Stops the composition doing anything until the next [warm]. */
-  suspend fun park() {
-    isWarm = false
-    framesLeft = 0
-    setLifecycle(Lifecycle.State.CREATED)
-  }
+  suspend fun park() =
+    transitions.withLock {
+      isWarm = false
+      framesLeft = 0
+      setLifecycle(Lifecycle.State.CREATED)
+      readiness.park()
+    }
+
+  /** Whether collectors are stopped: the lifecycle has reached `CREATED`. */
+  val isParked: Boolean
+    get() = registry.currentState == Lifecycle.State.CREATED
 
   private fun nextFrame() {
     if (framesLeft <= 0) {

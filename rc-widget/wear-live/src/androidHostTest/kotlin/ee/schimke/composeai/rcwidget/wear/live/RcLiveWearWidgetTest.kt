@@ -7,6 +7,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.glance.wear.core.WearWidgetParams
 import androidx.glance.wear.core.WidgetInstanceId
@@ -36,7 +37,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.newSingleThreadContext
@@ -269,5 +272,93 @@ class RcLiveWearWidgetTest {
     val raw = assertNotNull(runtime.answer(TextWidget(RcLivePolicy()) { "Kitchen" }, params))
     val document = RcDocumentCodec.decode(raw.rcDocument, RcWireLimits())
     assertEquals(emptyList(), document.validateFor(RcTargetProfiles.WEAR_WIDGETS))
+  }
+
+  /** A `DataStore`'s `data`: each subscription reads the file first, then follows changes. */
+  private fun storeLike(backing: MutableStateFlow<String>) = flow {
+    delay(READ_MS)
+    emitAll(backing)
+  }
+
+  private suspend fun awaitParked(runtime: RcWearLiveRuntime) =
+    withTimeout(5.seconds) { while (!runtime.isParked(params.instanceId)) delay(20) }
+
+  @Test
+  fun aWakeWaitsForTheSubscriptionsFirstValue() = runBlocking {
+    val runtime = newRuntime()
+    val backing = MutableStateFlow("a")
+    val widget =
+      TextWidget(RcLivePolicy(firstFrameBudget = 2.seconds, requestWindow = 200.milliseconds)) {
+        val data = remember { storeLike(backing) }
+        val value by data.collectAsWidgetState("?")
+        value
+      }
+    assertTrue(assertNotNull(runtime.answer(widget, params)).rcDocument.shows("a"))
+    awaitParked(runtime)
+    // Written while parked: the collector is stopped, so only a fresh subscription sees it.
+    val outcome =
+      RcWearWidgetUpdates(context).update(widget, params.instanceId) { backing.value = "b" }
+    assertEquals(RcWearUpdateOutcome.PUSHED, outcome[params.instanceId])
+    assertTrue(host.delivered.last().shows("b"))
+  }
+
+  @Test
+  fun onlyTheFirstValueAfterAWakeIsWaitedFor() = runBlocking {
+    val runtime = newRuntime()
+    val backing = MutableStateFlow("a")
+    val ticking = flow {
+      emit(backing.value)
+      var n = 0
+      while (true) {
+        delay(300)
+        emit("tick${n++}")
+      }
+    }
+    val widget =
+      TextWidget(
+        RcLivePolicy(
+          requestWindow = 100.milliseconds,
+          updateSettleBudget = 10.seconds,
+          minPushInterval = 0.milliseconds,
+        )
+      ) {
+        val value by ticking.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    awaitParked(runtime)
+    backing.value = "b"
+    val started = System.nanoTime()
+    val outcome = RcWearWidgetUpdates(context).update(widget, params.instanceId)
+    val tookMs = (System.nanoTime() - started) / 1_000_000
+    assertEquals(RcWearUpdateOutcome.PUSHED, outcome[params.instanceId])
+    assertTrue(host.delivered.last().shows("b"), "the first value after the wake")
+    assertTrue(tookMs < 1_000, "did not wait for later values: took $tookMs ms")
+  }
+
+  @Test
+  fun aHostRequestOnWakeAnswersAtOnceThenPushesTheFreshValue() = runBlocking {
+    val runtime = newRuntime()
+    val backing = MutableStateFlow("a")
+    val widget =
+      TextWidget(RcLivePolicy(firstFrameBudget = 5.seconds, requestWindow = 3.seconds)) {
+        val data = remember { storeLike(backing) }
+        val value by data.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    awaitParked(runtime)
+    backing.value = "c"
+    val started = System.nanoTime()
+    val raw = assertNotNull(runtime.answer(widget, params))
+    assertTrue((System.nanoTime() - started) / 1_000_000 < READ_MS / 2, "answered without waiting")
+    assertTrue(raw.rcDocument.shows("a"), "the last render")
+    withTimeout(5.seconds) { while (host.delivered.isEmpty()) delay(20) }
+    assertTrue(host.delivered.last().shows("c"), "then the fresh value")
+  }
+
+  private companion object {
+    /** How long a store-like flow's read takes: long enough that "without waiting" is clear on CI. */
+    const val READ_MS = 1_000L
   }
 }
