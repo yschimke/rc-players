@@ -36,6 +36,11 @@ kotlin {
     commonTest.dependencies { implementation(kotlin("test")) }
     getByName("jvmTest").dependencies {
       implementation(libs.kotlinx.coroutines.core)
+      // `RcDocumentHostEffectsTest`: a host under a ViewModel, and `collectAsStateWithLifecycle`
+      // with a Main dispatcher installed.
+      implementation(libs.kotlinx.coroutines.test)
+      implementation(libs.androidx.lifecycle.viewmodel)
+      implementation(libs.androidx.lifecycle.runtime.compose)
       // AndroidX at the fork's baseline (see below): its writer for byte-equality tests of what
       // the fork writes, and its reader (remote-core) for read-back tests.
       implementation(libs.compose.remote.creation.core)

@@ -24,11 +24,13 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.editstream.RcStreamSource
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
@@ -119,7 +121,15 @@ public fun rcDocumentStream(
           when (message) {
             is RcStreamMessage.Display -> displays.value = message
             is RcStreamMessage.Event ->
-              if (!bridge.dispatch(message.event)) onPlayerEvent(message.event)
+              try {
+                if (!bridge.dispatch(message.event)) onPlayerEvent(message.event)
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (error: Throwable) {
+                // A handler that throws is the content failing: the stream ends as it does then.
+                sendAll { listOf(RcStreamMessage.End(RcStreamMessage.END_ERROR)) }
+                throw error
+              }
             else -> sendAll { sender.onUpstream(message) }
           }
         }
@@ -163,8 +173,13 @@ internal suspend fun compose(
   keyed: Boolean,
   flushes: ReceiveChannel<CompletableDeferred<Unit>>? = null,
   publish: suspend (ByteArray, RcCapturedChanges?) -> Unit,
-) {
-  val scope = CoroutineScope(kotlin.coroutines.coroutineContext)
+): Unit = coroutineScope {
+  // Everything here, the recomposer and so the content's effects included, is a child of this
+  // scope: an effect that throws (a `LaunchedEffect`, a `produceState`) fails the scope, which
+  // throws that error from here, as a composition or render that throws does. Built on the
+  // caller's job instead, the effect would cancel the caller, and the caller would see only a
+  // cancellation: a host would end its players' streams without `End(error)`, as if it had gone.
+  val scope = this
   var frameTime = 0L
   lateinit var clock: BroadcastFrameClock
   clock = BroadcastFrameClock {
@@ -185,53 +200,53 @@ internal suspend fun compose(
   // both run in this composition's scope, which a host keeps on one thread.
   val waiting = ArrayList<CompletableDeferred<Unit>>()
   try {
-    kotlinx.coroutines.coroutineScope {
-      if (flushes != null) {
-        launch {
-          for (flush in flushes) {
-            // Changes made outside the composition reach it now, not at the next apply.
-            Snapshot.sendApplyNotifications()
-            waiting += flush
-            renders.trySend(Unit)
-          }
-        }
-      }
+    if (flushes != null) {
       launch {
-        var last: ByteArray? = null
-        for (render in renders) {
-          recomposer.currentState.first { it <= Recomposer.State.Idle }
-          val flushed = waiting.toList()
-          waiting.clear()
-          // Completed however the render ends, so whoever waits on a flush (`finish`) does not wait
-          // for ever; a render that throws fails it with the error, so `finish` ends the stream
-          // with END_ERROR, never END_DONE on the version before.
-          try {
-            val bytes = session.render(writerFor(display, profile)).encodeToByteArray()
-            // What Compose touched since the last render, which wrote the version last published
-            // or the same bytes: the changeset from it compares only those components.
-            val captured =
-              if (keyed) {
-                RcCapturedChanges(session.keyedComponentIds, session.changedComponentIds)
-              } else {
-                null
-              }
-            if (last?.contentEquals(bytes) != true) publish(bytes, captured)
-            last = bytes
-            flushed.forEach { it.complete(Unit) }
-          } catch (cancelled: CancellationException) {
-            flushed.forEach { it.complete(Unit) }
-            throw cancelled
-          } catch (error: Throwable) {
-            flushed.forEach { it.completeExceptionally(error) }
-            throw error
-          }
+        for (flush in flushes) {
+          // Changes made outside the composition reach it now, not at the next apply.
+          Snapshot.sendApplyNotifications()
+          waiting += flush
+          renders.trySend(Unit)
         }
       }
-      // The recomposer runs before the content is set: content composed before it started was
-      // composed again as soon as it did, and rendered twice.
-      launch { session.setContent(content) }
-      withContext(clock) { recomposer.runRecomposeAndApplyChanges() }
     }
+    launch {
+      var last: ByteArray? = null
+      for (render in renders) {
+        recomposer.currentState.first { it <= Recomposer.State.Idle }
+        val flushed = waiting.toList()
+        waiting.clear()
+        // Completed however the render ends, so whoever waits on a flush (`finish`) does not wait
+        // for ever; a render that throws fails it with the error, so `finish` ends the stream
+        // with END_ERROR, never END_DONE on the version before.
+        try {
+          val bytes = session.render(writerFor(display, profile)).encodeToByteArray()
+          // What Compose touched since the last render, which wrote the version last published
+          // or the same bytes: the changeset from it compares only those components.
+          val captured =
+            if (keyed) {
+              RcCapturedChanges(session.keyedComponentIds, session.changedComponentIds)
+            } else {
+              null
+            }
+          if (last?.contentEquals(bytes) != true) publish(bytes, captured)
+          last = bytes
+          flushed.forEach { it.complete(Unit) }
+        } catch (cancelled: CancellationException) {
+          flushed.forEach { it.complete(Unit) }
+          throw cancelled
+        } catch (error: Throwable) {
+          flushed.forEach { it.completeExceptionally(error) }
+          throw error
+        }
+      }
+    }
+    // The recomposer runs before the content is set: content composed before it started was
+    // composed again as soon as it did, and rendered twice. Started undispatched, it is running
+    // before the content's launch, queued behind it on this one thread, sets the content.
+    launch(clock, start = CoroutineStart.UNDISPATCHED) { recomposer.runRecomposeAndApplyChanges() }
+    launch { session.setContent(content) }
+    awaitCancellation()
   } finally {
     waiting.forEach { it.complete(Unit) }
     renders.close()
