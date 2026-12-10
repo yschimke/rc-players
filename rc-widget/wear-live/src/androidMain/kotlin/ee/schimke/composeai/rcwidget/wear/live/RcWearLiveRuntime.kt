@@ -403,7 +403,8 @@ internal class RcWearLiveRuntime(
     var excess = live.size - maxSessions
     for (e in live) {
       if (excess <= 0) break
-      if (e === keep || e.warm || e.pass != null || e.followers.isNotEmpty()) continue
+      // Never one being answered or started: its request would resume on a disposed session.
+      if (e === keep || e.answering > 0 || e.sessionLock.isLocked || e.warm || e.pass != null || e.followers.isNotEmpty()) continue
       e.session?.dispose()
       e.session = null
       excess--

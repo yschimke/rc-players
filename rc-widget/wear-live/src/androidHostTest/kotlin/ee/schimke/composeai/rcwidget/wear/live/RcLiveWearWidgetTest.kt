@@ -502,6 +502,17 @@ class RcLiveWearWidgetTest {
     answers.forEach { assertNotNull(it) }
   }
 
+  @Test
+  fun overlappingRequestsForOtherInstancesAtTheCapAllGetAnswers() = runBlocking {
+    val runtime = newRuntime()
+    val widget = TextWidget(RcLivePolicy(maxSessions = 1)) { "x" }
+    val answers =
+      (7..10)
+        .map { id -> async(Dispatchers.Default) { runtime.answer(widget, paramsFor(id)) } }
+        .awaitAll()
+    answers.forEach { assertNotNull(it) }
+  }
+
   private companion object {
     /** How long a store-like flow's read takes: long enough that "without waiting" is clear on CI. */
     const val READ_MS = 1_000L
