@@ -80,6 +80,16 @@ class RcChatTest {
     lateinit var host: RcDocumentHost
     @Volatile var final: ByteArray? = null
     val done = CompletableDeferred<Unit>()
+    /** Where the model stops before writing a paragraph, until the test lets it go on. */
+    val pauses = ConcurrentHashMap<Int, Pause>()
+
+    fun pauseBefore(paragraph: Int) = Pause().also { pauses[paragraph] = it }
+  }
+
+  /** A point the model reaches, and waits at until [resume] completes. */
+  private class Pause {
+    val reached = CompletableDeferred<Unit>()
+    val resume = CompletableDeferred<Unit>()
   }
 
   @Composable
@@ -98,6 +108,10 @@ class RcChatTest {
   /** A model that writes [paragraphs] paragraphs of [words] words, a few tokens at a time. */
   private suspend fun write(reply: Reply, paragraphs: Int, words: Int, tokenMillis: Long) {
     for (p in 0 until paragraphs) {
+      reply.pauses[p]?.let {
+        it.reached.complete(Unit)
+        it.resume.await()
+      }
       Snapshot.withMutableSnapshot { reply.paragraphs += "" }
       for (w in 0 until words) {
         if (Snapshot.withMutableSnapshot { reply.stopped.value }) {
@@ -123,8 +137,9 @@ class RcChatTest {
     paragraphs: Int,
     words: Int,
     tokenMillis: Long = 3,
+    pauses: Reply.() -> Unit = {},
   ): Reply {
-    val reply = Reply("m${replies.size}")
+    val reply = Reply("m${replies.size}").apply(pauses)
     reply.host =
       scope.rcDocumentHost(
         RemoteCreationDisplayInfo(400, 2000, 160),
@@ -256,9 +271,20 @@ class RcChatTest {
       repeat(2) {
         chat.start(this@RcChatTest, paragraphs = 2, words = 10, tokenMillis = 1).done.await()
       }
-      // The third is being written as the client opens the chat.
-      val live = chat.start(this@RcChatTest, paragraphs = 6, words = 40)
-      while (Snapshot.withMutableSnapshot { live.paragraphs.size } < 2) delay(5)
+      // The third is being written as the client opens the chat. The model is held mid-reply
+      // while the client loads the page and the snapshot, and again until the socket client is
+      // following, so the reply cannot finish first however slow the host is.
+      lateinit var opened: Pause
+      lateinit var socketFollows: Pause
+      val live =
+        chat.start(this@RcChatTest, paragraphs = 6, words = 40) {
+          opened = pauseBefore(2)
+          socketFollows = pauseBefore(3)
+        }
+      opened.reached.await()
+      while (
+        live.host.latest()?.let { bytes -> texts(bytes).any { "word1.39" in it } } != true
+      ) delay(5)
 
       val page =
         client.get("$base/chat").readRawBytes().decodeToString().lines().filter { it.isNotBlank() }
@@ -292,6 +318,13 @@ class RcChatTest {
           }
         }
       }
+
+      // The model writes on to its next pause; the socket client, holding the snapshot, gets that
+      // as a changeset once the server knows what it holds. Then the model may finish.
+      opened.resume.complete(Unit)
+      socketFollows.reached.await()
+      while (socketMessages.none { it is RcStreamMessage.Changeset }) delay(5)
+      socketFollows.resume.complete(Unit)
 
       val (changesets, documents) = poll(id, polling)
       socket.join()
@@ -332,8 +365,11 @@ class RcChatTest {
       assertTrue((lateSocket[1] as RcStreamMessage.Document).bytes.contentEquals(final))
 
       // A reply the user stops: a tap on its Stop posts the event, and the model stops writing.
-      val stopped = chat.start(this@RcChatTest, paragraphs = 50, words = 40)
-      while (Snapshot.withMutableSnapshot { stopped.paragraphs.size } < 2) delay(5)
+      // Held mid-reply until the tap lands, so it is still writing when the user stops it.
+      lateinit var tapped: Pause
+      val stopped =
+        chat.start(this@RcChatTest, paragraphs = 50, words = 40) { tapped = pauseBefore(2) }
+      tapped.reached.await()
       val stopper = RcStreamReceiver()
       val following = launch { poll(stopped.id, stopper) }
       while (stopper.current?.let { "Stop" in texts(it.bytes) } != true) delay(5)
@@ -346,6 +382,7 @@ class RcChatTest {
           ),
         )
       }
+      tapped.resume.complete(Unit)
       following.join()
       stopped.done.await()
       val stoppedTexts = texts(stopper.current!!.bytes)

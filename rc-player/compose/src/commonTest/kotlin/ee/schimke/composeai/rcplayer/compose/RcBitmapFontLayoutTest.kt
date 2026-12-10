@@ -12,6 +12,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.test.runTest
 
 class RcBitmapFontLayoutTest {
   private val font =
@@ -79,7 +80,8 @@ class RcBitmapFontLayoutTest {
   }
 
   @Test
-  fun pathPlacesGlyphCenterAtItsRunFractionAndRotatesToTangent() {
+  fun pathPlacesGlyphCenterAtItsRunFractionAndRotatesToTangent() = runTest {
+    awaitSkia()
     val path =
       Path().apply {
         moveTo(0f, 0f)
