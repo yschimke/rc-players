@@ -24,6 +24,7 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.editstream.RcStreamSource
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -120,7 +121,15 @@ public fun rcDocumentStream(
           when (message) {
             is RcStreamMessage.Display -> displays.value = message
             is RcStreamMessage.Event ->
-              if (!bridge.dispatch(message.event)) onPlayerEvent(message.event)
+              try {
+                if (!bridge.dispatch(message.event)) onPlayerEvent(message.event)
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (error: Throwable) {
+                // A handler that throws is the content failing: the stream ends as it does then.
+                sendAll { listOf(RcStreamMessage.End(RcStreamMessage.END_ERROR)) }
+                throw error
+              }
             else -> sendAll { sender.onUpstream(message) }
           }
         }
@@ -233,9 +242,10 @@ internal suspend fun compose(
       }
     }
     // The recomposer runs before the content is set: content composed before it started was
-    // composed again as soon as it did, and rendered twice.
+    // composed again as soon as it did, and rendered twice. Started undispatched, it is running
+    // before the content's launch, queued behind it on this one thread, sets the content.
+    launch(clock, start = CoroutineStart.UNDISPATCHED) { recomposer.runRecomposeAndApplyChanges() }
     launch { session.setContent(content) }
-    launch(clock) { recomposer.runRecomposeAndApplyChanges() }
     awaitCancellation()
   } finally {
     waiting.forEach { it.complete(Unit) }

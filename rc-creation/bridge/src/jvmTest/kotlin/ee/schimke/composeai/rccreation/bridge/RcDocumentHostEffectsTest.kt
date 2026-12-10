@@ -113,6 +113,36 @@ class RcDocumentHostEffectsTest {
     }
   }
 
+  /**
+   * The content is composed once when a host starts, and once for a new display: the recomposer is
+   * running before the content is set, so starting it does not compose the content again.
+   */
+  @Test
+  fun theContentIsComposedOnceWhenAHostStarts() = runBlocking {
+    withTimeout(60_000) {
+      val compositions = java.util.concurrent.atomic.AtomicInteger()
+      val scope = CoroutineScope(coroutineContext + Job())
+      val host =
+        scope.rcDocumentHost(display) {
+          androidx.compose.runtime.SideEffect { compositions.incrementAndGet() }
+          RemoteText("Hello".rs)
+        }
+      val player = Player(host, this)
+      player.awaitText("Hello")
+      delay(200)
+      assertEquals(1, compositions.get())
+
+      player.upstream.send(RcStreamMessage.Display(800, 600, 2f, locale = "fr-FR"))
+      while (host.displays() != 2) delay(5)
+      while (player.receiver.current?.document()?.header?.width != 800) delay(5)
+      delay(200)
+      assertEquals(2, compositions.get())
+      player.stop()
+      host.close()
+      scope.cancel()
+    }
+  }
+
   @Test
   fun aKeyedEffectRestartsOnItsKeyAndClosingDisposesEveryEffect() = runBlocking {
     withTimeout(60_000) {
