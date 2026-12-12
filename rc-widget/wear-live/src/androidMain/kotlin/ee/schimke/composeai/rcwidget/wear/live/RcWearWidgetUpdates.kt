@@ -7,7 +7,10 @@ import kotlinx.coroutines.flow.Flow
 
 /** What an update did for one widget instance. */
 public enum class RcWearUpdateOutcome {
-  /** A changed document was sent to the host (a push on API 37+, a pull request before). */
+  /**
+   * A changed document was sent to the host (a push on API 37+, a pull request before) after the
+   * update began: by this update's pass, or by one already under way that carried its change.
+   */
   PUSHED,
   /** The document was the one the host already has: nothing was sent. */
   UNCHANGED,
@@ -42,10 +45,7 @@ public class RcWearWidgetUpdates(context: Context) {
     widget: RcLiveWearWidget,
     instanceId: WidgetInstanceId? = null,
     mutate: suspend () -> Unit = {},
-  ): Map<WidgetInstanceId, RcWearUpdateOutcome> {
-    mutate()
-    return runtime.update(widget, instanceId)
-  }
+  ): Map<WidgetInstanceId, RcWearUpdateOutcome> = runtime.update(widget, instanceId, mutate)
 
   /**
    * [update] without waiting: only from a process that is awake anyway (the app in the
