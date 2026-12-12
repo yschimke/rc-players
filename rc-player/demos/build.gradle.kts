@@ -23,6 +23,8 @@ dependencies {
   implementation(project(":rc-player-compose"))
   implementation(project(":rc-player-protocol"))
   implementation(project(":rc-player-runtime"))
+  // The live presentation: a creator composing slides, streamed to the player.
+  implementation(project(":rc-creation-bridge"))
 
   @Suppress("DEPRECATION") implementation(compose.desktop.currentOs)
   @Suppress("DEPRECATION") implementation(compose.runtime)
@@ -40,6 +42,13 @@ tasks.register<JavaExec>("run") {
   group = "application"
   classpath = sourceSets.main.get().runtimeClasspath
   mainClass.set("ee.schimke.composeai.rcplayer.demos.RcDemoMainKt")
+}
+
+tasks.register<JavaExec>("runLivePresentation") {
+  description = "Open the live presentation: slides composed live, changes animated by the player."
+  group = "application"
+  classpath = sourceSets.main.get().runtimeClasspath
+  mainClass.set("ee.schimke.composeai.rcplayer.demos.RcLivePresentationMainKt")
 }
 
 tasks.register<JavaExec>("writeEditableTextFixture") {

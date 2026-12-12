@@ -68,6 +68,45 @@ public fun RcStreamPlayer(
   receiver: RcStreamReceiver = remember(downstream, features) { RcStreamReceiver(features) },
   onEnd: (reason: Int) -> Unit = {},
 ) {
+  RcStreamPlayer(
+    downstream,
+    onUpstream,
+    RcVersionTransition.None,
+    modifier,
+    theme,
+    namedValues,
+    onEvent,
+    typefaces,
+    systemColors,
+    customComponents,
+    features,
+    receiver,
+    onEnd,
+  )
+}
+
+/**
+ * Plays an RC stream as above, moving between versions that change the document's structure by
+ * [transition] (see [RcVersionTransition]): each recomposition the creator streams animates in,
+ * whichever way its state went.
+ */
+@Composable
+@ExperimentalRcPlayerApi
+public fun RcStreamPlayer(
+  downstream: Flow<RcStreamMessage.Downstream>,
+  onUpstream: (RcStreamMessage.Upstream) -> Unit,
+  transition: RcVersionTransition,
+  modifier: Modifier = Modifier,
+  theme: RcPlayerTheme = RcPlayerTheme.System,
+  namedValues: SnapshotStateMap<String, RcNamedValue> = rememberRcNamedValues(),
+  onEvent: (RcPlayerEvent) -> Unit = {},
+  typefaces: RcTypefaceLoader = RcTypefaceLoader.Default,
+  systemColors: (name: String) -> Color? = rememberRcPlatformSystemColors(),
+  customComponents: RcCustomComponentRegistry = RcCustomComponentRegistry.Empty,
+  features: Int = RcStreamMessage.FEATURE_REMAP,
+  receiver: RcStreamReceiver = remember(downstream, features) { RcStreamReceiver(features) },
+  onEnd: (reason: Int) -> Unit = {},
+) {
   // What a hoisted receiver already holds is shown at once: when it holds the newest version the
   // creator sends nothing more, and the player would otherwise stay blank.
   var document by
@@ -120,6 +159,7 @@ public fun RcStreamPlayer(
   }
   RcComposePlayer(
     live,
+    transition,
     playerModifier,
     theme,
     namedValues,

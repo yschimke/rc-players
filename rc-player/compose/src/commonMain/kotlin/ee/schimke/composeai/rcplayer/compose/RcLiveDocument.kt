@@ -177,17 +177,54 @@ public fun RcComposePlayer(
   systemColors: (name: String) -> Color? = rememberRcPlatformSystemColors(),
   customComponents: RcCustomComponentRegistry = RcCustomComponentRegistry.Empty,
 ) {
-  RcComposePlayerResolved(
-    document.shown,
+  RcComposePlayer(
+    document,
+    RcVersionTransition.None,
     modifier,
-    theme.resolve(),
+    theme,
     namedValues,
     onEvent,
     typefaces,
     systemColors,
     customComponents,
-    valueChanges = document.values,
   )
+}
+
+/**
+ * Plays a [document] that changes by changesets, moving between versions that change its structure
+ * by [transition]: a cross-fade in which the components both versions have morph from where they
+ * were to where they are (see [RcVersionTransition]). A creator that recomposes, say a presentation
+ * whose current slide is state, gets each change animated, forwards or back, without writing a
+ * transition of its own.
+ */
+@Composable
+@ExperimentalRcPlayerApi
+public fun RcComposePlayer(
+  document: RcLiveDocument,
+  transition: RcVersionTransition,
+  modifier: Modifier = Modifier,
+  theme: RcPlayerTheme = RcPlayerTheme.System,
+  namedValues: SnapshotStateMap<String, RcNamedValue> = rememberRcNamedValues(),
+  onEvent: (RcPlayerEvent) -> Unit = {},
+  typefaces: RcTypefaceLoader = RcTypefaceLoader.Default,
+  systemColors: (name: String) -> Color? = rememberRcPlatformSystemColors(),
+  customComponents: RcCustomComponentRegistry = RcCustomComponentRegistry.Empty,
+) {
+  val shown = document.shown
+  RcVersionTransitionHost(shown, transition, modifier) { version, versionModifier ->
+    RcComposePlayerResolved(
+      version,
+      versionModifier,
+      theme.resolve(),
+      namedValues,
+      onEvent,
+      typefaces,
+      systemColors,
+      customComponents,
+      // Values changed since [shown] belong to it; a version leaving has none still to take.
+      valueChanges = if (version === shown) document.values else null,
+    )
+  }
 }
 
 /** Value declarations a run of versions changed, the latest of each by its id and kind. */

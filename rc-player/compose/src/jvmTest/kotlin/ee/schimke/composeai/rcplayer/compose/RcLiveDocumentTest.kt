@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcplayer.compose
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -201,6 +202,78 @@ class RcLiveDocumentTest {
     } finally {
       scene.close()
     }
+  }
+
+  /**
+   * The keys a version transition pairs components by follow the inherited stable keys, not the
+   * wire ids: after an insert renumbers the custom component from 101 to 102, it pairs with its old
+   * self, and the text that took 101 pairs with nothing.
+   */
+  @Test
+  fun versionTransitionKeysFollowARenumberedComponent() {
+    val v1 = probeColumn(listOf(100 to "one"), probeId = 101)
+    val v2 = probeColumn(listOf(100 to "one", 101 to "inserted"), probeId = 102)
+    val live = RcLiveDocument(v1)
+    val before = versionKeys(live.prepared)
+    live.show(RcWireIndex.of(v2), RcIdRemap.of(intArrayOf(101), intArrayOf(102)))
+    val after = versionKeys(live.prepared)
+    assertEquals(before[101], after[102], "the renumbered component lost its pairing")
+    assertTrue(after[101] != null && after[101] !in before.values, "the inserted text paired")
+    assertEquals(before[100], after[100])
+  }
+
+  /**
+   * Two live documents that have each taken a changeset both have versions that continue something,
+   * but not each other: none of their transition keys match, whatever ids they share.
+   */
+  @Test
+  fun versionTransitionKeysOfAnotherDocumentNeverMatch() {
+    val v1 = probeColumn(listOf(100 to "one"), probeId = 101)
+    val v2 = probeColumn(listOf(100 to "one", 101 to "inserted"), probeId = 102)
+    val a = RcLiveDocument(v1)
+    val b = RcLiveDocument(v1)
+    a.show(RcWireIndex.of(v2), RcIdRemap.Identity)
+    b.show(RcWireIndex.of(v2), RcIdRemap.Identity)
+    assertTrue(a.prepared.continues != null && b.prepared.continues != null)
+    val keysA = versionKeys(a.prepared).values.toSet()
+    val keysB = versionKeys(b.prepared).values.toSet()
+    assertTrue(keysA.isNotEmpty() && keysA.none { it in keysB }, "two documents shared a key")
+  }
+
+  /**
+   * A version transition hands each version the host's constraints, as playing with no transition
+   * does: a `fillMaxSize` host is the version's viewport, which a canvas-only document fills
+   * instead of falling back to its own size.
+   */
+  @Test
+  fun aVersionTransitionKeepsTheHostsConstraints() {
+    val shown = RcLiveDocument(probeColumn(listOf(100 to "one"), probeId = 101)).shown
+    fun constraintsWith(transition: RcVersionTransition): androidx.compose.ui.unit.Constraints {
+      var seen: androidx.compose.ui.unit.Constraints? = null
+      val scene =
+        ImageComposeScene(width = 200, height = 120, density = Density(1f)) {
+          RcVersionTransitionHost(
+            shown,
+            transition,
+            androidx.compose.ui.Modifier.fillMaxSize(),
+          ) { _, modifier ->
+            androidx.compose.ui.layout.Layout(modifier) { _, constraints ->
+              seen = constraints
+              layout(constraints.minWidth, constraints.minHeight) {}
+            }
+          }
+        }
+      try {
+        scene.render(0)
+        scene.render(FRAME_NANOS)
+      } finally {
+        scene.close()
+      }
+      return checkNotNull(seen)
+    }
+    val plain = constraintsWith(RcVersionTransition.None)
+    assertEquals(androidx.compose.ui.unit.Constraints.fixed(200, 120), plain)
+    assertEquals(plain, constraintsWith(RcVersionTransition(durationMillis = 400)))
   }
 
   /**

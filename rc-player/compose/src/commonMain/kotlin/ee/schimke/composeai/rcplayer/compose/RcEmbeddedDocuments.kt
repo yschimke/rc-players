@@ -539,9 +539,12 @@ internal fun RenderEmbeddedDoc(
   // the whole embedded document, once. Either way no offset inside has to give up its own layer for
   // the host's alpha, so the child starts with no enclosing layer and its offsets keep theirs.
   // Always provided, so the child's subtree is the same group whatever the host's layer is.
+  // The host's version transition keys the host's component ids: the child's ids are its own, so
+  // it takes no part (the embedding component itself still morphs as one).
   CompositionLocalProvider(
     LocalRcEmbeddedDepth provides depth + 1,
     LocalRcModulateAlphaLayer provides null,
+    LocalRcVersionScope provides null,
   ) {
     RcComposePlayerResolved(
       prepared = childPrepared,
