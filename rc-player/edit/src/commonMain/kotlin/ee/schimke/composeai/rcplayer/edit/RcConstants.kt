@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcplayer.edit
 
+import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcColorAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
 import ee.schimke.composeai.rcplayer.protocol.RcColorExpression
@@ -8,12 +9,14 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcIdList
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerExpression
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcSoundData
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextFromFloat
@@ -381,13 +384,19 @@ internal class RcValueAnalysis(private val operations: List<RcOperation>) {
  * Not just whole words, because not every reference is one: `ColorExpression` packs its alpha id
  * into the top half of its mode word, and other operations pack ids beside flags the same way. The
  * narrower windows over-report far more — any small number counts — which only ever makes an
- * analysis built on this more cautious. A text is the exception: only its own id is one.
+ * analysis built on this more cautious. Texts, bitmaps, fonts and sounds are the exception: only
+ * their own id is one.
  */
 internal fun RcOperation.mentionedValues(): Set<Int>? {
   // A text's length and bytes name no id. Scanned, a text of 132 bytes "mentions" id 132, and as
   // it is written ahead of the layout, whatever produces that id looks read before it runs and is
   // never folded.
   if (this is RcTextData) return setOf(id)
+  // Nor do a bitmap's, font's or sound's bytes. Scanned, a 1.4 MB image "mentions" nearly every
+  // value below 65536, so ids moved clear of it land above the 16 bits a draw operation reads.
+  if (this is RcBitmapData) return setOf(imageId)
+  if (this is RcFontData) return setOf(fontId)
+  if (this is RcSoundData) return setOf(soundId)
   val bytes =
     runCatching { RcWireWriter().also { RcDocumentCodec.encodeOperation(it, this) }.toByteArray() }
       .getOrNull() ?: return null
