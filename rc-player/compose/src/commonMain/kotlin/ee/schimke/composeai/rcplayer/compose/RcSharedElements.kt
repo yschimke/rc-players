@@ -130,6 +130,8 @@ internal fun RcAnimatedAlternatives(
       RegisterLayoutAnimation(transition) { transition.isRunning }
       CompositionLocalProvider(
         LocalRcAnimatedVisibilityScope provides this@AnimatedContent,
+        // What is inside an alternative is this switcher's to animate, not a version's.
+        LocalRcVersionScope provides null,
         LocalRcSharedElementComponents provides sharedElements(index),
       ) {
         content(index)
@@ -159,6 +161,8 @@ internal fun RcAnimatedAlternatives(
       CompositionLocalProvider(
         LocalRcSharedTransitionScope provides this@SharedTransitionLayout,
         LocalRcAnimatedVisibilityScope provides this@AnimatedContent,
+        // What is inside an alternative is this switcher's to animate, not a version's.
+        LocalRcVersionScope provides null,
         LocalRcSharedElementComponents provides sharedElements(index),
       ) {
         content(index)

@@ -1609,6 +1609,9 @@ private fun RenderLayoutNodeContent(
         node.sharedAnimationId,
         node.modifiers.animationSpec,
       )
+        // Outside a switcher, a live document's version transition shares the component instead
+        // (see [RcVersionTransition]); the same rule holds: it then drives the node's bounds.
+        ?: rcVersionSharedModifier(node.componentId)
   val branchEnterExit =
     if (node is RcLayoutNode.Content) null
     else
