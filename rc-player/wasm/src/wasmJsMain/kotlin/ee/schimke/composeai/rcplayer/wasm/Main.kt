@@ -28,11 +28,13 @@ import androidx.compose.ui.window.ComposeViewport
 import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcManifestTypefaceLoader
+import ee.schimke.composeai.rcplayer.compose.RcOnDemandTypefaceLoader
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcPlayerTheme
 import ee.schimke.composeai.rcplayer.compose.RcTypefaceLoader
 import ee.schimke.composeai.rcplayer.compose.composeSupportReport
+import ee.schimke.composeai.rcplayer.compose.rcDownloadableFontRequests
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperationProfiles
@@ -49,6 +51,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.io.encoding.Base64
 import kotlin.js.Promise
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
@@ -259,6 +262,13 @@ private fun PlayerContent(theme: RcPlayerTheme) {
             // player is handed a loader that only looks things up. `RcTypefaceLoader.typeface` is
             // called during composition and draw and cannot suspend.
             val typefaces = withTimeout(8_000) { loadHostTypefaces() }
+            // A `google:` family fetched on demand is fetched now, before the check below, which
+            // would otherwise refuse a family no draw has asked for yet.
+            if (typefaces is RcOnDemandTypefaceLoader) {
+              withTimeout(8_000) {
+                typefaces.prefetch(rcDownloadableFontRequests(document).map { it.family })
+              }
+            }
             document
               .composeSupportReport(
                 RcOperationProfiles.CMP_WASM_ALPHA18,
@@ -376,8 +386,36 @@ internal suspend fun loadHostTypefaces(): RcTypefaceLoader {
   val base =
     rawBase.takeIf { !it.contains(':') || it.startsWith("http:") || it.startsWith("https:") }
       ?: DEFAULT_FONTS_BASE
-  return manifestTypefaces.load(base)
+  val hosted = manifestTypefaces.load(base)
+  val google = queryParameter("googleFonts")?.let(::pageRelativeBase) ?: return hosted
+  return onDemandTypefaces.getOrPut(google) {
+    RcOnDemandTypefaceLoader(hosted, pageScope) { family ->
+      // A family's own manifest, `<googleFonts><family>/fonts.json`, listing the faces it has:
+      // each family has a loader of its own, so one family's fetch never stands in for another's.
+      RcManifestTypefaceLoader(::fetchBytes).load(google + encodeUriComponent(family) + "/")
+    }
+  }
 }
+
+/**
+ * `?googleFonts=<base>`: where a `google:` family the manifest did not list is fetched from, the
+ * first time a document names it (android-simulator's service serves the Google Fonts its devices
+ * downloaded there). Kept per base for the page's life, so a family is fetched once per page; the
+ * browser's HTTP cache keeps the files across pages.
+ */
+private val onDemandTypefaces = mutableMapOf<String, RcTypefaceLoader>()
+
+private val pageScope = MainScope()
+
+/** [raw] as a directory, or null for anything but a relative path or an http(s) URL. */
+private fun pageRelativeBase(raw: String): String? =
+  raw
+    .takeIf { !it.contains(':') || it.startsWith("http:") || it.startsWith("https:") }
+    ?.let { if (it.endsWith('/')) it else "$it/" }
+
+private fun encodeUriComponent(value: String): String = encodeUriComponentJs(value).toString()
+
+private fun encodeUriComponentJs(value: String): JsString = js("encodeURIComponent(value)")
 
 private const val DEFAULT_FONTS_BASE = "./fonts/"
 

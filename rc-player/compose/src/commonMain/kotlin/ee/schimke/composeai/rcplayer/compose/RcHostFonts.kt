@@ -49,6 +49,11 @@ public class RcFontFaces(private val faces: List<RcFontFace>) {
   internal val identities: List<String>
     get() = faces.map { it.identity }
 
+  /** Whether a face is registered at exactly [weight] and [italic]. */
+  internal fun has(weight: Int, italic: Boolean): Boolean = faces.any {
+    it.weight == weight && it.italic == italic
+  }
+
   /** Insertion-ordered, and re-inserted on each hit, so the first entry is the least recent. */
   private val instances = LinkedHashMap<List<Pair<String, Float>>, FontFamily>()
 

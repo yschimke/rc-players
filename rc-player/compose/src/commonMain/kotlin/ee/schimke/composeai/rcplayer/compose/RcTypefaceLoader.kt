@@ -121,7 +121,11 @@ internal fun rcResolveTypeface(
   weight: Int = 400,
   italic: Boolean = false,
 ): FontFamily {
-  fun host(name: String): FontFamily? = loader.typeface(name, variations)
+  fun host(name: String): FontFamily? {
+    // A family fetched on demand learns which face the text asks for, to fetch it if it came later.
+    if (loader is RcOnDemandTypefaceLoader) loader.wants(name, weight, italic)
+    return loader.typeface(name, variations)
+  }
   val family = recordedName?.lowercase()
   if (family !in RC_GENERIC_FAMILIES) {
     embedded.family(fontFamilyId, weight, italic, variations)?.let {

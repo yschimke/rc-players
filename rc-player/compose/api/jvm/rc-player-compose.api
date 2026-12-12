@@ -937,6 +937,14 @@ public final class ee/schimke/composeai/rcplayer/compose/RcNativeTextStyle {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class ee/schimke/composeai/rcplayer/compose/RcOnDemandTypefaceLoader : ee/schimke/composeai/rcplayer/compose/RcTypefaceLoader {
+	public static final field $stable I
+	public fun <init> (Lee/schimke/composeai/rcplayer/compose/RcTypefaceLoader;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function2;)V
+	public fun getFamilies ()Ljava/util/Set;
+	public final fun prefetch (Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun typeface (Ljava/lang/String;Lee/schimke/composeai/rcplayer/compose/RcFontVariations;)Landroidx/compose/ui/text/font/FontFamily;
+}
+
 public abstract interface class ee/schimke/composeai/rcplayer/compose/RcPlayerExtension {
 	public abstract fun createSession (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Lee/schimke/composeai/rcplayer/runtime/RcPlayerState;)Lee/schimke/composeai/rcplayer/compose/RcExtensionSession;
 	public abstract fun getWire ()Lee/schimke/composeai/rcplayer/protocol/RcWireExtension;
