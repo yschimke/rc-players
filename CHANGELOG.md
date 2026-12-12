@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.12.0](https://github.com/yschimke/rc-players/compare/v4.11.0...v4.12.0) (2026-12-12)
+
+
+### Features
+
+* animate live document versions with RcVersionTransition ([#1148](https://github.com/yschimke/rc-players/issues/1148)) ([cd34ca0](https://github.com/yschimke/rc-players/commit/cd34ca0aba55bce849727f10f78f0df7b0af0a2a))
+
+
+### Bug Fixes
+
+* advance a StateLayout whose index is driven by the animation clock ([#1149](https://github.com/yschimke/rc-players/issues/1149)) ([0f8f771](https://github.com/yschimke/rc-players/commit/0f8f7719a457541146c95ca640806744157d6d92))
+* **deps:** update dependency playwright to v1.66.0 ([#1145](https://github.com/yschimke/rc-players/issues/1145)) ([34f2796](https://github.com/yschimke/rc-players/commit/34f27968fb0702b782eb99efdc8f9a50d7e0ef89))
+* **edit:** keep combineAsStates' second-branch bitmaps drawable ([#1150](https://github.com/yschimke/rc-players/issues/1150)) ([72c83b8](https://github.com/yschimke/rc-players/commit/72c83b86438a200e35227d050786198f0448a757))
+
 ## [4.11.0](https://github.com/yschimke/rc-players/compare/v4.10.0...v4.11.0) (2026-12-10)
 
 
