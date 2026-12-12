@@ -3,6 +3,7 @@ package ee.schimke.composeai.rcplayer.compose
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
@@ -188,6 +189,18 @@ internal fun RcVersionTransitionHost(
       CompositionLocalProvider(LocalRcVersionScope provides scope) { content(version, Modifier) }
     }
   }
+}
+
+/**
+ * Whether a version transition is moving this version's components now. Settled, the shared-bounds
+ * modifier of [rcVersionSharedModifier] stays attached (so a version that becomes the outgoing one
+ * has its bounds from the first frame) but measures as if absent, and the component's own bounds
+ * animation has to move it when the document changes its layout itself.
+ */
+@Composable
+internal fun rcVersionTransitionRunning(): Boolean {
+  val sides = LocalRcVersionScope.current?.animatedVisibilityScope?.transition ?: return false
+  return sides.currentState != EnterExitState.Visible || sides.targetState != EnterExitState.Visible
 }
 
 /**

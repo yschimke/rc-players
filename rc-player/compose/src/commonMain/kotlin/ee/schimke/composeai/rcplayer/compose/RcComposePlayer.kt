@@ -1601,7 +1601,7 @@ private fun RenderLayoutNodeContent(
   // so it must not also drive `animateRcBounds` — two approach-layout animations chasing the same
   // node fight each other. Outside a switcher this is null and nothing changes.
   val layoutAnimations = LocalRcLayoutAnimations.current
-  val sharedElementModifier =
+  val switcherShared =
     if (node is RcLayoutNode.Content) null
     else
       rcSharedElementModifier(
@@ -1609,9 +1609,14 @@ private fun RenderLayoutNodeContent(
         node.sharedAnimationId,
         node.modifiers.animationSpec,
       )
-        // Outside a switcher, a live document's version transition shares the component instead
-        // (see [RcVersionTransition]); the same rule holds: it then drives the node's bounds.
-        ?: rcVersionSharedModifier(node.componentId)
+  // Outside a switcher, a live document's version transition shares the component instead (see
+  // [RcVersionTransition]); the same rule holds while one runs: it then drives the node's bounds.
+  // Settled, its modifier measures as if absent and the node's own bounds animation is back.
+  val versionShared =
+    if (node is RcLayoutNode.Content || switcherShared != null) null
+    else rcVersionSharedModifier(node.componentId)
+  val versionSettled = versionShared != null && !rcVersionTransitionRunning()
+  val sharedElementModifier = switcherShared ?: versionShared
   val branchEnterExit =
     if (node is RcLayoutNode.Content) null
     else
@@ -1622,16 +1627,21 @@ private fun RenderLayoutNodeContent(
       )
   val outerModifier = if (branchEnterExit != null) modifier.then(branchEnterExit) else modifier
   val boundsModifier =
-    if (sharedElementModifier != null) {
+    if (sharedElementModifier != null && !versionSettled) {
       outerModifier.then(sharedElementModifier)
-    } else if (node is RcLayoutNode.Content || lookaheadScope == null) {
-      outerModifier
     } else {
-      // AndroidX animates every component but layout content to its new measure, over the
-      // component's spec or the 300 ms default (`Component.layout`). A resize lands at once only
-      // because the host turns animation off for it, which is what `LocalRcLayoutAnimations` is.
-      val spec = node.modifiers.animationSpec ?: DefaultRcAnimationSpec
-      if (layoutAnimations) outerModifier.animateRcBounds(lookaheadScope, spec) else outerModifier
+      // A settled version keeps its shared modifier attached, so that it already has bounds on the
+      // frame a transition away from it starts.
+      val kept = if (versionSettled) outerModifier.then(versionShared!!) else outerModifier
+      if (node is RcLayoutNode.Content || lookaheadScope == null) {
+        kept
+      } else {
+        // AndroidX animates every component but layout content to its new measure, over the
+        // component's spec or the 300 ms default (`Component.layout`). A resize lands at once only
+        // because the host turns animation off for it, which is what `LocalRcLayoutAnimations` is.
+        val spec = node.modifiers.animationSpec ?: DefaultRcAnimationSpec
+        if (layoutAnimations) kept.animateRcBounds(lookaheadScope, spec) else kept
+      }
     }
   val geometryIds = node.geometryComponentIds()
   val inspecting = LocalRcInspection.current
