@@ -2113,7 +2113,17 @@ private fun RenderLayoutNodeContent(
           }
         }
         is RcLayoutNode.State -> {
-          val selected = state.integer(node.operation.indexId) ?: 0
+          val indexId = node.operation.indexId
+          // An index the document computes from the clock — refract's baked switch,
+          // `min(floor(animTime * 6), 1)` — is evaluated again each frame by the top level, but
+          // holds its value for many frames at a time, so nothing recomposed this node to read
+          // it: the clock read went unnoted, the player idled after a few frames, and the index
+          // never reached its next value. AndroidX evaluates every expression each frame and
+          // mirrors the float into the integer the layout reads (`updateFloat`). Following the
+          // frame time here, as a clock-bound graphics layer does, re-reads the index on every
+          // frame while the layout is shown.
+          if (state.isContinuouslyDriven(indexId)) frameTime?.floatValue
+          val selected = state.integer(indexId) ?: 0
           // AndroidX sizes a state container to whichever branch is showing and ignores fill
           // modifiers
           // on it — `state_layout_basic` declares `fillMaxSize` and the reference still reports the
