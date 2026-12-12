@@ -1,0 +1,67 @@
+package ee.schimke.composeai.rcplayer.compose
+
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.text.font.FontFamily
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * An [RcTypefaceLoader] that fetches a family the first time a document names one [base] does not
+ * have, and keeps it for its own life.
+ *
+ * **Why.** A stream's documents can name a family no manifest listed when the player started: a
+ * device's screen whose app downloads a Google Font after launch (android-simulator names such text
+ * `google:<Family>`). [base] answers what it can, as before; for anything else this asks [fetch]
+ * once, in [scope], and answers null — the player's fallback face — until the family arrives.
+ *
+ * **Drawn again when it arrives.** The fetched families are snapshot state, so the composition or
+ * draw that read a miss is invalidated when the family lands, rather than waiting for the next
+ * document.
+ *
+ * **Cached.** A family is fetched once per loader, whether it came or not: a family [fetch] could
+ * not supply stays in its fallback face rather than being asked for on every draw. Keep the loader
+ * for the life of the page or screen so the cache is worth having; HTTP caching of the files
+ * themselves is the host's business.
+ *
+ * [typeface] is called during composition and draw, on the main thread, as for any loader.
+ *
+ * @param fetch the family's loader, or null where there is none. [family] arrives as
+ *   [rcResolveTypeface] normalised it: lowercased, `google:` stripped.
+ */
+public class RcOnDemandTypefaceLoader(
+  private val base: RcTypefaceLoader,
+  private val scope: CoroutineScope,
+  private val fetch: suspend (family: String) -> RcTypefaceLoader?,
+) : RcTypefaceLoader {
+  private val fetched = mutableStateMapOf<String, RcTypefaceLoader>()
+  private val asked = mutableSetOf<String>()
+
+  /** [base]'s families and those fetched so far. */
+  override val families: Set<String>
+    get() = base.families + fetched.keys
+
+  override fun typeface(family: String, variations: RcFontVariations?): FontFamily? {
+    base.typeface(family, variations)?.let {
+      return it
+    }
+    fetched[family]?.let {
+      return it.typeface(family, variations)
+    }
+    // A generic family is the host's or the built-in face: never a family to fetch.
+    if (family !in RC_GENERIC_FAMILIES && asked.add(family)) {
+      scope.launch {
+        val loader =
+          try {
+            fetch(family)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            null
+          }
+        if (loader != null && family in loader.families) fetched[family] = loader
+      }
+    }
+    return null
+  }
+}
