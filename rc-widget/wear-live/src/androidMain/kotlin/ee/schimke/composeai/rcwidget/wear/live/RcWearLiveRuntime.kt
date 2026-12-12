@@ -106,6 +106,8 @@ internal class RcWearLiveRuntime(
     var raw: WearWidgetRawContent? = null
     var deliveredTemplate: ByteArray? = null
     var lastPushAt: Long = Long.MIN_VALUE / 2
+    /** Documents delivered so far, by any pass: what [update] compares to see its change go out. */
+    var pushes = 0L
     var requested = 0L
     var completed = 0L
     var pass: Deferred<RcWearUpdateOutcome>? = null
@@ -261,13 +263,31 @@ internal class RcWearLiveRuntime(
       }
   }
 
-  /** Brings [e] up to date and delivers it if it changed; returns what was done. */
-  suspend fun refresh(widget: RcLiveWearWidget, id: WidgetInstanceId): RcWearUpdateOutcome =
+  /**
+   * Brings [e] up to date and delivers it if it changed; returns what was done. With [pushesBefore]
+   * ([pushes] as of the caller's change), a document another pass already delivered since then
+   * counts as pushed: a change applied while the session is warm can be pushed by the request
+   * window's revalidation before this pass starts, and this pass then finds the host has it.
+   */
+  suspend fun refresh(
+    widget: RcLiveWearWidget,
+    id: WidgetInstanceId,
+    pushesBefore: Long? = null,
+  ): RcWearUpdateOutcome =
     withContext(thread) {
       val e = entry(id)
       e.widget = widget
-      refresh(e)
+      val outcome = refresh(e)
+      if (outcome == RcWearUpdateOutcome.UNCHANGED && pushesBefore != null && e.pushes > pushesBefore) {
+        RcWearUpdateOutcome.PUSHED
+      } else {
+        outcome
+      }
     }
+
+  /** Documents delivered to [id] so far, by any pass. */
+  private suspend fun pushes(id: WidgetInstanceId): Long =
+    withContext(thread) { entries[id.flattenToString()]?.pushes ?: 0L }
 
   private suspend fun refresh(e: Entry): RcWearUpdateOutcome {
     val generation = ++e.requested
@@ -336,6 +356,7 @@ internal class RcWearLiveRuntime(
       } finally {
         e.delivering = false
       }
+      e.pushes++
       e.completed = target
       return RcWearUpdateOutcome.PUSHED
     } catch (cancelled: CancellationException) {
@@ -506,13 +527,20 @@ internal class RcWearLiveRuntime(
     return (placed + known).distinct()
   }
 
+  /**
+   * Runs [mutate], then refreshes [instanceId] (or every instance of [widget]). An instance pushed
+   * at any point after [mutate] began reports [RcWearUpdateOutcome.PUSHED], whichever pass did it.
+   */
   suspend fun update(
     widget: RcLiveWearWidget,
     instanceId: WidgetInstanceId?,
+    mutate: suspend () -> Unit = {},
   ): Map<WidgetInstanceId, RcWearUpdateOutcome> {
     val ids = instanceId?.let(::listOf) ?: instancesOf(widget)
+    val before = ids.associateWith { pushes(it) }
+    mutate()
     return coroutineScope {
-      ids.map { id -> async { id to refresh(widget, id) } }.awaitAll().toMap()
+      ids.map { id -> async { id to refresh(widget, id, before.getValue(id)) } }.awaitAll().toMap()
     }
   }
 
