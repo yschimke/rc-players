@@ -44,8 +44,10 @@ way a `StateLayout` already plays its alternatives (`RcAnimatedAlternatives`): a
   frame;
 - every component both versions have, under the same key, **morphing** between its two bounds
   (`sharedBounds`, `RemeasureToBounds`, so text re-wraps rather than stretching);
-- a component equal in both versions drawn once at its morphing bounds (`sharedElement`) rather
-  than cross-faded with an identical copy of itself, which would dim it mid-move.
+- a component whose layout node is equal in both versions still drawn twice, faded through like
+  the rest: a node names its text and images by id, so a changeset can change what it shows
+  without changing the node, and only the two copies are certain to show both. Faded through, an
+  identical pair never dims.
 
 The key is the component's animation id when the document gives one (as a `StateLayout` matches
 its shared elements), else its component id. A key two components carry in one version is

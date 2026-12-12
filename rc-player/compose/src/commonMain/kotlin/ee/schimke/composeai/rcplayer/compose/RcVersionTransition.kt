@@ -103,11 +103,6 @@ internal class RcVersionScope(
   val durationMillis: Int,
   /** The keys each component of the version being composed shares under ([versionKeys]). */
   val keys: Map<Int, Any>,
-  /**
-   * Keys whose component is the same in both versions of the transition running: drawn once, at its
-   * morphing bounds, rather than cross-faded with an identical copy of itself.
-   */
-  val unchanged: Set<Any>,
 )
 
 internal val LocalRcVersionScope = compositionLocalOf<RcVersionScope?> { null }
@@ -141,23 +136,6 @@ internal sealed interface RcVersionKey {
   data class Animation(val id: Int) : RcVersionKey
 }
 
-/** Keys whose component is equal in [from] and [to]. */
-internal fun unchangedKeys(from: RcPreparedDocument?, to: RcPreparedDocument?): Set<Any> {
-  val fromRoot = from?.layout ?: return emptySet()
-  val toRoot = to?.layout ?: return emptySet()
-  val before = HashMap<Any, RcLayoutNode>()
-  val fromKeys = versionKeys(from)
-  rcVisitLayout(fromRoot) { node -> fromKeys[node.componentId]?.let { before[it] = node } }
-  val toKeys = versionKeys(to)
-  val unchanged = HashSet<Any>()
-  rcVisitLayout(toRoot) { node ->
-    val key = toKeys[node.componentId] ?: return@rcVisitLayout
-    val old = before[key] ?: return@rcVisitLayout
-    if (old === node || old == node) unchanged += key
-  }
-  return unchanged
-}
-
 /**
  * Plays [shown] and, while a structural version arrives, the one it replaces: both composed by
  * [content], cross-faded, with their shared components morphing.
@@ -177,15 +155,9 @@ internal fun RcVersionTransitionHost(
   }
   // The pair the transition running goes between, kept for the components of both versions.
   val pair = remember { arrayOfNulls<RcPreparedDocument>(2) }
-  val unchanged = remember { arrayOf<Set<Any>>(emptySet()) }
   if (pair[1] !== shown) {
     pair[0] = pair[1]
     pair[1] = shown
-    // A version that continues the last one shares its components; a replacement only fades.
-    unchanged[0] =
-      if (transition.shareComponents && shown.continues != null) {
-        unchangedKeys(pair[0], shown)
-      } else emptySet()
   }
   SharedTransitionLayout(modifier) {
     AnimatedContent(
@@ -206,7 +178,6 @@ internal fun RcVersionTransitionHost(
           animatedVisibilityScope = this@AnimatedContent,
           durationMillis = duration,
           keys = keys,
-          unchanged = unchanged[0],
         )
       CompositionLocalProvider(LocalRcVersionScope provides scope) { content(version, Modifier) }
     }
@@ -216,7 +187,7 @@ internal fun RcVersionTransitionHost(
 /**
  * The shared-bounds modifier a component takes in a version transition, or null outside one or for
  * a component with no key of its own. A component the other version has too morphs between its two
- * bounds; one that is the same in both is drawn once, at the morphing bounds.
+ * bounds, the two copies faded through.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -230,21 +201,16 @@ internal fun rcVersionSharedModifier(componentId: Int): Modifier? {
     }
   with(scope.sharedTransitionScope) {
     val state = rememberSharedContentState(key = key)
-    return if (key in scope.unchanged) {
-      Modifier.sharedElement(
-        sharedContentState = state,
-        animatedVisibilityScope = scope.animatedVisibilityScope,
-        boundsTransform = boundsTransform,
-      )
-    } else {
-      Modifier.sharedBounds(
-        sharedContentState = state,
-        animatedVisibilityScope = scope.animatedVisibilityScope,
-        enter = fadeIn(fadeInFirst(duration)),
-        exit = fadeOut(fadeOutAfter(duration)),
-        boundsTransform = boundsTransform,
-        resizeMode = ResizeMode.RemeasureToBounds,
-      )
-    }
+    // Always both copies, faded through, even for a component whose layout node is equal in both
+    // versions: a node names its text and images by id, and a changeset can change what an id
+    // holds without changing the node. Faded through, an identical pair never dims.
+    return Modifier.sharedBounds(
+      sharedContentState = state,
+      animatedVisibilityScope = scope.animatedVisibilityScope,
+      enter = fadeIn(fadeInFirst(duration)),
+      exit = fadeOut(fadeOutAfter(duration)),
+      boundsTransform = boundsTransform,
+      resizeMode = ResizeMode.RemeasureToBounds,
+    )
   }
 }
