@@ -442,6 +442,31 @@ class RcLiveWearWidgetTest {
     assertTrue(host.delivered.last().shows("BB"))
   }
 
+  /**
+   * A change applied while the session is still warm from a host request is pushed by that
+   * window's revalidation, which can run before the update's own pass starts. The update still
+   * reports it pushed: the host got the change it made.
+   */
+  @Test
+  fun aChangePushedByTheRequestWindowBeforeTheUpdatesPassCountsAsPushed() = runBlocking {
+    val runtime = newRuntime()
+    val source = MutableStateFlow("one")
+    val widget =
+      TextWidget(RcLivePolicy(minPushInterval = 0.milliseconds)) {
+        val value by source.collectAsWidgetState("?")
+        value
+      }
+    runtime.answer(widget, params)
+    val outcome =
+      RcWearWidgetUpdates(context).update(widget, params.instanceId) {
+        source.value = "two"
+        // The order a slow caller gets: the window's push lands before the update's pass.
+        withTimeout(5.seconds) { while (host.delivered.none { it.shows("two") }) delay(20) }
+      }
+    assertEquals(RcWearUpdateOutcome.PUSHED, outcome[params.instanceId])
+    assertTrue(host.delivered.last().shows("two"))
+  }
+
   @Test
   fun sessionsPastTheCapAreReclaimedOnceTheyPark() = runBlocking {
     val runtime = newRuntime()
