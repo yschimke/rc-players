@@ -204,6 +204,24 @@ class RcLiveDocumentTest {
   }
 
   /**
+   * The keys a version transition pairs components by follow the inherited stable keys, not the
+   * wire ids: after an insert renumbers the custom component from 101 to 102, it pairs with its old
+   * self, and the text that took 101 pairs with nothing.
+   */
+  @Test
+  fun versionTransitionKeysFollowARenumberedComponent() {
+    val v1 = probeColumn(listOf(100 to "one"), probeId = 101)
+    val v2 = probeColumn(listOf(100 to "one", 101 to "inserted"), probeId = 102)
+    val live = RcLiveDocument(v1)
+    val before = versionKeys(live.prepared)
+    live.show(RcWireIndex.of(v2), RcIdRemap.of(intArrayOf(101), intArrayOf(102)))
+    val after = versionKeys(live.prepared)
+    assertEquals(before[101], after[102], "the renumbered component lost its pairing")
+    assertTrue(after[101] != null && after[101] !in before.values, "the inserted text paired")
+    assertEquals(before[100], after[100])
+  }
+
+  /**
    * A version that adds a row and changes nothing the player state indexes keeps the state, and
    * every layout node it did not change: the same instances, which the player does not compose
    * again. A version that renumbers ids starts a state of its own.

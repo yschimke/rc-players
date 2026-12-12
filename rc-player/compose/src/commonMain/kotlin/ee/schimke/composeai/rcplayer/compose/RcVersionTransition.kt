@@ -113,8 +113,8 @@ internal class RcVersionScope(
 internal val LocalRcVersionScope = compositionLocalOf<RcVersionScope?> { null }
 
 /** What a version's components are keyed by in a transition: see [RcVersionTransition]. */
-internal fun versionKeys(root: RcLayoutNode?): Map<Int, Any> {
-  root ?: return emptyMap()
+internal fun versionKeys(version: RcPreparedDocument?): Map<Int, Any> {
+  val root = version?.layout ?: return emptyMap()
   val seen = HashMap<Any, Int>()
   val keys = HashMap<Int, Any>()
   rcVisitLayout(root) { node ->
@@ -122,7 +122,10 @@ internal fun versionKeys(root: RcLayoutNode?): Map<Int, Any> {
     val animationId = node.sharedAnimationId?.takeIf { it != 0 && it != -1 }
     val key: Any =
       if (animationId != null) RcVersionKey.Animation(animationId)
-      else if (node.componentId != -1) RcVersionKey.Component(node.componentId)
+      // Through the version's stable key, not the wire id: a changeset that renumbers ids (an
+      // insert ahead of a component) moves a component's id, and [RcPreparedDocument.inheritKeys]
+      // keeps what it was. Matching raw ids would pair it with whatever took its old id.
+      else if (node.componentId != -1) RcVersionKey.Component(version.stableKey(node.componentId))
       else return@rcVisitLayout
     seen[key] = (seen[key] ?: 0) + 1
     keys[node.componentId] = key
@@ -133,20 +136,21 @@ internal fun versionKeys(root: RcLayoutNode?): Map<Int, Any> {
 }
 
 internal sealed interface RcVersionKey {
-  data class Component(val id: Int) : RcVersionKey
+  data class Component(val key: Long) : RcVersionKey
 
   data class Animation(val id: Int) : RcVersionKey
 }
 
 /** Keys whose component is equal in [from] and [to]. */
-internal fun unchangedKeys(from: RcLayoutNode?, to: RcLayoutNode?): Set<Any> {
-  if (from == null || to == null) return emptySet()
+internal fun unchangedKeys(from: RcPreparedDocument?, to: RcPreparedDocument?): Set<Any> {
+  val fromRoot = from?.layout ?: return emptySet()
+  val toRoot = to?.layout ?: return emptySet()
   val before = HashMap<Any, RcLayoutNode>()
   val fromKeys = versionKeys(from)
-  rcVisitLayout(from) { node -> fromKeys[node.componentId]?.let { before[it] = node } }
+  rcVisitLayout(fromRoot) { node -> fromKeys[node.componentId]?.let { before[it] = node } }
   val toKeys = versionKeys(to)
   val unchanged = HashSet<Any>()
-  rcVisitLayout(to) { node ->
+  rcVisitLayout(toRoot) { node ->
     val key = toKeys[node.componentId] ?: return@rcVisitLayout
     val old = before[key] ?: return@rcVisitLayout
     if (old === node || old == node) unchanged += key
@@ -180,7 +184,7 @@ internal fun RcVersionTransitionHost(
     // A version that continues the last one shares its components; a replacement only fades.
     unchanged[0] =
       if (transition.shareComponents && shown.continues != null) {
-        unchangedKeys(pair[0]?.layout, shown.layout)
+        unchangedKeys(pair[0], shown)
       } else emptySet()
   }
   SharedTransitionLayout(modifier) {
@@ -195,8 +199,7 @@ internal fun RcVersionTransitionHost(
     ) { version ->
       // Both sides share when the target continues the version it replaces: their ids agree.
       val shares = transition.shareComponents && pair[1]?.continues != null
-      val keys =
-        remember(version, shares) { if (shares) versionKeys(version.layout) else emptyMap() }
+      val keys = remember(version, shares) { if (shares) versionKeys(version) else emptyMap() }
       val scope =
         RcVersionScope(
           sharedTransitionScope = this@SharedTransitionLayout,
