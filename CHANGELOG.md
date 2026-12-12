@@ -13,6 +13,7 @@
 * advance a StateLayout whose index is driven by the animation clock ([#1149](https://github.com/yschimke/rc-players/issues/1149)) ([0f8f771](https://github.com/yschimke/rc-players/commit/0f8f7719a457541146c95ca640806744157d6d92))
 * **deps:** update dependency playwright to v1.66.0 ([#1145](https://github.com/yschimke/rc-players/issues/1145)) ([34f2796](https://github.com/yschimke/rc-players/commit/34f27968fb0702b782eb99efdc8f9a50d7e0ef89))
 * **edit:** keep combineAsStates' second-branch bitmaps drawable ([#1150](https://github.com/yschimke/rc-players/issues/1150)) ([72c83b8](https://github.com/yschimke/rc-players/commit/72c83b86438a200e35227d050786198f0448a757))
+* **wear-live:** count a window push of an update's change as pushed ([#1151](https://github.com/yschimke/rc-players/issues/1151)) ([3f2d7c3](https://github.com/yschimke/rc-players/commit/3f2d7c39f33b6f9bb0882c6da2910276902ccbb1))
 
 ## [4.11.0](https://github.com/yschimke/rc-players/compare/v4.10.0...v4.11.0) (2026-12-10)
 
