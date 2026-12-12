@@ -34,6 +34,7 @@ import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcPlayerTheme
 import ee.schimke.composeai.rcplayer.compose.RcTypefaceLoader
 import ee.schimke.composeai.rcplayer.compose.composeSupportReport
+import ee.schimke.composeai.rcplayer.compose.rcDownloadableFontRequests
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperationProfiles
@@ -261,6 +262,13 @@ private fun PlayerContent(theme: RcPlayerTheme) {
             // player is handed a loader that only looks things up. `RcTypefaceLoader.typeface` is
             // called during composition and draw and cannot suspend.
             val typefaces = withTimeout(8_000) { loadHostTypefaces() }
+            // A `google:` family fetched on demand is fetched now, before the check below, which
+            // would otherwise refuse a family no draw has asked for yet.
+            if (typefaces is RcOnDemandTypefaceLoader) {
+              withTimeout(8_000) {
+                typefaces.prefetch(rcDownloadableFontRequests(document).map { it.family })
+              }
+            }
             document
               .composeSupportReport(
                 RcOperationProfiles.CMP_WASM_ALPHA18,

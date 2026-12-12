@@ -4,7 +4,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.text.font.FontFamily
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 
 /**
  * An [RcTypefaceLoader] that fetches a family the first time a document names one [base] does not
@@ -35,7 +36,7 @@ public class RcOnDemandTypefaceLoader(
   private val fetch: suspend (family: String) -> RcTypefaceLoader?,
 ) : RcTypefaceLoader {
   private val fetched = mutableStateMapOf<String, RcTypefaceLoader>()
-  private val asked = mutableSetOf<String>()
+  private val asked = mutableMapOf<String, Deferred<Unit>>()
 
   /** [base]'s families and those fetched so far. */
   override val families: Set<String>
@@ -48,9 +49,30 @@ public class RcOnDemandTypefaceLoader(
     fetched[family]?.let {
       return it.typeface(family, variations)
     }
+    ask(family)
+    return null
+  }
+
+  /**
+   * Fetches each of [families] (any case, `google:` or not) that [base] lacks, and returns once all
+   * have come or failed, for a host that checks a document's families before it draws:
+   * `composeSupportReport` would otherwise refuse a family no draw has asked for yet. A family
+   * already fetched or asked for is not fetched again.
+   */
+  public suspend fun prefetch(families: Collection<String>) {
+    families
+      .map { it.trim().lowercase().removePrefix("google:").trim() }
+      .filter { it.isNotEmpty() && it !in base.families }
+      .mapNotNull(::ask)
+      .forEach { it.await() }
+  }
+
+  /** The fetch of [family], started once; null for a family never to fetch. */
+  private fun ask(family: String): Deferred<Unit>? {
     // A generic family is the host's or the built-in face: never a family to fetch.
-    if (family !in RC_GENERIC_FAMILIES && asked.add(family)) {
-      scope.launch {
+    if (family in RC_GENERIC_FAMILIES) return null
+    return asked.getOrPut(family) {
+      scope.async {
         val loader =
           try {
             fetch(family)
@@ -62,6 +84,5 @@ public class RcOnDemandTypefaceLoader(
         if (loader != null && family in loader.families) fetched[family] = loader
       }
     }
-    return null
   }
 }

@@ -1124,6 +1124,7 @@ final class ee.schimke.composeai.rcplayer.compose/RcOnDemandTypefaceLoader : ee.
         final fun <get-families>(): kotlin.collections/Set<kotlin/String> // ee.schimke.composeai.rcplayer.compose/RcOnDemandTypefaceLoader.families.<get-families>|<get-families>(){}[0]
 
     final fun typeface(kotlin/String, ee.schimke.composeai.rcplayer.compose/RcFontVariations?): androidx.compose.ui.text.font/FontFamily? // ee.schimke.composeai.rcplayer.compose/RcOnDemandTypefaceLoader.typeface|typeface(kotlin.String;ee.schimke.composeai.rcplayer.compose.RcFontVariations?){}[0]
+    final suspend fun prefetch(kotlin.collections/Collection<kotlin/String>) // ee.schimke.composeai.rcplayer.compose/RcOnDemandTypefaceLoader.prefetch|prefetch(kotlin.collections.Collection<kotlin.String>){}[0]
 }
 
 final class ee.schimke.composeai.rcplayer.compose/RcPlayerExtensions { // ee.schimke.composeai.rcplayer.compose/RcPlayerExtensions|null[0]

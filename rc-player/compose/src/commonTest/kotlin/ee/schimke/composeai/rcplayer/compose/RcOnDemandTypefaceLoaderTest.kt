@@ -57,6 +57,23 @@ class RcOnDemandTypefaceLoaderTest {
   }
 
   @Test
+  fun aDocumentsFamiliesArePrefetchedBeforeItIsChecked() = runTest {
+    val asked = mutableListOf<String>()
+    val loader =
+      RcOnDemandTypefaceLoader(RcTypefaceLoader.Empty, this) { family ->
+        asked += family
+        RcManifestTypefaceLoader { url ->
+            if (url.endsWith("fonts.json")) manifest.encodeToByteArray() else ByteArray(4)
+          }
+          .load("./google/$family/")
+      }
+    loader.prefetch(listOf("google:Lato", "Lato", "sans-serif"))
+    assertTrue("lato" in loader.families)
+    assertNotNull(loader.typeface("lato"))
+    assertEquals(listOf("lato"), asked)
+  }
+
+  @Test
   fun theBaseLoaderAnswersFirst() = runTest {
     val base = RcManifestTypefaceLoader { url ->
       if (url.endsWith("fonts.json")) manifest.encodeToByteArray() else ByteArray(4)
