@@ -388,6 +388,15 @@ public fun RcDocument.composeSupportReport(
           // font the document embeds (`rcPaintTypeface`).
           familyIssue = { id -> fontFamilyIssue(id, texts, fontIds, availableFontFamilies) },
           embeddedFontIds = fontIds,
+          skippable = { detail ->
+            issues +=
+              RcComposeSupportIssue(
+                index,
+                "PaintData",
+                detail,
+                RcComposeSupportSeverity.SKIPPABLE,
+              )
+          },
         )
         ?.let { detail -> issues += RcComposeSupportIssue(index, "PaintData", detail) }
     }
@@ -1590,6 +1599,8 @@ private fun paintIssue(
   familyIssue: ((Int) -> String?)? = null,
   /** The document's `FontData` ids, which a `TYPEFACE` may name (see `rcPaintTypeface`). */
   embeddedFontIds: Set<Int> = emptySet(),
+  /** Told what the paint sets that the player draws without, such as a path effect it skips. */
+  skippable: ((String) -> Unit)? = null,
 ): String? {
   var index = 0
   while (index < paint.words.size) {
@@ -1650,6 +1661,7 @@ private fun paintIssue(
           PAINT_SHADER_MATRIX -> 1
           PAINT_TEXTURE -> 3
           PAINT_FONT_AXIS -> (command ushr 16) * 2
+          PAINT_PATH_EFFECT -> command ushr 16
           else -> return "paint command $type is not implemented"
         }
     if (index + argumentWords > paint.words.size) return "paint command $type is truncated"
@@ -1675,6 +1687,12 @@ private fun paintIssue(
           familyIssue?.invoke(fontType)?.let {
             return it
           }
+      }
+    }
+    if (type == PAINT_PATH_EFFECT && skippable != null) {
+      // Drawn solid rather than thrown on, so the paint still plays.
+      (rcPathEffect(paint.words, index, argumentWords) as? RcPathEffect.Unsupported)?.let {
+        skippable(it.detail)
       }
     }
     if (type == PAINT_SHADER && paint.words[index] != 0) {
@@ -1749,6 +1767,50 @@ private const val PAINT_CLEAR_COLOR_FILTER = 21
 private const val PAINT_SHADER_MATRIX = 22
 private const val PAINT_FONT_AXIS = 23
 private const val PAINT_TEXTURE = 24
+internal const val PAINT_PATH_EFFECT = 25
+
+/** `PaintPathEffects.DASH`, the first word of a dash effect's floats. */
+private const val PATH_EFFECT_DASH = 1
+
+/**
+ * A `PATH_EFFECT` a paint sets, read from the [count] words at [start] as AndroidX's
+ * `PaintPathEffects.dash` writes them: the type (raw bits), the phase, the interval count (raw
+ * bits), then the intervals. Words are float words, so a phase or interval may name a variable;
+ * [resolve] reads each one.
+ */
+internal sealed interface RcPathEffect {
+  /** No effect — `setPathEffect(null)`: strokes are solid again. */
+  data object None : RcPathEffect
+
+  data class Dash(val intervals: FloatArray, val phase: Float) : RcPathEffect
+
+  /** A real effect the player does not draw; its strokes draw solid. */
+  data class Unsupported(val detail: String) : RcPathEffect
+}
+
+internal fun rcPathEffect(
+  words: List<Int>,
+  start: Int,
+  count: Int,
+  resolve: (Int) -> Float = Float::fromBits,
+): RcPathEffect {
+  if (count == 0) return RcPathEffect.None
+  if (start + count > words.size) return RcPathEffect.Unsupported("path effect is truncated")
+  val type = words[start]
+  if (type != PATH_EFFECT_DASH) {
+    return RcPathEffect.Unsupported("path effect type $type is not implemented")
+  }
+  if (count < 3) return RcPathEffect.Unsupported("dash path effect is truncated")
+  val intervals = words[start + 2]
+  // Skia, like Android's DashPathEffect, takes an even number of intervals, at least two.
+  if (intervals < 2 || intervals % 2 != 0 || count != 3 + intervals) {
+    return RcPathEffect.Unsupported("dash path effect with $intervals intervals is malformed")
+  }
+  return RcPathEffect.Dash(
+    FloatArray(intervals) { resolve(words[start + 3 + it]) },
+    resolve(words[start + 1]),
+  )
+}
 
 private fun particleCompareWork(operation: RcParticleCompare, particleCount: Int): Long {
   fun literalIndex(word: RcFloatWord, fallback: Int): Int =

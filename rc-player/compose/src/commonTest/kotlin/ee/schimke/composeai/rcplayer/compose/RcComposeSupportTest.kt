@@ -562,13 +562,60 @@ class RcComposeSupportTest {
 
   @Test
   fun reportsPaintSubcommandsThatTheRendererCannotHonor() {
-    // 25 is PATH_EFFECT: a real AndroidX subcommand the CMP renderer does not honor.
-    val document = RcDocument(header, listOf(RcPaintData(listOf(25))))
+    // 99 is no paint subcommand AndroidX writes, so the renderer has nothing to honor.
+    val document = RcDocument(header, listOf(RcPaintData(listOf(99))))
 
     val support = document.composeSupportReport()
 
     assertFalse(support.fullyRenderable)
-    assertEquals("paint command 25 is not implemented", support.issues.single().detail)
+    assertEquals("paint command 99 is not implemented", support.issues.single().detail)
+  }
+
+  @Test
+  fun pathEffectsAreRenderableWhenDashedOrCleared() {
+    val pathEffect = 25
+    // PaintPathEffects.dash(0f, 10f, 5f), then setPathEffect(null).
+    val dash = listOf(pathEffect or (5 shl 16), 1, 0f.toBits(), 2, 10f.toBits(), 5f.toBits())
+    val document = RcDocument(header, listOf(RcPaintData(dash + pathEffect)))
+
+    assertTrue(document.composeSupportReport().fullyRenderable)
+  }
+
+  @Test
+  fun aPathEffectThePlayerDoesNotDrawIsSkippable() {
+    val pathEffect = 25
+    // PaintPathEffects.discrete(4f, 2f): drawn solid, so the document still plays.
+    val document =
+      RcDocument(
+        header,
+        listOf(RcPaintData(listOf(pathEffect or (3 shl 16), 2, 4f.toBits(), 2f.toBits()))),
+      )
+
+    val report = document.composeSupportReport()
+
+    assertTrue(report.playable)
+    assertEquals(RcComposeSupportSeverity.SKIPPABLE, report.issues.single().severity)
+    assertEquals("path effect type 2 is not implemented", report.issues.single().detail)
+  }
+
+  @Test
+  fun aMalformedDashIsSkippableAndATruncatedOneBlocks() {
+    val pathEffect = 25
+    // Three intervals: Skia takes an even count, so the stroke draws solid.
+    val odd =
+      listOf(pathEffect or (6 shl 16), 1, 0f.toBits(), 3, 1f.toBits(), 2f.toBits(), 3f.toBits())
+    val oddReport = RcDocument(header, listOf(RcPaintData(odd))).composeSupportReport()
+    assertTrue(oddReport.playable)
+    assertEquals(
+      "dash path effect with 3 intervals is malformed",
+      oddReport.issues.single().detail,
+    )
+
+    val truncated = RcDocument(header, listOf(RcPaintData(listOf(pathEffect or (5 shl 16), 1))))
+    assertEquals(
+      "paint command 25 is truncated",
+      truncated.composeSupportReport().blockingIssues.single().detail,
+    )
   }
 
   @Test
@@ -1553,9 +1600,9 @@ class RcComposeSupportTest {
 
   @Test
   fun lenientModeStillRefusesWhatWouldThrowMidDraw() {
-    // 25 is PATH_EFFECT: `applyPaint` has a branch for the paint bundle and errors inside it, so
-    // this one takes the composition down rather than leaving a hole. No mode can play it.
-    val document = RcDocument(header, listOf(RcPaintData(listOf(25))))
+    // 99 is no paint subcommand: `applyPaint` has a branch for the paint bundle and errors inside
+    // it, so this one takes the composition down rather than leaving a hole. No mode can play it.
+    val document = RcDocument(header, listOf(RcPaintData(listOf(99))))
 
     val report = document.composeSupportReport()
 
@@ -1563,7 +1610,7 @@ class RcComposeSupportTest {
     assertEquals(RcComposeSupportSeverity.BLOCKING, report.issues.single().severity)
     val failure = assertFailsWith<IllegalArgumentException> { report.requirePlayable() }
     assertTrue(
-      failure.message!!.contains("paint command 25 is not implemented"),
+      failure.message!!.contains("paint command 99 is not implemented"),
       "Lenient mode names the issue it could not skip: ${failure.message}",
     )
     assertFailsWith<IllegalArgumentException> { report.requireRenderable(lenient = true) }

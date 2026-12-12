@@ -101,6 +101,7 @@ import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.PathOperation
@@ -6087,6 +6088,8 @@ private class RcPaintState(
   var stroke: Boolean = false
   var strokeCap: StrokeCap = StrokeCap.Butt
   var strokeJoin: StrokeJoin = StrokeJoin.Miter
+  /** The dash a `PATH_EFFECT` set, or null for solid strokes. */
+  var pathEffect: PathEffect? = null
   var alpha: Float = 1f
   var blendMode: BlendMode = BlendMode.SrcOver
   var blendModeValue: Int = 3
@@ -6144,7 +6147,13 @@ private class RcPaintState(
 
   fun style() =
     if (stroke) {
-      Stroke(width = strokeWidth, miter = strokeMiter, cap = strokeCap, join = strokeJoin)
+      Stroke(
+        width = strokeWidth,
+        miter = strokeMiter,
+        cap = strokeCap,
+        join = strokeJoin,
+        pathEffect = pathEffect,
+      )
     } else {
       Fill
     }
@@ -8625,6 +8634,22 @@ private fun applyPaint(
         state.fontDataId = typeface.fontDataId
         state.fontWeight = FontWeight((style and 0x3ff).takeIf { it > 0 } ?: 400)
         state.fontStyle = if (style and 0x800 != 0) FontStyle.Italic else FontStyle.Normal
+      }
+      PAINT_PATH_EFFECT -> {
+        val count = command ushr 16
+        state.pathEffect =
+          when (
+            val effect =
+              rcPathEffect(operation.words, index, count) { word ->
+                values.resolve(RcFloatWord(word))
+              }
+          ) {
+            is RcPathEffect.Dash -> PathEffect.dashPathEffect(effect.intervals, effect.phase)
+            // An effect the player cannot draw strokes solid, as the support report says.
+            RcPathEffect.None,
+            is RcPathEffect.Unsupported -> null
+          }
+        index += count
       }
       else -> error("Paint command ${command and 0xffff} is not implemented by the baseline player")
     }
