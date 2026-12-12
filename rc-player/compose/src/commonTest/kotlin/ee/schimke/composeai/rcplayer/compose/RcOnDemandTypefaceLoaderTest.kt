@@ -74,6 +74,46 @@ class RcOnDemandTypefaceLoaderTest {
   }
 
   @Test
+  fun aFaceThatCameLaterIsFetchedOncePerFace() = runTest {
+    var weights = listOf(400)
+    val asked = mutableListOf<String>()
+    val loader =
+      RcOnDemandTypefaceLoader(RcTypefaceLoader.Empty, this) { family ->
+        asked += family
+        val listing = weights.joinToString(",") { """{ "file": "$it.ttf", "weight": $it }""" }
+        RcManifestTypefaceLoader { url ->
+            if (url.endsWith("fonts.json"))
+              """{"version":1,"families":[{"name":"lato","fonts":[$listing]}]}"""
+                .encodeToByteArray()
+            else ByteArray(4)
+          }
+          .load("./google/$family/")
+      }
+    loader.prefetch(listOf("google:Lato"))
+    assertEquals(listOf("lato"), asked)
+
+    // A face it has: nothing more to fetch.
+    assertNotNull(rcResolveTypeface("google:Lato", -1, RcDocumentFonts.Empty, loader, weight = 400))
+    advanceUntilIdle()
+    assertEquals(listOf("lato"), asked)
+
+    // The app downloads its bold later: text in it fetches the family's faces once more.
+    weights = listOf(400, 700)
+    rcResolveTypeface("google:Lato", -1, RcDocumentFonts.Empty, loader, weight = 700)
+    rcResolveTypeface("google:Lato", -1, RcDocumentFonts.Empty, loader, weight = 700)
+    advanceUntilIdle()
+    assertEquals(listOf("lato", "lato"), asked)
+    assertTrue(loader.fetchedFaces("lato")?.has(700, italic = false) == true)
+
+    // A face the host never gets is asked for once, not on every draw.
+    rcResolveTypeface("google:Lato", -1, RcDocumentFonts.Empty, loader, weight = 900)
+    advanceUntilIdle()
+    rcResolveTypeface("google:Lato", -1, RcDocumentFonts.Empty, loader, weight = 900)
+    advanceUntilIdle()
+    assertEquals(listOf("lato", "lato", "lato"), asked)
+  }
+
+  @Test
   fun theBaseLoaderAnswersFirst() = runTest {
     val base = RcManifestTypefaceLoader { url ->
       if (url.endsWith("fonts.json")) manifest.encodeToByteArray() else ByteArray(4)

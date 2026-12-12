@@ -21,9 +21,11 @@ import kotlinx.coroutines.async
  * document.
  *
  * **Cached.** A family is fetched once per loader, whether it came or not: a family [fetch] could
- * not supply stays in its fallback face rather than being asked for on every draw. Keep the loader
- * for the life of the page or screen so the cache is worth having; HTTP caching of the files
- * themselves is the host's business.
+ * not supply stays in its fallback face rather than being asked for on every draw. A family that
+ * came without a face text later asks for is fetched again, once per face, as a host's list of
+ * faces can grow (an app downloads its bold after its regular). Keep the loader for the life of the
+ * page or screen so the cache is worth having; HTTP caching of the files themselves is the host's
+ * business.
  *
  * [typeface] is called during composition and draw, on the main thread, as for any loader.
  *
@@ -37,6 +39,8 @@ public class RcOnDemandTypefaceLoader(
 ) : RcTypefaceLoader {
   private val fetched = mutableStateMapOf<String, RcTypefaceLoader>()
   private val asked = mutableMapOf<String, Deferred<Unit>>()
+  /** The faces (`family|weight|i`) a fetched family lacked and was fetched again for. */
+  private val refetched = mutableSetOf<String>()
 
   /** [base]'s families and those fetched so far. */
   override val families: Set<String>
@@ -66,6 +70,35 @@ public class RcOnDemandTypefaceLoader(
       .mapNotNull(::ask)
       .forEach { it.await() }
   }
+
+  /**
+   * Notes that text asks for [family] at [weight] and [italic]. A family already fetched without
+   * that face (the app downloaded its bold after its regular) is fetched again, once per face, and
+   * drawn again when it comes; until then the nearest face it has stands in.
+   */
+  internal fun wants(family: String, weight: Int, italic: Boolean) {
+    val loader = fetched[family] as? RcBundledTypefaceLoader ?: return
+    val faces = loader.facesFor(family) ?: return
+    if (faces.has(weight, italic)) return
+    if (!refetched.add("$family|$weight|${if (italic) "i" else ""}")) return
+    val previous = asked[family]
+    asked[family] = scope.async {
+      previous?.await()
+      val again =
+        try {
+          fetch(family)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          null
+        }
+      if (again != null && family in again.families) fetched[family] = again
+    }
+  }
+
+  /** Test-only: the faces fetched for [family]. */
+  internal fun fetchedFaces(family: String): RcFontFaces? =
+    (fetched[family] as? RcBundledTypefaceLoader)?.facesFor(family)
 
   /** The fetch of [family], started once; null for a family never to fetch. */
   private fun ask(family: String): Deferred<Unit>? {
