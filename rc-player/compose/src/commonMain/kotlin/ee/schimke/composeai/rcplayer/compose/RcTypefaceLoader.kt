@@ -135,7 +135,10 @@ internal fun rcResolveTypeface(
   return when (family) {
     null,
     RC_DEFAULT_FAMILY -> host(RC_DEFAULT_FAMILY) ?: FontFamily.Default
-    "sans-serif" -> host(family) ?: FontFamily.SansSerif
+    // On Android `sans-serif` is the default face (Roboto); a host with no sans-serif of its own
+    // draws it in its default family, which has the weights the document asks for, rather than
+    // in Compose's built-in one, which in the browser has a regular face only.
+    "sans-serif" -> host(family) ?: host(RC_DEFAULT_FAMILY) ?: FontFamily.SansSerif
     "serif" -> host(family) ?: FontFamily.Serif
     "monospace" -> host(family) ?: FontFamily.Monospace
     else -> host(family.removePrefix("google:")) ?: FontFamily.Default
