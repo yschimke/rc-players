@@ -116,11 +116,12 @@ internal fun versionKeys(version: RcPreparedDocument?): Map<Int, Any> {
     if (node is RcLayoutNode.Root || node is RcLayoutNode.Content) return@rcVisitLayout
     val animationId = node.sharedAnimationId?.takeIf { it != 0 && it != -1 }
     val key: Any =
-      if (animationId != null) RcVersionKey.Animation(animationId)
+      if (animationId != null) RcVersionKey.Animation(version.lineage, animationId)
       // Through the version's stable key, not the wire id: a changeset that renumbers ids (an
       // insert ahead of a component) moves a component's id, and [RcPreparedDocument.inheritKeys]
       // keeps what it was. Matching raw ids would pair it with whatever took its old id.
-      else if (node.componentId != -1) RcVersionKey.Component(version.stableKey(node.componentId))
+      else if (node.componentId != -1)
+        RcVersionKey.Component(version.lineage, version.stableKey(node.componentId))
       else return@rcVisitLayout
     seen[key] = (seen[key] ?: 0) + 1
     keys[node.componentId] = key
@@ -130,10 +131,15 @@ internal fun versionKeys(version: RcPreparedDocument?): Map<Int, Any> {
   return keys.filterValues { seen[it] == 1 }
 }
 
+/**
+ * Every key carries its version's [RcPreparedDocument.lineage] (compared by identity): only
+ * versions of one stream share ids, so a version of another document, or a replacement, never pairs
+ * a component with one of the version it replaces, even while both are composed.
+ */
 internal sealed interface RcVersionKey {
-  data class Component(val key: Long) : RcVersionKey
+  data class Component(val lineage: RcLineage, val key: Long) : RcVersionKey
 
-  data class Animation(val id: Int) : RcVersionKey
+  data class Animation(val lineage: RcLineage, val id: Int) : RcVersionKey
 }
 
 /**

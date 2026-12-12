@@ -222,6 +222,24 @@ class RcLiveDocumentTest {
   }
 
   /**
+   * Two live documents that have each taken a changeset both have versions that continue something,
+   * but not each other: none of their transition keys match, whatever ids they share.
+   */
+  @Test
+  fun versionTransitionKeysOfAnotherDocumentNeverMatch() {
+    val v1 = probeColumn(listOf(100 to "one"), probeId = 101)
+    val v2 = probeColumn(listOf(100 to "one", 101 to "inserted"), probeId = 102)
+    val a = RcLiveDocument(v1)
+    val b = RcLiveDocument(v1)
+    a.show(RcWireIndex.of(v2), RcIdRemap.Identity)
+    b.show(RcWireIndex.of(v2), RcIdRemap.Identity)
+    assertTrue(a.prepared.continues != null && b.prepared.continues != null)
+    val keysA = versionKeys(a.prepared).values.toSet()
+    val keysB = versionKeys(b.prepared).values.toSet()
+    assertTrue(keysA.isNotEmpty() && keysA.none { it in keysB }, "two documents shared a key")
+  }
+
+  /**
    * A version that adds a row and changes nothing the player state indexes keeps the state, and
    * every layout node it did not change: the same instances, which the player does not compose
    * again. A version that renumbers ids starts a state of its own.
