@@ -6,6 +6,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
@@ -43,6 +44,23 @@ class RcPaintPathEffectRenderTest {
         drawLine(1),
         noEffect,
         drawLine(2),
+      )
+
+    assertEquals(listOf(SOLID, DASHED, SOLID), render(bytes, lines = 3))
+  }
+
+  @Test
+  fun aDashAppliesToDrawLineToo() {
+    // DRAW_LINE draws with Compose's drawLine rather than the paint's Stroke style.
+    val bytes =
+      encode(
+        emptyList(),
+        stroke,
+        straightLine(0),
+        dash(RcFloatWord.literal(ON), RcFloatWord.literal(OFF)),
+        straightLine(1),
+        noEffect,
+        straightLine(2),
       )
 
     assertEquals(listOf(SOLID, DASHED, SOLID), render(bytes, lines = 3))
@@ -147,6 +165,18 @@ class RcPaintPathEffectRenderTest {
   }
 
   private fun drawLine(index: Int) = RcIdOperation(RcOpcodes.DRAW_PATH, FIRST_PATH_ID + index)
+
+  /** The same line as [line], as a `DRAW_LINE` operation instead of a path. */
+  private fun straightLine(index: Int): RcDraw4 {
+    val y = RcFloatWord.literal(row(index).toFloat())
+    return RcDraw4(
+      RcOpcodes.DRAW_LINE,
+      RcFloatWord.literal(LINE_START.toFloat()),
+      y,
+      RcFloatWord.literal(LINE_END.toFloat()),
+      y,
+    )
+  }
 
   private fun row(index: Int) = FIRST_ROW + index * ROW_PITCH
 

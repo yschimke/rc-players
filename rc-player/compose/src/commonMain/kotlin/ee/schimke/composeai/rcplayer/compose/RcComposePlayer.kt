@@ -8342,6 +8342,7 @@ private fun DrawScope.draw4(operation: RcDraw4, paint: RcPaintState, state: RcPl
           Offset(c, d),
           strokeWidth = paint.strokeWidth,
           cap = paint.strokeCap,
+          pathEffect = paint.pathEffect,
           colorFilter = paint.colorFilter,
           blendMode = paint.blendMode,
         )
@@ -8352,6 +8353,7 @@ private fun DrawScope.draw4(operation: RcDraw4, paint: RcPaintState, state: RcPl
           Offset(c, d),
           strokeWidth = paint.strokeWidth,
           cap = paint.strokeCap,
+          pathEffect = paint.pathEffect,
           alpha = paint.effectiveAlpha(),
           colorFilter = paint.colorFilter,
           blendMode = paint.blendMode,
