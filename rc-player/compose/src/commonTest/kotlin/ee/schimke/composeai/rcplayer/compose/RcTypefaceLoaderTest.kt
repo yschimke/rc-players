@@ -53,12 +53,21 @@ class RcTypefaceLoaderTest {
     assertSame(FontFamily.SansSerif, resolve("sans-serif", empty))
     assertSame(FontFamily.Serif, resolve("serif", empty))
     assertSame(FontFamily.Monospace, resolve("monospace", empty))
-    assertEquals(listOf("sans-serif", "serif", "monospace"), empty.asked)
+    assertEquals(listOf("sans-serif", "default", "serif", "monospace"), empty.asked)
 
     // A host that does supply a generic wins — overriding one is allowed, supplying one is not
     // required.
     val overriding = RecordingLoader(setOf("serif"))
     assertSame(FontFamily.Cursive, resolve("serif", overriding))
+  }
+
+  @Test
+  fun sansSerifIsTheHostsDefaultFamilyWhereItHasNoSansSerif() {
+    // Android's sans-serif is its default face; Compose's built-in one has a regular face only in
+    // the browser, which drew a medium (500) label regular.
+    val defaultOnly = RecordingLoader(setOf("default"))
+    assertSame(FontFamily.Cursive, resolve("sans-serif", defaultOnly))
+    assertEquals(listOf("sans-serif", "default"), defaultOnly.asked)
   }
 
   @Test
