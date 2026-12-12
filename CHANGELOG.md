@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.13.0](https://github.com/yschimke/rc-players/compare/v4.12.0...v4.13.0) (2026-12-12)
+
+
+### Features
+
+* **wasm:** fetch a google: font family on demand ([#1155](https://github.com/yschimke/rc-players/issues/1155)) ([0a9c8c7](https://github.com/yschimke/rc-players/commit/0a9c8c7d72006ce748c452189a856b426bd86b90))
+
+
+### Bug Fixes
+
+* **compose:** draw dashed strokes from a paint's PATH_EFFECT ([#1153](https://github.com/yschimke/rc-players/issues/1153)) ([5f7a457](https://github.com/yschimke/rc-players/commit/5f7a45789a6dadcbf2892649886c517a39503e88))
+
 ## [4.12.0](https://github.com/yschimke/rc-players/compare/v4.11.0...v4.12.0) (2026-12-12)
 
 
