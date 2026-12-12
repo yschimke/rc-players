@@ -306,17 +306,30 @@ private fun remap(operations: List<RcOperation>, mapping: Map<Int, Int>): List<R
  */
 private fun RcOperation.withoutDefinedId(): RcDefinitionKey {
   val id = definedIds()?.singleOrNull()
-  val placed = if (id == null) this else remap(listOf(this), mapOf(id to PLACEHOLDER_ID)).single()
+  val placed =
+    when {
+      id == null -> this
+      // A blob's id is a plain field: no need to encode and decode its megabytes to move it.
+      this is RcBitmapData -> copy(imageId = PLACEHOLDER_ID)
+      this is RcFontData -> RcFontData(PLACEHOLDER_ID, type, data)
+      else -> remap(listOf(this), mapOf(id to PLACEHOLDER_ID)).single()
+    }
   return RcDefinitionKey(
     RcWireWriter().also { RcDocumentCodec.encodeOperation(it, placed) }.toByteArray(),
   )
 }
 
+/** Definition bytes compared by hash first, and byte by byte only when two hashes agree. */
 private class RcDefinitionKey(val bytes: ByteArray) {
-  override fun equals(other: Any?): Boolean =
-    other is RcDefinitionKey && bytes.contentEquals(other.bytes)
+  private val hash = bytes.contentHashCode()
 
-  override fun hashCode(): Int = bytes.contentHashCode()
+  override fun equals(other: Any?): Boolean =
+    other is RcDefinitionKey &&
+      hash == other.hash &&
+      bytes.size == other.bytes.size &&
+      bytes.contentEquals(other.bytes)
+
+  override fun hashCode(): Int = hash
 }
 
 /** Ids defined by exactly one unconditional operation and only ever read elsewhere. */

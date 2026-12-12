@@ -11,12 +11,14 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import ee.schimke.composeai.rcplayer.edit.combineAsStates
+import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
+import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
@@ -63,6 +65,21 @@ class RcCombineStatesRenderTest {
       assertTrue(render(first).contentEquals(render(reread, state = 0)), "$pair: first changed")
       assertTrue(render(second).contentEquals(render(reread, state = 1)), "$pair: second changed")
     }
+  }
+
+  /**
+   * A bitmap the second screen draws is still drawn: its id is moved clear of the first's, but not
+   * past the 16 bits a draw operation reads. 128 KiB of pixels whose bytes spell every 16-bit value
+   * once made every small id look taken, so the bitmap was moved to 65536 and up, and drew nothing.
+   */
+  @Test
+  fun aBitmapTheSecondScreenDrawsIsStillDrawn() {
+    val second = bitmapScreen()
+    val combined = square(horizontal = 1, vertical = 4).combineAsStates(second).document
+    val reread = RcDocumentCodec.decode(RcDocumentCodec.encode(combined))
+    val alone = render(second)
+    assertTrue(alone.any { it != 0 }, "the bitmap screen draws something on its own")
+    assertTrue(alone.contentEquals(render(reread, state = 1)), "second branch lost its bitmap")
   }
 
   /** The same square on both screens moves across between them, not cross-fading in place. */
@@ -120,6 +137,45 @@ class RcCombineStatesRenderTest {
           ),
         ) +
         List(6) { end }
+    return RcDocument(
+      RcHeader(RcVersion(1, 0, 0), legacyWidth = 60, legacyHeight = 60, modern = false),
+      operations,
+    )
+  }
+
+  /**
+   * A 60x60 screen drawing a 256x128 raw bitmap across it, whose bytes are the big-endian 16-bit
+   * values 0 to 65535 in turn.
+   */
+  private fun bitmapScreen(): RcDocument {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val pixels =
+      ByteArray(256 * 128 * 4) { if (it % 2 == 0) (it / 2 shr 8).toByte() else (it / 2).toByte() }
+    val operations =
+      listOf(
+        RcBitmapData(
+          imageId = 42,
+          width = 256,
+          height = 128,
+          type = RcBitmapData.TYPE_RAW8888,
+          encoding = RcBitmapData.ENCODING_INLINE,
+          data = pixels,
+        ),
+        RcRootLayout(-2),
+        RcLayoutContent(-3),
+        RcCanvasLayout(-4, -1),
+        RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(60f)),
+        RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(60f)),
+        RcNoArg(RcOpcodes.CANVAS_OPERATIONS),
+        RcDrawBitmap(
+          42,
+          RcFloatWord.literal(0f),
+          RcFloatWord.literal(0f),
+          RcFloatWord.literal(60f),
+          RcFloatWord.literal(60f),
+          0,
+        ),
+      ) + List(4) { end }
     return RcDocument(
       RcHeader(RcVersion(1, 0, 0), legacyWidth = 60, legacyHeight = 60, modern = false),
       operations,
