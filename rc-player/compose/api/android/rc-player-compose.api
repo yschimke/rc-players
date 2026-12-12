@@ -396,6 +396,7 @@ public final class ee/schimke/composeai/rcplayer/compose/RcLiveDocument {
 
 public final class ee/schimke/composeai/rcplayer/compose/RcLiveDocumentKt {
 	public static final fun RcComposePlayer (Lee/schimke/composeai/rcplayer/compose/RcLiveDocument;Landroidx/compose/ui/Modifier;Lee/schimke/composeai/rcplayer/compose/RcPlayerTheme;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcTypefaceLoader;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcCustomComponentRegistry;Landroidx/compose/runtime/Composer;II)V
+	public static final fun RcComposePlayer (Lee/schimke/composeai/rcplayer/compose/RcLiveDocument;Lee/schimke/composeai/rcplayer/compose/RcVersionTransition;Landroidx/compose/ui/Modifier;Lee/schimke/composeai/rcplayer/compose/RcPlayerTheme;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcTypefaceLoader;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcCustomComponentRegistry;Landroidx/compose/runtime/Composer;II)V
 }
 
 public final class ee/schimke/composeai/rcplayer/compose/RcManifestTypefaceLoader {
@@ -1112,6 +1113,7 @@ public final class ee/schimke/composeai/rcplayer/compose/RcSpannableString {
 
 public final class ee/schimke/composeai/rcplayer/compose/RcStreamPlayerKt {
 	public static final fun RcStreamPlayer (Lkotlinx/coroutines/flow/Flow;Lkotlin/jvm/functions/Function1;Landroidx/compose/ui/Modifier;Lee/schimke/composeai/rcplayer/compose/RcPlayerTheme;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcTypefaceLoader;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcCustomComponentRegistry;ILee/schimke/composeai/rcplayer/editstream/RcStreamReceiver;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;III)V
+	public static final fun RcStreamPlayer (Lkotlinx/coroutines/flow/Flow;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcVersionTransition;Landroidx/compose/ui/Modifier;Lee/schimke/composeai/rcplayer/compose/RcPlayerTheme;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcTypefaceLoader;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/rcplayer/compose/RcCustomComponentRegistry;ILee/schimke/composeai/rcplayer/editstream/RcStreamReceiver;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;III)V
 }
 
 public final class ee/schimke/composeai/rcplayer/compose/RcTextRun {
@@ -1153,5 +1155,22 @@ public final class ee/schimke/composeai/rcplayer/compose/RcTypefaceLoader$Compan
 
 public final class ee/schimke/composeai/rcplayer/compose/RcTypefaceLoader$DefaultImpls {
 	public static synthetic fun typeface$default (Lee/schimke/composeai/rcplayer/compose/RcTypefaceLoader;Ljava/lang/String;Lee/schimke/composeai/rcplayer/compose/RcFontVariations;ILjava/lang/Object;)Landroidx/compose/ui/text/font/FontFamily;
+}
+
+public final class ee/schimke/composeai/rcplayer/compose/RcVersionTransition {
+	public static final field $stable I
+	public static final field Companion Lee/schimke/composeai/rcplayer/compose/RcVersionTransition$Companion;
+	public fun <init> ()V
+	public fun <init> (IZ)V
+	public synthetic fun <init> (IZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDurationMillis ()I
+	public final fun getShareComponents ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/rcplayer/compose/RcVersionTransition$Companion {
+	public final fun getNone ()Lee/schimke/composeai/rcplayer/compose/RcVersionTransition;
 }
 

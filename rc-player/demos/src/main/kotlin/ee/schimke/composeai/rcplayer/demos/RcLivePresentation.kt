@@ -15,7 +15,6 @@ import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
 import ee.schimke.composeai.rccreation.compose.modifier.background
 import ee.schimke.composeai.rccreation.compose.modifier.componentId
 import ee.schimke.composeai.rccreation.compose.modifier.fillMaxSize
-import ee.schimke.composeai.rccreation.compose.modifier.fillMaxWidth
 import ee.schimke.composeai.rccreation.compose.modifier.padding
 import ee.schimke.composeai.rccreation.compose.modifier.size
 import ee.schimke.composeai.rccreation.compose.state.RemoteColor
@@ -35,7 +34,7 @@ import ee.schimke.composeai.rccreation.compose.state.rsp
  * Identity is the creator's to give, as in Compose: a component keeps its id across versions where
  * its composition key does. Here the title and each bullet take explicit ids from their text
  * ([stableId]), so the deck's title can move from the middle of the title slide to the top of the
- * next, and a bullet can move between columns, both of which change their place in the tree.
+ * next, and a bullet can move between lists, both of which change their place in the tree.
  */
 public object RcLivePresentation {
   public sealed interface Slide {
@@ -47,7 +46,7 @@ public object RcLivePresentation {
   public data class Bullets(
     override val title: String,
     val bullets: List<String>,
-    /** A second column, beside the first. */
+    /** Bullets set aside, muted, under the others. */
     val aside: List<String> = emptyList(),
   ) : Slide
 
@@ -136,13 +135,13 @@ public object RcLivePresentation {
         is Bullets ->
           RemoteColumn(RemoteModifier.fillMaxSize()) {
             Title(slide.title, 56)
-            RemoteRow(RemoteModifier.fillMaxWidth().padding(top = 40.rf)) {
-              RemoteColumn(RemoteModifier.padding(end = 64.rf)) {
-                for (bullet in slide.bullets) key(bullet) { Bullet(bullet) }
-              }
-              RemoteColumn {
-                for (bullet in slide.aside) key(bullet) { Bullet(bullet, aside = true) }
-              }
+            RemoteColumn(RemoteModifier.padding(top = 40.rf)) {
+              for (bullet in slide.bullets) key(bullet) { Bullet(bullet) }
+            }
+            // Set aside: the same bullets, in another container, muted. A bullet that moves here
+            // keeps its id ([stableId]), so it travels rather than reappearing.
+            RemoteColumn(RemoteModifier.padding(top = 24.rf)) {
+              for (bullet in slide.aside) key(bullet) { Bullet(bullet, aside = true) }
             }
           }
       }

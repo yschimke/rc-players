@@ -11,6 +11,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -78,6 +79,18 @@ public class RcVersionTransition(
 
 /** Material's standard curve: a version settles rather than stops. */
 private val VersionEasing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/**
+ * The incoming version's fade: over the first half. With [fadeOutAfter] this is a fade-through —
+ * the incoming version is opaque before the outgoing one starts to go, so two full-bleed
+ * backgrounds never both sit at half alpha and dim what is behind them mid-move.
+ */
+private fun fadeInFirst(duration: Int): FiniteAnimationSpec<Float> =
+  tween(durationMillis = duration / 2, easing = LinearEasing)
+
+/** The outgoing version's fade: over the second half, under the now opaque incoming one. */
+private fun fadeOutAfter(duration: Int): FiniteAnimationSpec<Float> =
+  tween(durationMillis = duration - duration / 2, delayMillis = duration / 2, easing = LinearEasing)
 
 /**
  * The transition a version's components are composed under, or null outside one (and inside a
@@ -170,13 +183,12 @@ internal fun RcVersionTransitionHost(
         unchangedKeys(pair[0]?.layout, shown.layout)
       } else emptySet()
   }
-  val fade: FiniteAnimationSpec<Float> = tween(duration, easing = VersionEasing)
   SharedTransitionLayout(modifier) {
     AnimatedContent(
       targetState = shown,
       label = "rcVersion",
       transitionSpec = {
-        (fadeIn(fade) togetherWith fadeOut(fade)).using(
+        (fadeIn(fadeInFirst(duration)) togetherWith fadeOut(fadeOutAfter(duration))).using(
           SizeTransform(clip = false) { _, _ -> tween(duration, easing = VersionEasing) },
         )
       },
@@ -213,8 +225,6 @@ internal fun rcVersionSharedModifier(componentId: Int): Modifier? {
     remember(duration) {
       BoundsTransform { _, _ -> tween(durationMillis = duration, easing = VersionEasing) }
     }
-  val fade: FiniteAnimationSpec<Float> =
-    remember(duration) { tween(durationMillis = duration, easing = VersionEasing) }
   with(scope.sharedTransitionScope) {
     val state = rememberSharedContentState(key = key)
     return if (key in scope.unchanged) {
@@ -227,8 +237,8 @@ internal fun rcVersionSharedModifier(componentId: Int): Modifier? {
       Modifier.sharedBounds(
         sharedContentState = state,
         animatedVisibilityScope = scope.animatedVisibilityScope,
-        enter = fadeIn(fade),
-        exit = fadeOut(fade),
+        enter = fadeIn(fadeInFirst(duration)),
+        exit = fadeOut(fadeOutAfter(duration)),
         boundsTransform = boundsTransform,
         resizeMode = ResizeMode.RemeasureToBounds,
       )

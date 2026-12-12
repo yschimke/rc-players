@@ -38,7 +38,10 @@ That is exactly what refract's `samematch` computes by hand. So a structural ver
 way a `StateLayout` already plays its alternatives (`RcAnimatedAlternatives`): a
 `SharedTransitionLayout` around an `AnimatedContent` over the versions, with
 
-- the outgoing and incoming versions cross-faded;
+- the outgoing and incoming versions **faded through**: the incoming version fades in over the
+  first half, on top, and the outgoing one fades out under it over the second half. A plain
+  cross-fade put two full-bleed slide backgrounds at half alpha mid-move and dimmed the whole
+  frame;
 - every component both versions have, under the same key, **morphing** between its two bounds
   (`sharedBounds`, `RemeasureToBounds`, so text re-wraps rather than stretching);
 - a component equal in both versions drawn once at its morphing bounds (`sharedElement`) rather
@@ -62,6 +65,19 @@ For a presentation that is usually wrong — the deck title sits centred on the 
 the top of the next, in a different container — so the demo names its elements:
 `RemoteModifier.componentId(stableId("title:$text"))`, refract's `samematch` rule written as ids.
 Bullets are keyed by text the same way, so a bullet that moves to the other column travels there.
+
+## Evidence
+
+`RcLivePresentationTest` (`:rc-player-demos`) captures the demo's nine slides with keyed ids,
+walks a live document through them and back by changesets, and writes every move as a strip of
+frames 0–500 ms apart. Under `renders/live-presentation-transitions/`:
+
+- `01-02.png`: the deck title moves from the middle of the title slide to the top of the first
+  bullet slide (a different container), and the subtitle fades as the first bullet comes in;
+- `02-01.png`: the same move going back;
+- `04-05.png`: a bullet slide to a section heading, nothing shared but the background;
+- `05-06.png`, `06-07.png`: bullets moving from the main list to the set-aside list beneath it,
+  restyled on the way.
 
 ## Limits, and what is next
 

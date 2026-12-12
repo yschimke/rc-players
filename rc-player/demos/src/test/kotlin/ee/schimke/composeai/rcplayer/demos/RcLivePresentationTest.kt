@@ -77,10 +77,10 @@ class RcLivePresentationTest {
           if (f % 6 == 0) frames += image
         }
         val settled = frames.last()
-        val middle = frames[2]
+        val middle = frames[1]
         assertTrue(
           !samePixels(middle, settled),
-          "slide ${from + 1} → ${to + 1}: nothing moved between 200 ms and the end",
+          "slide ${from + 1} → ${to + 1}: nothing moved between 100 ms and the end",
         )
         strip(frames, File(out, "%02d-%02d.png".format(from + 1, to + 1)))
       }
