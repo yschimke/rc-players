@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.SharedTransitionScope.ResizeMode
 import androidx.compose.animation.SizeTransform
@@ -17,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -166,28 +166,48 @@ internal fun RcVersionTransitionHost(
     pair[0] = pair[1]
     pair[1] = shown
   }
-  SharedTransitionLayout(modifier) {
-    AnimatedContent(
-      targetState = shown,
-      label = "rcVersion",
-      transitionSpec = {
-        (fadeIn(fadeInFirst(duration)) togetherWith fadeOut(fadeOutAfter(duration))).using(
-          SizeTransform(clip = false) { _, _ -> tween(duration, easing = VersionEasing) },
-        )
-      },
-    ) { version ->
-      // Both sides share when the target continues the version it replaces: their ids agree.
-      val shares = transition.shareComponents && pair[1]?.continues != null
-      val keys = remember(version, shares) { if (shares) versionKeys(version) else emptyMap() }
-      val scope =
-        RcVersionScope(
-          sharedTransitionScope = this@SharedTransitionLayout,
-          animatedVisibilityScope = this@AnimatedContent,
-          durationMillis = duration,
-          keys = keys,
-        )
-      CompositionLocalProvider(LocalRcVersionScope provides scope) { content(version, Modifier) }
+  // The host's size reaches each version as it does with no transition: the box hands its minimum
+  // constraints on (a `fillMaxSize` host is the version's viewport), and AnimatedContent measures
+  // its children with the constraints it is given. `SharedTransitionLayout`'s own box would drop
+  // them, and a canvas-only document would fall back to its own size.
+  Box(modifier, propagateMinConstraints = true) {
+    SharedTransitionScope { sharedModifier ->
+      VersionContent(shown, transition, duration, pair, sharedModifier, content)
     }
+  }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalRcPlayerApi::class)
+@Composable
+private fun SharedTransitionScope.VersionContent(
+  shown: RcPreparedDocument,
+  transition: RcVersionTransition,
+  duration: Int,
+  pair: Array<RcPreparedDocument?>,
+  modifier: Modifier,
+  content: @Composable (version: RcPreparedDocument, modifier: Modifier) -> Unit,
+) {
+  AnimatedContent(
+    targetState = shown,
+    modifier = modifier,
+    label = "rcVersion",
+    transitionSpec = {
+      (fadeIn(fadeInFirst(duration)) togetherWith fadeOut(fadeOutAfter(duration))).using(
+        SizeTransform(clip = false) { _, _ -> tween(duration, easing = VersionEasing) },
+      )
+    },
+  ) { version ->
+    // Both sides share when the target continues the version it replaces: their ids agree.
+    val shares = transition.shareComponents && pair[1]?.continues != null
+    val keys = remember(version, shares) { if (shares) versionKeys(version) else emptyMap() }
+    val scope =
+      RcVersionScope(
+        sharedTransitionScope = this@VersionContent,
+        animatedVisibilityScope = this@AnimatedContent,
+        durationMillis = duration,
+        keys = keys,
+      )
+    CompositionLocalProvider(LocalRcVersionScope provides scope) { content(version, Modifier) }
   }
 }
 

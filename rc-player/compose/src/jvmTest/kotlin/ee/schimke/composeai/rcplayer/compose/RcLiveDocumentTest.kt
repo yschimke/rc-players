@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcplayer.compose
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -237,6 +238,42 @@ class RcLiveDocumentTest {
     val keysA = versionKeys(a.prepared).values.toSet()
     val keysB = versionKeys(b.prepared).values.toSet()
     assertTrue(keysA.isNotEmpty() && keysA.none { it in keysB }, "two documents shared a key")
+  }
+
+  /**
+   * A version transition hands each version the host's constraints, as playing with no transition
+   * does: a `fillMaxSize` host is the version's viewport, which a canvas-only document fills
+   * instead of falling back to its own size.
+   */
+  @Test
+  fun aVersionTransitionKeepsTheHostsConstraints() {
+    val shown = RcLiveDocument(probeColumn(listOf(100 to "one"), probeId = 101)).shown
+    fun constraintsWith(transition: RcVersionTransition): androidx.compose.ui.unit.Constraints {
+      var seen: androidx.compose.ui.unit.Constraints? = null
+      val scene =
+        ImageComposeScene(width = 200, height = 120, density = Density(1f)) {
+          RcVersionTransitionHost(
+            shown,
+            transition,
+            androidx.compose.ui.Modifier.fillMaxSize(),
+          ) { _, modifier ->
+            androidx.compose.ui.layout.Layout(modifier) { _, constraints ->
+              seen = constraints
+              layout(constraints.minWidth, constraints.minHeight) {}
+            }
+          }
+        }
+      try {
+        scene.render(0)
+        scene.render(FRAME_NANOS)
+      } finally {
+        scene.close()
+      }
+      return checkNotNull(seen)
+    }
+    val plain = constraintsWith(RcVersionTransition.None)
+    assertEquals(androidx.compose.ui.unit.Constraints.fixed(200, 120), plain)
+    assertEquals(plain, constraintsWith(RcVersionTransition(durationMillis = 400)))
   }
 
   /**
