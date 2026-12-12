@@ -64,12 +64,13 @@ class RcBitmapFontsRenderTest {
         RcDisplay(DENSITY),
       )
     assertTrue(converted.texts.isNotEmpty(), "no text was converted; skipped ${converted.skipped}")
-    // What a player without the faces shows instead: the same texts in the default family.
+    // What a player without the faces shows instead: the same texts in the default family. A face
+    // the host lacks, not `sans-serif`, which a host may draw in a face of its own.
     val fallback =
       original.copy(
         operations =
           original.operations.map {
-            if (it is RcTextData && it.text.startsWith("google:")) it.copy(text = "sans-serif")
+            if (it is RcTextData && it.text.startsWith("google:")) it.copy(text = MISSING_FACE)
             else it
           },
       )
@@ -110,7 +111,7 @@ class RcBitmapFontsRenderTest {
       launcher.copy(
         operations =
           launcher.operations.map {
-            if (it is RcTextData && it.text.startsWith("google:")) it.copy(text = "sans-serif")
+            if (it is RcTextData && it.text.startsWith("google:")) it.copy(text = MISSING_FACE)
             else it
           },
       )
@@ -348,5 +349,7 @@ class RcBitmapFontsRenderTest {
      * drawn a glyph at a time, as [coreTextAsBitmapFonts] says.
      */
     val FAMILIES = setOf("Orbitron", "Space Grotesk", "JetBrains Mono")
+    /** A face no host supplies, so the player draws it in Compose's default family. */
+    const val MISSING_FACE = "google:Not A Face"
   }
 }
