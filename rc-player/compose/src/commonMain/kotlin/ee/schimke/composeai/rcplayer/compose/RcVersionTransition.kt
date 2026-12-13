@@ -259,7 +259,11 @@ internal fun rcVersionSharedModifier(
           resizeMode = resizeMode,
         )
         .then(
-          scope.animatedVisibilityScope.rcSharedFade(fadeInFirst(duration), fadeOutAfter(duration)),
+          scope.animatedVisibilityScope.rcSharedFade(
+            state,
+            fadeInFirst(duration),
+            fadeOutAfter(duration),
+          ),
         )
     }
     return Modifier.sharedBounds(

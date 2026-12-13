@@ -230,7 +230,7 @@ internal fun rcSharedElementModifier(
           boundsTransform = boundsTransform,
           resizeMode = resizeMode,
         )
-        .then(animatedVisibilityScope.rcSharedFade(fadeSpec, fadeSpec))
+        .then(animatedVisibilityScope.rcSharedFade(state, fadeSpec, fadeSpec))
     }
     return Modifier.sharedBounds(
       sharedContentState = state,
@@ -253,9 +253,15 @@ internal fun rcSharedElementModifier(
  * buffer its own size: a text drawn at its own size past the bounds was cut to them for as long as
  * it faded, the outgoing words of a switch cut at every width the box passed. Inside `sharedBounds`
  * the content is measured at its own size, and so is this layer's buffer.
+ *
+ * Only while [state] has found its match. A text the other side does not have never moves, so
+ * `sharedBounds` leaves it to the fade of everything around it (the switcher's branch, the
+ * version), and fading it here as well would multiply its alpha twice.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun AnimatedVisibilityScope.rcSharedFade(
+  state: SharedTransitionScope.SharedContentState,
   enter: FiniteAnimationSpec<Float>,
   exit: FiniteAnimationSpec<Float>,
 ): Modifier {
@@ -266,7 +272,7 @@ internal fun AnimatedVisibilityScope.rcSharedFade(
     ) {
       if (it == EnterExitState.Visible) 1f else 0f
     }
-  return Modifier.graphicsLayer { this.alpha = alpha.value }
+  return Modifier.graphicsLayer { this.alpha = if (state.isMatchFound) alpha.value else 1f }
 }
 
 /**
