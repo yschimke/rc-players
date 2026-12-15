@@ -3533,6 +3533,13 @@ where
     pts
 }
 
+/// The line height that paints `line` with no leading: `ShapedLine::paint` puts the baseline at
+/// `origin.y + (line_height - ascent - descent) / 2 + ascent`, so only this height keeps it at
+/// `origin.y + ascent`. A `1.2x` line dropped every canvas glyph by `0.1x` the font size.
+fn unleaded_line_height(line: &ShapedLine) -> Pixels {
+    line.ascent + line.descent
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3656,11 +3663,4 @@ mod tests {
             "unused entry must remain in prev for GPU eviction"
         );
     }
-}
-
-/// The line height that paints `line` with no leading: `ShapedLine::paint` puts the baseline at
-/// `origin.y + (line_height - ascent - descent) / 2 + ascent`, so only this height keeps it at
-/// `origin.y + ascent`. A `1.2x` line dropped every canvas glyph by `0.1x` the font size.
-fn unleaded_line_height(line: &ShapedLine) -> Pixels {
-    line.ascent + line.descent
 }
