@@ -3778,9 +3778,31 @@ private fun Modifier.applyComponentModifiers(
     return applyPressHandlers(modifier.rcOffset(drawnInto, shift)).rcOffset(drawnInto) { -shift() }
   }
 
+  /**
+   * Installs the handlers now, before a clip at [at], when an offset lies between the handler and
+   * that clip. Installed inside the clip, the handlers would be moved back out of the offset only
+   * to be cut by a clip that moved with it: `onClick -> offset -> clipRect` would answer only where
+   * the laid-out and the drawn frames overlap, and nowhere once the offset exceeds the size.
+   */
+  @Composable
+  fun applyPressHandlersBeforeClip(at: Int) {
+    if (pressHandlersApplied) return
+    val handler = modifiers.pressHandlerPosition ?: return
+    if (handler > at || modifiers.ordered.subList(handler, at).none { it is RcOffsetModifier }) {
+      return
+    }
+    result = applyShiftedPressHandlers(applyPendingGraphicsLayer(result), at)
+  }
+
   var scrollApplied = false
   var operationIndex = 0
   while (operationIndex < modifiers.ordered.size) {
+    val clips =
+      modifiers.scrollPosition == operationIndex && modifiers.scroll != null ||
+        modifiers.ordered[operationIndex].let {
+          it is RcClipRectModifier || it is RcRoundedClipRectModifier
+        }
+    if (clips) applyPressHandlersBeforeClip(operationIndex)
     if (modifiers.scrollPosition == operationIndex) {
       modifiers.scroll?.let {
         result = result.applyAndroidXScroll(it, state, geometryComponentIds)
@@ -3860,6 +3882,7 @@ private fun Modifier.applyComponentModifiers(
     operationIndex++
   }
   if (!scrollApplied) {
+    if (modifiers.scroll != null) applyPressHandlersBeforeClip(modifiers.ordered.size)
     modifiers.scroll?.let { result = result.applyAndroidXScroll(it, state, geometryComponentIds) }
   }
   if (!appliedCanvasOperations) {

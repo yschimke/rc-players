@@ -11,6 +11,7 @@ import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
+import ee.schimke.composeai.rcplayer.protocol.RcClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
@@ -63,6 +64,41 @@ class RcClickOffsetOrderTest {
             if (fires) listOf<RcPlayerEvent>(RcPlayerEvent.HostAction(77)) else emptyList(),
             events,
             "$case multiClick=$multiClick press=$press",
+          )
+        }
+      }
+    }
+  }
+
+  /**
+   * `onClick -> offset(80, 0) -> clipRect` on a 60px box: drawn, and clipped, at 80..140 but
+   * pressed where it was laid out, at 0..60. Handlers installed inside the clip and moved back by
+   * the offset were cut down to the empty intersection of the two frames, so nothing answered.
+   */
+  @Test
+  fun aClipWrittenAfterTheOffsetDoesNotCutTheUnOffsetHandler() {
+    val shift = RcOffsetModifier(RcFloatWord.literal(80f), RcFloatWord.literal(0f))
+    for (multiClick in listOf(false, true)) for (padded in listOf(false, true)) {
+      for ((press, fires) in listOf(Offset(30f, 30f) to true, Offset(110f, 30f) to false)) {
+        runSkikoComposeUiTest(size = Size(SCENE, SCENE), density = Density(1f)) {
+          val events = mutableListOf<RcPlayerEvent>()
+          val chain = buildList {
+            add(click(multiClick))
+            add(listOf(shift))
+            add(listOf(RcClipRectModifier))
+            if (padded) add(listOf(padding()))
+          }
+          setContent { RcComposePlayer(document(chain, side = 60f), onEvent = events::add) }
+          waitForIdle()
+          onRoot().performTouchInput {
+            down(press)
+            up()
+          }
+          mainClock.advanceTimeBy(1_500)
+          assertEquals(
+            if (fires) listOf<RcPlayerEvent>(RcPlayerEvent.HostAction(77)) else emptyList(),
+            events,
+            "multiClick=$multiClick padded=$padded press=$press",
           )
         }
       }
@@ -149,8 +185,8 @@ class RcClickOffsetOrderTest {
         END,
       )
 
-    /** A 100 x 100 box at the origin of a 160px scene, with [modifiers] after its size. */
-    fun document(modifiers: List<List<RcOperation>>): RcDocument =
+    /** A [side]-square box at the origin of a 160px scene, with [modifiers] after its size. */
+    fun document(modifiers: List<List<RcOperation>>, side: Float = 100f): RcDocument =
       RcDocument(
         RcHeader(
           RcVersion(1, 0, 0),
@@ -161,8 +197,8 @@ class RcClickOffsetOrderTest {
         buildList {
           add(RcRootLayout(1))
           add(RcBoxLayout(2, 20, 1, 1))
-          add(RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(100f)))
-          add(RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(100f)))
+          add(RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(side)))
+          add(RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(side)))
           modifiers.forEach(::addAll)
           add(END)
           add(END)
