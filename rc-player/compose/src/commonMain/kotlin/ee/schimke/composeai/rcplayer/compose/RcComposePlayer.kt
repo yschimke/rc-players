@@ -6640,9 +6640,8 @@ private fun DrawScope.drawOperations(
 }
 
 /**
- * The containers that belong to a layout tree: components, their content wrappers, and the
- * modifiers and layout-pass operations a component owns. Drawn from the operation stream, they have
- * no root around them (see [drawOperationsRouted]).
+ * The containers that belong to a layout tree: components and their content wrappers. Drawn from
+ * the operation stream, they have no root around them (see [drawOperationsRouted]).
  */
 private val UNROOTED_LAYOUT_CONTAINERS: Set<Int> =
   setOf(
@@ -6657,13 +6656,21 @@ private val UNROOTED_LAYOUT_CONTAINERS: Set<Int> =
     RcOpcodes.LAYOUT_FLOW,
     RcOpcodes.LAYOUT_COLLAPSIBLE_ROW,
     RcOpcodes.LAYOUT_COLLAPSIBLE_COLUMN,
-    RcOpcodes.LAYOUT_COMPUTE,
     RcOpcodes.LAYOUT_CANVAS,
     RcOpcodes.LAYOUT_FIT_BOX,
     RcOpcodes.LAYOUT_IMAGE,
     RcOpcodes.LAYOUT_RC_DOC,
     RcOpcodes.LAYOUT_TEXT,
     RcOpcodes.CORE_TEXT,
+  )
+
+/**
+ * Containers that draw nothing outside a layout pass: the event modifiers, which an unrooted
+ * component never receives a touch through, and `LayoutCompute`, which only a layout pass runs.
+ */
+private val UNROOTED_INERT_CONTAINERS: Set<Int> =
+  setOf(
+    RcOpcodes.LAYOUT_COMPUTE,
     RcOpcodes.MODIFIER_CLICK,
     RcOpcodes.MODIFIER_MULTI_CLICK,
     RcOpcodes.MODIFIER_TOUCH_DOWN,
@@ -6671,6 +6678,51 @@ private val UNROOTED_LAYOUT_CONTAINERS: Set<Int> =
     RcOpcodes.MODIFIER_TOUCH_CANCEL,
     RcOpcodes.MODIFIER_SCROLL,
   )
+
+/**
+ * Paints a component that has no `RootLayoutComponent` around it the way AndroidX's
+ * `LayoutComponent.paintingComponent` does when nothing ever measured it: translated to its origin,
+ * (0, 0); its modifiers painted at zero size; then its content operations, child components and
+ * `CanvasOperations` applied in wire order, with no clip of its own. So a rootless canvas still
+ * draws its absolute-coordinate operations, while a background or border, sized by the component,
+ * covers nothing.
+ *
+ * Content is inset by the component's padding, except a `CanvasOperations` block, which AndroidX
+ * draws at the component's full bounds. A clip modifier clips to the zero-size bounds, hiding
+ * everything after it. The leaf kinds' own drawing (a text's glyphs, an image) is laid out against
+ * the measured size, so with none it is not drawn; only their content operations are.
+ */
+private fun DrawScope.drawUnrootedComponent(
+  node: RcLinkedNode.Container,
+  state: RcPlayerState,
+  draw: DrawScope.(List<RcLinkedNode>) -> Unit,
+) {
+  val children = node.children
+  val clipAt = children.indexOfFirst {
+    it is RcLinkedNode.Operation &&
+      (it.operation is RcClipRectModifier || it.operation is RcRoundedClipRectModifier)
+  }
+  val painted = if (clipAt >= 0) children.subList(0, clipAt) else children
+  val paddings = children.mapNotNull {
+    (it as? RcLinkedNode.Operation)?.operation as? RcPaddingModifier
+  }
+  val left = paddings.sumOf { state.dpTypedPixels(state.resolve(it.left), this).toDouble() }
+  val top = paddings.sumOf { state.dpTypedPixels(state.resolve(it.top), this).toDouble() }
+  // Runs of content drawn together, so a theme marker keeps governing what follows it.
+  var start = 0
+  while (start < painted.size) {
+    val decoration = painted[start].isCanvasOperations()
+    var end = start + 1
+    while (end < painted.size && painted[end].isCanvasOperations() == decoration) end++
+    val run = painted.subList(start, end)
+    if (decoration || (left == 0.0 && top == 0.0)) draw(run)
+    else translate(left.toFloat(), top.toFloat()) { draw(run) }
+    start = end
+  }
+}
+
+private fun RcLinkedNode.isCanvasOperations(): Boolean =
+  this is RcLinkedNode.Container && operation.opcode == RcOpcodes.CANVAS_OPERATIONS
 
 private fun DrawScope.drawOperationsRouted(
   operations: List<RcLinkedNode>,
@@ -6849,12 +6901,30 @@ private fun DrawScope.drawOperationsRouted(
               drawContent = drawContent,
               targets = targets,
             )
-          // A component or modifier container met while drawing the operation stream is one
-          // with no `RootLayoutComponent` around it: a layout document never draws its root
-          // here. AndroidX applies it in its paint loop without ever measuring it, so a
-          // component paints at zero size, and an event modifier only runs its actions when a
-          // touch reaches it through the root, which never happens. Either way nothing draws.
-          in UNROOTED_LAYOUT_CONTAINERS -> Unit
+          // A component or content container met while drawing the operation
+          // stream has no `RootLayoutComponent` around it: a layout document never draws its root
+          // here. AndroidX still applies it in its paint loop, unmeasured: at the origin, zero
+          // size, with no clip of its own (see [drawUnrootedComponent]).
+          in UNROOTED_LAYOUT_CONTAINERS ->
+            drawUnrootedComponent(node, state) { children ->
+              drawOperations(
+                children,
+                state,
+                paint,
+                computedPaths,
+                textMeasurer,
+                images,
+                functions,
+                requestedTheme,
+                filterTheme = false,
+                drawContent = drawContent,
+                targets = targets,
+              )
+            }
+          // An event modifier's actions run only when a touch reaches it through the root, which
+          // an unrooted one never gets (AndroidX's paint of it draws only a ripple, which needs
+          // that touch too), and only a layout pass runs a `LayoutCompute`.
+          in UNROOTED_INERT_CONTAINERS -> Unit
           else -> error("Container opcode ${node.operation.opcode} is not renderable")
         }
       }

@@ -2,12 +2,18 @@ package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
+import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
+import ee.schimke.composeai.rcplayer.protocol.RcClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTouchCancelModifier
@@ -23,8 +29,8 @@ import org.jetbrains.skia.Bitmap
 /**
  * Component and modifier containers with no `RootLayoutComponent` around them
  * (`interactivity_touch_down_up_cancel`, `text_style_and_layout_text`). AndroidX applies them in
- * its paint loop without measuring them, so they paint at zero size and their event actions never
- * run; the canvas operations around them still draw.
+ * its paint loop without measuring them: a component paints at its origin and zero size with no
+ * clip of its own, so its canvas operations still draw, while event modifiers never run.
  */
 class RcUnrootedLayoutContainerRenderTest {
   @Test
@@ -75,6 +81,67 @@ class RcUnrootedLayoutContainerRenderTest {
       check(scene.render(0L).readPixels(bitmap))
       assertNotEquals(0, bitmap.getColor(10, 10))
       assertEquals(0, bitmap.getColor(80, 80))
+    } finally {
+      scene.close()
+    }
+  }
+
+  /**
+   * `LayoutComponent.paintingComponent` translates to the unmeasured origin and applies its
+   * `CanvasOperations` and content in wire order, unclipped: a rootless canvas still draws.
+   */
+  @Test
+  fun anUnrootedComponentStillDrawsItsCanvasOperations() {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val bitmap =
+      render(
+        listOf(
+          RcCanvasLayout(5, -1),
+          RcNoArg(RcOpcodes.CANVAS_OPERATIONS),
+          rect(60f, 60f, 90f, 90f),
+          end,
+          end,
+          // Content is inset by the component's padding.
+          RcBoxLayout(6, -1, 1, 4),
+          RcPaddingModifier(lit(50f), lit(0f), lit(0f), lit(0f)),
+          RcLayoutContent(-1),
+          rect(0f, 60f, 10f, 90f),
+          end,
+          end,
+          // A clip clips to the zero-size bounds, hiding what follows it.
+          RcBoxLayout(7, -1, 1, 4),
+          RcClipRectModifier,
+          RcNoArg(RcOpcodes.CANVAS_OPERATIONS),
+          rect(0f, 0f, 30f, 30f),
+          end,
+          end,
+        ),
+      )
+    assertNotEquals(0, bitmap.getColor(75, 75))
+    assertNotEquals(0, bitmap.getColor(55, 75))
+    assertEquals(0, bitmap.getColor(5, 75))
+    assertEquals(0, bitmap.getColor(10, 10))
+  }
+
+  private fun lit(value: Float) = RcFloatWord.literal(value)
+
+  private fun rect(left: Float, top: Float, right: Float, bottom: Float) =
+    RcDraw4(RcOpcodes.DRAW_RECT, lit(left), lit(top), lit(right), lit(bottom))
+
+  private fun render(operations: List<RcOperation>): Bitmap {
+    val document =
+      RcDocument(
+        RcHeader(RcVersion(1, 0, 0), legacyWidth = 100, legacyHeight = 100, modern = false),
+        operations,
+      )
+    val scene =
+      ImageComposeScene(width = 100, height = 100, density = Density(1f)) {
+        RcComposePlayer(document)
+      }
+    try {
+      val bitmap = Bitmap().apply { allocN32Pixels(100, 100) }
+      check(scene.render(0L).readPixels(bitmap))
+      return bitmap
     } finally {
       scene.close()
     }
