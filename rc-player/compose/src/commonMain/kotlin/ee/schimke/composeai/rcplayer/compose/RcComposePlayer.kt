@@ -6639,6 +6639,39 @@ private fun DrawScope.drawOperations(
   }
 }
 
+/**
+ * The containers that belong to a layout tree: components, their content wrappers, and the
+ * modifiers and layout-pass operations a component owns. Drawn from the operation stream, they have
+ * no root around them (see [drawOperationsRouted]).
+ */
+private val UNROOTED_LAYOUT_CONTAINERS: Set<Int> =
+  setOf(
+    RcOpcodes.LAYOUT_ROOT,
+    RcOpcodes.LAYOUT_CONTENT,
+    RcOpcodes.LAYOUT_CANVAS_CONTENT,
+    RcOpcodes.LAYOUT_CUSTOM,
+    RcOpcodes.LAYOUT_BOX,
+    RcOpcodes.LAYOUT_ROW,
+    RcOpcodes.LAYOUT_COLUMN,
+    RcOpcodes.LAYOUT_STATE,
+    RcOpcodes.LAYOUT_FLOW,
+    RcOpcodes.LAYOUT_COLLAPSIBLE_ROW,
+    RcOpcodes.LAYOUT_COLLAPSIBLE_COLUMN,
+    RcOpcodes.LAYOUT_COMPUTE,
+    RcOpcodes.LAYOUT_CANVAS,
+    RcOpcodes.LAYOUT_FIT_BOX,
+    RcOpcodes.LAYOUT_IMAGE,
+    RcOpcodes.LAYOUT_RC_DOC,
+    RcOpcodes.LAYOUT_TEXT,
+    RcOpcodes.CORE_TEXT,
+    RcOpcodes.MODIFIER_CLICK,
+    RcOpcodes.MODIFIER_MULTI_CLICK,
+    RcOpcodes.MODIFIER_TOUCH_DOWN,
+    RcOpcodes.MODIFIER_TOUCH_UP,
+    RcOpcodes.MODIFIER_TOUCH_CANCEL,
+    RcOpcodes.MODIFIER_SCROLL,
+  )
+
 private fun DrawScope.drawOperationsRouted(
   operations: List<RcLinkedNode>,
   state: RcPlayerState,
@@ -6816,6 +6849,12 @@ private fun DrawScope.drawOperationsRouted(
               drawContent = drawContent,
               targets = targets,
             )
+          // A component or modifier container met while drawing the operation stream is one
+          // with no `RootLayoutComponent` around it: a layout document never draws its root
+          // here. AndroidX applies it in its paint loop without ever measuring it, so a
+          // component paints at zero size, and an event modifier only runs its actions when a
+          // touch reaches it through the root, which never happens. Either way nothing draws.
+          in UNROOTED_LAYOUT_CONTAINERS -> Unit
           else -> error("Container opcode ${node.operation.opcode} is not renderable")
         }
       }
