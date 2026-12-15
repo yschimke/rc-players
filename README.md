@@ -6,17 +6,17 @@ Published by the scheduled `Conformance` workflow. This branch carries **only** 
 
 |  | `cmp` |
 | --- | ---: |
-| Core golds passed | **296 / 353** (83.9%) |
-| Raster disagreements | 169 |
+| Core golds passed | **297 / 403** (73.7%) |
+| Raster disagreements | 145 |
 | …not shared with a reference lane | **29** |
 
-Of 169 frames where `cmp` disagrees with the reference image, 140 are frames a reference lane fails too. 29 are the subject lane's alone — and that is the number worth acting on.
+Of 145 frames where `cmp` disagrees with the reference image, 116 are frames a reference lane fails too. 29 are the subject lane's alone — and that is the number worth acting on.
 
 ## Trend
 
 | run | `androidx-jvm` golds | `cmp` golds | `native-appkit` golds | `typescript` golds | commit |
 | --- | ---: | ---: | ---: | ---: | --- |
-| [`2026-12-15`](runs/2026-12-15/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | `9985cb4` |
+| [`2026-12-15`](runs/2026-12-15/README.md) | — | 297 / 403 | 310 / 403 | 352 / 353 | `65c8459` |
 | [`2026-12-14`](runs/2026-12-14/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | `67b93a3` |
 | [`2026-12-13`](runs/2026-12-13/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | `5250529` |
 | [`2026-12-12`](runs/2026-12-12/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | `ece22d4` |

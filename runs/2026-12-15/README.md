@@ -2,14 +2,14 @@
 
 Every player in this repository, scored against the AndroidX RemoteCompose conformance corpus. The corpus comes from an unmerged AOSP Gerrit change and is held on `vendor/androidx-rc-conformance`; it is deliberately not in the main line.
 
-Measured at `9985cb43c7827d45b0ef7c0f830104a35ec46205` on `main`.
+Measured at `65c8459cfd40b9bf9716b06e019e2251638a0f1a` on `main`.
 
 ## Lanes
 
 | lane | core golds | pass rate | extended | raster disagreements | errored |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cmp` | 296 / 353 | 83.9% | 7 / 8 | 169 | 17 |
-| `native-appkit` | 311 / 353 | 88.1% | 7 / 8 | 227 | 0 |
+| `cmp` | 297 / 403 | 73.7% | 9 / 10 | 145 | 18 |
+| `native-appkit` | 310 / 403 | 76.9% | 9 / 10 | 202 | 0 |
 | `typescript` | 352 / 353 | 99.7% | 8 / 8 | 174 | 0 |
 
 ## Where the subject lane stands alone
@@ -22,53 +22,10 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 
 | outcome | golds | what it means |
 | --- | ---: | --- |
-| both pass | 303 | Settled. Neither lane disagrees. |
-| only `typescript` passes | **57** | **The work list**, split below into the player's gaps and this runner's. |
+| both pass | 299 | Settled. Neither lane disagrees. |
+| only `typescript` passes | **61** | **The work list**, split below into the player's gaps and this runner's. |
 | only `cmp` passes | 0 | The subject is ahead here, or the reference cannot drive the timeline. |
 | both fail | 1 | An expectation that survives neither implementation, or a probe neither lane has. |
-
-**40 the player: the reference draws or reports it and this one does not.**
-
-- `animation_box_offset` — tree ×12, raster ×2
-- `animation_measure_transition` — tree ×6, raster ×2
-- `animation_state_3_states` — tree ×33, raster ×3
-- `animation_state_row_to_column` — tree ×50, raster ×3
-- `animation_state_transition` — tree ×18, raster ×3
-- `canvas_draw_text_run_and_content` — ops:present ×1
-- `collapsible_column_container_gone` — tree ×2
-- `collapsible_column_space_resize` — raster ×2, tree ×2
-- `collapsible_row_container_gone` — tree ×2
-- `collapsible_row_space_resize` — raster ×2, tree ×2
-- `conditional_skip_api_gate` — ops:present ×1, ops:absent ×1, ops:counts ×4
-- `expr_integer_bitwise_ops` — int ×8
-- `fitbox_fit` — tree ×8
-- `interaction_swipe_scroll_decay` — raster ×5, tree ×4
-- `interactivity_hit_testing_bounds` — trace:handled ×2
-- `modifier_marquee_ticker` — raster ×8, tree ×5
-- `modifier_multi_click` — raster ×7, tree ×7
-- `particle_boundary_bounce` — particles ×108, raster ×9
-- `particle_deterministic_seeding` — particles ×48, raster ×3
-- `particle_drag_damping` — particles ×160, raster ×8
-- `particle_gravity_fountain` — particles ×126, raster ×9
-- `particle_lifetime_decay` — particles ×126, raster ×5
-- `particle_linear_drift` — particles ×72, raster ×6
-- `particle_radial_burst` — particles ×84, raster ×7
-- `particle_restart_threshold` — particles ×56, raster ×9
-- `state_layout_background_border` — tree ×6
-- `state_layout_basic` — tree ×6
-- `state_layout_child_constraints` — tree ×6
-- `state_layout_child_graphicslayer` — tree ×6
-- `state_layout_child_offset` — tree ×6
-- `state_layout_child_padding` — tree ×6
-- `state_layout_child_visibility` — tree ×6
-- `state_layout_expandable_card` — tree ×12
-- `state_layout_nested_boxes_control` — tree ×8
-- `state_layout_padding_container` — tree ×6
-- `state_layout_pages` — tree ×6
-- `state_layout_row_to_column` — tree ×29
-- `state_layout_shared_element_across_states` — tree ×6
-- `state_layout_switch_visibility` — tree ×15
-- `text_on_circle_stream_alignment` — records:glyph_runs ×1, ops:present ×1, ops:total_glyphs ×1
 
 **17 this runner: every disagreement is a probe it cannot observe.** Not a player finding — the lane has no seam for these channels and says so rather than scoring them as passes.
 
@@ -94,7 +51,7 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 
 | compared against | shared failures | unique to `cmp` |
 | --- | ---: | ---: |
-| `typescript` | 140 | 29 |
+| `typescript` | 116 | 29 |
 
 29 frames are unique to `cmp` — see the results JSON.
 
@@ -102,10 +59,11 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 
 | subsystem |  | passed | pass rate |
 | --- | --- | ---: | ---: |
-| layout | `█████████████████···` | 151 / 179 | 84.4% |
+| lean_oracles | `█···················` | 2 / 45 | 4.4% |
+| layout | `████████████████····` | 149 / 183 | 81.4% |
 | particles | `····················` | 0 / 10 | 0.0% |
-| canvas | `█████████████·······` | 8 / 12 | 66.7% |
-| interactivity | `███████████████·····` | 9 / 12 | 75.0% |
+| canvas | `██████████████······` | 9 / 13 | 69.2% |
+| interactivity | `███████████████·····` | 10 / 13 | 76.9% |
 | expressions | `██████████████████··` | 14 / 16 | 87.5% |
 | loom | `████████████████····` | 8 / 10 | 80.0% |
 | matrixmath | `████████████████····` | 9 / 11 | 81.8% |
@@ -113,7 +71,7 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 | wire | `████████████████····` | 8 / 10 | 80.0% |
 | conditionals | `██████████████████··` | 9 / 10 | 90.0% |
 | dataoperations | `██████████████████··` | 9 / 10 | 90.0% |
-| textoperations | `██████████████████··` | 9 / 10 | 90.0% |
+| textoperations | `██████████████████··` | 10 / 11 | 90.9% |
 | animationspec | `████████████████████` | 11 / 11 | 100.0% |
 | clock | `████████████████████` | 10 / 10 | 100.0% |
 | colortheme | `████████████████████` | 10 / 10 | 100.0% |
@@ -127,16 +85,15 @@ Counted as **diffs**, not checks: one `particles` check compares a whole emitter
 
 | probe | diffs | of which the lane cannot observe |
 | --- | ---: | ---: |
+| `tree` | 17399 | — |
+| `float` | 1999 | — |
 | `particles` | 780 | — |
-| `tree` | 321 | — |
-| `raster` | 169 | — |
-| `ops:present` | 18 | — |
-| `float` | 15 | — |
-| `int` | 8 | — |
-| `ops:counts` | 4 | — |
+| `raster` | 145 | — |
+| `int` | 92 | — |
+| `ops:present` | 16 | — |
+| `trace:handled` | 4 | — |
+| `ops:counts` | 3 | — |
 | `text` | 2 | — |
-| `trace:handled` | 2 | — |
-| `ops:absent` | 1 | — |
 | `ops:total_glyphs` | 1 | — |
 | `records:glyph_runs` | 1 | — |
 
@@ -148,6 +105,7 @@ A crash is not a conformance gap. These are player bugs on their own terms.
 - `canvas_draw_bitmap_and_offscreen` — java.lang.IllegalArgumentException: DrawToBitmap references missing bitmap 1
 - `data_id_lookup_indirection` — java.lang.IllegalArgumentException: Required value was null.
 - `expr_rpn_comprehensive_float_operators` — ee.schimke.composeai.rcplayer.protocol.RcWireException: Float expression too long at byte 42, opcode=81 (FloatExpression), field=expression.count
+- `interactivity_click_before_and_after_offset` — ee.schimke.composeai.rcplayer.runtime.RcLayoutException: Duplicate layout component id -1
 - `interactivity_touch_down_up_cancel` — java.lang.IllegalStateException: Container opcode 219 is not renderable
 - `interactivity_value_string_and_int_actions` — java.lang.IllegalArgumentException: Missing action text 63
 - `loom_macro_block_slot_injection` — ee.schimke.composeai.rcplayer.runtime.RcLinkException: MacroBlock outside MacroCall
@@ -161,11 +119,3 @@ A crash is not a conformance gap. These are player bugs on their own terms.
 - `text_style_and_layout_text` — ee.schimke.composeai.rcplayer.runtime.RcLayoutException: Layout component appears outside a RootLayoutComponent
 - `wire_component_value_and_custom_layout` — ee.schimke.composeai.rcplayer.runtime.RcLayoutException: Layout component appears outside a RootLayoutComponent
 - `wire_id_lookup_table` — java.lang.IllegalArgumentException: Required value was null.
-
-## Excluded as suspicious
-
-Tagged by the corpus itself as disputed reference behaviour. Left out of the rate rather than counted as failures.
-
-- `collapsible_column_scroll`
-- `collapsible_row_scroll`
-- `flow_max_lines`
