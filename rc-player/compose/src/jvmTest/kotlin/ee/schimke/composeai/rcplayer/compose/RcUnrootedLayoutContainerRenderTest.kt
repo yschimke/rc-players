@@ -14,11 +14,13 @@ import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
+import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTouchCancelModifier
 import ee.schimke.composeai.rcplayer.protocol.RcTouchDownModifier
 import ee.schimke.composeai.rcplayer.protocol.RcTouchUpModifier
+import ee.schimke.composeai.rcplayer.protocol.RcTransform2
 import ee.schimke.composeai.rcplayer.protocol.RcValueFloatChangeAction
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import kotlin.test.Test
@@ -123,10 +125,60 @@ class RcUnrootedLayoutContainerRenderTest {
     assertEquals(0, bitmap.getColor(10, 10))
   }
 
+  /**
+   * A zero-size clip suppresses pixels, not execution: AndroidX still applies the clipped
+   * component's content, so a paint change inside it carries over to what is drawn after it.
+   */
+  @Test
+  fun aClippedUnrootedComponentStillAppliesItsPaintChanges() {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val bitmap =
+      render(
+        listOf(
+          RcBoxLayout(7, -1, 1, 4),
+          RcClipRectModifier,
+          RcNoArg(RcOpcodes.CANVAS_OPERATIONS),
+          RcPaintData(listOf(4, RED)),
+          rect(0f, 0f, 30f, 30f),
+          end,
+          end,
+          rect(50f, 50f, 90f, 90f),
+        ),
+      )
+    assertEquals(0, bitmap.getColor(10, 10))
+    assertEquals(RED, bitmap.getColor(70, 70))
+  }
+
+  /**
+   * AndroidX saves and restores the canvas around a component's paint, so a transform its content
+   * applies stays inside it.
+   */
+  @Test
+  fun anUnrootedComponentsTransformDoesNotLeakIntoLaterDrawing() {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val bitmap =
+      render(
+        listOf(
+          RcCanvasLayout(5, -1),
+          RcLayoutContent(-1),
+          RcTransform2(RcOpcodes.MATRIX_TRANSLATE, lit(50f), lit(50f)),
+          end,
+          end,
+          rect(0f, 0f, 20f, 20f),
+        ),
+      )
+    assertNotEquals(0, bitmap.getColor(10, 10))
+    assertEquals(0, bitmap.getColor(60, 60))
+  }
+
   private fun lit(value: Float) = RcFloatWord.literal(value)
 
   private fun rect(left: Float, top: Float, right: Float, bottom: Float) =
     RcDraw4(RcOpcodes.DRAW_RECT, lit(left), lit(top), lit(right), lit(bottom))
+
+  private companion object {
+    const val RED = 0xffff0000.toInt()
+  }
 
   private fun render(operations: List<RcOperation>): Bitmap {
     val document =

@@ -6688,9 +6688,13 @@ private val UNROOTED_INERT_CONTAINERS: Set<Int> =
  * covers nothing.
  *
  * Content is inset by the component's padding, except a `CanvasOperations` block, which AndroidX
- * draws at the component's full bounds. A clip modifier clips to the zero-size bounds, hiding
- * everything after it. The leaf kinds' own drawing (a text's glyphs, an image) is laid out against
- * the measured size, so with none it is not drawn; only their content operations are.
+ * draws at the component's full bounds. Like AndroidX's `matrixSave`/`matrixRestore` around the
+ * component, the canvas is saved and restored around all of it, so a transform or clip its content
+ * applies does not leak into what follows. A clip modifier, which AndroidX paints with the other
+ * modifiers before any content, clips to the zero-size bounds: it suppresses the content's pixels,
+ * not its execution, so a paint update inside still carries over to later drawing. The leaf kinds'
+ * own drawing (a text's glyphs, an image) is laid out against the measured size, so with none it is
+ * not drawn; only their content operations are.
  */
 private fun DrawScope.drawUnrootedComponent(
   node: RcLinkedNode.Container,
@@ -6698,26 +6702,34 @@ private fun DrawScope.drawUnrootedComponent(
   draw: DrawScope.(List<RcLinkedNode>) -> Unit,
 ) {
   val children = node.children
-  val clipAt = children.indexOfFirst {
+  val clipped = children.any {
     it is RcLinkedNode.Operation &&
       (it.operation is RcClipRectModifier || it.operation is RcRoundedClipRectModifier)
   }
-  val painted = if (clipAt >= 0) children.subList(0, clipAt) else children
   val paddings = children.mapNotNull {
     (it as? RcLinkedNode.Operation)?.operation as? RcPaddingModifier
   }
   val left = paddings.sumOf { state.dpTypedPixels(state.resolve(it.left), this).toDouble() }
   val top = paddings.sumOf { state.dpTypedPixels(state.resolve(it.top), this).toDouble() }
-  // Runs of content drawn together, so a theme marker keeps governing what follows it.
-  var start = 0
-  while (start < painted.size) {
-    val decoration = painted[start].isCanvasOperations()
-    var end = start + 1
-    while (end < painted.size && painted[end].isCanvasOperations() == decoration) end++
-    val run = painted.subList(start, end)
-    if (decoration || (left == 0.0 && top == 0.0)) draw(run)
-    else translate(left.toFloat(), top.toFloat()) { draw(run) }
-    start = end
+  // Saved on the canvas the component starts on: content may redirect into an offscreen target,
+  // but the component's own save belongs to the canvas it was painted on.
+  val canvas = drawContext.canvas
+  canvas.save()
+  try {
+    if (clipped) canvas.clipRect(0f, 0f, 0f, 0f)
+    // Runs of content drawn together, so a theme marker keeps governing what follows it.
+    var start = 0
+    while (start < children.size) {
+      val decoration = children[start].isCanvasOperations()
+      var end = start + 1
+      while (end < children.size && children[end].isCanvasOperations() == decoration) end++
+      val run = children.subList(start, end)
+      if (decoration || (left == 0.0 && top == 0.0)) draw(run)
+      else translate(left.toFloat(), top.toFloat()) { draw(run) }
+      start = end
+    }
+  } finally {
+    canvas.restore()
   }
 }
 
