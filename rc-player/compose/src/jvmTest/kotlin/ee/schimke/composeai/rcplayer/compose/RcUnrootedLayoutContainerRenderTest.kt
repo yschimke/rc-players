@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.Density
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasContent
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionConstraintsModifier
@@ -457,6 +458,30 @@ class RcUnrootedLayoutContainerRenderTest {
       )
     assertEquals(RED, bitmap.getColor(15, 15))
     assertEquals(0, bitmap.getColor(45, 15))
+  }
+
+  /**
+   * The operations an unrooted component holds that are not modifiers are its content: a rootless
+   * `CanvasContent` and a component's own draw operations still draw.
+   */
+  @Test
+  fun anUnrootedComponentsOwnDrawOperationsStillDraw() {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val bitmap =
+      render(
+        listOf(
+          RcCanvasContent(8),
+          rect(0f, 0f, 20f, 20f),
+          end,
+          RcBoxLayout(6, -1, 1, 4),
+          RcPaddingModifier(lit(50f), lit(0f), lit(0f), lit(0f)),
+          rect(0f, 60f, 10f, 90f),
+          end,
+        ),
+      )
+    assertNotEquals(0, bitmap.getColor(10, 10))
+    assertNotEquals(0, bitmap.getColor(55, 75))
+    assertEquals(0, bitmap.getColor(5, 75))
   }
 
   private fun lit(value: Float) = RcFloatWord.literal(value)

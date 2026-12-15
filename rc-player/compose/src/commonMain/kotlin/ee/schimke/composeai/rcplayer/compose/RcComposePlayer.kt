@@ -6792,19 +6792,53 @@ private fun rcUnrootedCanvasOperations(node: RcLinkedNode.Container): RcLinkedNo
 }
 
 /**
- * A component's content: its `LayoutComponentContent` wrappers flattened into their operations and
- * child components, and the child components it holds directly. The modifiers have painted, and the
- * `CanvasOperations` block is drawn around the content, not in it.
+ * A component's content, in wire order: the operations it holds that are not modifiers (so a
+ * `CanvasContent` met on its own is all content), its `LayoutComponentContent` wrappers flattened
+ * into their operations and child components, and the child components it holds directly. The
+ * modifiers have painted, and the `CanvasOperations` block is drawn around the content, not in it.
  */
 private fun rcUnrootedContent(node: RcLinkedNode.Container): List<RcLinkedNode> =
   node.children.flatMap { child ->
     when {
-      child !is RcLinkedNode.Container -> emptyList()
+      child is RcLinkedNode.Operation ->
+        if (child.operation.opcode in UNROOTED_MODIFIER_OPCODES) emptyList() else listOf(child)
+      child !is RcLinkedNode.Container -> listOf(child)
       child.operation is RcLayoutContent -> child.children.filterNot { it.isCanvasOperations() }
       child.isCanvasOperations() -> emptyList()
       else -> listOf(child)
     }
   }
+
+/**
+ * The modifiers AndroidX keeps in `ComponentModifiers`: they paint before the content, not in it.
+ */
+private val UNROOTED_MODIFIER_OPCODES =
+  setOf(
+    RcOpcodes.MODIFIER_WIDTH,
+    RcOpcodes.MODIFIER_HEIGHT,
+    RcOpcodes.MODIFIER_PADDING,
+    RcOpcodes.MODIFIER_CLIP_RECT,
+    RcOpcodes.MODIFIER_ROUNDED_CLIP_RECT,
+    RcOpcodes.MODIFIER_BACKGROUND,
+    RcOpcodes.MODIFIER_BORDER,
+    RcOpcodes.MODIFIER_OFFSET,
+    RcOpcodes.MODIFIER_ZINDEX,
+    RcOpcodes.MODIFIER_WIDTH_IN,
+    RcOpcodes.MODIFIER_HEIGHT_IN,
+    RcOpcodes.MODIFIER_DIMENSION_CONSTRAINTS,
+    RcOpcodes.MODIFIER_COLLAPSIBLE_PRIORITY,
+    RcOpcodes.MODIFIER_ALIGN_BY,
+    RcOpcodes.MODIFIER_CLICK,
+    RcOpcodes.MODIFIER_MULTI_CLICK,
+    RcOpcodes.MODIFIER_TOUCH_DOWN,
+    RcOpcodes.MODIFIER_TOUCH_UP,
+    RcOpcodes.MODIFIER_TOUCH_CANCEL,
+    RcOpcodes.MODIFIER_RIPPLE,
+    RcOpcodes.MODIFIER_MARQUEE,
+    RcOpcodes.MODIFIER_SCROLL,
+    RcOpcodes.MODIFIER_VISIBILITY,
+    RcOpcodes.MODIFIER_GRAPHICS_LAYER,
+  )
 
 /**
  * `ImageLayout.paintingComponent`: the bitmap scaled into the component's padded size by AndroidX's
