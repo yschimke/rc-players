@@ -178,7 +178,14 @@ impl HeadlessConformanceRunner {
                 .is_ok()
         {
             self.loaded_fonts.insert(path);
-            self.ahem_family = Some("Ahem".to_string());
+            // The corpus font was renamed Ahem -> RcTestBlock upstream; the family name follows the
+            // file, so an older corpus still resolves.
+            let family = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| *s == "RcTestBlock")
+                .unwrap_or("Ahem");
+            self.ahem_family = Some(family.to_string());
         }
     }
 
