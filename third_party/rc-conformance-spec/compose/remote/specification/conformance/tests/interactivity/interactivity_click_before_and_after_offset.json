@@ -1,0 +1,93 @@
+{
+  "name": "interactivity_click_before_and_after_offset",
+  "category": "interactivity",
+  "description": "Modifier order sensitivity for compositional hit testing: onClick after offset(50,20) hit-tests at the shifted frame, while onClick before offset(50,20) hit-tests at the un-offset frame",
+  "parameters": {
+    "width": 300,
+    "height": 300
+  },
+  "document": {
+    "header": {
+      "apiLevel": 7,
+      "width": 300,
+      "height": 300
+    },
+    "resources": {
+      "variables": [
+        {
+          "name": "hit_after",
+          "value": 0,
+          "export": true
+        },
+        {
+          "name": "hit_before",
+          "value": 0,
+          "export": true
+        }
+      ]
+    },
+    "root": [
+      {
+        "column": {
+          "modifiers": [
+            "fillMaxSize"
+          ],
+          "children": [
+            {
+              "box": {
+                "modifiers": [
+                  {
+                    "offset": [
+                      50,
+                      20
+                    ]
+                  },
+                  {
+                    "size": [
+                      100,
+                      60
+                    ]
+                  },
+                  {
+                    "onClick": {
+                      "type": "valueFloatExpressionChange",
+                      "target": "@hit_after",
+                      "expression": "hit_after + 1"
+                    }
+                  }
+                ],
+                "content": []
+              }
+            },
+            {
+              "box": {
+                "modifiers": [
+                  {
+                    "size": [
+                      100,
+                      60
+                    ]
+                  },
+                  {
+                    "onClick": {
+                      "type": "valueFloatExpressionChange",
+                      "target": "@hit_before",
+                      "expression": "hit_before + 1"
+                    }
+                  },
+                  {
+                    "offset": [
+                      50,
+                      20
+                    ]
+                  }
+                ],
+                "content": []
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

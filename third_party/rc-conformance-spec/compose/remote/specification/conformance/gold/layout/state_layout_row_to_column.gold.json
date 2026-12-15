@@ -144,8 +144,8 @@
           "width": 60,
           "height": 40,
           "depth": 4,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -11,
@@ -155,8 +155,8 @@
           "width": 60,
           "height": 40,
           "depth": 4,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -10,
@@ -166,8 +166,8 @@
           "width": 60,
           "height": 40,
           "depth": 4,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -8,
@@ -400,8 +400,8 @@
           "width": 80,
           "height": 40,
           "depth": 4,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -16,
@@ -411,8 +411,8 @@
           "width": 80,
           "height": 40,
           "depth": 4,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -15,
@@ -422,8 +422,8 @@
           "width": 80,
           "height": 40,
           "depth": 4,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -13,
@@ -700,8 +700,8 @@
           "width": 80,
           "height": 40,
           "depth": 4,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -16,
@@ -711,8 +711,8 @@
           "width": 80,
           "height": 40,
           "depth": 4,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -15,
@@ -722,8 +722,8 @@
           "width": 80,
           "height": 40,
           "depth": 4,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -13,

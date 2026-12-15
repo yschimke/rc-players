@@ -290,8 +290,8 @@
           "width": 260,
           "height": 44,
           "depth": 4,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -10,
@@ -301,8 +301,8 @@
           "width": 260,
           "height": 76,
           "depth": 4,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -8,
@@ -480,8 +480,8 @@
           "width": 260,
           "height": 44,
           "depth": 4,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -10,
@@ -491,8 +491,8 @@
           "width": 260,
           "height": 76,
           "depth": 4,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -8,

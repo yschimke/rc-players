@@ -23,40 +23,40 @@
       "id": "act_0",
       "kind": "click",
       "label": "outside right",
-      "x": 120,
-      "y": 30,
+      "x": 160,
+      "y": 80,
       "repaint": false
     },
     {
       "id": "act_1",
       "kind": "click",
       "label": "outside bottom",
-      "x": 50,
-      "y": 80,
+      "x": 100,
+      "y": 120,
       "repaint": false
     },
     {
       "id": "act_2",
       "kind": "click",
       "label": "outside left",
-      "x": -10,
-      "y": 30,
+      "x": 40,
+      "y": 80,
       "repaint": false
     },
     {
       "id": "act_3",
       "kind": "click",
-      "label": "outside top",
+      "label": "outside top (un-offset origin)",
       "x": 50,
-      "y": -10,
+      "y": 30,
       "repaint": false
     },
     {
       "id": "act_4",
       "kind": "click",
-      "label": "inside center",
-      "x": 50,
-      "y": 30,
+      "label": "inside offset center",
+      "x": 100,
+      "y": 80,
       "repaint": false
     }
   ],
@@ -131,38 +131,38 @@
   },
   "interactions": [
     {
-      "x": 120,
-      "y": 30,
+      "x": 160,
+      "y": 80,
       "expectedHandled": false,
       "note": "outside right",
       "type": "click"
     },
     {
-      "x": 50,
-      "y": 80,
+      "x": 100,
+      "y": 120,
       "expectedHandled": false,
       "note": "outside bottom",
       "type": "click"
     },
     {
-      "x": -10,
-      "y": 30,
+      "x": 40,
+      "y": 80,
       "expectedHandled": false,
       "note": "outside left",
       "type": "click"
     },
     {
       "x": 50,
-      "y": -10,
+      "y": 30,
       "expectedHandled": false,
-      "note": "outside top",
+      "note": "outside top (un-offset origin)",
       "type": "click"
     },
     {
-      "x": 50,
-      "y": 30,
+      "x": 100,
+      "y": 80,
       "expectedHandled": true,
-      "note": "inside center",
+      "note": "inside offset center",
       "type": "click"
     }
   ]

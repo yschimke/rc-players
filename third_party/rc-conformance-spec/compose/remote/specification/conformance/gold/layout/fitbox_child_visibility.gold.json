@@ -61,13 +61,13 @@
         {
           "id": -5,
           "kind": "BoxLayout",
-          "x": 60,
-          "y": 35,
+          "x": 0,
+          "y": 0,
           "width": 80,
           "height": 80,
           "depth": 2,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -3,
@@ -77,8 +77,8 @@
           "width": 200,
           "height": 150,
           "depth": 1,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -2,
@@ -101,13 +101,13 @@
         {
           "id": -5,
           "kind": "BoxLayout",
-          "x": 160,
-          "y": 110,
+          "x": 0,
+          "y": 0,
           "width": 80,
           "height": 80,
           "depth": 2,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -3,
@@ -117,8 +117,8 @@
           "width": 400,
           "height": 300,
           "depth": 1,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -2,
@@ -141,13 +141,13 @@
         {
           "id": -5,
           "kind": "BoxLayout",
-          "x": 60,
-          "y": 35,
+          "x": 0,
+          "y": 0,
           "width": 80,
           "height": 80,
           "depth": 2,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -3,
@@ -157,8 +157,8 @@
           "width": 200,
           "height": 150,
           "depth": 1,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -2,

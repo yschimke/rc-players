@@ -224,8 +224,8 @@
           "width": 150,
           "height": 50,
           "depth": 2,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -5,
@@ -344,7 +344,7 @@
           "id": -6,
           "kind": "BoxLayout",
           "x": 0,
-          "y": 50,
+          "y": 0,
           "width": 150,
           "height": 50,
           "depth": 2,

@@ -1,0 +1,94 @@
+{
+  "name": "text_anchored_variable_pan",
+  "category": "canvas",
+  "description": "DRAW_TEXT_ANCHOR (133): literal NaN panY must leave baseline y untouched while variable-backed panY IDs resolve from context and shift baseline y across -1/0/+1",
+  "parameters": {
+    "width": 400,
+    "height": 400
+  },
+  "document": {
+    "header": {
+      "width": 400,
+      "height": 400,
+      "profiles": 513
+    },
+    "resources": {
+      "floats": [
+        {
+          "id": 50,
+          "value": -1
+        },
+        {
+          "id": 51,
+          "value": 0
+        },
+        {
+          "id": 52,
+          "value": 1
+        }
+      ]
+    },
+    "root": [
+      {
+        "canvas": {
+          "modifiers": [
+            "fillMaxSize"
+          ],
+          "commands": [
+            {
+              "paint": {
+                "ops": [
+                  {
+                    "color": "#38bdf8"
+                  },
+                  {
+                    "style": "fill"
+                  },
+                  {
+                    "textSize": 24
+                  }
+                ]
+              }
+            },
+            {
+              "drawTextAnchored": {
+                "text": "Anchor",
+                "x": 200,
+                "y": 200,
+                "panX": 0,
+                "panY": "NaN"
+              }
+            },
+            {
+              "drawTextAnchored": {
+                "text": "Anchor",
+                "x": 200,
+                "y": 200,
+                "panX": 0,
+                "panY": "@50"
+              }
+            },
+            {
+              "drawTextAnchored": {
+                "text": "Anchor",
+                "x": 200,
+                "y": 200,
+                "panX": 0,
+                "panY": "@51"
+              }
+            },
+            {
+              "drawTextAnchored": {
+                "text": "Anchor",
+                "x": 200,
+                "y": 200,
+                "panX": 0,
+                "panY": "@52"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

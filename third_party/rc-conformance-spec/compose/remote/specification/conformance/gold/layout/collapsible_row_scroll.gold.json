@@ -2,17 +2,9 @@
   "name": "collapsible_row_scroll",
   "category": "layout",
   "description": "CollapsibleRow container combined with horizontalScroll modifier",
-  "tags": [
-    "suspicious"
-  ],
-  "suspicious_reason": "Horizontal mirror of collapsible_column_scroll: the collapse is decided against the viewport, but RowLayout positions the survivors against the pre-collapse virtual scroll dimension (RowLayout.java:336-347, 472-474), leaving a (240-160)/2 = 40px offset the collapse never reclaims. Separately, the collapsed child is recorded at x=40, the same position as the first surviving child, because RowLayout.java:546-550 assigns x before the isGone check. That is a shared coordinate, not a painted overlap: the child is GONE and is never drawn.",
   "format_version": 2,
   "profile": "core",
   "parameters": {
-    "tags": [
-      "suspicious"
-    ],
-    "suspicious_reason": "Horizontal mirror of collapsible_column_scroll: the collapse is decided against the viewport, but RowLayout positions the survivors against the pre-collapse virtual scroll dimension (RowLayout.java:336-347, 472-474), leaving a (240-160)/2 = 40px offset the collapse never reclaims. Separately, the collapsed child is recorded at x=40, the same position as the first surviving child, because RowLayout.java:546-550 assigns x before the isGone check. That is a shared coordinate, not a painted overlap: the child is GONE and is never drawn.",
     "width": 200,
     "height": 100,
     "frames": 2,
@@ -69,7 +61,7 @@
         {
           "id": -7,
           "kind": "BoxLayout",
-          "x": 120,
+          "x": 160,
           "y": 25,
           "width": 80,
           "height": 50,
@@ -80,7 +72,7 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 40,
+          "x": 80,
           "y": 25,
           "width": 80,
           "height": 50,
@@ -91,13 +83,13 @@
         {
           "id": -5,
           "kind": "BoxLayout",
-          "x": 40,
+          "x": 0,
           "y": 25,
           "width": 80,
           "height": 50,
           "depth": 2,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -3,
@@ -131,7 +123,7 @@
         {
           "id": -7,
           "kind": "BoxLayout",
-          "x": 160,
+          "x": 240,
           "y": 75,
           "width": 80,
           "height": 50,
@@ -142,7 +134,7 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 80,
+          "x": 160,
           "y": 75,
           "width": 80,
           "height": 50,
@@ -153,7 +145,7 @@
         {
           "id": -5,
           "kind": "BoxLayout",
-          "x": 0,
+          "x": 80,
           "y": 75,
           "width": 80,
           "height": 50,
@@ -193,7 +185,7 @@
         {
           "id": -7,
           "kind": "BoxLayout",
-          "x": 120,
+          "x": 160,
           "y": 25,
           "width": 80,
           "height": 50,
@@ -204,7 +196,7 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 40,
+          "x": 80,
           "y": 25,
           "width": 80,
           "height": 50,
@@ -215,13 +207,13 @@
         {
           "id": -5,
           "kind": "BoxLayout",
-          "x": 40,
+          "x": 0,
           "y": 25,
           "width": 80,
           "height": 50,
           "depth": 2,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -3,

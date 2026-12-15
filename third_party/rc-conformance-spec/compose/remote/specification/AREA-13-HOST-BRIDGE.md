@@ -10,7 +10,7 @@
 
 A RemoteCompose document does not operate in isolation; it lives within an embedding **Host Application** (e.g., an Android Activity, a system widget host, or a Compose surface). 
 
-The Host Application Communication Bridge governs bidirectional data flow between the player runtime and the hosting environment:
+The Host Application Communication Bridge manages bidirectional data flow between the player runtime and the hosting environment:
 * **Outbound**: Delivering user clicks, actions, and custom events to host listeners.
 * **Inbound**: Injecting application data, system properties, and dynamic overrides into the document via `setUserLocal*` and `setSystemLocal*` APIs.
 * **Extensibility**: Providing custom execution hooks through `CustomContext` / `setCustomSupport`.

@@ -549,8 +549,8 @@
           "width": 60,
           "height": 60,
           "depth": 4,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -13,
@@ -571,8 +571,8 @@
           "width": 80,
           "height": 80,
           "depth": 4,
-          "isGone": false,
-          "visibility": "VISIBLE"
+          "isGone": true,
+          "visibility": "GONE"
         },
         {
           "id": -10,

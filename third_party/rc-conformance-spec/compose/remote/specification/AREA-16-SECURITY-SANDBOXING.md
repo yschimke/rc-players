@@ -18,7 +18,7 @@ The player runtime operates as a secure execution sandbox. It must treat incomin
 
 A conforming player must enforce the following hard resource boundaries:
 
-| Resource Metric | Constant | Default Ceiling | Enforcement Action on Breach |
+| Resource Metric | Constant | Default Ceiling | Enforcement Action When Exceeded |
 | :--- | :--- | :--- | :--- |
 | **Max Operations per Frame** | `MAX_OP_COUNT` | `20,000` | Aborts current frame execution; logs warning; resumes on next frame. |
 | **Default Buffer Size** | `BUFFER_SIZE` | `1,048,576 bytes` (1 MB) | Initial buffer allocation size. |

@@ -1,7 +1,7 @@
 {
   "name": "text_on_circle_stream_alignment",
   "category": "canvas",
-  "description": "DRAW_TEXT_ON_CIRCLE (57) is unimplemented in both engines (TS parses it into a stub, Java throws on paint). This pins the honest contract: the op consumes exactly its 27 bytes, draws nothing, and the following text-on-path run is unaffected",
+  "description": "DRAW_TEXT_ON_CIRCLE (57) stream-alignment check using canonical class name DrawTextOnCircle: the op consumes exactly its 27 bytes and the following text-on-path run (\"OK\") is unaffected. AndroidPaintContext and RcPlayer implement rendering, while the opcode currently lives in Operations.getAllKnownOperations rather than PROFILE_ANDROIDX_OPS",
   "parameters": {
     "width": 400,
     "height": 400
@@ -73,5 +73,5 @@
       }
     ]
   },
-  "known_unimplemented": "DrawTextOnCircle throws UnsupportedOperationException in the Java reference, so there is no reference behaviour to assert against"
+  "known_unimplemented": "DRAW_TEXT_ON_CIRCLE (57) is registered in Operations.getAllKnownOperations rather than PROFILE_ANDROIDX_OPS / PROFILE_ANDROIDX_EXPERIMENTAL_OPS; this gold checks stream alignment and counts only the trailing DrawTextOnPath (\"OK\") glyphs"
 }

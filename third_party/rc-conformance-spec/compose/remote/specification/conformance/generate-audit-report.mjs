@@ -53,6 +53,8 @@ mkdirSync(dirname(outputFile), { recursive: true });
 // Forward slashes: this is a URL, not a filesystem path.
 const TESTS_HREF = (relative(dirname(outputFile), join(SPEC_DIR, "tests")) || "tests")
     .split(/[\\/]/).join("/");
+const GOLD_HREF = (relative(dirname(outputFile), join(SPEC_DIR, "gold")) || "gold")
+    .split(/[\\/]/).join("/");
 
 const rawData = readFileSync(resultsFile, "utf8");
 const report = JSON.parse(rawData);
@@ -129,8 +131,14 @@ function testDocument(res, category) {
         try {
             doc = JSON.parse(readFileSync(join(SPEC_DIR, "tests", category, `${res.name}.json`), "utf8"));
         } catch {
-            // Not every result has a file under the category it reports; fall back to the stub
-            // rather than losing the card.
+            // Not every result has a file under the category it reports (e.g. lean_oracles are
+            // generated directly into gold/ from lean_compositional_oracles.txt); fall back to a
+            // compact summary of the gold specification without the raw binary payload.
+            const gold = goldFor(res);
+            if (gold) {
+                const { document_base64: _b64, ...rest } = gold;
+                doc = rest;
+            }
         }
         TEST_DOC_CACHE.set(key, doc);
     }
@@ -141,10 +149,10 @@ function testDocument(res, category) {
 // This file used to keep a duplicate list, which went stale whenever a tag was corrected.
 
 // Multi-subsystem categorization
-const layoutResults = report.results.filter(r => 
-    (r.category === 'layout' || !r.category) &&
-    !r.suspicious && 
-    r.status !== "SUSPICIOUS" && 
+const layoutResults = report.results.filter(r =>
+    (r.category === 'layout' || r.category === 'lean_oracles' || !r.category) &&
+    !r.suspicious &&
+    r.status !== "SUSPICIOUS" &&
     !(r.tags && r.tags.includes("suspicious"))
 );
 
@@ -494,9 +502,9 @@ const RC_AREAS = [
     {
         name: "CoreText & Typography",
         category: "Typography",
-        desc: "Deterministic text bounds, multiline wrapping, text alignment (start/center/end), maxLines, overflow ellipsis, and dynamic autoSize font scaling with W3C Ahem test font.",
+        desc: "Deterministic text bounds, multiline wrapping, text alignment (start/center/end), maxLines, overflow ellipsis, and dynamic autoSize font scaling with the RcTestBlock 1em-square test font.",
         tests: ["core_text_simple", "core_text_multiline_wrap", "core_text_alignment", "core_text_overflow_ellipsis", "core_text_autosize_basic", "core_text_autosize_height_driven", "core_text_autosize_max_clamped", "core_text_autosize_min_clamped", "core_text_autosize_multiline"],
-        gaps: "None. Single-line, multiline wrapping, alignment, ellipsis truncation, and dynamic autosize font scaling conform to reference using W3C Ahem metrics."
+        gaps: "None. Single-line, multiline wrapping, alignment, ellipsis truncation, and dynamic autosize font scaling conform to reference using RcTestBlock 1em-square metrics."
     },
     {
         name: "Dynamic Viewport & Reflow",
@@ -518,6 +526,13 @@ const RC_AREAS = [
         desc: "Pointer touch down, multi-step drag gestures, click events, and velocity fling handling on scroll and interactive containers.",
         tests: ["interaction_click_button", "interaction_scroll_column", "interaction_scroll_row", "interaction_touch_drag_sequence", "interaction_swipe_scroll_decay"],
         gaps: "StateLayout reactive page switching requires dynamic re-measure upon variable mutation in the player."
+    },
+    {
+        name: "Lean 4 Compositional Oracles",
+        category: "Formal Verification",
+        desc: "Formally verified Lean 4 compositional layout oracle batches (2,100 vectors across 19 categories: measure, animation retargeting, presence/visibility transitions, flow, collapsible, scroll, weights, intrinsic sizing, modifiers).",
+        tests: layoutResults.filter(r => r.category === "lean_oracles").map(r => r.name),
+        gaps: "None. Formally verified Lean 4 compositional layout, animation, and visibility transition oracles."
     }
 ];
 
@@ -2109,7 +2124,7 @@ function vizPanel(title, colour, body) {
  *     player's own output under a "Diff" heading, which reads as "these pixels are wrong"
  *     when in fact nothing was compared at all.
  *  2. A test with no baseline still shows what the player drew. Hiding the whole block left
- *     entire subsystems -- expressions, loom, textpath -- with no visual evidence whatsoever,
+ *     entire subsystems -- expressions, loom, textpath -- with no visual evidence at all,
  *     and silently implied they had nothing to show.
  *
  * Metrics read "n/a" rather than 0 when no comparison happened, because a defaulted zero is
@@ -2336,7 +2351,7 @@ function generateSubsystemGenericCardsHtml(tests, categoryKey, title, badgeColor
           <div style="margin-top: 14px; background: rgba(15, 23, 42, 0.6); border: 1px solid var(--surface-border); border-radius: 8px; padding: 12px 16px;">
             <div style="font-size: 13px; font-weight: 700; color: #f1f5f9; margin-bottom: 6px;">Conformance Verification</div>
             <div style="font-size: 12.5px; color: var(--text-muted); line-height: 1.5;">
-              ${isPass ? `✔ All specification assertions evaluated with zero discrepancies against canonical byte buffer.` : `✘ Discrepancies detected: ${res.diffs.map(d => d.message).join('; ')}`}
+              ${isPass ? `✔ All specification assertions evaluated with zero discrepancies against canonical byte buffer.` : `✘ Discrepancies detected: ${(res.diffs || []).map(d => d.message || JSON.stringify(d)).join('; ')}`}
             </div>
           </div>
         </div>
@@ -2391,7 +2406,7 @@ const html = `<!DOCTYPE html>
   <title>RemoteCompose Layout Conformance Audit</title>
   <style>
     @font-face {
-      font-family: 'Ahem';
+      font-family: 'RcTestBlock';
       src: url('data:font/truetype;charset=utf-8;base64,${AHEM_FONT_BASE64}') format('truetype');
       font-weight: normal;
       font-style: normal;
@@ -3553,7 +3568,7 @@ const html = `<!DOCTYPE html>
     <header>
       <h1>RemoteCompose Conformance Audit</h1>
       <div class="subtitle">
-        Comprehensive conformance suite comparing player evaluation against Android reference binaries across all 18 subsystems: Layout, Expressions, Particles, Wire Protocol, Loom Macro Engine, 2D Canvas (including Text on Path &amp; Anchoring), Shaders &amp; AGSL, Clock &amp; Time, Interactivity, Text Operations, Color Theme, Data Operations, Path Operations, Semantics &amp; Accessibility, Autonomous Scheduling, Conditional Branching, Matrix Expressions, and Animation Specifications.
+        Comprehensive conformance suite comparing player evaluation against Android reference binaries across all 18 subsystems: Layout (including Lean 4 Compositional Oracles), Expressions, Particles, Wire Protocol, Loom Macro Engine, 2D Canvas (including Text on Path &amp; Anchoring), Shaders &amp; AGSL, Clock &amp; Time, Interactivity, Text Operations, Color Theme, Data Operations, Path Operations, Semantics &amp; Accessibility, Autonomous Scheduling, Conditional Branching, Matrix Expressions, and Animation Specifications.
       </div>
     </header>
 
@@ -4353,15 +4368,15 @@ const html = `<!DOCTYPE html>
     <div class="ahem-showcase-box" id="typography-showcase">
       <div class="ahem-showcase-header">
         <div class="ahem-showcase-title">
-          <span>🔤 W3C Ahem Test Font &amp; CoreText Typography Subsystem</span>
+          <span>🔤 RcTestBlock Test Font &amp; CoreText Typography Subsystem</span>
           <span class="badge badge-pass">100% Pass (9/9)</span>
         </div>
         <div style="font-size:12px; color:var(--text-muted); font-family:monospace;">
-          W3C WPT Standard Metric: 1em square, 0.8em ascent, 0.2em descent
+          1em-Square Test Metric: 1em square, 0.8em ascent, 0.2em descent
         </div>
       </div>
       <div class="ahem-showcase-desc">
-        RemoteCompose conforms to deterministic typography and text layout across the reference and player runtimes using the official <strong>W3C Ahem test font</strong>. Every glyph occupies an exact <code>1em &times; 1em</code> square with typographic baseline at <code>y + 0.8em</code> and descent at <code>y + 1.0em</code>. Single-line bounds, multiline wrapping, alignment (Start/Center/End), ellipsis truncation, and dynamic Autosize font scaling all pass 100%.
+        RemoteCompose conforms to deterministic typography and text layout across the reference and player runtimes using the corpus <strong>RcTestBlock test font</strong>. Every glyph occupies an exact <code>1em &times; 1em</code> square with typographic baseline at <code>y + 0.8em</code> and descent at <code>y + 1.0em</code>. Single-line bounds, multiline wrapping, alignment (Start/Center/End), ellipsis truncation, and dynamic Autosize font scaling all pass 100%.
       </div>
       <div class="ahem-interactive-dock">
         <div style="display:flex; align-items:center; gap:8px;">
@@ -4485,13 +4500,25 @@ const html = `<!DOCTYPE html>
 
         ${activeResults.map((res) => {
             const isPass = res.status === "PASS";
-            const docObj = testDocument(res, "layout");
+            const isLeanOracle = res.category === "lean_oracles";
+            const gold = goldFor(res);
+            const docObj = testDocument(res, res.category || "layout");
             const docJsonStr = JSON.stringify(docObj, null, 2);
             const hasAnimation = res.expectedFrames && res.expectedFrames.length > 1;
             const hasResize = res.expectedResizeSteps && res.expectedResizeSteps.length > 1;
             const hasInteractions = res.expectedInteractions && res.expectedInteractions.length > 1;
             const hasGoldImage = Boolean(res.goldImageBase64);
             const rmse = typeof res.rmse === "number" ? res.rmse : null;
+            const descText = res.description || gold?.description || "";
+            const vecMatch = isLeanOracle ? descText.match(/(\d+)\s+vectors?/i) : null;
+            const vectorCount = vecMatch ? parseInt(vecMatch[1], 10) : null;
+            const rawJsonHref = isLeanOracle
+                ? `${GOLD_HREF}/lean_oracles/${res.name}.gold.json`
+                : `${TESTS_HREF}/layout/${res.name}.json`;
+            const rawJsonLabel = isLeanOracle ? "📄 Gold JSON" : "📄 Raw JSON";
+            const rawJsonPathLabel = isLeanOracle
+                ? `gold/lean_oracles/${res.name}.gold.json`
+                : `tests/layout/${res.name}.json`;
             // See generateCanvasCardsHtml / rasterBadgeHtml: on layout cards the tree is the gate
             // and the raster is advisory.
 
@@ -4500,6 +4527,8 @@ const html = `<!DOCTYPE html>
                 <div class="test-header-left">
                   <span class="test-name">${res.name}</span>
                   <span class="badge ${isPass ? "badge-pass" : "badge-fail"}">${res.status}</span>
+                  ${isLeanOracle ? `<span class="badge" style="background: rgba(14, 165, 233, 0.15); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.35);">λ Lean 4 Oracle</span>` : ""}
+                  ${vectorCount ? `<span class="badge badge-warn">${vectorCount} Vectors</span>` : ""}
                   ${hasGoldImage ? `
                     ${rasterBadgeHtml(res)}
                     ${rmse === null ? "" : `<span class="badge" style="background: rgba(148,163,184,0.12); color: #94a3b8; border: 1px solid rgba(148,163,184,0.25);">RMSE ${rmse.toFixed(4)}</span>`}
@@ -4512,15 +4541,15 @@ const html = `<!DOCTYPE html>
                   <span style="font-size: 12.5px; color: var(--text-muted); margin-right: 6px;">${res.durationMs || 0}ms</span>
                   <button type="button" class="card-action-btn" onclick="toggleJsonCard('${res.name}')">{ } JSON Doc</button>
                   <a href="test-inspector.html?test=${res.name}" target="_blank" class="card-action-link" title="Open in dedicated interactive inspector">🔍 Inspector ↗</a>
-                  <a href="${TESTS_HREF}/layout/${res.name}.json" target="_blank" class="card-action-link" title="Open original JSON test specification">📄 Raw JSON</a>
+                  <a href="${rawJsonHref}" target="_blank" class="card-action-link" title="Open original JSON test specification">${rawJsonLabel}</a>
                 </div>
               </div>
-              <div class="test-desc">${res.description || ""}</div>
+              <div class="test-desc">${escapeHtml(descText)}</div>
 
               <!-- Collapsible JSON Document Viewer -->
               <div id="json-viewer-${res.name}" class="card-json-viewer" style="display: none;">
                 <div class="json-viewer-header">
-                  <span>RemoteCompose Document Specification: <code>tests/layout/${res.name}.json</code></span>
+                  <span>RemoteCompose Document Specification: <code>${rawJsonPathLabel}</code></span>
                   <button type="button" class="copy-small-btn" onclick="copyCardJson('${res.name}')">📋 Copy</button>
                 </div>
                 <pre id="json-pre-${res.name}"><code>${escapeHtml(docJsonStr)}</code></pre>
@@ -4538,7 +4567,7 @@ const html = `<!DOCTYPE html>
                     return `
                       <div class="typography-card">
                         <div class="typography-card-header">
-                          <span class="typography-badge">🔤 W3C Ahem Test Font</span>
+                          <span class="typography-badge">🔤 RcTestBlock Test Font</span>
                           <span class="typography-mode-badge">${ti.autosize ? 'Dynamic Autosize' : 'Fixed Font Size'}</span>
                         </div>
                         <div class="typography-metrics-grid">
@@ -4558,6 +4587,10 @@ const html = `<!DOCTYPE html>
                   })()}
                   ${(() => {
                     const treeDiffs = (res.diffs || []).filter((d) => d.probe !== "raster");
+                    const tolVal = res.parameters?.tolerance ?? gold?.parameters?.tolerance ?? 0.5;
+                    const passSummary = isLeanOracle
+                        ? `✔ All Lean 4 compositional oracle checks${vectorCount ? ` (${vectorCount} vectors)` : ""} passed within ${tolVal}px tolerance.`
+                        : `✔ All ${res.componentCount || 0} components layout within ${tolVal}px tolerance of reference gold.`;
                     return treeDiffs.length > 0 ? `
                     <table class="diff-table">
                       <thead>
@@ -4570,7 +4603,7 @@ const html = `<!DOCTYPE html>
                         </tr>
                       </thead>
                       <tbody>
-                        ${treeDiffs.map((d) => {
+                        ${treeDiffs.slice(0, 100).map((d) => {
                           const isGoneDiff = d.property === 'isGone' || d.property === 'visibility';
                           const expStr = d.expected !== undefined ? (isGoneDiff ? d.expected : d.expected + (typeof d.expected === 'number' ? 'px' : '')) : '—';
                           const actStr = d.actual !== undefined ? (isGoneDiff ? d.actual : d.actual + (typeof d.actual === 'number' ? 'px' : '')) : '—';
@@ -4588,7 +4621,7 @@ const html = `<!DOCTYPE html>
                     </table>
                   ` : `
                     <div style="padding: 16px; background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.2); border-radius: 8px; color: var(--pass);">
-                      ✔ All ${res.componentCount || 0} components layout within 0.5px tolerance of reference gold.
+                      ${passSummary}
                     </div>
                   `;
                   })()}
@@ -5426,6 +5459,7 @@ const html = `<!DOCTYPE html>
       }
 
       function jumpToSubsystemTest(tabKey, testName) {
+        if (tabKey === 'lean_oracles') tabKey = 'layout';
         switchMainTab('tab-' + tabKey);
         if (tabKey === 'layout') {
           jumpToTest(testName);

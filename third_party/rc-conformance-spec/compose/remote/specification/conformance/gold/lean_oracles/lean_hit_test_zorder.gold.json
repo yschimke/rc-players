@@ -1,0 +1,676 @@
+{
+  "name": "lean_hit_test_zorder",
+  "category": "lean_oracles",
+  "description": "Lean 4 reverse z-index sibling hit-testing oracles (50 vectors).",
+  "format_version": 2,
+  "profile": "core",
+  "parameters": {
+    "width": 2000,
+    "height": 1000,
+    "tolerance": 0.02,
+    "density": 1
+  },
+  "harness": {
+    "text_metrics": "ahem"
+  },
+  "timeline": [
+    {
+      "id": "initial",
+      "kind": "paint",
+      "frames": 2
+    },
+    {
+      "id": "step_0",
+      "kind": "click",
+      "label": "hit_z_0",
+      "x": 55,
+      "y": 25
+    },
+    {
+      "id": "step_1",
+      "kind": "click",
+      "label": "hit_z_1",
+      "x": 235,
+      "y": 25
+    },
+    {
+      "id": "step_2",
+      "kind": "click",
+      "label": "hit_z_2",
+      "x": 475,
+      "y": 35
+    },
+    {
+      "id": "step_3",
+      "kind": "click",
+      "label": "hit_z_3",
+      "x": 655,
+      "y": 55
+    },
+    {
+      "id": "step_4",
+      "kind": "click",
+      "label": "hit_z_4",
+      "x": 855,
+      "y": 35
+    },
+    {
+      "id": "step_5",
+      "kind": "click",
+      "label": "hit_z_5",
+      "x": 1025,
+      "y": 55
+    },
+    {
+      "id": "step_6",
+      "kind": "click",
+      "label": "hit_z_6",
+      "x": 1275,
+      "y": 25
+    },
+    {
+      "id": "step_7",
+      "kind": "click",
+      "label": "hit_z_7",
+      "x": 1425,
+      "y": 15
+    },
+    {
+      "id": "step_8",
+      "kind": "click",
+      "label": "hit_z_8",
+      "x": 1675,
+      "y": 35
+    },
+    {
+      "id": "step_9",
+      "kind": "click",
+      "label": "hit_z_9",
+      "x": 1875,
+      "y": 15
+    },
+    {
+      "id": "step_10",
+      "kind": "click",
+      "label": "hit_z_10",
+      "x": 75,
+      "y": 215
+    },
+    {
+      "id": "step_11",
+      "kind": "click",
+      "label": "hit_z_11",
+      "x": 215,
+      "y": 215
+    },
+    {
+      "id": "step_12",
+      "kind": "click",
+      "label": "hit_z_12",
+      "x": 425,
+      "y": 255
+    },
+    {
+      "id": "step_13",
+      "kind": "click",
+      "label": "hit_z_13",
+      "x": 625,
+      "y": 215
+    },
+    {
+      "id": "step_14",
+      "kind": "click",
+      "label": "hit_z_14",
+      "x": 875,
+      "y": 215
+    },
+    {
+      "id": "step_15",
+      "kind": "click",
+      "label": "hit_z_15",
+      "x": 1015,
+      "y": 225
+    },
+    {
+      "id": "step_16",
+      "kind": "click",
+      "label": "hit_z_16",
+      "x": 1235,
+      "y": 225
+    },
+    {
+      "id": "step_17",
+      "kind": "click",
+      "label": "hit_z_17",
+      "x": 1455,
+      "y": 255
+    },
+    {
+      "id": "step_18",
+      "kind": "click",
+      "label": "hit_z_18",
+      "x": 1635,
+      "y": 235
+    },
+    {
+      "id": "step_19",
+      "kind": "click",
+      "label": "hit_z_19",
+      "x": 1835,
+      "y": 255
+    },
+    {
+      "id": "step_20",
+      "kind": "click",
+      "label": "hit_z_20",
+      "x": 15,
+      "y": 435
+    },
+    {
+      "id": "step_21",
+      "kind": "click",
+      "label": "hit_z_21",
+      "x": 235,
+      "y": 455
+    },
+    {
+      "id": "step_22",
+      "kind": "click",
+      "label": "hit_z_22",
+      "x": 475,
+      "y": 455
+    },
+    {
+      "id": "step_23",
+      "kind": "click",
+      "label": "hit_z_23",
+      "x": 675,
+      "y": 425
+    },
+    {
+      "id": "step_24",
+      "kind": "click",
+      "label": "hit_z_24",
+      "x": 875,
+      "y": 455
+    },
+    {
+      "id": "step_25",
+      "kind": "click",
+      "label": "hit_z_25",
+      "x": 1055,
+      "y": 425
+    },
+    {
+      "id": "step_26",
+      "kind": "click",
+      "label": "hit_z_26",
+      "x": 1275,
+      "y": 435
+    },
+    {
+      "id": "step_27",
+      "kind": "click",
+      "label": "hit_z_27",
+      "x": 1415,
+      "y": 435
+    },
+    {
+      "id": "step_28",
+      "kind": "click",
+      "label": "hit_z_28",
+      "x": 1625,
+      "y": 455
+    },
+    {
+      "id": "step_29",
+      "kind": "click",
+      "label": "hit_z_29",
+      "x": 1815,
+      "y": 415
+    },
+    {
+      "id": "step_30",
+      "kind": "click",
+      "label": "hit_z_30",
+      "x": 55,
+      "y": 625
+    },
+    {
+      "id": "step_31",
+      "kind": "click",
+      "label": "hit_z_31",
+      "x": 225,
+      "y": 625
+    },
+    {
+      "id": "step_32",
+      "kind": "click",
+      "label": "hit_z_32",
+      "x": 475,
+      "y": 635
+    },
+    {
+      "id": "step_33",
+      "kind": "click",
+      "label": "hit_z_33",
+      "x": 615,
+      "y": 655
+    },
+    {
+      "id": "step_34",
+      "kind": "click",
+      "label": "hit_z_34",
+      "x": 815,
+      "y": 655
+    },
+    {
+      "id": "step_35",
+      "kind": "click",
+      "label": "hit_z_35",
+      "x": 1025,
+      "y": 625
+    },
+    {
+      "id": "step_36",
+      "kind": "click",
+      "label": "hit_z_36",
+      "x": 1215,
+      "y": 625
+    },
+    {
+      "id": "step_37",
+      "kind": "click",
+      "label": "hit_z_37",
+      "x": 1475,
+      "y": 615
+    },
+    {
+      "id": "step_38",
+      "kind": "click",
+      "label": "hit_z_38",
+      "x": 1625,
+      "y": 625
+    },
+    {
+      "id": "step_39",
+      "kind": "click",
+      "label": "hit_z_39",
+      "x": 1835,
+      "y": 615
+    },
+    {
+      "id": "step_40",
+      "kind": "click",
+      "label": "hit_z_40",
+      "x": 25,
+      "y": 825
+    },
+    {
+      "id": "step_41",
+      "kind": "click",
+      "label": "hit_z_41",
+      "x": 225,
+      "y": 835
+    },
+    {
+      "id": "step_42",
+      "kind": "click",
+      "label": "hit_z_42",
+      "x": 455,
+      "y": 825
+    },
+    {
+      "id": "step_43",
+      "kind": "click",
+      "label": "hit_z_43",
+      "x": 615,
+      "y": 835
+    },
+    {
+      "id": "step_44",
+      "kind": "click",
+      "label": "hit_z_44",
+      "x": 835,
+      "y": 815
+    },
+    {
+      "id": "step_45",
+      "kind": "click",
+      "label": "hit_z_45",
+      "x": 1035,
+      "y": 835
+    },
+    {
+      "id": "step_46",
+      "kind": "click",
+      "label": "hit_z_46",
+      "x": 1215,
+      "y": 825
+    },
+    {
+      "id": "step_47",
+      "kind": "click",
+      "label": "hit_z_47",
+      "x": 1415,
+      "y": 835
+    },
+    {
+      "id": "step_48",
+      "kind": "click",
+      "label": "hit_z_48",
+      "x": 1655,
+      "y": 815
+    },
+    {
+      "id": "step_49",
+      "kind": "click",
+      "label": "hit_z_49",
+      "x": 1875,
+      "y": 855
+    }
+  ],
+  "checks": [
+    {
+      "at": "step_0",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 2
+    },
+    {
+      "at": "step_1",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 6
+    },
+    {
+      "at": "step_2",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    },
+    {
+      "at": "step_3",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_4",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 2
+    },
+    {
+      "at": "step_5",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_6",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_7",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_8",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 4
+    },
+    {
+      "at": "step_9",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 4
+    },
+    {
+      "at": "step_10",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_11",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_12",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    },
+    {
+      "at": "step_13",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    },
+    {
+      "at": "step_14",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    },
+    {
+      "at": "step_15",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    },
+    {
+      "at": "step_16",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_17",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 5
+    },
+    {
+      "at": "step_18",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 4
+    },
+    {
+      "at": "step_19",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 5
+    },
+    {
+      "at": "step_20",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 2
+    },
+    {
+      "at": "step_21",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    },
+    {
+      "at": "step_22",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 2
+    },
+    {
+      "at": "step_23",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 5
+    },
+    {
+      "at": "step_24",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 4
+    },
+    {
+      "at": "step_25",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 4
+    },
+    {
+      "at": "step_26",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_27",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_28",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    },
+    {
+      "at": "step_29",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_30",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 4
+    },
+    {
+      "at": "step_31",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_32",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 2
+    },
+    {
+      "at": "step_33",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_34",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 2
+    },
+    {
+      "at": "step_35",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_36",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 2
+    },
+    {
+      "at": "step_37",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 2
+    },
+    {
+      "at": "step_38",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 4
+    },
+    {
+      "at": "step_39",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_40",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_41",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 4
+    },
+    {
+      "at": "step_42",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 2
+    },
+    {
+      "at": "step_43",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    },
+    {
+      "at": "step_44",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_45",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    },
+    {
+      "at": "step_46",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_47",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_48",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 0
+    },
+    {
+      "at": "step_49",
+      "probe": "int",
+      "target": "hit_target",
+      "expect": 3
+    }
+  ],
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAUABQAEAAAH0AAGAAQAAAPoAA4ABAAAAgEAGwAEAAAAAQARAAQAAAAFiQAAAGQAAAAEAAAACmhpdF90YXJnZXSMAAAAZP////+MAAAAZQAAAAKMAAAAZgAAAADI/////sr////9/////wAAAAEAAAAEEAAAAABE+gAAQwAAAABEegAAyf////zK////+/////8AAAABAAAABBAAAAAARPoAAEMAAAAARHoAADvUAAAAZAAAAADWyf////rW1sr////5/////wAAAAEAAAAEOgAAAAAAAAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////+Mr////3/////wAAAAEAAAAEOkIgAAAAAAAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEJwAADfAAAAADvUAAAAZAAAAALWyf////bW1sr////1/////wAAAAEAAAAEOkIgAABB8AAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEIgAADfP4AAADvUAAAAZAAAAAPWyf////TW1sr////z/////wAAAAEAAAAEOkIgAABB8AAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEJwAADfvwAAADvUAAAAZAAAAATWyf////LW1sr////x/////wAAAAEAAAAEOkIgAABBoAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEJwAADfPwAAAMn////w1tbK////7/////8AAAABAAAABDpCIAAAAAAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCoAAA38AAAADTAAAAZTvUAAAAZAAAAAbWyf///+7W1tbWyv///+3/////AAAAAQAAAAQ6Q0gAAAAAAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn////syv///+v/////AAAAAQAAAAQ6AAAAAEHwAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQiAAAN8/AAAAO9QAAABkAAAAAtbJ////6tbWyv///+n/////AAAAAQAAAAQ6AAAAAEGgAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQiAAAN8AAAAAyf///+jW1sr////n/////wAAAAEAAAAEOkEgAABBIAAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEJwAADfAAAAADvUAAAAZAAAAATWyf///+bW1sr////l/////wAAAAEAAAAEOkEgAABBIAAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEKgAADfvwAAADvUAAAAZAAAAAXWyf///+TW1sr////j/////wAAAAEAAAAEOkGgAABBIAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEJwAADfP4AAADvUAAAAZAAAAAbWyf///+LW1tbWyv///+H/////AAAAAQAAAAQ6Q8gAAAAAAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn////gyv///9//////AAAAAQAAAAQ6QSAAAEEgAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQnAAAN9AoAAAO9QAAABkAAAAAtbJ////3tbWyv///93/////AAAAAQAAAAQQAAAAAEKgAABDAAAAAEIgAADfQKAAADvUAAAAZAAAAAPWyf///9zW1sr////b/////wAAAAEAAAAEOkEgAABBIAAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEJwAADfvwAAANMAAABmyf///9rW1sr////Z/////wAAAAEAAAAEOgAAAABBoAAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEKgAADfAAAAANMAAABlO9QAAABkAAAABdbJ////2NbWyv///9f/////AAAAAQAAAAQ6QaAAAEEgAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQqAAAN8AAAAAO9QAAABkAAAABtbJ////1tbW1tbK////1f////8AAAABAAAABDpEFgAAAAAAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///9TK////0/////8AAAABAAAABDpBoAAAAAAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCIAAA30AAAAA71AAAAGQAAAAC1sn////S1tbK////0f////8AAAABAAAABDpCIAAAQSAAAAAAAAAAAAAAEAAAAABCIAAAQwAAAABCIAAA3wAAAAA71AAAAGQAAAAD1sn////Q1tbK////z/////8AAAABAAAABDpBoAAAQfAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCcAAA3z+AAADTAAAAZTvUAAAAZAAAAATWyf///87W1tbWyv///83/////AAAAAQAAAAQ6REgAAAAAAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn////Myv///8v/////AAAAAQAAAAQ6AAAAAEHwAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQiAAAN9AAAAAO9QAAABkAAAAAtbJ////ytbWyv///8n/////AAAAAQAAAAQ6QSAAAEGgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQnAAAN8/AAAAO9QAAABkAAAAA9bJ////yNbWyv///8f/////AAAAAQAAAAQ6QaAAAEGgAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQiAAAN+/AAAAyf///8bW1sr////F/////wAAAAEAAAAEOkIgAABBoAAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEKgAADfAAAAADvUAAAAZAAAAAXWyf///8TW1sr////D/////wAAAAEAAAAEOkGgAABB8AAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEIgAADfwAAAANMAAABmO9QAAABkAAAABtbJ////wtbW1tbK////wf////8AAAABAAAABDpEegAAAAAAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///8DK////v/////8AAAABAAAABDoAAAAAQfAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCIAAA3z8AAADTAAAAZsn///++1tbK////vf////8AAAABAAAABDpBIAAAQfAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCoAAA3z6AAADTAAAAZTvUAAAAZAAAAAPWyf///7zW1sr///+7/////wAAAAEAAAAEOkIgAABBIAAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEJwAADfQKAAANMAAABmO9QAAABkAAAABNbJ////utbW1tbK////uf////8AAAABAAAABDpElgAAAAAAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///7jK////t/////8AAAABAAAABDpCIAAAAAAAAAAAAAAAAAAAEAAAAABCIAAAQwAAAABCcAAA3z8AAADJ////ttbWyv///7X/////AAAAAQAAAAQ6AAAAAEEgAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQqAAAN9AAAAAO9QAAABkAAAAA9bJ////tNbWyv///7P/////AAAAAQAAAAQ6QaAAAEEgAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQnAAAN9AAAAA0wAAAGU71AAAAGQAAAAE1sn///+y1tbW1sr///+x/////wAAAAEAAAAEOkSvAAAAAAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////sMr///+v/////wAAAAEAAAAEOkIgAABBoAAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEJwAADfAAAAANMAAABmO9QAAABkAAAAAtbJ////rtbWyv///63/////AAAAAQAAAAQ6QSAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQnAAAN8AAAAAyf///6zW1sr///+r/////wAAAAEAAAAEOkGgAABB8AAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEJwAADfPoAAADvUAAAAZAAAAATWyf///6rW1sr///+p/////wAAAAEAAAAEOkGgAABBoAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEKgAADfAAAAANMAAABmO9QAAABkAAAABdbJ////qNbWyv///6f/////AAAAAQAAAAQ6QiAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQnAAAN8AAAAA0wAAAGU71AAAAGQAAAAG1sn///+m1tbW1sr///+l/////wAAAAEAAAAEOkTIAAAAAAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////pMr///+j/////wAAAAEAAAAEEAAAAABCyAAAQwAAAABCIAAA30CgAADTAAAAZTvUAAAAZAAAAALWyf///6LW1sr///+h/////wAAAAEAAAAEOkGgAABBIAAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEKgAADfAAAAAMn///+g1tbK////n/////8AAAABAAAABDpCIAAAQSAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCIAAA3wAAAAA71AAAAGQAAAAE1sn///+e1tbW1sr///+d/////wAAAAEAAAAEOkThAAAAAAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////nMr///+b/////wAAAAEAAAAEOkGgAABB8AAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEIgAADfQKAAAMn///+a1tbK////mf////8AAAABAAAABDpCIAAAQSAAAAAAAAAAAAAAEAAAAABCIAAAQwAAAABCoAAA378AAADTAAAAZTvUAAAAZAAAAAPWyf///5jW1sr///+X/////wAAAAEAAAAEOkGgAABBIAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEKgAADfQAAAADvUAAAAZAAAAATWyf///5bW1sr///+V/////wAAAAEAAAAEOkEgAAAAAAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEKgAADfP4AAAMn///+U1tbW1sr///+T/////wAAAAEAAAAEOgAAAABDSAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////ksr///+R/////wAAAAEAAAAEEAAAAABCcAAAQwAAAABCIAAA38AAAAA71AAAAGQAAAAC1sn///+Q1tbK////j/////8AAAABAAAABDpBoAAAAAAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCIAAA3z+AAADTAAAAZTvUAAAAZAAAAAPWyf///47W1sr///+N/////wAAAAEAAAAEOkIgAABBoAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEKgAADfAAAAANMAAABmO9QAAABkAAAABNbJ////jNbW1tbK////i/////8AAAABAAAABDpDSAAAQ0gAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///4rK////if////8AAAABAAAABDpBIAAAAAAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCIAAA30AAAADTAAAAZjvUAAAAZAAAAALWyf///4jW1sr///+H/////wAAAAEAAAAEOkIgAABB8AAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEKgAADfPoAAANMAAABmyf///4bW1sr///+F/////wAAAAEAAAAEOgAAAABBoAAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEIgAADfQKAAAMn///+E1tbK////g/////8AAAABAAAABDpBIAAAAAAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCIAAA3wAAAADTAAAAZsn///+C1tbW1sr///+B/////wAAAAEAAAAEOkPIAABDSAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////gMr///9//////wAAAAEAAAAEOkIgAABBoAAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEIgAADfQAAAANMAAABlO9QAAABkAAAAAtbJ////ftbWyv///33/////AAAAAQAAAAQ6QSAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQnAAAN8/AAAAO9QAAABkAAAAA9bJ////fNbWyv///3v/////AAAAAQAAAAQQAAAAAEKgAABDAAAAAEIgAADfAAAAANMAAABmyf///3rW1tbWyv///3n/////AAAAAQAAAAQ6RBYAAENIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///94yv///3f/////AAAAAQAAAAQ6QiAAAEGgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQqAAAN8AAAAA0wAAAGU71AAAAGQAAAAC1sn///921tbK////df////8AAAABAAAABDpBoAAAQSAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCoAAA30AAAAA71AAAAGQAAAAD1sn///901tbW1sr///9z/////wAAAAEAAAAEOkRIAABDSAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////csr///9x/////wAAAAEAAAAEOkEgAABB8AAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEKgAADfP4AAADvUAAAAZAAAAALWyf///3DW1sr///9v/////wAAAAEAAAAEOkIgAAAAAAAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEJwAADfPoAAADvUAAAAZAAAAAPWyf///27W1tbWyv///23/////AAAAAQAAAAQ6RHoAAENIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///9syv///2v/////AAAAAQAAAAQ6AAAAAEGgAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQqAAAN+/AAAA0wAAAGY71AAAAGQAAAAC1sn///9q1tbK////af////8AAAABAAAABBAAAAAAQiAAAEMAAAAAQnAAAN9AAAAAO9QAAABkAAAAA9bJ////aNbWyv///2f/////AAAAAQAAAAQ6QiAAAEEgAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQnAAAN8AAAAAO9QAAABkAAAABNbJ////ZtbWyv///2X/////AAAAAQAAAAQ6QaAAAEGgAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQqAAAN/AAAAA0wAAAGXJ////ZNbWyv///2P/////AAAAAQAAAAQ6QSAAAEGgAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQiAAAN8AAAAAO9QAAABkAAAABtbJ////YtbW1tbK////Yf////8AAAABAAAABDpElgAAQ0gAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///2DK////X/////8AAAABAAAABDpBoAAAAAAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCIAAA30CgAADJ////XtbWyv///13/////AAAAAQAAAAQ6QiAAAAAAAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQnAAAN9AAAAA0wAAAGbJ////XNbW1tbK////W/////8AAAABAAAABDpErwAAQ0gAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///1rK////Wf////8AAAABAAAABDpBoAAAAAAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCcAAA30CgAADJ////WNbWyv///1f/////AAAAAQAAAAQQAAAAAEJwAABDAAAAAEJwAADfAAAAADvUAAAAZAAAAAPWyf///1bW1sr///9V/////wAAAAEAAAAEOgAAAABB8AAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEIgAADfQKAAANMAAABlO9QAAABkAAAABNbJ////VNbWyv///1P/////AAAAAQAAAAQ6QSAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQnAAAN9AoAAAO9QAAABkAAAABdbJ////UtbW1tbK////Uf////8AAAABAAAABDpEyAAAQ0gAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///1DK////T/////8AAAABAAAABDpBoAAAQSAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCIAAA3z6AAAA71AAAAGQAAAAC1sn///9O1tbK////Tf////8AAAABAAAABDoAAAAAQfAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCoAAA30AAAADTAAAAZcn///9M1tbK////S/////8AAAABAAAABDoAAAAAQaAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCcAAA3z6AAAA71AAAAGQAAAAE1sn///9K1tbW1sr///9J/////wAAAAEAAAAEOkThAABDSAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////SMr///9H/////wAAAAEAAAAEOgAAAABBIAAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEJwAADfAAAAANMAAABlO9QAAABkAAAAAtbJ////RtbWyv///0X/////AAAAAQAAAAQ6QiAAAEEgAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQiAAAN+/AAAA0wAAAGU71AAAAGQAAAAD1sn///9E1tbK////Q/////8AAAABAAAABBAAAAAAQsgAAEMAAAAAQnAAAN8/gAAAyf///0LW1sr///9B/////wAAAAEAAAAEOkGgAABB8AAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEIgAADfPwAAADvUAAAAZAAAAAXWyf///0DW1tbWyv///z//////AAAAAQAAAAQ6AAAAAEPIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///8+yv///z3/////AAAAAQAAAAQ6AAAAAEGgAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQiAAAN8AAAAAO9QAAABkAAAAAtbJ////PNbWyv///zv/////AAAAAQAAAAQ6QaAAAEEgAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQqAAAN8/gAAAO9QAAABkAAAAA9bJ////OtbWyv///zn/////AAAAAQAAAAQ6QSAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQqAAAN/AAAAA0wAAAGU71AAAAGQAAAAE1sn///841tbW1sr///83/////wAAAAEAAAAEOkNIAABDyAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////Nsr///81/////wAAAAEAAAAEEAAAAABCIAAAQwAAAABCIAAA3z6AAADTAAAAZjvUAAAAZAAAAALWyf///zTW1sr///8z/////wAAAAEAAAAEOkEgAABBIAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEKgAADfAAAAADvUAAAAZAAAAAPWyf///zLW1sr///8x/////wAAAAEAAAAEOkIgAABB8AAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEJwAADfvwAAADvUAAAAZAAAAATWyf///zDW1tbWyv///y//////AAAAAQAAAAQ6Q8gAAEPIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///8uyv///y3/////AAAAAQAAAAQ6AAAAAEGgAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQiAAAN8/AAAAO9QAAABkAAAAAtbJ////LNbWyv///yv/////AAAAAQAAAAQ6QaAAAEEgAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQiAAAN8AAAAA0wAAAGY71AAAAGQAAAAD1sn///8q1tbK////Kf////8AAAABAAAABDpBoAAAQfAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCoAAA30AAAADTAAAAZTvUAAAAZAAAAATWyf///yjW1sr///8n/////wAAAAEAAAAEOkIgAAAAAAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEJwAADfP4AAANMAAABlO9QAAABkAAAABdbJ////JtbW1tbK////Jf////8AAAABAAAABDpEFgAAQ8gAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///yTK////I/////8AAAABAAAABDpCIAAAQSAAAAAAAAAAAAAAEAAAAABCIAAAQwAAAABCIAAA3z8AAADJ////ItbWyv///yH/////AAAAAQAAAAQ6QaAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQiAAAN+/AAAAO9QAAABkAAAAA9bJ////INbWyv///x//////AAAAAQAAAAQ6AAAAAEGgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQiAAAN8+gAAAyf///x7W1sr///8d/////wAAAAEAAAAEEAAAAABCyAAAQwAAAABCoAAA30CgAAA71AAAAGQAAAAF1sn///8c1tbW1sr///8b/////wAAAAEAAAAEOkRIAABDyAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ////Gsr///8Z/////wAAAAEAAAAEOkEgAABBoAAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEIgAADfQKAAADvUAAAAZAAAAALWyf///xjW1sr///8X/////wAAAAEAAAAEOgAAAABBIAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEKgAADfwAAAADvUAAAAZAAAAAPWyf///xbW1sr///8V/////wAAAAEAAAAEOkIgAABB8AAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEIgAADfPwAAADvUAAAAZAAAAATWyf///xTW1tbWyv///xP/////AAAAAQAAAAQ6RHoAAEPIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///8Syv///xH/////AAAAAQAAAAQ6QSAAAEEgAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQqAAAN9AAAAAO9QAAABkAAAAAtbJ////ENbWyv///w//////AAAAAQAAAAQ6QSAAAEEgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQqAAAN+/AAAAO9QAAABkAAAAA9bJ////DtbWyv///w3/////AAAAAQAAAAQ6QiAAAEGgAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQiAAAN+/AAAAO9QAAABkAAAABNbJ////DNbWyv///wv/////AAAAAQAAAAQ6QSAAAAAAAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQqAAAN8/gAAAyf///wrW1sr///8J/////wAAAAEAAAAEOgAAAABBIAAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEJwAADfwAAAANMAAABmyf///wjW1tbWyv///wf/////AAAAAQAAAAQ6RJYAAEPIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///8Gyv///wX/////AAAAAQAAAAQ6QSAAAEGgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQqAAAN+/AAAA0wAAAGU71AAAAGQAAAAC1sn///8E1tbK////A/////8AAAABAAAABDoAAAAAQaAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCoAAA378AAADTAAAAZjvUAAAAZAAAAAPWyf///wLW1tbWyv///wH/////AAAAAQAAAAQ6RK8AAEPIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///8Ayv///v//////AAAAAQAAAAQ6QaAAAEEgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQiAAAN8/gAAAO9QAAABkAAAAAtbJ///+/tbWyv///v3/////AAAAAQAAAAQ6QSAAAEHwAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQiAAAN8/gAAA0wAAAGY71AAAAGQAAAAD1sn///781tbK///++/////8AAAABAAAABDpBoAAAAAAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCoAAA3wAAAAA71AAAAGQAAAAE1sn///761tbK///++f////8AAAABAAAABDpCIAAAAAAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCIAAA3z6AAAA71AAAAGQAAAAF1sn///741tbK///+9/////8AAAABAAAABBAAAAAAQsgAAEMAAAAAQqAAAN8AAAAAyf///vbW1tbWyv///vX/////AAAAAQAAAAQ6RMgAAEPIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///70yv///vP/////AAAAAQAAAAQQAAAAAEIgAABDAAAAAEJwAADfvwAAADvUAAAAZAAAAALWyf///vLW1sr///7x/////wAAAAEAAAAEOkGgAABBIAAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEJwAADfQAAAADvUAAAAZAAAAAPWyf///vDW1tbWyv///u//////AAAAAQAAAAQ6ROEAAEPIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///7uyv///u3/////AAAAAQAAAAQ6QiAAAEGgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQnAAAN8+gAAAyf///uzW1sr///7r/////wAAAAEAAAAEEAAAAABCIAAAQwAAAABCoAAA378AAADJ///+6tbWyv///un/////AAAAAQAAAAQ6QaAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQqAAAN8/AAAA0wAAAGY71AAAAGQAAAAE1sn///7o1tbK///+5/////8AAAABAAAABDpCIAAAAAAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCcAAA3z8AAADTAAAAZjvUAAAAZAAAAAXWyf///ubW1sr///7l/////wAAAAEAAAAEOkGgAABBoAAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEIgAADfvwAAADvUAAAAZAAAAAbWyf///uTW1tbWyv///uP/////AAAAAQAAAAQ6AAAAAEQWAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///7iyv///uH/////AAAAAQAAAAQ6QaAAAEGgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQnAAAN/AAAAAO9QAAABkAAAAAtbJ///+4NbWyv///t//////AAAAAQAAAAQ6QaAAAEGgAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQnAAAN8+gAAAyf///t7W1sr///7d/////wAAAAEAAAAEEAAAAABCoAAAQwAAAABCcAAA30AAAAA71AAAAGQAAAAE1sn///7c1tbW1sr///7b/////wAAAAEAAAAEOkNIAABEFgAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ///+2sr///7Z/////wAAAAEAAAAEOkEgAABB8AAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEKgAADfQKAAAMn///7Y1tbK///+1/////8AAAABAAAABDoAAAAAQSAAAAAAAAAAAAAAEAAAAABCIAAAQwAAAABCIAAA3wAAAADTAAAAZTvUAAAAZAAAAAPWyf///tbW1sr///7V/////wAAAAEAAAAEOkGgAABB8AAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEIgAADfAAAAANMAAABmO9QAAABkAAAABNbJ///+1NbW1tbK///+0/////8AAAABAAAABDpDyAAARBYAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///tLK///+0f////8AAAABAAAABDpCIAAAQSAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCIAAA38AAAAA71AAAAGQAAAAC1sn///7Q1tbK///+z/////8AAAABAAAABDpBIAAAQfAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCcAAA3wAAAAA71AAAAGQAAAAD1sn///7O1tbK///+zf////8AAAABAAAABDoAAAAAQaAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCoAAA30AAAADJ///+zNbW1tbK///+y/////8AAAABAAAABDpEFgAARBYAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///srK///+yf////8AAAABAAAABDpCIAAAQSAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCIAAA30CgAAA71AAAAGQAAAAC1sn///7I1tbK///+x/////8AAAABAAAABDpCIAAAAAAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCoAAA3z6AAAA71AAAAGQAAAAD1sn///7G1tbK///+xf////8AAAABAAAABDpBoAAAQfAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCcAAA3z+AAADJ///+xNbW1tbK///+w/////8AAAABAAAABDpESAAARBYAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///sLK///+wf////8AAAABAAAABDoAAAAAQSAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCoAAA38AAAAA71AAAAGQAAAAC1sn///7A1tbK///+v/////8AAAABAAAABDpBIAAAQfAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCIAAA3wAAAADJ///+vtbW1tbK///+vf////8AAAABAAAABDpEegAARBYAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///rzK///+u/////8AAAABAAAABDpBIAAAQfAAAAAAAAAAAAAAEAAAAABCIAAAQwAAAABCoAAA378AAADJ///+utbWyv///rn/////AAAAAQAAAAQ6QaAAAEHwAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQnAAAN8AAAAAO9QAAABkAAAAA9bJ///+uNbW1tbK///+t/////8AAAABAAAABDpElgAARBYAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///rbK///+tf////8AAAABAAAABBAAAAAAQiAAAEMAAAAAQiAAAN8/AAAAO9QAAABkAAAAAtbJ///+tNbWyv///rP/////AAAAAQAAAAQ6QiAAAAAAAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQnAAAN8AAAAAO9QAAABkAAAAA9bJ///+stbW1tbK///+sf////8AAAABAAAABDpErwAARBYAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///rDK///+r/////8AAAABAAAABDpCIAAAAAAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCIAAA378AAAA71AAAAGQAAAAC1sn///6u1tbK///+rf////8AAAABAAAABBAAAAAAQqAAAEMAAAAAQnAAAN/AAAAA0wAAAGY71AAAAGQAAAAD1sn///6s1tbK///+q/////8AAAABAAAABDoAAAAAQfAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCoAAA38AAAADTAAAAZjvUAAAAZAAAAATWyf///qrW1tbWyv///qn/////AAAAAQAAAAQ6RMgAAEQWAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///6oyv///qf/////AAAAAQAAAAQ6AAAAAEEgAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQiAAAN8+gAAAyf///qbW1sr///6l/////wAAAAEAAAAEOkEgAABB8AAAAAAAAAAAAAAQAAAAAEKgAABDAAAAAEJwAADfPoAAANMAAABmO9QAAABkAAAAA9bJ///+pNbWyv///qP/////AAAAAQAAAAQ6QaAAAEEgAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQiAAAN/AAAAAO9QAAABkAAAABNbJ///+otbWyv///qH/////AAAAAQAAAAQ6QaAAAEHwAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQiAAAN8AAAAAO9QAAABkAAAABdbJ///+oNbWyv///p//////AAAAAQAAAAQ6QSAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQnAAAN8+gAAAyf///p7W1tbWyv///p3/////AAAAAQAAAAQ6ROEAAEQWAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///6cyv///pv/////AAAAAQAAAAQ6QaAAAEGgAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQqAAAN8/gAAAyf///prW1sr///6Z/////wAAAAEAAAAEOgAAAABB8AAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEJwAADfPwAAADvUAAAAZAAAAAPWyf///pjW1sr///6X/////wAAAAEAAAAEOkGgAABBoAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEKgAADfvwAAANMAAABmO9QAAABkAAAABNbJ///+ltbWyv///pX/////AAAAAQAAAAQ6QiAAAAAAAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQqAAAN8/gAAAO9QAAABkAAAABdbJ///+lNbW1tbK///+k/////8AAAABAAAABDoAAAAAREgAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///pLK///+kf////8AAAABAAAABDpBIAAAQfAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCIAAA30CgAADTAAAAZsn///6Q1tbK///+j/////8AAAABAAAABDpBoAAAQfAAAAAAAAAAAAAAEAAAAABCyAAAQwAAAABCoAAA38AAAADJ///+jtbWyv///o3/////AAAAAQAAAAQ6AAAAAEHwAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQqAAAN8/gAAAO9QAAABkAAAABNbJ///+jNbW1tbK///+i/////8AAAABAAAABDpDSAAAREgAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///orK///+if////8AAAABAAAABDpBoAAAAAAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCoAAA30CgAADTAAAAZjvUAAAAZAAAAALWyf///ojW1sr///6H/////wAAAAEAAAAEOkEgAABB8AAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEIgAADfPoAAANMAAABlO9QAAABkAAAAA9bJ///+htbWyv///oX/////AAAAAQAAAAQ6QSAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQnAAAN8AAAAAO9QAAABkAAAABNbJ///+hNbW1tbK///+g/////8AAAABAAAABDpDyAAAREgAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///oLK///+gf////8AAAABAAAABBAAAAAAQsgAAEMAAAAAQiAAAN8AAAAAO9QAAABkAAAAAtbJ///+gNbWyv///n//////AAAAAQAAAAQQAAAAAEJwAABDAAAAAEIgAADfP4AAANMAAABmO9QAAABkAAAAA9bJ///+ftbW1tbK///+ff////8AAAABAAAABDpEFgAAREgAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///nzK///+e/////8AAAABAAAABDpBoAAAAAAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCcAAA38AAAAA71AAAAGQAAAAC1sn///561tbK///+ef////8AAAABAAAABDpBIAAAAAAAAAAAAAAAAAAAEAAAAABCIAAAQwAAAABCIAAA3wAAAAA71AAAAGQAAAAD1sn///541tbW1sr///53/////wAAAAEAAAAEOkRIAABESAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ///+dsr///51/////wAAAAEAAAAEOkEgAABB8AAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEJwAADfAAAAANMAAABlO9QAAABkAAAAAtbJ///+dNbWyv///nP/////AAAAAQAAAAQ6QaAAAEGgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQnAAAN+/AAAAO9QAAABkAAAAA9bJ///+ctbWyv///nH/////AAAAAQAAAAQ6QaAAAAAAAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQqAAAN8AAAAA0wAAAGbJ///+cNbW1tbK///+b/////8AAAABAAAABDpEegAAREgAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///m7K///+bf////8AAAABAAAABBAAAAAAQiAAAEMAAAAAQiAAAN8+gAAA0wAAAGU71AAAAGQAAAAC1sn///5s1tbK///+a/////8AAAABAAAABDpBoAAAQSAAAAAAAAAAAAAAEAAAAABCoAAAQwAAAABCoAAA378AAAA71AAAAGQAAAAD1sn///5q1tbK///+af////8AAAABAAAABDpBIAAAAAAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCcAAA3z+AAADJ///+aNbWyv///mf/////AAAAAQAAAAQ6AAAAAEGgAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQiAAAN/AAAAAO9QAAABkAAAABdbJ///+ZtbWyv///mX/////AAAAAQAAAAQ6AAAAAEGgAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQnAAAN8/AAAAyf///mTW1tbWyv///mP/////AAAAAQAAAAQ6RJYAAERIAAAAAAAAAAAAABAAAAAAQ0gAAEMAAAAAQ0gAAMn///5iyv///mH/////AAAAAQAAAAQ6QaAAAAAAAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQiAAAN8+gAAA0wAAAGXJ///+YNbWyv///l//////AAAAAQAAAAQ6QSAAAEHwAAAAAAAAAAAAABAAAAAAQnAAAEMAAAAAQqAAAN8/AAAAO9QAAABkAAAAA9bJ///+XtbWyv///l3/////AAAAAQAAAAQ6AAAAAEHwAAAAAAAAAAAAABAAAAAAQsgAAEMAAAAAQqAAAN8AAAAAO9QAAABkAAAABNbJ///+XNbWyv///lv/////AAAAAQAAAAQ6QSAAAEHwAAAAAAAAAAAAABAAAAAAQqAAAEMAAAAAQiAAAN8AAAAA0wAAAGU71AAAAGQAAAAF1sn///5a1tbW1sr///5Z/////wAAAAEAAAAEOkSvAABESAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ///+WMr///5X/////wAAAAEAAAAEOkGgAABB8AAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEJwAADfAAAAANMAAABlO9QAAABkAAAAAtbJ///+VtbWyv///lX/////AAAAAQAAAAQ6QaAAAEHwAAAAAAAAAAAAABAAAAAAQiAAAEMAAAAAQnAAAN9AoAAAO9QAAABkAAAAA9bJ///+VNbW1tbK///+U/////8AAAABAAAABDpEyAAAREgAAAAAAAAAAAAAEAAAAABDSAAAQwAAAABDSAAAyf///lLK///+Uf////8AAAABAAAABDpCIAAAAAAAAAAAAAAAAAAAEAAAAABCcAAAQwAAAABCIAAA3wAAAADJ///+UNbWyv///k//////AAAAAQAAAAQQAAAAAEIgAABDAAAAAEJwAADfQKAAANMAAABlyf///k7W1sr///5N/////wAAAAEAAAAEOkIgAABBoAAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEIgAADfQKAAADvUAAAAZAAAAATWyf///kzW1sr///5L/////wAAAAEAAAAEOgAAAABB8AAAAAAAAAAAAAAQAAAAAELIAABDAAAAAEKgAADfP4AAAMn///5K1tbW1sr///5J/////wAAAAEAAAAEOkThAABESAAAAAAAAAAAAAAQAAAAAENIAABDAAAAAENIAADJ///+SMr///5H/////wAAAAEAAAAEOkEgAABBoAAAAAAAAAAAAAAQAAAAAEIgAABDAAAAAEJwAADfPwAAADvUAAAAZAAAAALWyf///kbW1sr///5F/////wAAAAEAAAAEOkGgAAAAAAAAAAAAAAAAAAAQAAAAAEJwAABDAAAAAEKgAADfP4AAADvUAAAAZAAAAAPWyf///kTW1tbW1tbW"
+}

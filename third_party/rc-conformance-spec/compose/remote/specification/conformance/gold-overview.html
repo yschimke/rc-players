@@ -84,7 +84,7 @@
         <span class="badge">RemoteCompose Conformance</span>
         <span class="badge" style="color:#10b981; border-color:#059669;">Reference Engine: Android</span>
         <span class="badge" style="color:#a855f7; border-color:#9333ea;">Subsystems: 18</span>
-        <span class="badge" style="color:#f59e0b; border-color:#d97706;">Total Gold Files: 361</span>
+        <span class="badge" style="color:#f59e0b; border-color:#d97706;">Total Gold Files: 413</span>
       </div>
       <h1>RemoteCompose Conformance — Gold Files & Subsystems Overview</h1>
       <div class="subtitle">Complete specification gold file catalog, verification types, and reference implementation coverage across all 18 RemoteCompose subsystems</div>
@@ -93,8 +93,8 @@
     <div class="grid">
       <div class="card">
         <div class="card-label">Total Gold Files</div>
-        <div class="card-val">361</div>
-        <div class="card-sub">358 active + 3 suspicious</div>
+        <div class="card-val">413</div>
+        <div class="card-sub">413 active + 0 suspicious</div>
       </div>
       <div class="card">
         <div class="card-label">Subsystems Covered</div>
@@ -104,16 +104,16 @@
       <div class="card">
         <div class="card-label">Engine Instr Coverage</div>
         <div class="card-val" style="color:#f59e0b;">66.2%</div>
-        <div class="card-sub">73,348 / 110,835 instrs</div>
+        <div class="card-sub">73,358 / 110,835 instrs</div>
       </div>
       <div class="card">
         <div class="card-label">Engine Line Coverage</div>
         <div class="card-val" style="color:#f59e0b;">67.4%</div>
-        <div class="card-sub">16,882 / 25,036 lines</div>
+        <div class="card-sub">16,885 / 25,036 lines</div>
       </div>
       <div class="card" style="border-color: rgba(192, 132, 252, 0.4);">
         <div class="card-label">Suspicious Defects</div>
-        <div class="card-val" style="color:#c084fc;">3</div>
+        <div class="card-val" style="color:#c084fc;">0</div>
         <div class="card-sub">Ignored for player conformance</div>
       </div>
     </div>
@@ -121,25 +121,14 @@
     <div class="notice-box">
       <div class="notice-title">Scope of RemoteCompose Conformance Testing</div>
       <div class="notice-desc">
-        This conformance suite indexes <strong>361 gold specification files</strong> spanning all 18 RemoteCompose subsystems.
-        Verification includes box coordinate trees, dynamic math expression evaluation, multi-frame particle simulations, binary wire macros, 2D vector drawing commands &amp; text-on-path glyph placement, AGSL/gradient shaders &amp; uniform bindings, clock second-hand sweeps, touch dispatch, text buffer transforms, light/dark themes, dynamic float lists, path morphing, accessibility semantics, autonomous wake/impulse scheduling, conditional branch execution, matrix expression evaluation, and animation specifications.
+        This conformance suite indexes <strong>413 gold specification files</strong> spanning all 18 RemoteCompose subsystems.
+        Verification includes box coordinate trees, formally verified Lean 4 compositional layout oracle batches (2,100 vectors), dynamic math expression evaluation, multi-frame particle simulations, binary wire macros, 2D vector drawing commands &amp; text-on-path glyph placement, AGSL/gradient shaders &amp; uniform bindings, clock second-hand sweeps, touch dispatch, text buffer transforms, light/dark themes, dynamic float lists, path morphing, accessibility semantics, autonomous wake/impulse scheduling, conditional branch execution, matrix expression evaluation, and animation specifications.
       </div>
     </div>
 
     
-    <div class="notice-box" style="background: rgba(192, 132, 252, 0.08); border-color: rgba(192, 132, 252, 0.3); margin-bottom: 28px;">
-      <div class="notice-title" style="color: #c084fc;">⚠ Suspicious Reference Implementations (3 Tests Tagged)</div>
-      <div class="notice-desc" style="color: #e9d5ff;">
-        The following tests generate outputs from the Java reference implementation that exhibit known reference defects, modifier omission, or specification contradictions. They are tagged with <code>tags: ["suspicious"]</code> and excluded from player conformance requirements until the reference implementation is corrected:
-      </div>
-      <ul style="margin-top: 10px; margin-left: 20px; font-size: 13px; color: #cbd5e1; line-height: 1.6;">
-        <li><strong style="color:#38bdf8;">collapsible_column_scroll</strong>: CollapsibleColumn decides which child to collapse by measuring against the viewport (CollapsibleColumnLayout.java:302-319), but ColumnLayout then positions the survivors against the virtual scroll dimension (ColumnLayout.java:316-325) and centres against it (ColumnLayout.java:412-414). That dimension is the pre-collapse 240px, so the two surviving 80px children are centred with a (240-160)/2 = 40px top offset: the collapse frees no space, it only moves the content down. The collapsed child is recorded at the end cursor (y=200). No children overlap.</li>
-        <li><strong style="color:#38bdf8;">collapsible_row_scroll</strong>: Horizontal mirror of collapsible_column_scroll: the collapse is decided against the viewport, but RowLayout positions the survivors against the pre-collapse virtual scroll dimension (RowLayout.java:336-347, 472-474), leaving a (240-160)/2 = 40px offset the collapse never reclaims. Separately, the collapsed child is recorded at x=40, the same position as the first surviving child, because RowLayout.java:546-550 assigns x before the isGone check. That is a shared coordinate, not a painted overlap: the child is GONE and is never drawn.</li>
-        <li><strong style="color:#38bdf8;">flow_max_lines</strong>: FlowLayout.segmentComponents runs several times over a single MeasurePass and never clears the GONE flags an earlier pass set -- contrast CollapsibleRowLayout.java:253, which calls clearVisibilityOverride first -- and it treats a GONE child as 0x0 (FlowLayout.java:233-235). The fifth child, correctly dropped by maxLines=2, is therefore re-segmented into the last row and recorded spanning x=200..300, outside the 260px container. It stays GONE and is never painted, so the defect is confined to the reported geometry.</li>
-      </ul>
-    </div>
 
-    <!-- 18 Subsystem Breakdown Cards -->
+    <!-- Subsystem Breakdown Cards -->
     <div class="section-title">
       <span>Subsystems &amp; Verification Domains (18 Areas)</span>
       <span style="font-size:13px; color:var(--text-muted); font-weight:normal;">Click any subsystem to filter the test catalog below</span>
@@ -150,11 +139,11 @@
       <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 6px;">
         <span class="sub-icon">📐</span>
         <span class="badge" style="color:#38bdf8; border-color:#38bdf8; background:rgba(255,255,255,0.04); font-size:11px;">
-          179 tests
+          228 tests
         </span>
       </div>
       <div class="sub-title" style="color:#fff;">Layout Conformance</div>
-      <div class="sub-desc">Declarative component tree measurement, positioning, constraints, modifiers, scrolling, and multi-pass layouts</div>
+      <div class="sub-desc">Declarative component tree measurement, positioning, constraints, modifiers, scrolling, multi-pass layouts, and Lean 4 compositional layout oracles</div>
       
       <div class="sub-cov">
         <div class="sub-cov-row">
@@ -163,13 +152,13 @@
             92.2%
           </span>
         </div>
-        <div class="bar-bg"><div class="bar-fill" style="width:92.18%; background:#86efac;"></div></div>
-        <div class="sub-cov-sub">32,336 / 35,078 instructions &middot; 92.4% lines</div>
+        <div class="bar-bg"><div class="bar-fill" style="width:92.21%; background:#86efac;"></div></div>
+        <div class="sub-cov-sub">32,346 / 35,078 instructions &middot; 92.5% lines</div>
       </div>
       <div class="sub-meta">
         <span style="color:#38bdf8; font-weight:600;">Layout Tree & Bounding Boxes</span>
-        <span class="badge" style="color:#10b981; border-color:#059669; font-size:10px;">171 Visuals</span>
-        <span class="badge" style="color:#c084fc; border-color:rgba(192,132,252,0.4); font-size:10px;">3 Suspicious</span>
+        <span class="badge" style="color:#10b981; border-color:#059669; font-size:10px;">163 Visuals</span>
+        
       </div>
     </div>
   
@@ -285,7 +274,7 @@
       <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 6px;">
         <span class="sub-icon">🎨</span>
         <span class="badge" style="color:#f59e0b; border-color:#f59e0b; background:rgba(255,255,255,0.04); font-size:11px;">
-          12 tests
+          13 tests
         </span>
       </div>
       <div class="sub-title" style="color:#fff;">2D Canvas</div>
@@ -303,7 +292,7 @@
       </div>
       <div class="sub-meta">
         <span style="color:#f59e0b; font-weight:600;">Vector Commands, Glyph Placement & Raster Snapshots</span>
-        <span class="badge" style="color:#10b981; border-color:#059669; font-size:10px;">8 Visuals</span>
+        <span class="badge" style="color:#10b981; border-color:#059669; font-size:10px;">7 Visuals</span>
         
       </div>
     </div>
@@ -366,7 +355,7 @@
       <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 6px;">
         <span class="sub-icon">👆</span>
         <span class="badge" style="color:#6366f1; border-color:#6366f1; background:rgba(255,255,255,0.04); font-size:11px;">
-          12 tests
+          13 tests
         </span>
       </div>
       <div class="sub-title" style="color:#fff;">Interactivity & Gestures</div>
@@ -393,7 +382,7 @@
       <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 6px;">
         <span class="sub-icon">🔤</span>
         <span class="badge" style="color:#34d399; border-color:#34d399; background:rgba(255,255,255,0.04); font-size:11px;">
-          10 tests
+          11 tests
         </span>
       </div>
       <div class="sub-title" style="color:#fff;">Text Operations</div>
@@ -656,30 +645,30 @@
       <tr onclick="filterGoldCategory('layout')" style="cursor:pointer;">
         <td><strong>📐 Layout Conformance</strong></td>
         <td class="mono">99</td>
-        <td class="mono">179</td>
+        <td class="mono">228</td>
         
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
             <span style="color:#86efac; font-weight:700;">92.2%</span>
-            <span style="color:var(--text-muted);">32,336 / 35,078</span>
+            <span style="color:var(--text-muted);">32,346 / 35,078</span>
           </div>
-          <div class="bar-bg"><div class="bar-fill" style="width:92.18%; background:#86efac;"></div></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:92.21%; background:#86efac;"></div></div>
         </td>
         
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
-            <span style="color:#86efac; font-weight:700;">92.4%</span>
-            <span style="color:var(--text-muted);">7,815 / 8,454</span>
+            <span style="color:#86efac; font-weight:700;">92.5%</span>
+            <span style="color:var(--text-muted);">7,818 / 8,454</span>
           </div>
-          <div class="bar-bg"><div class="bar-fill" style="width:92.44%; background:#86efac;"></div></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:92.48%; background:#86efac;"></div></div>
         </td>
         
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
-            <span style="color:#facc15; font-weight:700;">82.9%</span>
-            <span style="color:var(--text-muted);">3,191 / 3,849</span>
+            <span style="color:#facc15; font-weight:700;">83.0%</span>
+            <span style="color:var(--text-muted);">3,194 / 3,849</span>
           </div>
-          <div class="bar-bg"><div class="bar-fill" style="width:82.9%; background:#facc15;"></div></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:82.98%; background:#facc15;"></div></div>
         </td>
       </tr>
       <tr onclick="filterGoldCategory('expressions')" style="cursor:pointer;">
@@ -801,7 +790,7 @@
       <tr onclick="filterGoldCategory('canvas')" style="cursor:pointer;">
         <td><strong>🎨 2D Canvas</strong></td>
         <td class="mono">47</td>
-        <td class="mono">12</td>
+        <td class="mono">13</td>
         
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
@@ -888,7 +877,7 @@
       <tr onclick="filterGoldCategory('interactivity')" style="cursor:pointer;">
         <td><strong>👆 Interactivity &amp; Gestures</strong></td>
         <td class="mono">6</td>
-        <td class="mono">12</td>
+        <td class="mono">13</td>
         
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
@@ -917,7 +906,7 @@
       <tr onclick="filterGoldCategory('textoperations')" style="cursor:pointer;">
         <td><strong>🔤 Text Operations</strong></td>
         <td class="mono">14</td>
-        <td class="mono">10</td>
+        <td class="mono">11</td>
         
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
@@ -5089,17 +5078,17 @@
         </td>
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
-            <span style="color:#86efac; font-weight:600;">93.2%</span>
-            <span style="color:var(--text-muted);">3013 / 3232</span>
+            <span style="color:#86efac; font-weight:600;">93.3%</span>
+            <span style="color:var(--text-muted);">3017 / 3232</span>
           </div>
-          <div class="bar-bg"><div class="bar-fill" style="width:93.22%; background:#86efac;"></div></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:93.35%; background:#86efac;"></div></div>
         </td>
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
-            <span style="color:#86efac; font-weight:600;">91.3%</span>
-            <span style="color:var(--text-muted);">696 / 762</span>
+            <span style="color:#86efac; font-weight:600;">91.6%</span>
+            <span style="color:var(--text-muted);">698 / 762</span>
           </div>
-          <div class="bar-bg"><div class="bar-fill" style="width:91.34%; background:#86efac;"></div></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:91.6%; background:#86efac;"></div></div>
         </td>
       </tr>
     
@@ -6013,17 +6002,17 @@
         </td>
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
-            <span style="color:#86efac; font-weight:600;">99.0%</span>
-            <span style="color:var(--text-muted);">1304 / 1317</span>
+            <span style="color:#86efac; font-weight:600;">99.5%</span>
+            <span style="color:var(--text-muted);">1310 / 1317</span>
           </div>
-          <div class="bar-bg"><div class="bar-fill" style="width:99.01%; background:#86efac;"></div></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:99.47%; background:#86efac;"></div></div>
         </td>
         <td>
           <div style="display:flex; justify-content:space-between; font-size:12px;">
-            <span style="color:#86efac; font-weight:600;">98.7%</span>
-            <span style="color:var(--text-muted);">309 / 313</span>
+            <span style="color:#86efac; font-weight:600;">99.0%</span>
+            <span style="color:var(--text-muted);">310 / 313</span>
           </div>
-          <div class="bar-bg"><div class="bar-fill" style="width:98.72%; background:#86efac;"></div></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:99.04%; background:#86efac;"></div></div>
         </td>
       </tr>
     
@@ -9090,15 +9079,15 @@
 
     <!-- Complete Gold Files Catalog -->
     <div class="section-title">
-      <span>Gold Files Specification Catalog (361 Tests)</span>
+      <span>Gold Files Specification Catalog (413 Tests)</span>
       <input type="text" id="search" class="search-input" placeholder="Search test name, subsystem, elements..." oninput="searchTests()">
     </div>
     <div class="filter-bar gold-filter-bar">
       
-    <button class="btn active" onclick="filterGoldCategory('all')">All Subsystems (361)</button>
+    <button class="btn active" onclick="filterGoldCategory('all')">All Subsystems (413)</button>
     
       <button class="btn" data-cat-btn="layout" onclick="filterGoldCategory('layout')">
-        Layout (179)
+        Layout (228)
       </button>
     
       <button class="btn" data-cat-btn="expressions" onclick="filterGoldCategory('expressions')">
@@ -9118,7 +9107,7 @@
       </button>
     
       <button class="btn" data-cat-btn="canvas" onclick="filterGoldCategory('canvas')">
-        2D Canvas (12)
+        2D Canvas (13)
       </button>
     
       <button class="btn" data-cat-btn="shaders" onclick="filterGoldCategory('shaders')">
@@ -9130,11 +9119,11 @@
       </button>
     
       <button class="btn" data-cat-btn="interactivity" onclick="filterGoldCategory('interactivity')">
-        Interactivity (12)
+        Interactivity (13)
       </button>
     
       <button class="btn" data-cat-btn="textoperations" onclick="filterGoldCategory('textoperations')">
-        Text Ops (10)
+        Text Ops (11)
       </button>
     
       <button class="btn" data-cat-btn="colortheme" onclick="filterGoldCategory('colortheme')">
@@ -9170,10 +9159,10 @@
       </button>
     
     <button class="btn" data-cat-btn="visuals" onclick="filterGoldCategory('visuals')" style="color:#10b981;">
-      Visual Rasters (198)
+      Visual Rasters (189)
     </button>
     <button class="btn" data-cat-btn="suspicious" onclick="filterGoldCategory('suspicious')" style="color:#c084fc;">
-      Suspicious Only (3)
+      Suspicious Only (0)
     </button>
   
     </div>
@@ -9645,10 +9634,10 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">collapsible_column_child_graphicslayer</strong>
-          <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
+          
           
         </td>
         <td>
@@ -9861,11 +9850,11 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="true" data-vis="true" style="background: rgba(192, 132, 252, 0.04);">
+      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">collapsible_column_scroll</strong>
           <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
-          <br/><span class="badge" style="background:rgba(192,132,252,0.15); color:#c084fc; border:1px solid rgba(192,132,252,0.3); font-size:10px; margin-top:4px;">SUSPICIOUS (REFERENCE DEFECT)</span>
+          
         </td>
         <td>
           <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
@@ -9881,7 +9870,7 @@
         </td>
         <td style="color:#cbd5e1;">
           CollapsibleColumn container combined with verticalScroll modifier
-          <div style="color:#c084fc; font-size:12px; margin-top:6px; background:rgba(192,132,252,0.06); padding:4px 8px; border-radius:4px; border-left:3px solid #c084fc;"><strong>Defect:</strong> CollapsibleColumn decides which child to collapse by measuring against the viewport (CollapsibleColumnLayout.java:302-319), but ColumnLayout then positions the survivors against the virtual scroll dimension (ColumnLayout.java:316-325) and centres against it (ColumnLayout.java:412-414). That dimension is the pre-collapse 240px, so the two surviving 80px children are centred with a (240-160)/2 = 40px top offset: the collapse frees no space, it only moves the content down. The collapsed child is recorded at the end cursor (y=200). No children overlap.</div>
+          
         </td>
       </tr>
     
@@ -10053,10 +10042,10 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">collapsible_row_child_graphicslayer</strong>
-          <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
+          
           
         </td>
         <td>
@@ -10269,11 +10258,11 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="true" data-vis="true" style="background: rgba(192, 132, 252, 0.04);">
+      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">collapsible_row_scroll</strong>
           <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
-          <br/><span class="badge" style="background:rgba(192,132,252,0.15); color:#c084fc; border:1px solid rgba(192,132,252,0.3); font-size:10px; margin-top:4px;">SUSPICIOUS (REFERENCE DEFECT)</span>
+          
         </td>
         <td>
           <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
@@ -10289,7 +10278,7 @@
         </td>
         <td style="color:#cbd5e1;">
           CollapsibleRow container combined with horizontalScroll modifier
-          <div style="color:#c084fc; font-size:12px; margin-top:6px; background:rgba(192,132,252,0.06); padding:4px 8px; border-radius:4px; border-left:3px solid #c084fc;"><strong>Defect:</strong> Horizontal mirror of collapsible_column_scroll: the collapse is decided against the viewport, but RowLayout positions the survivors against the pre-collapse virtual scroll dimension (RowLayout.java:336-347, 472-474), leaving a (240-160)/2 = 40px offset the collapse never reclaims. Separately, the collapsed child is recorded at x=40, the same position as the first surviving child, because RowLayout.java:546-550 assigns x before the isGone check. That is a shared coordinate, not a painted overlap: the child is GONE and is never drawn.</div>
+          
         </td>
       </tr>
     
@@ -10629,10 +10618,10 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">column_child_graphicslayer</strong>
-          <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
+          
           
         </td>
         <td>
@@ -11157,10 +11146,10 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">fitbox_child_graphicslayer</strong>
-          <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
+          
           
         </td>
         <td>
@@ -11397,10 +11386,10 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">flow_child_graphicslayer</strong>
-          <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
+          
           
         </td>
         <td>
@@ -11565,11 +11554,11 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="true" data-vis="true" style="background: rgba(192, 132, 252, 0.04);">
+      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">flow_max_lines</strong>
           <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
-          <br/><span class="badge" style="background:rgba(192,132,252,0.15); color:#c084fc; border:1px solid rgba(192,132,252,0.3); font-size:10px; margin-top:4px;">SUSPICIOUS (REFERENCE DEFECT)</span>
+          
         </td>
         <td>
           <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
@@ -11585,7 +11574,7 @@
         </td>
         <td style="color:#cbd5e1;">
           Flow layout with maxLines constraint limiting wrapped rows
-          <div style="color:#c084fc; font-size:12px; margin-top:6px; background:rgba(192,132,252,0.06); padding:4px 8px; border-radius:4px; border-left:3px solid #c084fc;"><strong>Defect:</strong> FlowLayout.segmentComponents runs several times over a single MeasurePass and never clears the GONE flags an earlier pass set -- contrast CollapsibleRowLayout.java:253, which calls clearVisibilityOverride first -- and it treats a GONE child as 0x0 (FlowLayout.java:233-235). The fifth child, correctly dropped by maxLines=2, is therefore re-segmented into the last row and recorded spanning x=200..300, outside the 260px container. It stays GONE and is never painted, so the defect is confined to the reported geometry.</div>
+          
         </td>
       </tr>
     
@@ -11853,6 +11842,1086 @@
         </td>
       </tr>
     
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_animated_decorators</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">50 vectors · 10 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">50 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Animation</span> <span class="tag tag-modifier">Modifiers</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 live animated decorator bounds &amp; mid-flight redundant relayout stability oracles (50 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_animation_geom</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">50 vectors · 302 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">50 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Animation</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 dual-box ComponentAnimation geometry retargeting &amp; child POS_ROOT_X propagation oracles (50 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_animation_presence</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">50 vectors · 2 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">50 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Animation</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 PresenceTrack C0-continuous opacity reversal oracles (50 vectors: VISIBLE -&gt; GONE mid-flight reversal -&gt; VISIBLE).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_box</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">100 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">100 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 BoxLayout 9-way alignment, fractional fillMax*, and visibility oracles (100 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_collapsible_column</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">40 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">40 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">CollapsibleLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 CollapsibleColumnLayout priority/weight collapse oracles (40 vectors: col_V_40..col_V_79).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_collapsible_row</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">40 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">40 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">CollapsibleLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 CollapsibleRowLayout priority/weight collapse oracles (40 vectors: col_H_0..col_H_39).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_custom_visibility_reversal</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">40 vectors · 82 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">40 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Visibility</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 CUSTOM visibility mid-flight reversal oracles (40 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_custom_visibility_seq</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">60 vectors · 264 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">60 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Visibility</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 CUSTOM visibility paint dispatch &amp; CONCURRENT/BEFORE/AFTER sequencing oracles (60 vectors: VISIBLE -&gt; GONE -&gt; VISIBLE).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_density_1_5</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">20 vectors · 17 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">20 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 DP density-scaling oracles at density=1.5x (20 vectors: DP modifier chains + DP Row/Column layouts).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_density_2_0</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">18 vectors · 19 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">18 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 DP density-scaling oracles at density=2.0x (18 vectors: DP modifier chains + DP Row/Column layouts).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_density_2_5</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">21 vectors · 29 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">21 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 DP density-scaling oracles at density=2.5x (21 vectors: DP modifier chains + DP Row/Column layouts).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_density_3_0</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">21 vectors · 19 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">21 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 DP density-scaling oracles at density=3.0x (21 vectors: DP modifier chains + DP Row/Column layouts).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_depth3_collapsible_column</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">30 vectors · 4 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">30 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">CollapsibleLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 depth-3 nested same-axis CollapsibleColumnLayout priority/weight collapse &amp; recovery oracles (30 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_depth3_collapsible_row</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">30 vectors · 4 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">30 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">CollapsibleLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 depth-3 nested same-axis CollapsibleRowLayout priority/weight collapse &amp; recovery oracles (30 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_depth3_tree_anim</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">30 vectors · 487 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">30 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Animation</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 depth-3 2D multi-ancestor tickTree POS_ROOT_X/Y propagation &amp; ancestor GONE -&gt; VISIBLE re-entry snap oracles (30 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_draw_frames</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">100 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">100 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 paint-phase compositional decorator frame oracles (100 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_easing_bounce</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">20 vectors · 19 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">20 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 EASE_OUT_BOUNCE non-linear easing &amp; elapsed-time completion oracles (20 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_easing_overshoot</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">20 vectors · 17 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">20 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 CUBIC_OVERSHOOT non-linear easing &amp; elapsed-time completion oracles (20 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_fill_parent_max_child</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">25 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">25 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">FillParentMax</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 scroll viewport FILL_PARENT_MAX_* parent-to-child propagation oracles (25 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_fill_parent_max_self</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">25 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">25 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">FillParentMax</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 scroll viewport FILL_PARENT_MAX_* same-node propagation oracles (25 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_fitbox</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">70 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">70 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">FitBox</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 FitBoxLayout candidate selection oracles (70 vectors: fit_0..fit_69).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_fitbox_recovery</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">40 vectors · 4 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">40 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">FitBox</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 4-frame FitBoxLayout shrink-to-zero &amp; recovery oracles (40 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_fitbox_swap</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">50 vectors · 8 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">50 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">FitBox</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 multi-frame FitBoxLayout swap, exit-fade visibility, and ancestor GONE -&gt; VISIBLE descendant snap oracles (50 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_flow_0</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">75 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">75 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">FlowLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 FlowLayout multi-row wrapping, maxItemsInEachRow, maxLines, weights, and spacing oracles (75 vectors: flow_0..flow_74).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_flow_1</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">75 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">75 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">FlowLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 FlowLayout multi-row wrapping, maxItemsInEachRow, maxLines, weights, and spacing oracles (75 vectors: flow_75..flow_149).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_hit_test_modifiers</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">50 vectors · 200 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">50 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 compositional modifier-chain hit-testing oracles (50 vectors x 4 probes = 200 clicks).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_hit_test_zorder</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">50 vectors · 50 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">50 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 reverse z-index sibling hit-testing oracles (50 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_intrinsic_chains</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">25 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">25 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">IntrinsicSize</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 evalModChainWithIntrinsic (INTRINSIC_MIN/MAX + padding chains on RowLayout/ColumnLayout) oracles (25 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_intrinsic_queries</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">25 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">25 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">IntrinsicSize</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 intrinsic linear size query (computeLinearIntrinsic) oracles (25 vectors) exercised via INTRINSIC_MIN/MAX probes.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_linear_column_0</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">62 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">62 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 unified linear ColumnLayout oracles (62 vectors: lin_V_125..lin_V_186) including weights, arrangements, alignBy baselines, visibility, and unbounded scroll axes.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_linear_column_1</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">63 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">63 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 unified linear ColumnLayout oracles (63 vectors: lin_V_187..lin_V_249) including weights, arrangements, alignBy baselines, visibility, and unbounded scroll axes.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_linear_row_0</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">62 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">62 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 unified linear RowLayout oracles (62 vectors: lin_H_0..lin_H_61) including weights, arrangements, alignBy baselines, visibility, and unbounded scroll axes.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_linear_row_1</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">63 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">63 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 unified linear RowLayout oracles (63 vectors: lin_H_62..lin_H_124) including weights, arrangements, alignBy baselines, visibility, and unbounded scroll axes.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_mod_chain_0</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">125 vectors · 251 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">125 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 compositional modifier-chain oracles (125 vectors: pad_before_fill_half..chain_109). Verifies outer (w, h), content (w, h) via END/BOTTOM marker child, and content origin via POS_ROOT_X/Y.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_mod_chain_1</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">125 vectors · 251 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">125 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 compositional modifier-chain oracles (125 vectors: chain_110..chain_234). Verifies outer (w, h), content (w, h) via END/BOTTOM marker child, and content origin via POS_ROOT_X/Y.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_nested_collapsible_column</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">35 vectors · 4 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">35 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">CollapsibleLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 4-frame nested same-axis CollapsibleColumnLayout partial collapse &amp; shrink-to-zero recovery oracles (35 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_nested_collapsible_row</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">25 vectors · 4 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">25 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">CollapsibleLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 4-frame nested same-axis CollapsibleRowLayout partial collapse &amp; shrink-to-zero recovery oracles (25 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_nested_column_of_rows</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">35 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">35 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 two-level nested Column-of-Rows oracles (35 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_nested_row_of_columns</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">35 vectors · 1 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">35 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 two-level nested Row-of-Columns oracles (35 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_scroll</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">50 vectors · 101 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">50 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Scroll</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 single-pass scroll overflow &amp; content dimension oracles (50 vectors). Verifies host (w, h) in tree and scrollMax/contentDim via float probes.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_state_transition_first</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">50 vectors · 602 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">50 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">StateLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 StateLayout 2-state shared-element transition &amp; mid-flight relayout stability oracles (50 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_state_transition_multi</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">50 vectors · 802 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">50 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag tag-manager">StateLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 StateLayout 3-state mid-flight handoff oracles (50 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_vis_chain_hittest</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">40 vectors · 82 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">40 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Visibility</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 3-level parent-child visibility composition, hit-test fallthrough, and dynamic recovery oracles (40 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_vis_hidden_silent</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">15 vectors · 7 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">15 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Visibility</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 GONE &lt;-&gt; INVISIBLE hidden-to-hidden silence oracles (15 vectors).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">lean_vis_invisible_roundtrip</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">15 vectors · 34 checks</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">15 items</span>
+            <span class="tag">Lean4Oracle</span> <span class="tag">CompositionalMeasure</span> <span class="tag">Visibility</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Lean 4 VISIBLE &lt;-&gt; INVISIBLE round-trip animation &amp; layout preservation oracles (15 vectors).
+          
+        </td>
+      </tr>
+    
       <tr data-cat="layout" data-susp="false" data-vis="true" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">modifier_align_by_baseline</strong>
@@ -12021,10 +13090,10 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">modifier_graphics_layer</strong>
-          <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
+          
           
         </td>
         <td>
@@ -12045,10 +13114,10 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">modifier_graphicslayer_scale</strong>
-          <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
+          
           
         </td>
         <td>
@@ -12837,10 +13906,10 @@
         </td>
       </tr>
     
-      <tr data-cat="layout" data-susp="false" data-vis="true" style="">
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">row_child_graphicslayer</strong>
-          <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
+          
           
         </td>
         <td>
@@ -13365,6 +14434,30 @@
         </td>
       </tr>
     
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">state_layout_nested_boxes_control</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">200×200 @ 1x</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">8 items</span>
+            <span class="tag tag-manager">BoxLayout</span> <span class="tag">RootLayoutComponent</span> <span class="tag tag-manager">StateLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Control for state_layout_shared_element_nested_ids: byte-for-byte the same document with every animationId removed, so no shared-element recopy can run. Three concentric centered boxes must lay out as 120x120 at (0,0), 60x60 at (30,30) and 24x24 at (18,18). Any difference between this gold and the shared-element variant is attributable solely to the shared-element measure recopy.
+          
+        </td>
+      </tr>
+    
       <tr data-cat="layout" data-susp="false" data-vis="true" style="">
         <td class="mono">
           <strong style="color:#38bdf8;">state_layout_padding_container</strong>
@@ -13433,6 +14526,78 @@
         </td>
         <td style="color:#cbd5e1;">
           StateLayout switching children arrangement between Row and Column via click (pattern from RcStateLayoutRowToColumnDemo). State 0 arranges 3 boxes horizontally in a Row (height 60); State 1 arranges 3 boxes vertically in a Column (height 160).
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">state_layout_same_size_shared_element_switch</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">200×200 @ 1x</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">8 items</span>
+            <span class="tag tag-manager">BoxLayout</span> <span class="tag">RootLayoutComponent</span> <span class="tag tag-manager">StateLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          StateLayout positioned below a 200x40 sibling switching between two same-sized (120x120) states whose shared-element animationId 700 appears nested in state 0 and at the pane root in state 1. Verifies that partial relayout resets the active state pane position to (0,0) before shared-element recopy and preserves StateLayout's parent-assigned (0,40) position without requiring an ancestor resize.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">state_layout_shared_element_across_states</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">300×200 @ 1x</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">8 items</span>
+            <span class="tag tag-manager">BoxLayout</span> <span class="tag">RootLayoutComponent</span> <span class="tag tag-manager">StateLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          A shared element paired across two StateLayout states. The 50x50 badge carries animationId 900 in both states: state 0 places it at the start of a row, state 1 at the end. This is the case the shared-element measure recopy in StateLayout exists to serve - statePaintedComponents holds a populated slot for id 900 in both states, so the active state's measure is propagated onto its counterpart in the inactive state. The tree probe records the geometry of both the visible and the GONE instance, so the propagation is directly observable.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="layout" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#38bdf8;">state_layout_shared_element_nested_ids</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#38bdf8; border-color:rgba(56, 189, 248, 0.3); background:rgba(56, 189, 248, 0.15);">
+            Layout
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">200×200 @ 1x</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">8 items</span>
+            <span class="tag tag-manager">BoxLayout</span> <span class="tag">RootLayoutComponent</span> <span class="tag tag-manager">StateLayout</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          A StateLayout state whose nested components all declare the same shared-element animationId. State 0 is three concentric centered boxes (120x120, 60x60, 24x24) that every carry animationId 700; state 1 is a single 40x40 box with the same id. findAnimatedComponents keeps only the last component it sees per state, so the slot for id 700 in state 0 is the innermost box - a descendant of the other two. The shared-element measure recopy must not stamp an ancestor's position onto it: the inner boxes stay centered at (30,30) and (18,18) rather than inheriting their parent's offset.
           
         </td>
       </tr>
@@ -14120,11 +15285,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">2 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">2 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14144,11 +15309,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">1 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">1 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14168,11 +15333,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">2 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">2 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14192,11 +15357,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">2 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">2 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14216,11 +15381,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">2 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">2 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14240,11 +15405,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">2 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">2 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14264,11 +15429,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">2 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">2 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14288,11 +15453,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">2 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">2 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14312,11 +15477,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">2 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">2 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14336,11 +15501,11 @@
             Wire Protocol
           </span>
         </td>
-        <td style="color:var(--text-muted); font-size:12px;"></td>
+        <td style="color:var(--text-muted); font-size:12px;">2 checks</td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-            
-            
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">2 items</span>
+            <span class="tag">wire</span>
           </div>
         </td>
         <td style="color:#cbd5e1;">
@@ -14805,10 +15970,10 @@
         </td>
       </tr>
     
-      <tr data-cat="canvas" data-susp="false" data-vis="true" style="">
+      <tr data-cat="canvas" data-susp="false" data-vis="false" style="">
         <td class="mono">
           <strong style="color:#f59e0b;">text_anchored_pan_alignment</strong>
-          <span class="badge" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.3); font-size:10px; margin-left:6px;">📸 Visual PNG</span>
+          
           
         </td>
         <td>
@@ -14825,6 +15990,30 @@
         </td>
         <td style="color:#cbd5e1;">
           DRAW_TEXT_ANCHOR (133): panX/panY of −1/0/+1 must shift the resolved baseline origin by exactly half the measured text width/height per step, and a NaN panY must leave the baseline y untouched
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="canvas" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#f59e0b;">text_anchored_variable_pan</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#f59e0b; border-color:rgba(245, 158, 11, 0.3); background:rgba(245, 158, 11, 0.15);">
+            2D Canvas
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">6 placement assertions</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">6 items</span>
+            <span class="tag">CanvasOperations</span> <span class="tag">2DDrawing</span> <span class="tag">TextPlacement</span> <span class="tag">DrawTextAnchored</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          DRAW_TEXT_ANCHOR (133): literal NaN panY must leave baseline y untouched while variable-backed panY IDs resolve from context and shift baseline y across -1/0/+1
           
         </td>
       </tr>
@@ -14848,7 +16037,7 @@
           </div>
         </td>
         <td style="color:#cbd5e1;">
-          DRAW_TEXT_ON_CIRCLE (57) is unimplemented in both engines (TS parses it into a stub, Java throws on paint). This pins the honest contract: the op consumes exactly its 27 bytes, draws nothing, and the following text-on-path run is unaffected
+          DRAW_TEXT_ON_CIRCLE (57) stream-alignment check using canonical class name DrawTextOnCircle: the op consumes exactly its 27 bytes and the following text-on-path run (&quot;OK&quot;) is unaffected. AndroidPaintContext and RcPlayer implement rendering, while the opcode currently lives in Operations.getAllKnownOperations rather than PROFILE_ANDROIDX_OPS
           
         </td>
       </tr>
@@ -15383,6 +16572,30 @@
     
       <tr data-cat="interactivity" data-susp="false" data-vis="false" style="">
         <td class="mono">
+          <strong style="color:#6366f1;">interactivity_click_before_and_after_offset</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#6366f1; border-color:rgba(99, 102, 241, 0.3); background:rgba(99, 102, 241, 0.15);">
+            Interactivity
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">4 touch actions</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">4 items</span>
+            <span class="tag">TouchInteractivity</span> <span class="tag">GestureHandler</span> <span class="tag">ClickDispatch</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          Modifier order sensitivity for compositional hit testing: onClick after offset(50,20) hit-tests at the shifted frame, while onClick before offset(50,20) hit-tests at the un-offset frame
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="interactivity" data-susp="false" data-vis="false" style="">
+        <td class="mono">
           <strong style="color:#6366f1;">interactivity_click_host_action</strong>
           
           
@@ -15881,6 +17094,30 @@
         </td>
         <td style="color:#cbd5e1;">
           Validates TEXT_SUBTEXT (opcode 182) extracting a substring slice.
+          
+        </td>
+      </tr>
+    
+      <tr data-cat="textoperations" data-susp="false" data-vis="false" style="">
+        <td class="mono">
+          <strong style="color:#34d399;">text_transform_modes</strong>
+          
+          
+        </td>
+        <td>
+          <span class="badge" style="color:#34d399; border-color:rgba(52, 211, 153, 0.3); background:rgba(52, 211, 153, 0.15);">
+            Text Ops
+          </span>
+        </td>
+        <td style="color:var(--text-muted); font-size:12px;">5 text buffers</td>
+        <td>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <span class="tag" style="background:#23304a; color:#f1f5f9; font-weight:700;">5 items</span>
+            <span class="tag">TextOperations</span> <span class="tag">DynamicBuffers</span> <span class="tag">TextTransform</span>
+          </div>
+        </td>
+        <td style="color:#cbd5e1;">
+          TextTransform trim, capitalize, uppercase_first_char, non-zero start with len=-1, and variable-backed start/len
           
         </td>
       </tr>
@@ -17320,7 +18557,7 @@
           </div>
         </td>
         <td style="color:#cbd5e1;">
-          SKIP (op 241) API gating at parse time: each of api_less_than / api_greater_than / api_equal_to / api_not_equal_to is exercised both true and false against the player's API level 7; skipped operations must be absent from the decoded document and the trailing DrawRect proves the skip byte ranges stayed aligned
+          SKIP (op 241) API gating at parse time: each of api_less_than / api_greater_than / api_equal_to / api_not_equal_to is exercised both true and false against the player's API level 8; skipped operations must be absent from the decoded document and the trailing DrawRect proves the skip byte ranges stayed aligned
           
         </td>
       </tr>

@@ -62,7 +62,7 @@ The player maintains synchronized clock sources mapped to global system variable
 
 ## 3. Animation Specifications (`AnimationSpec`, Opcode 14)
 
-Component layout animations and interpolated state transitions are governed by `AnimationSpec`.
+Component layout animations and interpolated state transitions are configured by `AnimationSpec`.
 
 ### 3.1 Specification Parameters
 * `animationId: INT`: Unique spec identifier (`-1` for default, `0` for disabled).

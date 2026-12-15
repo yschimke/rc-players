@@ -1,0 +1,154 @@
+{
+  "name": "state_layout_same_size_shared_element_switch",
+  "category": "layout",
+  "description": "StateLayout positioned below a 200x40 sibling switching between two same-sized (120x120) states whose shared-element animationId 700 appears nested in state 0 and at the pane root in state 1. Verifies that partial relayout resets the active state pane position to (0,0) before shared-element recopy and preserves StateLayout's parent-assigned (0,40) position without requiring an ancestor resize.",
+  "parameters": {
+    "width": 200,
+    "height": 200,
+    "density": 1.0,
+    "frames": 2,
+    "tolerance": 0.5,
+    "interactions": [
+      {
+        "step": 0,
+        "type": "click",
+        "x": 100,
+        "y": 20,
+        "label": "switch_to_state_1"
+      },
+      {
+        "step": 1,
+        "type": "advance_time",
+        "delta_millis": 2000,
+        "label": "settled_on_state_1"
+      }
+    ]
+  },
+  "document": {
+    "header": {
+      "width": 200,
+      "height": 200
+    },
+    "resources": {
+      "variables": {
+        "nestedState": {
+          "type": "integer",
+          "value": 0
+        }
+      }
+    },
+    "root": {
+      "type": "column",
+      "modifiers": [
+        {
+          "fillMaxSize": 1.0
+        },
+        {
+          "background": "#020617"
+        }
+      ],
+      "children": [
+        {
+          "type": "box",
+          "name": "toggle_button",
+          "modifiers": [
+            {
+              "width": 200
+            },
+            {
+              "height": 40
+            },
+            {
+              "background": "#475569"
+            },
+            {
+              "onClick": {
+                "type": "valueIntegerChange",
+                "target": "nestedState",
+                "value": 1
+              }
+            }
+          ]
+        },
+        {
+          "type": "stateLayout",
+          "stateId": "$nestedState",
+          "children": [
+            {
+              "type": "box",
+              "name": "outer_120",
+              "animationId": 700,
+              "horizontalAlignment": "center",
+              "verticalAlignment": "center",
+              "modifiers": [
+                {
+                  "width": 120
+                },
+                {
+                  "height": 120
+                },
+                {
+                  "background": "#1e293b"
+                }
+              ],
+              "children": [
+                {
+                  "type": "box",
+                  "name": "middle_60",
+                  "animationId": 700,
+                  "horizontalAlignment": "center",
+                  "verticalAlignment": "center",
+                  "modifiers": [
+                    {
+                      "width": 60
+                    },
+                    {
+                      "height": 60
+                    },
+                    {
+                      "background": "#334155"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "type": "box",
+                      "name": "inner_24",
+                      "animationId": 700,
+                      "modifiers": [
+                        {
+                          "width": 24
+                        },
+                        {
+                          "height": 24
+                        },
+                        {
+                          "background": "#93c5fd"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "box",
+              "name": "state1_120",
+              "animationId": 700,
+              "modifiers": [
+                {
+                  "width": 120
+                },
+                {
+                  "height": 120
+                },
+                {
+                  "background": "#f59e0b"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

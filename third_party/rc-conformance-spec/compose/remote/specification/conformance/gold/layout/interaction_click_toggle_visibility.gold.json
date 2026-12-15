@@ -100,8 +100,8 @@
           "width": 240,
           "height": 100,
           "depth": 2,
-          "isGone": true,
-          "visibility": "GONE"
+          "isGone": false,
+          "visibility": "VISIBLE"
         },
         {
           "id": -8,

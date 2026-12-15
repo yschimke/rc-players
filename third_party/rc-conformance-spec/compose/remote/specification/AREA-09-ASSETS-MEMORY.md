@@ -10,7 +10,7 @@
 
 RemoteCompose documents can package rich visual media, including embedded raster images, downloadable remote network images, and offscreen render buffers. 
 
-To maintain strict performance guarantees on memory-constrained platforms, the player implements an asset pipeline governed by background decoding, pre-computed document preparation, memory quotas, and hardware-accelerated scaling modes.
+To maintain strict performance guarantees on memory-constrained platforms, the player implements an asset pipeline built around background decoding, pre-computed document preparation, memory quotas, and hardware-accelerated scaling modes.
 
 ---
 
