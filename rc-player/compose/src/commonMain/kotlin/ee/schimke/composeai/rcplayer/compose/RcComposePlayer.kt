@@ -350,6 +350,8 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sign
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -3565,9 +3567,8 @@ private fun Modifier.applyComponentModifiers(
   val rippleInteractions =
     if (modifiers.ordered.any { it is RcRippleModifier }) remember { MutableInteractionSource() }
     else null
-  // The press handlers sit outside the component's padding and inside its offsets (see
-  // `applyPressHandlers`), so their presses are in the drawn box's space; the ripple is inside
-  // whatever padding precedes it and outside whatever offset follows it.
+  // The press handlers sit outside the component's padding and inside the offsets written before
+  // them (see `applyPressHandlers`); the ripple is inside whatever padding and offset precede it.
   val pressInteractions =
     rcInsetPresses(
       rippleInteractions,
@@ -3709,10 +3710,11 @@ private fun Modifier.applyComponentModifiers(
    * every press in the padding and reported the rest in the padded content's space: a ripple
    * written before the padding started its wave short of the finger by the padding's width.
    *
-   * The caller puts the graphics layer on first, and wraps the handlers in the offsets written
-   * after the padding (see below), so a transformed or offset component is still pressed where it
-   * is drawn. That is this player's stance rather than `remote-core`'s, which tests the layout box
-   * and leaves offsets out (`RC_CONFORMANCE_PUSHBACK.md` §9).
+   * The caller puts the graphics layer on first, and wraps the handlers so that they move with
+   * exactly the offsets written before the first handler in wire order ([pressShift]): an `offset
+   * -> onClick` component is pressed where it is drawn, an `onClick -> offset` one where it was
+   * laid out, as the conformance corpus has asked since Gerrit 4302372 patch set 9
+   * (`interactivity_click_before_and_after_offset`, `interactivity_hit_testing_bounds`).
    */
   @Composable
   fun applyPressHandlers(modifier: Modifier): Modifier {
@@ -3743,6 +3745,27 @@ private fun Modifier.applyComponentModifiers(
     else
       modulateAlphaLayer.drawnIntoOffset(modifiers.graphicsLayer, afterLayer = graphicsLayerApplied)
 
+  /**
+   * What the handlers, appended where the chain has applied the first [at] operations, have to be
+   * moved by to sit inside exactly the offsets written before the first handler. Null when that is
+   * nothing: no offset lies between the two places.
+   */
+  fun pressShift(at: Int): (Density.() -> IntOffset)? {
+    val handler = modifiers.pressHandlerPosition ?: return null
+    val between = modifiers.ordered.subList(min(at, handler), max(at, handler))
+    if (between.none { it is RcOffsetModifier }) return null
+    return { rcOffsetPixelsBetween(modifiers.ordered, at, handler, state, density) }
+  }
+
+  /** [applyPressHandlers], moved by [pressShift] for the handlers applied after [at] operations. */
+  @Composable
+  fun applyShiftedPressHandlers(modifier: Modifier, at: Int): Modifier {
+    if (pressHandlersApplied) return modifier
+    val shift = pressShift(at) ?: return applyPressHandlers(modifier)
+    val drawnInto = offsetDrawnInto()
+    return applyPressHandlers(modifier.rcOffset(drawnInto, shift)).rcOffset(drawnInto) { -shift() }
+  }
+
   var scrollApplied = false
   var operationIndex = 0
   while (operationIndex < modifiers.ordered.size) {
@@ -3755,19 +3778,12 @@ private fun Modifier.applyComponentModifiers(
     }
     val operation = modifiers.ordered[operationIndex]
     if (operation is RcPaddingModifier && !pressHandlersApplied) {
-      // An offset written after this padding moves what the component draws from here on, and the
-      // handlers have to move with it while still covering the padding. So they go on inside the
-      // sum of those offsets, which is then undone for the rest of the chain; each offset still
-      // applies at its own place, and none of this changes a measured size.
-      val laterOffsets = modifiers.ordered.drop(operationIndex).filterIsInstance<RcOffsetModifier>()
-      result = applyPendingGraphicsLayer(result)
-      result =
-        if (laterOffsets.isEmpty()) applyPressHandlers(result)
-        else {
-          val shift: Density.() -> IntOffset = { rcOffsetPixels(laterOffsets, state, density) }
-          val drawnInto = offsetDrawnInto()
-          applyPressHandlers(result.rcOffset(drawnInto, shift)).rcOffset(drawnInto) { -shift() }
-        }
+      // An offset written after this padding but before the handler moves what the component
+      // draws, and the handlers have to move with it while still covering the padding. So they go
+      // on inside the sum of those offsets (less any written after the handler but before this
+      // padding), which is then undone for the rest of the chain; each offset still applies at its
+      // own place, and none of this changes a measured size.
+      result = applyShiftedPressHandlers(applyPendingGraphicsLayer(result), operationIndex)
     }
     result =
       when (operation) {
@@ -3841,7 +3857,8 @@ private fun Modifier.applyComponentModifiers(
     // stream leaves the drawing untransformed.
     result = applyCanvasOperations(applyPendingGraphicsLayer(result))
   }
-  result = applyPressHandlers(result)
+  // After the whole chain: an offset written after the handler is undone around it.
+  result = applyShiftedPressHandlers(result, modifiers.ordered.size)
   modifiers.accessibility.forEach { semantics ->
     result =
       result.applyAccessibilitySemantics(
@@ -3917,6 +3934,26 @@ private class RcOffsetNode(
   }
 }
 
+/**
+ * The whole pixels the offsets in [ordered] between index [from] and [to] move a component by:
+ * those in `from until to`, or, when [to] comes first, those in `to until from` taken away.
+ */
+private fun rcOffsetPixelsBetween(
+  ordered: List<RcOperation>,
+  from: Int,
+  to: Int,
+  state: RcPlayerState,
+  density: Density,
+): IntOffset {
+  val between =
+    rcOffsetPixels(
+      ordered.subList(min(from, to), max(from, to)).filterIsInstance<RcOffsetModifier>(),
+      state,
+      density,
+    )
+  return if (to >= from) between else -between
+}
+
 /** The whole pixels [offsets] move a component by, each rounded as its own modifier rounds it. */
 private fun rcOffsetPixels(
   offsets: List<RcOffsetModifier>,
@@ -3936,10 +3973,11 @@ private fun rcOffsetPixels(
  * How far the component's ripple sits from its press handlers, which is what a press has to be
  * moved by to land in the ripple's own space.
  *
- * The handlers are outside every padding and inside every offset ([applyComponentModifiers]'s
- * `applyPressHandlers`); the ripple is at its wire position. So the ripple is in by the padding
- * written before it and out by the offsets written after it. Sums each run of padding modifiers and
- * each offset as the chain applies them, so the two cannot disagree by a rounding.
+ * The handlers are outside every padding and inside the offsets written before the first of them
+ * ([applyComponentModifiers]'s `applyPressHandlers`); the ripple is at its wire position. So the
+ * ripple is in by the padding written before it, out by the offsets between it and the handler, and
+ * in by those between the handler and it. Sums each run of padding modifiers and each offset as the
+ * chain applies them, so the two cannot disagree by a rounding.
  *
  * A press is physical and the chain is not: it applies the wire's left and right padding as start
  * and end, and `Modifier.offset` runs its x from the start edge. So under [LayoutDirection.Rtl] the
@@ -3980,9 +4018,14 @@ private fun rcRippleInset(
       index++
     }
   }
+  // The offsets the handlers move with and the ripple does not: those between the ripple and the
+  // first handler, or those between the handler and the ripple taken away. Every offset after the
+  // ripple when there is no handler (the ripple's own presses then).
   val after =
-    rcOffsetPixels(
-      modifiers.ordered.drop(ripple + 1).filterIsInstance<RcOffsetModifier>(),
+    rcOffsetPixelsBetween(
+      modifiers.ordered,
+      ripple,
+      modifiers.pressHandlerPosition ?: modifiers.ordered.size,
       state,
       density,
     )
@@ -4996,9 +5039,11 @@ internal fun RcLayoutModifiers.removingOrdered(
   predicate: (RcOperation) -> Boolean,
 ): RcLayoutModifiers {
   val position = scrollPosition
+  val handler = pressHandlerPosition
   return copy(
     ordered = ordered.filterNot(predicate),
     scrollPosition = position?.minus(ordered.take(position).count(predicate)),
+    pressHandlerPosition = handler?.minus(ordered.take(handler).count(predicate)),
   )
 }
 
