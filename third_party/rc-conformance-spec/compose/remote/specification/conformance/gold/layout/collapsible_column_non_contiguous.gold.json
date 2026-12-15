@@ -40,8 +40,8 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 25,
-          "y": 100,
+          "x": 0,
+          "y": 0,
           "width": 70,
           "height": 80,
           "depth": 2,

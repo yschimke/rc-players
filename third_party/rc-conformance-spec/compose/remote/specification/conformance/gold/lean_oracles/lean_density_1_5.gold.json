@@ -1,0 +1,915 @@
+{
+  "name": "lean_density_1_5",
+  "category": "lean_oracles",
+  "description": "Lean 4 DP density-scaling oracles at density=1.5x (20 vectors: DP modifier chains + DP Row/Column layouts).",
+  "format_version": 2,
+  "profile": "core",
+  "parameters": {
+    "width": 1200,
+    "height": 1200,
+    "tolerance": 0.02,
+    "density": 1.5
+  },
+  "harness": {
+    "text_metrics": "ahem"
+  },
+  "timeline": [
+    {
+      "id": "initial",
+      "kind": "paint",
+      "frames": 2
+    }
+  ],
+  "checks": [
+    {
+      "at": "initial",
+      "probe": "tree",
+      "expect": [
+        {
+          "id": -139,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 45,
+          "height": 54,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -137,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 0,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -135,
+          "kind": "ColumnLayout",
+          "x": 0,
+          "y": 0,
+          "width": 45,
+          "height": 54,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -133,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 114,
+          "width": 90,
+          "height": 72,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -131,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 48,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -129,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 81,
+          "width": 90,
+          "height": 24,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -127,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 30,
+          "height": 72,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -125,
+          "kind": "ColumnLayout",
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 186,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -123,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 16,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -121,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 114,
+          "width": 60,
+          "height": 54,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -119,
+          "kind": "BoxLayout",
+          "x": 30,
+          "y": 81,
+          "width": 30,
+          "height": 24,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -117,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 72,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -115,
+          "kind": "ColumnLayout",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 168,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -113,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 36,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -111,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 84,
+          "width": 90,
+          "height": 456,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -109,
+          "kind": "BoxLayout",
+          "x": 30,
+          "y": 0,
+          "width": 60,
+          "height": 72,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -107,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 0,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -105,
+          "kind": "ColumnLayout",
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 540,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -103,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 90,
+          "width": 90,
+          "height": 450,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -101,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 20,
+          "height": 36,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -99,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 36,
+          "width": 45,
+          "height": 54,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -97,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 30,
+          "height": 36,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -95,
+          "kind": "ColumnLayout",
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 540,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -93,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 45,
+          "width": 45,
+          "height": 24,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -91,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 30,
+          "height": 36,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -89,
+          "kind": "ColumnLayout",
+          "x": 0,
+          "y": 0,
+          "width": 45,
+          "height": 69,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -87,
+          "kind": "BoxLayout",
+          "x": 114,
+          "y": 0,
+          "width": 30,
+          "height": 54,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -85,
+          "kind": "BoxLayout",
+          "x": 72,
+          "y": 0,
+          "width": 30,
+          "height": 72,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -83,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 36,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -81,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 20,
+          "height": 16,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -79,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 144,
+          "height": 72,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -77,
+          "kind": "BoxLayout",
+          "x": 570,
+          "y": 18,
+          "width": 30,
+          "height": 36,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -75,
+          "kind": "BoxLayout",
+          "x": 138,
+          "y": 0,
+          "width": 423,
+          "height": 54,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -73,
+          "kind": "BoxLayout",
+          "x": 69,
+          "y": 30,
+          "width": 60,
+          "height": 24,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -71,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 30,
+          "width": 60,
+          "height": 24,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -69,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 600,
+          "height": 54,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -67,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 45,
+          "height": 72,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -65,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 16,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -63,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 45,
+          "height": 72,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -61,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 48,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -59,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 54,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -57,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 54,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -55,
+          "kind": "BoxLayout",
+          "x": 240,
+          "y": 0,
+          "width": 120,
+          "height": 54,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -53,
+          "kind": "BoxLayout",
+          "x": 210,
+          "y": 9,
+          "width": 30,
+          "height": 36,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -51,
+          "kind": "BoxLayout",
+          "x": 90,
+          "y": 9,
+          "width": 120,
+          "height": 36,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -49,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 9,
+          "width": 90,
+          "height": 36,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -47,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 54,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -45,
+          "kind": "BoxLayout",
+          "x": 231,
+          "y": 0,
+          "width": 45,
+          "height": 24,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -43,
+          "kind": "BoxLayout",
+          "x": 159,
+          "y": 0,
+          "width": 60,
+          "height": 24,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -41,
+          "kind": "BoxLayout",
+          "x": 57,
+          "y": 0,
+          "width": 90,
+          "height": 72,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -39,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 45,
+          "height": 54,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -37,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 276,
+          "height": 72,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -35,
+          "kind": "BoxLayout",
+          "x": 30,
+          "y": 30,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -33,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 30,
+          "height": 48,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -31,
+          "kind": "BoxLayout",
+          "x": 60,
+          "y": 120,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -29,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 72,
+          "height": 138,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -27,
+          "kind": "BoxLayout",
+          "x": 30,
+          "y": 60,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -25,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 42,
+          "height": 78,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -23,
+          "kind": "BoxLayout",
+          "x": 90,
+          "y": 90,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -21,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 138,
+          "height": 96,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -19,
+          "kind": "BoxLayout",
+          "x": 60,
+          "y": 120,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -17,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 78,
+          "height": 126,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -15,
+          "kind": "BoxLayout",
+          "x": 60,
+          "y": 150,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -13,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 108,
+          "height": 180,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -11,
+          "kind": "BoxLayout",
+          "x": 576,
+          "y": 90,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -9,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 600,
+          "height": 108,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -7,
+          "kind": "BoxLayout",
+          "x": 138,
+          "y": 120,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -5,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 162,
+          "height": 168,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -3,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 1200,
+          "height": 1200,
+          "depth": 1,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -2,
+          "kind": "RootLayoutComponent",
+          "x": 0,
+          "y": 0,
+          "width": 1200,
+          "height": 1200,
+          "depth": 0,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        }
+      ],
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm0_rx",
+      "expect": 144,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm0_ry",
+      "expect": 144,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm1_rx",
+      "expect": 594,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm1_ry",
+      "expect": 90,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm2_rx",
+      "expect": 84,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm2_ry",
+      "expect": 162,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm3_rx",
+      "expect": 66,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm3_ry",
+      "expect": 126,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm4_rx",
+      "expect": 114,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm4_ry",
+      "expect": 90,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm5_rx",
+      "expect": 30,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm5_ry",
+      "expect": 60,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm6_rx",
+      "expect": 66,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm6_ry",
+      "expect": 126,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm7_rx",
+      "expect": 30,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm7_ry",
+      "expect": 30,
+      "tolerance": 0.02
+    }
+  ],
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAUABQAEAAAEsAAGAAQAAASwAA4ABAAAAgEAGwAEAAAAAgARAAQAAAAFjAAAAGQAAAACjAAAAGUAAAAAiQAAAGYAAAABAAAABmRtMF9yeIkAAABnAAAAAQAAAAZkbTBfcnmJAAAAaAAAAAEAAAAGZG0xX3J4iQAAAGkAAAABAAAABmRtMV9yeYkAAABqAAAAAQAAAAZkbTJfcniJAAAAawAAAAEAAAAGZG0yX3J5iQAAAGwAAAABAAAABmRtM19yeIkAAABtAAAAAQAAAAZkbTNfcnmJAAAAbgAAAAEAAAAGZG00X3J4iQAAAG8AAAABAAAABmRtNF9yeYkAAABwAAAAAQAAAAZkbTVfcniJAAAAcQAAAAEAAAAGZG01X3J5iQAAAHIAAAABAAAABmRtNl9yeIkAAABzAAAAAQAAAAZkbTZfcnmJAAAAdAAAAAEAAAAGZG03X3J4iQAAAHUAAAABAAAABmRtN19yecj////+yv////3/////AAAAAQAAAAQQAAAAAERIAABDAAAAAERIAADJ/////Mr////7/////wAAAAMAAAAF5wAAAABDSAAA6AAAAABDcAAAOkCAAABBgAAAQUAAAEGAAAAQAAAAAT8AAABDAAAAAEKgAADJ////+sr////5/////wAAAAEAAAAEyf////jW1tbWyv////f/////AAAAAwAAAAXnAAAAAEPIAADoAAAAAEOmqqs6QUAAAAAAAABAgAAAQUAAABAAAAABP4AAAEMAAAAAQnAAAMn////2yv////X/////AAAAAQAAAATJ////9NbW1tbK////8/////8AAAADAAAABecAAAAAQ8gAAOgAAAAAQ3AAADpBgAAAQQAAAEGAAABBQAAA50IgAABDIAAAQwAAAABCyAAAyf////LK////8f////8AAAABAAAABMn////w1tbW1sr////v/////wAAAAMAAAAF5wAAAABDhVVV6AAAAABDcAAAOkCAAABAgAAAQQAAAAAAAADzAkIgAABC8AAAQwAAAABCoAAAyf///+7K////7f////8AAAABAAAABMn////s1tbW1sr////r/////wAAAAMAAAAF5wAAAABDyAAA6AAAAABDIAAAOkGAAAAAAAAAQYAAAECAAAAQAAAAAEJwAABDAAAAAEJwAADJ////6sr////p/////wAAAAEAAAAEyf///+jW1tbWyv///+f/////AAAAAwAAAAXnAAAAAEOFVVXoAAAAAEOmqqs6AAAAAAAAAABBAAAAQUAAAPMCQaAAAELwAABDAAAAAEIgAADJ////5sr////l/////wAAAAEAAAAEyf///+TW1tbWyv///+P/////AAAAAwAAAAXnAAAAAEPIAADoAAAAAEMgAAA6QIAAAECAAABAgAAAQQAAAPMCQiAAAELwAABDAAAAAEKgAADJ////4sr////h/////wAAAAEAAAAEyf///+DW1tbWyv///9//////AAAAAwAAAAXnAAAAAEPIAADoAAAAAEMgAAA6AAAAAAAAAAAAAAAAQUAAAPMCQaAAAEMgAABDAAAAAEGgAADJ////3sr////d/////wAAAAEAAAAEyf///9zW1tbWy////9v/////AAAAAQAAAARBAAAA5wAAAABDyAAA6AAAAABDjAAAyf///9rK////2f////8AAAABAAAABBAAAAAAQfAAAEMAAAAAQhAAANMAAABkyf///9jW1sr////X/////wAAAAEAAAAEEAAAAABCcAAAQwAAAABCQAAA0wAAAGTJ////1tbWyv///9X/////AAAAAQAAAAQQAAAAAEIgAABDAAAAAEGAAADJ////1NbWyv///9P/////AAAAAQAAAAQQAAAAAEHwAABDAAAAAEGAAADJ////0tbW1tbL////0f////8AAAAGAAAAAgAAAADnAAAAAENwAADoAAAAAENIAADJ////0Mr////P/////wAAAAEAAAAEEAAAAABCcAAAQwAAAABBwAAAyf///87W1sr////N/////wAAAAEAAAAEEAAAAANAAAAAQwAAAABBwAAAyf///8zW1sr////L/////wAAAAEAAAAEEAAAAABBoAAAQwAAAABBwAAAyf///8rW1sr////J/////wAAAAEAAAAEEAAAAANAAAAAQwAAAABCEAAA0wAAAGTJ////yNbW1tbL////x/////8AAAAGAAAABQAAAADnAAAAAEOgAADoAAAAAENIAADJ////xsr////F/////wAAAAEAAAAEEAAAAABCcAAAQwAAAABCEAAAyf///8TW1sr////D/////wAAAAEAAAAEEAAAAANAAAAAQwAAAABCQAAA0wAAAGXJ////wtbW1tbL////wf////8AAAAGAAAABAAAAADnAAAAAEPIAADoAAAAAEOMAADJ////wMr///+//////wAAAAEAAAAEEAAAAAM/gAAAQwAAAABBgAAA0wAAAGXJ////vtbWyv///73/////AAAAAQAAAAQQAAAAAEHwAABDAAAAAEJAAADTAAAAZMn///+81tbW1sv///+7/////wAAAAMAAAAFQMAAAOcAAAAAQ8gAAOgAAAAAQ4wAAMn///+6yv///7n/////AAAAAQAAAAQQAAAAAEIgAABDAAAAAEGAAADJ////uNbWyv///7f/////AAAAAQAAAAQQAAAAAEIgAABDAAAAAEGAAADJ////ttbWyv///7X/////AAAAAQAAAAQQAAAAA0AAAABDAAAAAEIQAADJ////tNbWyv///7P/////AAAAAQAAAAQQAAAAAEGgAABDAAAAAEHAAADJ////stbW1tbL////sf////8AAAABAAAABEEAAADnAAAAAEOgAADoAAAAAEOMAADJ////sMr///+v/////wAAAAEAAAAEEAAAAABBoAAAQwAAAABBgAAA0wAAAGXJ////rtbWyv///63/////AAAAAQAAAAQQAAAAAEIgAABDAAAAAEHAAADJ////rNbWyv///6v/////AAAAAQAAAAQQAAAAAEGgAABDAAAAAEJAAADJ////qtbWyv///6n/////AAAAAQAAAAQQAAAAAEGgAABDAAAAAEIQAADTAAAAZMn///+o1tbW1sz///+n/////wAAAAEAAAAFQMAAAOcAAAAAQ6AAAOgAAAAAQ0gAAMn///+myv///6X/////AAAAAQAAAAQQAAAAAEGgAABDAAAAAEHAAADTAAAAZMn///+k1tbK////o/////8AAAABAAAABBAAAAAAQfAAAEMAAAAAQYAAANMAAABkyf///6LW1tbWzP///6H/////AAAAAQAAAAYAAAAA5wAAAABDyAAA6AAAAABDtAAAyf///6DK////n/////8AAAABAAAABBAAAAAAQaAAAEMAAAAAQcAAANMAAABkyf///57W1sr///+d/////wAAAAEAAAAEEAAAAABB8AAAQwAAAABCEAAA0wAAAGTJ////nNbWyv///5v/////AAAAAQAAAAQQAAAAAEGgAABDAAAAAEIQAADTAAAAZcn///+a1tbK////mf////8AAAABAAAABBAAAAAAQnAAAEMAAAADQAAAAMn///+Y1tbW1sz///+X/////wAAAAMAAAAEQQAAAOcAAAAAQ6AAAOgAAAAAQ7QAAMn///+Wyv///5X/////AAAAAQAAAAQQAAAAAEIgAABDAAAAA0AAAADTAAAAZcn///+U1tbK////k/////8AAAABAAAABBAAAAAAQiAAAEMAAAAAQkAAAMn///+S1tbK////kf////8AAAABAAAABBAAAAAAQnAAAEMAAAADQAAAAMn///+Q1tbK////j/////8AAAABAAAABBAAAAAAQnAAAEMAAAAAQhAAANMAAABlyf///47W1tbWzP///43/////AAAAAwAAAAVAwAAA5wAAAABDcAAA6AAAAABDjAAAyf///4zK////i/////8AAAABAAAABBAAAAAAQiAAAEMAAAAAQkAAAMn///+K1tbK////if////8AAAABAAAABBAAAAAAQaAAAEMAAAAAQYAAANMAAABkyf///4jW1sr///+H/////wAAAAEAAAAEEAAAAABCIAAAQwAAAABCEAAAyf///4bW1sr///+F/////wAAAAEAAAAEEAAAAABCIAAAQwAAAABBgAAA0wAAAGXJ////hNbW1tbM////g/////8AAAABAAAABUDAAADnAAAAAEOgAADoAAAAAEOMAADJ////gsr///+B/////wAAAAEAAAAEEAAAAABBoAAAQwAAAABCQAAAyf///4DW1sr///9//////wAAAAEAAAAEEAAAAABCcAAAQwAAAABBgAAA0wAAAGTJ////ftbWyv///33/////AAAAAQAAAAQQAAAAAEJwAABDAAAAAEJAAADTAAAAZcn///981tbK////e/////8AAAABAAAABBAAAAAAQnAAAEMAAAAAQkAAANMAAABkyf///3rW1tbWzP///3n/////AAAAAQAAAAYAAAAA5wAAAABDoAAA6AAAAABDSAAAyf///3jK////d/////8AAAABAAAABBAAAAAAQiAAAEMAAAADQAAAANMAAABlyf///3bW1sr///91/////wAAAAEAAAAEEAAAAABB8AAAQwAAAABCEAAA0wAAAGTJ////dNbW1tbW1taWAAAABP////kAAABmlgAAAAX////5AAAAZ5YAAAAE////9QAAAGiWAAAABf////UAAABplgAAAAT////xAAAAapYAAAAF////8QAAAGuWAAAABP///+0AAABslgAAAAX////tAAAAbZYAAAAE////6QAAAG6WAAAABf///+kAAABvlgAAAAT////lAAAAcJYAAAAF////5QAAAHGWAAAABP///+EAAABylgAAAAX////hAAAAc5YAAAAE////3QAAAHSWAAAABf///90AAAB1"
+}

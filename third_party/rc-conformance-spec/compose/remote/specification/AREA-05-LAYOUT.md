@@ -10,7 +10,7 @@
 
 The RemoteCompose Layout Subsystem is responsible for converting a flat stream of serialized binary operations into a hierarchical, constraint-based UI tree, resolving dynamic dimensional constraints, arranging components, handling animated transitions, and ordering rendering passes.
 
-Designed specifically for streaming UI over process boundaries, the layout architecture is governed by four strict architectural invariants:
+Designed specifically for streaming UI over process boundaries, the layout architecture is defined by four strict architectural invariants:
 
 1. **Strict 2-Pass Decoupled Lifecycle**: Measurement and placement/layout MUST be strictly separated:
    * **Measure Pass**: Queries components with incoming dimensional constraints `(minWidth, maxWidth, minHeight, maxHeight)` and outputs resolved dimensions, padding insets, and visibility into an external, detached `MeasurePass` / `FlatMeasurePass` table without mutating the component's internal coordinate state `(mX, mY)`.
@@ -665,7 +665,7 @@ When a component's measured bounds change across frames, the player automaticall
    * Objects are allocated from and recycled to `ComponentMeasurePool`.
 3. **Animation Engine (`AnimateMeasure`)**:
    * If $\text{Origin} \neq \text{Target}$, an `AnimateMeasure` controller is created or retargeted with start timestamp $T_0 = \text{context.currentTime}$.
-   * Duration and easing are governed by the component's `AnimationSpec`:
+   * Duration and easing are controlled by the component's `AnimationSpec`:
      * Motion duration & motion easing (`CUBIC_STANDARD`, `OVERSHOOT`, `BOUNCE`, etc.).
      * Visibility duration & enter/exit transitions (fade, expand, slide).
 4. **Per-Frame Interpolation**:

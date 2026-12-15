@@ -93,7 +93,7 @@ Applies conditional rules, boundary constraints, and pairwise particle interacti
 
 In addition to procedural particle fields, RemoteCompose supports particle-based component enter/exit transitions via `AnimationSpec` (`enterAnimation = ANIMATION.PARTICLE (7)` or `exitAnimation = ANIMATION.PARTICLE (7)`).
 
-* Governed by `ParticleAnimation.java`.
+* Implemented by `ParticleAnimation.java`.
 * When a component transitions into or out of the hierarchy, its rectangular layout bounds are subdivided into 20 procedural particle elements (`ArrayList<Particle>`).
 * Over the transition duration (`visibilityDuration`), these particles scatter outwards with randomized velocities, radii, and alpha fades, creating a disintegration or coalescing visual effect.
 

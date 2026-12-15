@@ -29,8 +29,8 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 20,
-          "y": 20,
+          "x": 0,
+          "y": 0,
           "width": 60,
           "height": 80,
           "depth": 2,
@@ -40,8 +40,8 @@
         {
           "id": -5,
           "kind": "BoxLayout",
-          "x": 20,
-          "y": 20,
+          "x": 0,
+          "y": 0,
           "width": 60,
           "height": 80,
           "depth": 2,

@@ -32,6 +32,7 @@ import androidx.compose.remote.core.operations.RootContentBehavior;
 import androidx.compose.remote.core.operations.Theme;
 import androidx.compose.remote.core.operations.layout.Component;
 import androidx.compose.remote.core.operations.layout.Container;
+import androidx.compose.remote.core.operations.layout.managers.LayoutManager;
 import androidx.compose.remote.core.operations.paint.PaintBundle;
 import androidx.compose.remote.core.operations.paint.PaintChangeAdapter;
 import androidx.compose.remote.core.operations.paint.PaintChanges;
@@ -62,45 +63,54 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
 
 public class ConformanceGoldGeneratorTest {
 
     /**
-     * Origin of the harness timeline, in milliseconds. Every phase of gold generation --
-     * the base frame loop, resize steps, animation frames and interactions -- measures
-     * from this instant, so an operation that latches a start time in one phase stays
-     * consistent with the frames captured in the next.
+     * Origin of the harness timeline, in milliseconds. Every phase of gold generation -- the base
+     * frame loop, resize steps, animation frames and interactions -- measures from this instant, so
+     * an operation that latches a start time in one phase stays consistent with the frames captured
+     * in the next.
      */
     private static final long BASE_TIME_MILLIS = 10000L;
 
     /**
      * Origin of the warm-up frames, one second ahead of {@link #BASE_TIME_MILLIS}. The warm-up
-     * frames only exist to settle the layout, so they are kept off the sampled part of the
-     * timeline while still preceding it.
+     * frames only exist to settle the layout, so they are kept off the sampled part of the timeline
+     * while still preceding it.
      */
     private static final long WARM_UP_START_MILLIS = BASE_TIME_MILLIS - 1000L;
 
     static class ComponentInfo {
-        int id;
-        String kind;
-        int depth;
-        float x;
-        float y;
-        float w;
-        float h;
-        float scrollX;
-        float scrollY;
-        boolean isGone;
-        String visibility;
+        public int id;
+        public String kind;
+        public int depth;
+        public float x;
+        public float y;
+        public float w;
+        public float h;
+        public float scrollX;
+        public float scrollY;
+        public boolean isGone;
+        public String visibility;
 
-        ComponentInfo(int id, String kind, int depth, float x, float y, float w, float h, float scrollX, float scrollY) {
+        ComponentInfo(
+                int id,
+                String kind,
+                int depth,
+                float x,
+                float y,
+                float w,
+                float h,
+                float scrollX,
+                float scrollY) {
             this.id = id;
             this.kind = kind;
             this.depth = depth;
@@ -123,9 +133,9 @@ public class ConformanceGoldGeneratorTest {
      * in {@code ClickModifierOperation}, {@code AnimatableValue} -- call {@code
      * context.getClock().millis()}. Left on {@link RemoteClock#SYSTEM} those operations sample the
      * machine's wall clock, which makes anything they influence unreproducible from one generator
-     * run to the next. Binding the clock to {@code currentTime} means the same timeline the
-     * harness already advances for {@code setAnimationTime()} also drives them, so a gold file can
-     * assert on time-varying values.
+     * run to the next. Binding the clock to {@code currentTime} means the same timeline the harness
+     * already advances for {@code setAnimationTime()} also drives them, so a gold file can assert
+     * on time-varying values.
      */
     private static class HarnessClock implements RemoteClock {
         @Nullable RemoteContext mContext;
@@ -147,8 +157,7 @@ public class ConformanceGoldGeneratorTest {
 
         @Override
         public @NonNull TimeSnapshot snapshot(@Nullable Long millis) {
-            return RemoteClock.SYSTEM.snapshot(
-                    millis == null ? millis() : millis);
+            return RemoteClock.SYSTEM.snapshot(millis == null ? millis() : millis);
         }
     }
 
@@ -156,46 +165,110 @@ public class ConformanceGoldGeneratorTest {
         HeadlessPaintContext(RemoteContext ctx) {
             super(ctx);
         }
-        @Override public void drawBitmap(int imageId, int srcLeft, int srcTop, int srcRight, int srcBottom, int dstLeft, int dstTop, int dstRight, int dstBottom, int cdId) {}
-        @Override public void scale(float scaleX, float scaleY) {}
-        @Override public void translate(float translateX, float translateY) {}
-        @Override public void drawArc(float left, float top, float right, float bottom, float startAngle, float sweepAngle) {}
-        @Override public void drawSector(float left, float top, float right, float bottom, float startAngle, float sweepAngle) {}
-        @Override public void drawBitmap(int id, float left, float top, float right, float bottom) {}
-        @Override public void drawCircle(float centerX, float centerY, float radius) {}
-        @Override public void drawLine(float x1, float y1, float x2, float y2) {}
-        @Override public void drawOval(float left, float top, float right, float bottom) {}
-        @Override public void drawPath(int id, float start, float end) {}
-        @Override public void drawRect(float left, float top, float right, float bottom) {}
+
+        @Override
+        public void drawBitmap(
+                int imageId,
+                int srcLeft,
+                int srcTop,
+                int srcRight,
+                int srcBottom,
+                int dstLeft,
+                int dstTop,
+                int dstRight,
+                int dstBottom,
+                int cdId) {}
+
+        @Override
+        public void scale(float scaleX, float scaleY) {}
+
+        @Override
+        public void translate(float translateX, float translateY) {}
+
+        @Override
+        public void drawArc(
+                float left,
+                float top,
+                float right,
+                float bottom,
+                float startAngle,
+                float sweepAngle) {}
+
+        @Override
+        public void drawSector(
+                float left,
+                float top,
+                float right,
+                float bottom,
+                float startAngle,
+                float sweepAngle) {}
+
+        @Override
+        public void drawBitmap(int id, float left, float top, float right, float bottom) {}
+
+        @Override
+        public void drawCircle(float centerX, float centerY, float radius) {}
+
+        @Override
+        public void drawLine(float x1, float y1, float x2, float y2) {}
+
+        @Override
+        public void drawOval(float left, float top, float right, float bottom) {}
+
+        @Override
+        public void drawPath(int id, float start, float end) {}
+
+        @Override
+        public void drawRect(float left, float top, float right, float bottom) {}
+
         private float mCurrentTextSize = 16f;
         private final List<Float> mTextSizeStack = new ArrayList<>();
-        private final PaintChanges mPaintChanges = new PaintChangeAdapter() {
-            @Override
-            public void setTextSize(float size) {
-                mCurrentTextSize = size;
-            }
-        };
+        private final PaintChanges mPaintChanges =
+                new PaintChangeAdapter() {
+                    @Override
+                    public void setTextSize(float size) {
+                        mCurrentTextSize = size;
+                    }
+                };
 
-        @Override public void savePaint() {
+        @Override
+        public void savePaint() {
             mTextSizeStack.add(mCurrentTextSize);
         }
-        @Override public void restorePaint() {
+
+        @Override
+        public void restorePaint() {
             if (!mTextSizeStack.isEmpty()) {
                 mCurrentTextSize = mTextSizeStack.remove(mTextSizeStack.size() - 1);
             }
         }
-        @Override public void replacePaint(@NonNull PaintBundle paintBundle) {
+
+        @Override
+        public void replacePaint(@NonNull PaintBundle paintBundle) {
             paintBundle.applyPaintChange(this, mPaintChanges);
         }
-        @Override public void drawRoundRect(float left, float top, float right, float bottom, float radiusX, float radiusY) {}
-        @Override public void drawTextOnPath(int textId, int pathId, float hOffset, float vOffset) {}
-        @Override public @Nullable String getText(int id) {
+
+        @Override
+        public void drawRoundRect(
+                float left, float top, float right, float bottom, float radiusX, float radiusY) {}
+
+        @Override
+        public void drawTextOnPath(int textId, int pathId, float hOffset, float vOffset) {}
+
+        @Override
+        public @Nullable String getText(int id) {
             return mContext != null ? mContext.getText(id) : "";
         }
-        @Override public void getTextBounds(int textId, int start, int end, int flags, float @NonNull [] bounds) {
+
+        @Override
+        public void getTextBounds(
+                int textId, int start, int end, int flags, float @NonNull [] bounds) {
             String str = getText(textId);
             if (str == null || str.isEmpty()) {
-                bounds[0] = 0; bounds[1] = 0; bounds[2] = 0; bounds[3] = 0;
+                bounds[0] = 0;
+                bounds[1] = 0;
+                bounds[2] = 0;
+                bounds[3] = 0;
                 return;
             }
             int s = Math.max(0, start);
@@ -207,11 +280,26 @@ public class ConformanceGoldGeneratorTest {
             bounds[2] = count * fontSize;
             bounds[3] = 0.2f * fontSize;
         }
-        @Override public RcPlatformServices.@Nullable ComputedTextLayout layoutComplexText(
-                int textId, int start, int end, int alignment, int overflow, int maxLines,
-                float maxWidth, float maxHeight, float letterSpacing, float lineHeightAdd,
-                float lineHeightMultiplier, int lineBreakStrategy, int hyphenationFrequency,
-                int justificationMode, boolean useUnderline, boolean strikethrough, int flags) {
+
+        @Override
+        public RcPlatformServices.@Nullable ComputedTextLayout layoutComplexText(
+                int textId,
+                int start,
+                int end,
+                int alignment,
+                int overflow,
+                int maxLines,
+                float maxWidth,
+                float maxHeight,
+                float letterSpacing,
+                float lineHeightAdd,
+                float lineHeightMultiplier,
+                int lineBreakStrategy,
+                int hyphenationFrequency,
+                int justificationMode,
+                boolean useUnderline,
+                boolean strikethrough,
+                int flags) {
             String str = getText(textId);
             if (str == null) {
                 return null;
@@ -224,7 +312,8 @@ public class ConformanceGoldGeneratorTest {
             float mult = lineHeightMultiplier > 0 ? lineHeightMultiplier : 1.0f;
             float lineHeight = fontSize * mult + lineHeightAdd;
 
-            int maxChars = maxWidth > 0 ? (int) Math.floor(maxWidth / charWidth) : Integer.MAX_VALUE;
+            int maxChars =
+                    maxWidth > 0 ? (int) Math.floor(maxWidth / charWidth) : Integer.MAX_VALUE;
             if (maxChars < 1) maxChars = 1;
 
             List<String> lines = new ArrayList<>();
@@ -292,7 +381,8 @@ public class ConformanceGoldGeneratorTest {
                         lines.set(lastIdx, last + "...");
                     } else {
                         int keep = Math.max(0, maxChars - 3);
-                        lines.set(lastIdx, last.substring(0, Math.min(last.length(), keep)) + "...");
+                        lines.set(
+                                lastIdx, last.substring(0, Math.min(last.length(), keep)) + "...");
                     }
                 }
             }
@@ -317,29 +407,80 @@ public class ConformanceGoldGeneratorTest {
 
             return new AhemComputedTextLayout(maxW, totalH, visibleLineCount, false);
         }
-        @Override public void drawTextRun(int textID, int start, int end, int contextStart, int contextEnd, float x, float y, boolean rtl) {}
-        @Override public void drawComplexText(RcPlatformServices.@Nullable ComputedTextLayout layout) {}
-        @Override public void drawTweenPath(int path1Id, int path2Id, float tween, float start, float stop) {}
-        @Override public void tweenPath(int out, int path1, int path2, float tween) {}
-        @Override public void combinePath(int out, int path1, int path2, byte operation) {}
-        @Override public void applyPaint(@NonNull PaintBundle mPaintData) {
+
+        @Override
+        public void drawTextRun(
+                int textID,
+                int start,
+                int end,
+                int contextStart,
+                int contextEnd,
+                float x,
+                float y,
+                boolean rtl) {}
+
+        @Override
+        public void drawComplexText(RcPlatformServices.@Nullable ComputedTextLayout layout) {}
+
+        @Override
+        public void drawTweenPath(int path1Id, int path2Id, float tween, float start, float stop) {}
+
+        @Override
+        public void tweenPath(int out, int path1, int path2, float tween) {}
+
+        @Override
+        public void combinePath(int out, int path1, int path2, byte operation) {}
+
+        @Override
+        public void applyPaint(@NonNull PaintBundle mPaintData) {
             mPaintData.applyPaintChange(this, mPaintChanges);
         }
-        @Override public void matrixScale(float scaleX, float scaleY, float centerX, float centerY) {}
-        @Override public void matrixTranslate(float translateX, float translateY) {}
-        @Override public void matrixSkew(float skewX, float skewY) {}
-        @Override public void matrixRotate(float rotate, float pivotX, float pivotY) {}
-        @Override public void matrixSave() {}
-        @Override public void matrixRestore() {}
-        @Override public void clipRect(float left, float top, float right, float bottom) {}
-        @Override public void clipPath(int pathId, int regionOp) {}
-        @Override public void roundedClipRect(float left, float top, float right, float bottom, float radiusX, float radiusY) {}
-        @Override public void reset() {}
-        @Override public void startGraphicsLayer(int w, int h) {}
-        @Override public void setGraphicsLayer(@NonNull HashMap<Integer, Object> attributes) {}
-        @Override public void endGraphicsLayer() {}
-        @Override public void matrixFromPath(int pathId, float fraction, float vOffset, int flags) {}
-        @Override public void drawToBitmap(int bitmapId, int mode, int color) {}
+
+        @Override
+        public void matrixScale(float scaleX, float scaleY, float centerX, float centerY) {}
+
+        @Override
+        public void matrixTranslate(float translateX, float translateY) {}
+
+        @Override
+        public void matrixSkew(float skewX, float skewY) {}
+
+        @Override
+        public void matrixRotate(float rotate, float pivotX, float pivotY) {}
+
+        @Override
+        public void matrixSave() {}
+
+        @Override
+        public void matrixRestore() {}
+
+        @Override
+        public void clipRect(float left, float top, float right, float bottom) {}
+
+        @Override
+        public void clipPath(int pathId, int regionOp) {}
+
+        @Override
+        public void roundedClipRect(
+                float left, float top, float right, float bottom, float radiusX, float radiusY) {}
+
+        @Override
+        public void reset() {}
+
+        @Override
+        public void startGraphicsLayer(int w, int h) {}
+
+        @Override
+        public void setGraphicsLayer(@NonNull HashMap<Integer, Object> attributes) {}
+
+        @Override
+        public void endGraphicsLayer() {}
+
+        @Override
+        public void matrixFromPath(int pathId, float fraction, float vOffset, int flags) {}
+
+        @Override
+        public void drawToBitmap(int bitmapId, int mode, int color) {}
     }
 
     private static class AhemComputedTextLayout implements RcPlatformServices.ComputedTextLayout {
@@ -355,65 +496,154 @@ public class ConformanceGoldGeneratorTest {
             mIsHyphenated = isHyphenated;
         }
 
-        @Override public float getWidth() { return mWidth; }
-        @Override public float getHeight() { return mHeight; }
-        @Override public int getVisibleLineCount() { return mVisibleLines; }
-        @Override public boolean isHyphenatedText() { return mIsHyphenated; }
+        @Override
+        public float getWidth() {
+            return mWidth;
+        }
+
+        @Override
+        public float getHeight() {
+            return mHeight;
+        }
+
+        @Override
+        public int getVisibleLineCount() {
+            return mVisibleLines;
+        }
+
+        @Override
+        public boolean isHyphenatedText() {
+            return mIsHyphenated;
+        }
     }
 
     private static class HeadlessRemoteContext extends RemoteContext {
-        final Map<Integer, Float> floatMap = new HashMap<>();
-        final Map<Integer, Integer> intMap = new HashMap<>();
-        final Map<Integer, Integer> colorMap = new HashMap<>();
-        final Map<Integer, String> textMap = new HashMap<>();
-        final Map<Integer, Object> objectMap = new HashMap<>();
-        final Map<String, Integer> nameToId = new HashMap<>();
-        final Map<Integer, String> idToName = new HashMap<>();
+        public final Map<Integer, Float> floatMap = new HashMap<>();
+        public final Map<Integer, Integer> intMap = new HashMap<>();
+        public final Map<Integer, Integer> colorMap = new HashMap<>();
+        public final Map<Integer, String> textMap = new HashMap<>();
+        public final Map<Integer, Object> objectMap = new HashMap<>();
+        public final Map<String, Integer> nameToId = new HashMap<>();
+        public final Map<Integer, String> idToName = new HashMap<>();
 
         HeadlessRemoteContext() {
             super();
             mPaintContext = new HeadlessPaintContext(this);
         }
 
-        @Override public void loadPathData(int instanceId, int winding, float @NonNull [] floatPath) {}
-        @Override public float @Nullable [] getPathData(int instanceId) { return null; }
-        @Override public void loadVariableName(@NonNull String varName, int varId, int varType) {
+        @Override
+        public void loadPathData(int instanceId, int winding, float @NonNull [] floatPath) {}
+
+        @Override
+        public float @Nullable [] getPathData(int instanceId) {
+            return null;
+        }
+
+        @Override
+        public void loadVariableName(@NonNull String varName, int varId, int varType) {
             nameToId.put(varName, varId);
             idToName.put(varId, varName);
         }
-        @Override public void loadColor(int id, int color) {
+
+        @Override
+        public void loadColor(int id, int color) {
             colorMap.put(id, color);
             mRemoteComposeState.updateColor(id, color);
         }
-        @Override public void setNamedColorOverride(@NonNull String colorName, int color) {}
-        @Override public void setNamedStringOverride(@NonNull String stringName, @NonNull String value) {}
-        @Override public void clearNamedStringOverride(@NonNull String stringName) {}
-        @Override public void setNamedBooleanOverride(@NonNull String booleanName, boolean value) {}
-        @Override public void clearNamedBooleanOverride(@NonNull String booleanName) {}
-        @Override public void setNamedIntegerOverride(@NonNull String integerName, int value) {}
-        @Override public void clearNamedIntegerOverride(@NonNull String integerName) {}
-        @Override public void setNamedFloatOverride(@NonNull String floatName, float value) {}
-        @Override public void clearNamedFloatOverride(@NonNull String floatName) {}
-        @Override public void setNamedLong(@NonNull String name, long value) {}
-        @Override public void setNamedDataOverride(@NonNull String dataName, @NonNull Object value) {}
-        @Override public void clearNamedDataOverride(@NonNull String dataName) {}
-        @Override public void addCollection(int id, androidx.compose.remote.core.operations.utilities.@NonNull ArrayAccess collection) {}
-        @Override public void putDataMap(int id, androidx.compose.remote.core.operations.utilities.@NonNull DataMap map) {}
-        @Override public androidx.compose.remote.core.operations.utilities.@Nullable DataMap getDataMap(int id) { return null; }
-        @Override public void runAction(int id, @NonNull String metadata) {}
-        @Override public void runNamedAction(int id, @Nullable Object value) {}
-        @Override public void putObject(int id, @NonNull Object value) {
+
+        @Override
+        public void setNamedColorOverride(@NonNull String colorName, int color) {}
+
+        @Override
+        public void setNamedStringOverride(@NonNull String stringName, @NonNull String value) {}
+
+        @Override
+        public void clearNamedStringOverride(@NonNull String stringName) {}
+
+        @Override
+        public void setNamedBooleanOverride(@NonNull String booleanName, boolean value) {}
+
+        @Override
+        public void clearNamedBooleanOverride(@NonNull String booleanName) {}
+
+        @Override
+        public void setNamedIntegerOverride(@NonNull String integerName, int value) {}
+
+        @Override
+        public void clearNamedIntegerOverride(@NonNull String integerName) {}
+
+        @Override
+        public void setNamedFloatOverride(@NonNull String floatName, float value) {}
+
+        @Override
+        public void clearNamedFloatOverride(@NonNull String floatName) {}
+
+        @Override
+        public void setNamedLong(@NonNull String name, long value) {}
+
+        @Override
+        public void setNamedDataOverride(@NonNull String dataName, @NonNull Object value) {}
+
+        @Override
+        public void clearNamedDataOverride(@NonNull String dataName) {}
+
+        @Override
+        public void addCollection(
+                int id,
+                androidx.compose.remote.core.operations.utilities.@NonNull ArrayAccess
+                        collection) {}
+
+        @Override
+        public void putDataMap(
+                int id, androidx.compose.remote.core.operations.utilities.@NonNull DataMap map) {}
+
+        @Override
+        public androidx.compose.remote.core.operations.utilities.@Nullable DataMap getDataMap(
+                int id) {
+            return null;
+        }
+
+        @Override
+        public void runAction(int id, @NonNull String metadata) {}
+
+        @Override
+        public void runNamedAction(int id, @Nullable Object value) {}
+
+        @Override
+        public void putObject(int id, @NonNull Object value) {
             objectMap.put(id, value);
             mRemoteComposeState.updateObject(id, value);
         }
-        @Override public @Nullable Object getObject(int id) {
+
+        @Override
+        public @Nullable Object getObject(int id) {
             Object o = objectMap.get(id);
             return o != null ? o : mRemoteComposeState.getObject(id);
         }
-        @Override public void hapticEffect(int type) {}
-        @Override public void loadBitmap(int imageId, short encoding, short type, int width, int height, byte @NonNull [] bitmap) {}
-        @Override public void loadText(int id, @NonNull String text) { textMap.put(id, text); mRemoteComposeState.updateData(id, text); }
-        @Override public @Nullable String getText(int id) { return textMap.get(id); }
+
+        @Override
+        public void hapticEffect(int type) {}
+
+        @Override
+        public void loadBitmap(
+                int imageId,
+                short encoding,
+                short type,
+                int width,
+                int height,
+                byte @NonNull [] bitmap) {}
+
+        @Override
+        public void loadText(int id, @NonNull String text) {
+            textMap.put(id, text);
+            mRemoteComposeState.updateData(id, text);
+        }
+
+        @Override
+        public @Nullable String getText(int id) {
+            return textMap.get(id);
+        }
+
         @Override
         public void setAnimationTime(float time) {
             super.setAnimationTime(time);
@@ -421,10 +651,12 @@ public class ConformanceGoldGeneratorTest {
             loadFloat(RemoteContext.ID_CONTINUOUS_SEC, time);
         }
 
-        @Override public void loadFloat(int id, float value) {
+        @Override
+        public void loadFloat(int id, float value) {
             floatMap.put(id, value);
             mRemoteComposeState.updateFloat(id, value);
-            ArrayList<androidx.compose.remote.core.VariableSupport> listeners = mRemoteComposeState.getListeners(id);
+            ArrayList<androidx.compose.remote.core.VariableSupport> listeners =
+                    mRemoteComposeState.getListeners(id);
             if (listeners != null) {
                 for (androidx.compose.remote.core.VariableSupport vs : listeners) {
                     vs.updateVariables(this);
@@ -434,65 +666,165 @@ public class ConformanceGoldGeneratorTest {
                 }
             }
         }
-        @Override public void overrideFloat(int id, float value) { floatMap.put(id, value); mRemoteComposeState.overrideFloat(id, value); }
-        @Override public void loadInteger(int id, int value) { intMap.put(id, value); floatMap.put(id, (float) value); mRemoteComposeState.updateInteger(id, value); }
-        @Override public void overrideInteger(int id, int value) { intMap.put(id, value); mRemoteComposeState.overrideInteger(id, value); }
-        @Override public void overrideText(int id, int valueId) { textMap.put(id, textMap.get(valueId)); mRemoteComposeState.updateData(id, textMap.get(valueId)); }
-        @Override public void loadAnimatedFloat(int id, androidx.compose.remote.core.operations.@NonNull FloatExpression animatedFloat) {
+
+        @Override
+        public void overrideFloat(int id, float value) {
+            floatMap.put(id, value);
+            mRemoteComposeState.overrideFloat(id, value);
+        }
+
+        @Override
+        public void loadInteger(int id, int value) {
+            intMap.put(id, value);
+            floatMap.put(id, (float) value);
+            mRemoteComposeState.updateInteger(id, value);
+        }
+
+        @Override
+        public void overrideInteger(int id, int value) {
+            intMap.put(id, value);
+            mRemoteComposeState.overrideInteger(id, value);
+        }
+
+        @Override
+        public void overrideText(int id, int valueId) {
+            textMap.put(id, textMap.get(valueId));
+            mRemoteComposeState.updateData(id, textMap.get(valueId));
+        }
+
+        @Override
+        public void loadAnimatedFloat(
+                int id,
+                androidx.compose.remote.core.operations.@NonNull FloatExpression animatedFloat) {
             mRemoteComposeState.cacheData(id, animatedFloat);
         }
-        @Override public void loadShader(int id, androidx.compose.remote.core.operations.@NonNull ShaderData value) {}
-        @Override public float getFloat(int id) {
+
+        @Override
+        public void loadShader(
+                int id, androidx.compose.remote.core.operations.@NonNull ShaderData value) {}
+
+        @Override
+        public float getFloat(int id) {
             Float v = floatMap.get(id);
             return v != null ? v : mRemoteComposeState.getFloat(id);
         }
-        @Override public int getInteger(int id) {
+
+        @Override
+        public int getInteger(int id) {
             Integer v = intMap.get(id);
             return v != null ? v : mRemoteComposeState.getInteger(id);
         }
-        @Override public long getLong(int id) { return 0L; }
-        @Override public int getColor(int id) {
+
+        @Override
+        public long getLong(int id) {
+            return 0L;
+        }
+
+        @Override
+        public int getColor(int id) {
             Integer v = colorMap.get(id);
             return v != null ? v : mRemoteComposeState.getColor(id);
         }
+
         /**
-         * Whether an expression actually wrote a value for {@code id}, as opposed to the id
-         * simply reading back as zero. Only the local maps are consulted: they record exactly
-         * the {@code loadInteger} / {@code loadColor} calls the operations made.
+         * Whether an expression actually wrote a value for {@code id}, as opposed to the id simply
+         * reading back as zero. Only the local maps are consulted: they record exactly the {@code
+         * loadInteger} / {@code loadColor} calls the operations made.
          */
-        boolean hasInteger(int id) { return intMap.containsKey(id); }
-        boolean hasColor(int id) { return colorMap.containsKey(id); }
-        @Override public void listensTo(int id, androidx.compose.remote.core.@NonNull VariableSupport variableSupport) {
+        boolean hasInteger(int id) {
+            return intMap.containsKey(id);
+        }
+
+        boolean hasColor(int id) {
+            return colorMap.containsKey(id);
+        }
+
+        @Override
+        public void listensTo(
+                int id, androidx.compose.remote.core.@NonNull VariableSupport variableSupport) {
             mRemoteComposeState.listenToVar(id, variableSupport);
         }
-        @Override public @Nullable ArrayList<androidx.compose.remote.core.VariableSupport> getListeners(int id) {
+
+        @Override
+        public @Nullable ArrayList<androidx.compose.remote.core.VariableSupport> getListeners(
+                int id) {
             return mRemoteComposeState.getListeners(id);
         }
-        @Override public int updateOps() { return 0; }
-        @Override public androidx.compose.remote.core.operations.ShaderData getShader(int id) { return null; }
-        @Override public void addClickArea(int id, int contentDescription, float left, float top, float right, float bottom, int metadataId) {}
+
+        @Override
+        public int updateOps() {
+            return 0;
+        }
+
+        @Override
+        public androidx.compose.remote.core.operations.ShaderData getShader(int id) {
+            return null;
+        }
+
+        @Override
+        public void addClickArea(
+                int id,
+                int contentDescription,
+                float left,
+                float top,
+                float right,
+                float bottom,
+                int metadataId) {}
     }
 
     private static class MockPlatform implements RcPlatformServices {
-        @Override public float[] pathToFloatArray(Object path) { return new float[0]; }
-        @Override public Object parsePath(String path) { return new Object(); }
-        @Override public byte[] imageToByteArray(Object image) { return new byte[0]; }
-        @Override public int getImageWidth(Object image) { return 0; }
-        @Override public int getImageHeight(Object image) { return 0; }
-        @Override public boolean isAlpha8Image(Object image) { return false; }
-        @Override public void log(@NonNull LogCategory category, @NonNull String message) {}
+        @Override
+        public float[] pathToFloatArray(Object path) {
+            return new float[0];
+        }
+
+        @Override
+        public Object parsePath(String path) {
+            return new Object();
+        }
+
+        @Override
+        public byte[] imageToByteArray(Object image) {
+            return new byte[0];
+        }
+
+        @Override
+        public int getImageWidth(Object image) {
+            return 0;
+        }
+
+        @Override
+        public int getImageHeight(Object image) {
+            return 0;
+        }
+
+        @Override
+        public boolean isAlpha8Image(Object image) {
+            return false;
+        }
+
+        @Override
+        public void log(@NonNull LogCategory category, @NonNull String message) {}
     }
 
-    private static void walk(Operation op, int depth, Set<Operation> seen, Map<Integer, ComponentInfo> found) {
+    private static void walk(
+            Operation op, int depth, Set<Operation> seen, Map<Integer, ComponentInfo> found) {
         if (op == null || seen.contains(op) || depth > 24) return;
         seen.add(op);
         String kind = op.getClass().getSimpleName();
         if (op instanceof Component) {
             Component c = (Component) op;
-            ComponentInfo info = new ComponentInfo(
-                    c.getComponentId(), kind, depth, c.getX(), c.getY(), c.getWidth(), c.getHeight(),
-                    c.getScrollX(), c.getScrollY()
-            );
+            ComponentInfo info =
+                    new ComponentInfo(
+                            c.getComponentId(),
+                            kind,
+                            depth,
+                            c.getX(),
+                            c.getY(),
+                            c.getWidth(),
+                            c.getHeight(),
+                            c.getScrollX(),
+                            c.getScrollY());
             info.isGone = c.isGone();
             info.visibility = c.isGone() ? "GONE" : "VISIBLE";
             found.put(c.getComponentId(), info);
@@ -613,15 +945,15 @@ public class ConformanceGoldGeneratorTest {
     }
 
     static class ClassCoverageStat {
-        String subsystem;
-        String name;
-        String category;
-        int coveredInstructions;
-        int totalInstructions;
-        int coveredLines;
-        int totalLines;
-        int coveredBranches;
-        int totalBranches;
+        public String subsystem;
+        public String name;
+        public String category;
+        public int coveredInstructions;
+        public int totalInstructions;
+        public int coveredLines;
+        public int totalLines;
+        public int coveredBranches;
+        public int totalBranches;
 
         double getInstructionPct() {
             return totalInstructions > 0 ? (coveredInstructions * 100.0 / totalInstructions) : 0.0;
@@ -637,13 +969,13 @@ public class ConformanceGoldGeneratorTest {
     }
 
     static class SubsystemCoverageReport {
-        int coveredInstructions;
-        int totalInstructions;
-        int coveredLines;
-        int totalLines;
-        int coveredBranches;
-        int totalBranches;
-        List<ClassCoverageStat> classes = new ArrayList<>();
+        public int coveredInstructions;
+        public int totalInstructions;
+        public int coveredLines;
+        public int totalLines;
+        public int coveredBranches;
+        public int totalBranches;
+        public List<ClassCoverageStat> classes = new ArrayList<>();
 
         double getInstructionPct() {
             return totalInstructions > 0 ? (coveredInstructions * 100.0 / totalInstructions) : 0.0;
@@ -669,17 +1001,18 @@ public class ConformanceGoldGeneratorTest {
         if (name.startsWith("operations/loom/")) return "Loom / Macro";
         if (name.startsWith("operations/matrix/")) return "Matrix";
         if (name.startsWith("semantics/")) return "Semantics";
-        if (name.startsWith("serialize/") || name.startsWith("documentation/")
+        if (name.startsWith("serialize/")
+                || name.startsWith("documentation/")
                 || name.startsWith("types/")) return "Serialization";
         if (name.startsWith("operations/")) return "Operation";
         return "Utility / Infrastructure";
     }
 
     /**
-     * Maps a reference class onto the conformance subsystem that exercises it, so the
-     * coverage table can be read alongside the per-subsystem pass rates. Classes that
-     * no single subsystem owns (the document, the wire buffer, the op registry) land in
-     * "core" rather than being silently attributed to whichever subsystem sorts first.
+     * Maps a reference class onto the conformance subsystem that exercises it, so the coverage
+     * table can be read alongside the per-subsystem pass rates. Classes that no single subsystem
+     * owns (the document, the wire buffer, the op registry) land in "core" rather than being
+     * silently attributed to whichever subsystem sorts first.
      */
     private static String subsystemForClass(String path) {
         // Package-level ownership first — it is unambiguous.
@@ -696,30 +1029,47 @@ public class ConformanceGoldGeneratorTest {
         if (dollar >= 0) n = n.substring(0, dollar);
 
         if (n.equals("ConditionalOperations") || n.equals("Skip")) return "conditionals";
-        if (n.equals("DrawTextOnPath") || n.equals("DrawTextOnCircle")
-                || n.equals("DrawTextAnchored") || n.equals("DrawBitmapFontTextOnPath")
+        if (n.equals("DrawTextOnPath")
+                || n.equals("DrawTextOnCircle")
+                || n.equals("DrawTextAnchored")
+                || n.equals("DrawBitmapFontTextOnPath")
                 || n.equals("DrawBitmapTextAnchored")) return "canvas";
         if (n.startsWith("Matrix")) return "matrixmath";
         if (n.startsWith("Particles")) return "particles";
         if (n.startsWith("Color") || n.equals("Theme")) return "colortheme";
-        if (n.startsWith("Data") || n.equals("UpdateDynamicFloatList")
-                || n.equals("IdLookup")) return "dataoperations";
+        if (n.startsWith("Data") || n.equals("UpdateDynamicFloatList") || n.equals("IdLookup")) {
+            return "dataoperations";
+        }
         if (n.startsWith("Path") || n.equals("DrawTweenPath")) return "pathoperations";
         if (n.equals("ShaderData")) return "shaders";
         if (n.equals("WakeIn") || n.startsWith("Impulse")) return "scheduling";
-        if (n.endsWith("Clock") || n.equals("TimeVariables")
-                || n.equals("TimeAttribute")) return "clock";
-        if (n.equals("ClickArea") || n.equals("TouchExpression") || n.equals("HapticFeedback")
-                || n.equals("PlaySound") || n.startsWith("Sound")) return "interactivity";
-        if (n.startsWith("Text") || n.equals("FontData") || n.equals("BitmapFontData")
+        if (n.endsWith("Clock") || n.equals("TimeVariables") || n.equals("TimeAttribute")) {
+            return "clock";
+        }
+        if (n.equals("ClickArea")
+                || n.equals("TouchExpression")
+                || n.equals("HapticFeedback")
+                || n.equals("PlaySound")
+                || n.startsWith("Sound")) return "interactivity";
+        if (n.startsWith("Text")
+                || n.equals("FontData")
+                || n.equals("BitmapFontData")
                 || n.equals("BitmapTextMeasure")) return "textoperations";
-        if (n.startsWith("Float") || n.equals("IntegerExpression") || n.equals("NamedVariable")
+        if (n.startsWith("Float")
+                || n.equals("IntegerExpression")
+                || n.equals("NamedVariable")
                 || n.equals("Rem")) return "expressions";
-        if (n.startsWith("Draw") || n.startsWith("Clip") || n.equals("PaintData")
-                || n.equals("BitmapData") || n.equals("ImageAttribute")) return "canvas";
-        if (n.equals("ReferencedOperations") || n.equals("IncludeReferencedOperations")
-                || n.equals("Header") || n.equals("WireBuffer")
-                || n.equals("RemoteComposeBuffer") || n.equals("RecordingRemoteComposeBuffer")) {
+        if (n.startsWith("Draw")
+                || n.startsWith("Clip")
+                || n.equals("PaintData")
+                || n.equals("BitmapData")
+                || n.equals("ImageAttribute")) return "canvas";
+        if (n.equals("ReferencedOperations")
+                || n.equals("IncludeReferencedOperations")
+                || n.equals("Header")
+                || n.equals("WireBuffer")
+                || n.equals("RemoteComposeBuffer")
+                || n.equals("RecordingRemoteComposeBuffer")) {
             return "wire";
         }
         // NanMap, expression evaluators and friends back the expression engine.
@@ -729,13 +1079,13 @@ public class ConformanceGoldGeneratorTest {
 
     /**
      * Replays every gold document in the corpus through the reference engine so that coverage
-     * reflects the whole conformance suite rather than only the three categories this class
-     * happens to encode from JSON.
+     * reflects the whole conformance suite rather than only the three categories this class happens
+     * to encode from JSON.
      *
-     * <p>Only {@code document_base64} is used — no JSON document parsing — which is both why
-     * this works for gold files authored outside this generator and why it mirrors what a real
-     * player does. Without this pass, subsystems whose corpus is authored elsewhere (matrix
-     * math, text-on-path, conditionals, …) report 0% coverage even though they are well tested.
+     * <p>Only {@code document_base64} is used — no JSON document parsing — which is both why this
+     * works for gold files authored outside this generator and why it mirrors what a real player
+     * does. Without this pass, subsystems whose corpus is authored elsewhere (matrix math,
+     * text-on-path, conditionals, …) report 0% coverage even though they are well tested.
      *
      * @return number of documents successfully played
      */
@@ -767,19 +1117,26 @@ public class ConformanceGoldGeneratorTest {
                     RemoteComposeBuffer buffer =
                             RemoteComposeBuffer.fromInputStream(new ByteArrayInputStream(rcBytes));
                     Operations.UniqueIntMap<CompanionOperation> fullMap =
-                            Operations.getOperations(CoreDocument.DOCUMENT_API_LEVEL,
+                            Operations.getOperations(
+                                    CoreDocument.DOCUMENT_API_LEVEL,
                                     androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
-                                            | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL
-                                            | androidx.compose.remote.core.RcProfiles.PROFILE_DEPRECATED);
+                                            | androidx.compose.remote.core.RcProfiles
+                                                    .PROFILE_EXPERIMENTAL
+                                            | androidx.compose.remote.core.RcProfiles
+                                                    .PROFILE_DEPRECATED);
                     if (fullMap != null) {
-                        buffer.setVersion(CoreDocument.DOCUMENT_API_LEVEL,
+                        buffer.setVersion(
+                                CoreDocument.DOCUMENT_API_LEVEL,
                                 androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
-                                        | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL
-                                        | androidx.compose.remote.core.RcProfiles.PROFILE_DEPRECATED,
+                                        | androidx.compose.remote.core.RcProfiles
+                                                .PROFILE_EXPERIMENTAL
+                                        | androidx.compose.remote.core.RcProfiles
+                                                .PROFILE_DEPRECATED,
                                 fullMap);
                     }
                     CoreDocument doc = new CoreDocument();
                     doc.initFromBuffer(buffer);
+                    doc.setMeasureVersion(LayoutManager.COMPOSITIONAL_MEASURE);
 
                     HeadlessRemoteContext remote = new HeadlessRemoteContext();
                     remote.mWidth = width;
@@ -827,10 +1184,24 @@ public class ConformanceGoldGeneratorTest {
                                     doc.onDoubleClick(remote, x, y);
                                     break;
                                 case "advance_time":
-                                    long delta = step.optLong("advance_millis", step.optLong("delta_millis", 0));
+                                    long delta =
+                                            step.optLong(
+                                                    "advance_millis",
+                                                    step.optLong("delta_millis", 0));
                                     remote.currentTime += delta;
                                     remote.setAnimationTime(remote.currentTime / 1000f);
-                                    remote.loadFloat(RemoteContext.ID_ANIMATION_TIME, remote.currentTime / 1000f);
+                                    remote.loadFloat(
+                                            RemoteContext.ID_ANIMATION_TIME,
+                                            remote.currentTime / 1000f);
+                                    break;
+                                case "paint":
+                                    if (step.has("animation_time_seconds")) {
+                                        float animSec =
+                                                (float) step.optDouble("animation_time_seconds", 0);
+                                        remote.currentTime = (long) (animSec * 1000f);
+                                        remote.setAnimationTime(animSec);
+                                        remote.loadFloat(RemoteContext.ID_ANIMATION_TIME, animSec);
+                                    }
                                     break;
                                 default:
                                     break;
@@ -840,7 +1211,10 @@ public class ConformanceGoldGeneratorTest {
                         }
                     } else {
                         JSONObject p = gold.optJSONObject("parameters");
-                        JSONArray interactions = p != null ? p.optJSONArray("interactions") : gold.optJSONArray("interactions");
+                        JSONArray interactions =
+                                p != null
+                                        ? p.optJSONArray("interactions")
+                                        : gold.optJSONArray("interactions");
                         if (interactions != null) {
                             for (int i = 0; i < interactions.length(); i++) {
                                 JSONObject act = interactions.getJSONObject(i);
@@ -875,7 +1249,9 @@ public class ConformanceGoldGeneratorTest {
                                         long delta = act.optLong("delta_millis", 0);
                                         remote.currentTime += delta;
                                         remote.setAnimationTime(remote.currentTime / 1000f);
-                                        remote.loadFloat(RemoteContext.ID_ANIMATION_TIME, remote.currentTime / 1000f);
+                                        remote.loadFloat(
+                                                RemoteContext.ID_ANIMATION_TIME,
+                                                remote.currentTime / 1000f);
                                         break;
                                     default:
                                         break;
@@ -889,14 +1265,23 @@ public class ConformanceGoldGeneratorTest {
                 } catch (Throwable t) {
                     // A document the reference engine cannot play is itself interesting, but it
                     // must not abort coverage collection.
-                    String why = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
-                    unplayable.add(category.getName() + "/" + gf.getName().replace(".gold.json", "")
-                            + " :: " + why.replace('\n', ' ').trim());
+                    String why =
+                            t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                    unplayable.add(
+                            category.getName()
+                                    + "/"
+                                    + gf.getName().replace(".gold.json", "")
+                                    + " :: "
+                                    + why.replace('\n', ' ').trim());
                 }
             }
         }
-        System.out.println("Coverage replay: played " + played + " gold documents ("
-                + unplayable.size() + " could not be played)");
+        System.out.println(
+                "Coverage replay: played "
+                        + played
+                        + " gold documents ("
+                        + unplayable.size()
+                        + " could not be played)");
         if (!unplayable.isEmpty()) {
             System.out.println("==== gold documents the reference engine could not play ====");
             for (String s : unplayable) {
@@ -911,19 +1296,29 @@ public class ConformanceGoldGeneratorTest {
             MBeanServer mbs = ManagementFactory.getPlatformMBeanServer();
             ObjectName name = new ObjectName("org.jacoco:type=Runtime");
             if (mbs.isRegistered(name)) {
-                mbs.invoke(name, "dump", new Object[]{false}, new String[]{"boolean"});
+                mbs.invoke(name, "dump", new Object[] {false}, new String[] {"boolean"});
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
 
         File execFile = new File("/tmp/jacoco.exec");
-        File serverDir = new File("/Users/nicolasroard/.jetski/extensions/vscjava.vscode-java-test-0.46.0-universal/server");
-        File classesDir = new File("/Users/nicolasroard/androidx-main-secondary/out/androidx/compose/remote/remote-core/build/classes/java/main/androidx/compose/remote/core");
+        File serverDir =
+                new File(
+                        "/Users/nicolasroard/.jetski/extensions/"
+                                + "vscjava.vscode-java-test-0.46.0-universal/server");
+        File classesDir =
+                new File(
+                        "/Users/nicolasroard/androidx-main-secondary/out/androidx/compose/remote/"
+                                + "remote-core/build/classes/java/main/"
+                                + "androidx/compose/remote/core");
 
         if (!execFile.exists() || !serverDir.exists() || !classesDir.exists()) {
             return null;
         }
 
-        File[] jars = serverDir.listFiles((d, n) -> n.startsWith("org.jacoco.core") || n.startsWith("org.objectweb.asm"));
+        File[] jars =
+                serverDir.listFiles((d, n) ->
+                        n.startsWith("org.jacoco.core") || n.startsWith("org.objectweb.asm"));
         if (jars == null || jars.length == 0) {
             return null;
         }
@@ -933,24 +1328,33 @@ public class ConformanceGoldGeneratorTest {
             for (int i = 0; i < jars.length; i++) {
                 urls[i] = jars[i].toURI().toURL();
             }
-            try (URLClassLoader cl = new URLClassLoader(urls, ConformanceGoldGeneratorTest.class.getClassLoader())) {
+            try (URLClassLoader cl =
+                    new URLClassLoader(urls, ConformanceGoldGeneratorTest.class.getClassLoader())) {
                 Class<?> execFileLoaderClass = cl.loadClass("org.jacoco.core.tools.ExecFileLoader");
                 Object loader = execFileLoaderClass.getConstructor().newInstance();
                 execFileLoaderClass.getMethod("load", File.class).invoke(loader, execFile);
 
-                Class<?> coverageBuilderClass = cl.loadClass("org.jacoco.core.analysis.CoverageBuilder");
+                Class<?> coverageBuilderClass =
+                        cl.loadClass("org.jacoco.core.analysis.CoverageBuilder");
                 Object builder = coverageBuilderClass.getConstructor().newInstance();
 
                 Class<?> dataStoreClass = cl.loadClass("org.jacoco.core.data.ExecutionDataStore");
-                Object store = execFileLoaderClass.getMethod("getExecutionDataStore").invoke(loader);
+                Object store =
+                        execFileLoaderClass.getMethod("getExecutionDataStore").invoke(loader);
 
-                Class<?> coverageVisitorClass = cl.loadClass("org.jacoco.core.analysis.ICoverageVisitor");
+                Class<?> coverageVisitorClass =
+                        cl.loadClass("org.jacoco.core.analysis.ICoverageVisitor");
                 Class<?> analyzerClass = cl.loadClass("org.jacoco.core.analysis.Analyzer");
-                Object analyzer = analyzerClass.getConstructor(dataStoreClass, coverageVisitorClass).newInstance(store, builder);
+                Object analyzer =
+                        analyzerClass
+                                .getConstructor(dataStoreClass, coverageVisitorClass)
+                                .newInstance(store, builder);
 
                 analyzerClass.getMethod("analyzeAll", File.class).invoke(analyzer, classesDir);
 
-                Collection<?> classCoverages = (Collection<?>) coverageBuilderClass.getMethod("getClasses").invoke(builder);
+                Collection<?> classCoverages =
+                        (Collection<?>)
+                                coverageBuilderClass.getMethod("getClasses").invoke(builder);
                 SubsystemCoverageReport report = new SubsystemCoverageReport();
 
                 for (Object cc : classCoverages) {
@@ -963,10 +1367,18 @@ public class ConformanceGoldGeneratorTest {
 
                     int cInst = (Integer) inst.getClass().getMethod("getCoveredCount").invoke(inst);
                     int tInst = (Integer) inst.getClass().getMethod("getTotalCount").invoke(inst);
-                    int cLines = (Integer) lines.getClass().getMethod("getCoveredCount").invoke(lines);
-                    int tLines = (Integer) lines.getClass().getMethod("getTotalCount").invoke(lines);
-                    int cBranches = (Integer) branches.getClass().getMethod("getCoveredCount").invoke(branches);
-                    int tBranches = (Integer) branches.getClass().getMethod("getTotalCount").invoke(branches);
+                    int cLines =
+                            (Integer) lines.getClass().getMethod("getCoveredCount").invoke(lines);
+                    int tLines =
+                            (Integer) lines.getClass().getMethod("getTotalCount").invoke(lines);
+                    int cBranches =
+                            (Integer)
+                                    branches.getClass()
+                                            .getMethod("getCoveredCount")
+                                            .invoke(branches);
+                    int tBranches =
+                            (Integer)
+                                    branches.getClass().getMethod("getTotalCount").invoke(branches);
 
                     report.coveredInstructions += cInst;
                     report.totalInstructions += tInst;
@@ -998,24 +1410,22 @@ public class ConformanceGoldGeneratorTest {
     }
 
     /**
-     * Writes the JaCoCo coverage figures that {@code generate-gold-overview.mjs} renders onto
-     * the gold overview page.
+     * Writes the JaCoCo coverage figures that {@code generate-gold-overview.mjs} renders onto the
+     * gold overview page.
      *
-     * <p>Coverage is the only part of that page this class can produce: the numbers come from
-     * the JaCoCo runtime attached to this JVM, which a Node script has no way to reach. The
-     * corpus inventory and the HTML itself are produced by {@code generate-gold-overview.mjs},
-     * which walks every gold in every subsystem.
+     * <p>Coverage is the only part of that page this class can produce: the numbers come from the
+     * JaCoCo runtime attached to this JVM, which a Node script has no way to reach. The corpus
+     * inventory and the HTML itself are produced by {@code generate-gold-overview.mjs}, which walks
+     * every gold in every subsystem.
      *
-     * <p>This class used to render the page too, from the {@code GoldRecord}s it collected
-     * while generating. That could only ever describe the layout subsystem — the generation
-     * loop reads {@code tests/layout} and nothing else — so the page it wrote covered a
-     * fraction of the corpus and had to be overwritten by the Node generator afterwards.
-     * Whichever ran last won, silently. Emitting data and leaving the rendering to one place
-     * removes that ordering hazard.
+     * <p>This class used to render the page too, from the {@code GoldRecord}s it collected while
+     * generating. That could only ever describe the layout subsystem — the generation loop reads
+     * {@code tests/layout} and nothing else — so the page it wrote covered a fraction of the corpus
+     * and had to be overwritten by the Node generator afterwards. Whichever ran last won, silently.
+     * Emitting data and leaving the rendering to one place removes that ordering hazard.
      */
-    private static void writeCoverageReport(
-            File conformanceDir,
-            SubsystemCoverageReport coverage) throws Exception {
+    private static void writeCoverageReport(File conformanceDir, SubsystemCoverageReport coverage)
+            throws Exception {
 
         if (coverage == null) {
             System.out.println("No JaCoCo coverage available; coverage.json not written.");
@@ -1030,7 +1440,9 @@ public class ConformanceGoldGeneratorTest {
         JSONObject covObj = new JSONObject();
         covObj.put("generated_at", Instant.now().toString());
         covObj.put("subsystem", "androidx.compose.remote.core");
-        covObj.put("instruction_coverage_pct", Math.round(coverage.getInstructionPct() * 100.0) / 100.0);
+        covObj.put(
+                "instruction_coverage_pct",
+                Math.round(coverage.getInstructionPct() * 100.0) / 100.0);
         covObj.put("covered_instructions", coverage.coveredInstructions);
         covObj.put("total_instructions", coverage.totalInstructions);
         covObj.put("line_coverage_pct", Math.round(coverage.getLinePct() * 100.0) / 100.0);
@@ -1077,13 +1489,17 @@ public class ConformanceGoldGeneratorTest {
             JSONObject so = new JSONObject();
             so.put("covered_instructions", a[0]);
             so.put("total_instructions", a[1]);
-            so.put("instruction_coverage_pct", a[1] > 0 ? Math.round(a[0] * 10000.0 / a[1]) / 100.0 : 0.0);
+            so.put(
+                    "instruction_coverage_pct",
+                    a[1] > 0 ? Math.round(a[0] * 10000.0 / a[1]) / 100.0 : 0.0);
             so.put("covered_lines", a[2]);
             so.put("total_lines", a[3]);
             so.put("line_coverage_pct", a[3] > 0 ? Math.round(a[2] * 10000.0 / a[3]) / 100.0 : 0.0);
             so.put("covered_branches", a[4]);
             so.put("total_branches", a[5]);
-            so.put("branch_coverage_pct", a[5] > 0 ? Math.round(a[4] * 10000.0 / a[5]) / 100.0 : 0.0);
+            so.put(
+                    "branch_coverage_pct",
+                    a[5] > 0 ? Math.round(a[4] * 10000.0 / a[5]) / 100.0 : 0.0);
             bySubObj.put(e.getKey(), so);
         }
         covObj.put("by_subsystem", bySubObj);
@@ -1094,22 +1510,37 @@ public class ConformanceGoldGeneratorTest {
         }
 
         System.out.println();
-        System.out.println("================================================================================");
+        System.out.println(
+                "================================================================================");
         System.out.println("RemoteCompose Reference Engine Coverage");
-        System.out.println("================================================================================");
-        System.out.printf(Locale.US, "  Instruction Coverage: %.2f%% (%,d / %,d instructions)%n",
-                coverage.getInstructionPct(), coverage.coveredInstructions, coverage.totalInstructions);
-        System.out.printf(Locale.US, "  Line Coverage:        %.2f%% (%,d / %,d lines)%n",
-                coverage.getLinePct(), coverage.coveredLines, coverage.totalLines);
-        System.out.printf(Locale.US, "  Branch Coverage:      %.2f%% (%,d / %,d branches)%n",
-                coverage.getBranchPct(), coverage.coveredBranches, coverage.totalBranches);
+        System.out.println(
+                "================================================================================");
+        System.out.printf(
+                Locale.US,
+                "  Instruction Coverage: %.2f%% (%,d / %,d instructions)%n",
+                coverage.getInstructionPct(),
+                coverage.coveredInstructions,
+                coverage.totalInstructions);
+        System.out.printf(
+                Locale.US,
+                "  Line Coverage:        %.2f%% (%,d / %,d lines)%n",
+                coverage.getLinePct(),
+                coverage.coveredLines,
+                coverage.totalLines);
+        System.out.printf(
+                Locale.US,
+                "  Branch Coverage:      %.2f%% (%,d / %,d branches)%n",
+                coverage.getBranchPct(),
+                coverage.coveredBranches,
+                coverage.totalBranches);
         System.out.println();
         System.out.println("Coverage JSON: " + covOut.getPath());
         System.out.println("Render the overview with: node generate-gold-overview.mjs");
-        System.out.println("================================================================================");
+        System.out.println(
+                "================================================================================");
     }
 
-// ============================================================================================
+    // ============================================================================================
     // format_version 2 emission.
     //
     // A gold's portable form — `timeline` + `checks` — is the only assertion vocabulary a
@@ -1124,7 +1555,8 @@ public class ConformanceGoldGeneratorTest {
     // ============================================================================================
 
     /** Probes that are only meaningful to a player implementing the extended profile. */
-    private static final Set<String> EXTENDED_PROBES = new HashSet<>(Arrays.asList("trace", "relation"));
+    private static final Set<String> EXTENDED_PROBES =
+            new HashSet<>(Arrays.asList("trace", "relation"));
 
     /**
      * Attaches `format_version`, `profile`, `harness`, `timeline` and `checks` to an assembled
@@ -1165,17 +1597,17 @@ public class ConformanceGoldGeneratorTest {
         goldJson.put("profile", extended ? "extended" : "core");
 
         // Which text *measurement* model produced this gold's geometry. Since the corpus pins
-        // the rendered typeface to Ahem on every engine, this no longer says anything about
+        // the rendered typeface to RcTestBlock on every engine, this no longer says anything about
         // which font was drawn — only about how the sizes in `checks` were arrived at:
         //
-        //   "ahem"    this generator's closed-form model — one em of advance per glyph, ascent
-        //             0.8em, descent 0.2em, greedy word wrap on character counts. It matches
-        //             Ahem's design, so the numbers are reproducible by any engine that
-        //             implements the same arithmetic, with no font engine required. A player
+        //   "ahem"    this generator's closed-form 1em-square model — one em of advance per glyph,
+        //             ascent 0.8em, descent 0.2em, greedy word wrap on character counts. It
+        //             matches RcTestBlock's design, so the numbers are reproducible by any engine
+        //             that implements the same arithmetic, with no font engine required. A player
         //             replaying such a gold must use the same model, or its tree will not match.
         //
-        //   "native"  measured by the platform's real text stack against the Ahem face. Metrics
-        //             agree with the model above for simple runs, but line breaking does not:
+        //   "native"  measured by the platform's real text stack against the RcTestBlock face.
+        //             Metrics match the model above for simple runs, but line breaking does not:
         //             a real layout engine breaks differently from greedy character counting.
         //             That difference is the remaining source of disagreement on the multi-line
         //             `core_text_*` golds, whose trees are "ahem" while their rasters are
@@ -1195,8 +1627,8 @@ public class ConformanceGoldGeneratorTest {
     }
 
     /**
-     * Every step id a check may legally name: the explicit {@code id} of each timeline step,
-     * plus the synthetic {@code frame_N} ids a {@code frame_sequence} step expands into.
+     * Every step id a check may legally name: the explicit {@code id} of each timeline step, plus
+     * the synthetic {@code frame_N} ids a {@code frame_sequence} step expands into.
      */
     private static Set<String> timelineStepIds(JSONArray timeline) {
         Set<String> ids = new HashSet<>();
@@ -1223,10 +1655,20 @@ public class ConformanceGoldGeneratorTest {
         for (int i = 0; i < checks.length(); i++) {
             JSONObject c = checks.getJSONObject(i);
             if (!ids.contains(c.optString("at"))) {
-                problems.add("check " + c.optString("probe") + " -> unknown step \"" + c.optString("at") + "\"");
+                problems.add(
+                        "check "
+                                + c.optString("probe")
+                                + " -> unknown step \""
+                                + c.optString("at")
+                                + "\"");
             }
             if (!c.has("expect")) {
-                problems.add("check " + c.optString("probe") + " at \"" + c.optString("at") + "\" has no expect");
+                problems.add(
+                        "check "
+                                + c.optString("probe")
+                                + " at \""
+                                + c.optString("at")
+                                + "\" has no expect");
             }
         }
         return problems;
@@ -1247,7 +1689,8 @@ public class ConformanceGoldGeneratorTest {
     }
 
     /** Layout is the only subsystem with a non-trivial timeline: resizes, animation, gestures. */
-    private static void deriveLayoutTimeline(JSONObject goldJson, JSONArray timeline, JSONArray checks) {
+    private static void deriveLayoutTimeline(
+            JSONObject goldJson, JSONArray timeline, JSONArray checks) {
         JSONObject params = goldJson.optJSONObject("parameters");
         if (params == null) {
             params = new JSONObject();
@@ -1322,8 +1765,10 @@ public class ConformanceGoldGeneratorTest {
             for (int i = 0; i < interactions.length(); i++) {
                 JSONObject act = interactions.getJSONObject(i);
                 int stepIndex = act.getInt("step");
-                JSONObject src = (declared != null && stepIndex < declared.length())
-                        ? declared.getJSONObject(stepIndex) : new JSONObject();
+                JSONObject src =
+                        (declared != null && stepIndex < declared.length())
+                                ? declared.getJSONObject(stepIndex)
+                                : new JSONObject();
                 String id = "step_" + stepIndex;
                 JSONObject t = new JSONObject();
                 t.put("id", id);
@@ -1384,8 +1829,8 @@ public class ConformanceGoldGeneratorTest {
     }
 
     /**
-     * A target is either a numeric variable id or a variable name. Expressions address variables
-     * by name; keeping both in one field avoids a second addressing mode in the format.
+     * A target is either a numeric variable id or a variable name. Expressions address variables by
+     * name; keeping both in one field avoids a second addressing mode in the format.
      */
     private static Object normalizeTarget(String key) {
         try {
@@ -1405,9 +1850,9 @@ public class ConformanceGoldGeneratorTest {
     }
 
     /**
-     * Reads back the expressions a test declares, keyed by the id the test gave them. Unlike
-     * float variables these have no name in the context, so the ids can only come from the test
-     * document itself.
+     * Reads back the expressions a test declares, keyed by the id the test gave them. Unlike float
+     * variables these have no name in the context, so the ids can only come from the test document
+     * itself.
      *
      * <p>An id the engine never wrote is <em>skipped</em>, not recorded as zero. Zero is a
      * perfectly legal colour and integer, so fabricating one would silently replace a correct
@@ -1421,8 +1866,12 @@ public class ConformanceGoldGeneratorTest {
             int id = declared.getJSONObject(i).optInt("id", -1);
             if (id < 0) continue;
             if (asColor ? !remote.hasColor(id) : !remote.hasInteger(id)) {
-                System.out.println("  NOT OBSERVED: " + arrayKey + " id " + id
-                        + " was declared but the engine wrote no value for it");
+                System.out.println(
+                        "  NOT OBSERVED: "
+                                + arrayKey
+                                + " id "
+                                + id
+                                + " was declared but the engine wrote no value for it");
                 continue;
             }
             out.put(String.valueOf(id), asColor ? remote.getColor(id) : remote.getInteger(id));
@@ -1430,20 +1879,27 @@ public class ConformanceGoldGeneratorTest {
         return out;
     }
 
-    /** Keys in a stable order: numerically where they are ids, alphabetically where they are names. */
+    /**
+     * Keys in a stable order: numerically where they are ids, alphabetically where they are names.
+     */
     private static List<String> sortedKeys(JSONObject obj) {
         List<String> keys = new ArrayList<>(obj.keySet());
-        Collections.sort(keys, (a, b) -> {
-            boolean na = a.matches("-?\\d+");
-            boolean nb = b.matches("-?\\d+");
-            if (na && nb) return Integer.compare(Integer.parseInt(a), Integer.parseInt(b));
-            if (na != nb) return na ? -1 : 1;
-            return a.compareTo(b);
-        });
+        Collections.sort(
+                keys,
+                (a, b) -> {
+                    boolean na = a.matches("-?\\d+");
+                    boolean nb = b.matches("-?\\d+");
+                    if (na && nb) return Integer.compare(Integer.parseInt(a), Integer.parseInt(b));
+                    if (na != nb) return na ? -1 : 1;
+                    return a.compareTo(b);
+                });
         return keys;
     }
 
-    /** Renders a time in seconds for use in a step id: {@code 0.25} → {@code "0.25"}, {@code 1.0} → {@code "1"}. */
+    /**
+     * Renders a time in seconds for use in a step id: {@code 0.25} → {@code "0.25"}, {@code 1.0} →
+     * {@code "1"}.
+     */
     private static String timeLabel(double seconds) {
         String s = String.format(Locale.US, "%.4f", seconds);
         s = s.replaceAll("0+$", "");
@@ -1451,7 +1907,8 @@ public class ConformanceGoldGeneratorTest {
         return s.isEmpty() ? "0" : s;
     }
 
-    private static void deriveExpressionsTimeline(JSONObject goldJson, JSONArray timeline, JSONArray checks) {
+    private static void deriveExpressionsTimeline(
+            JSONObject goldJson, JSONArray timeline, JSONArray checks) {
         JSONObject params = goldJson.optJSONObject("parameters");
         double tol = toleranceOf(goldJson, 0.001);
 
@@ -1505,7 +1962,8 @@ public class ConformanceGoldGeneratorTest {
     }
 
     /** Particles carry their own frame sequence plus a settled terminal state. */
-    private static void deriveParticlesTimeline(JSONObject goldJson, JSONArray timeline, JSONArray checks) {
+    private static void deriveParticlesTimeline(
+            JSONObject goldJson, JSONArray timeline, JSONArray checks) {
         JSONObject params = goldJson.optJSONObject("parameters");
         double tol = toleranceOf(goldJson, 0.05);
 
@@ -1595,7 +2053,7 @@ public class ConformanceGoldGeneratorTest {
 
         File testsDir = new File(conformanceDir, "tests/layout");
         File goldDir = new File(conformanceDir, "gold/layout");
-        if (!goldDir.exists()) {
+        if (shouldWriteConformanceGolds() && !goldDir.exists()) {
             goldDir.mkdirs();
         }
 
@@ -1626,42 +2084,86 @@ public class ConformanceGoldGeneratorTest {
             int frames = params.optInt("frames", 2);
             double tolerance = params.optDouble("tolerance", 0.5);
 
-            JSONObject docObj = testJson.optJSONObject("document");
-            if (docObj == null) {
-                unsupported.add(name + " :: no \"document\" block");
-                continue;
+            File goldFile = new File(goldDir, name + ".gold.json");
+            boolean recompileDocs = "true".equals(System.getenv("RECOMPILE_LAYOUT_DOCUMENTS"));
+            byte[] rcBytes = null;
+            String base64Doc = null;
+            if (!recompileDocs && goldFile.exists()) {
+                try (FileInputStream gfis = new FileInputStream(goldFile)) {
+                    byte[] gb = new byte[(int) goldFile.length()];
+                    gfis.read(gb);
+                    JSONObject existingGold =
+                            new JSONObject(new String(gb, StandardCharsets.UTF_8));
+                    String existingB64 = existingGold.optString("document_base64", "");
+                    if (!existingB64.isEmpty()) {
+                        rcBytes = Base64.getDecoder().decode(existingB64);
+                        base64Doc = existingB64;
+                    }
+                } catch (Exception ignored) {
+                    rcBytes = null;
+                    base64Doc = null;
+                }
             }
 
-            // Compile to binary using RemoteComposeWriter + RemoteComposeJsonParser
-            RemoteComposeWriter writer = new RemoteComposeWriter(
-                    width, height, name, CoreDocument.DOCUMENT_API_LEVEL,
-                    androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
-                            | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL,
-                    new MockPlatform());
-            RemoteComposeJsonParser parser = new RemoteComposeJsonParser(writer);
-            try {
-                parser.parse(docObj.toString());
-            } catch (Exception e) {
-                // The Java parser does not understand some construct in this test. Leave any
-                // existing gold file untouched and carry on; the gap is reported at the end
-                // and surfaced in gold-overview.json.
-                String reason = e.getMessage() == null ? e.toString() : e.getMessage();
-                reason = reason.replace('\n', ' ').trim();
-                unsupported.add(name + " :: " + reason);
-                System.out.println("SKIPPED (java parser gap): " + name + " -- " + reason);
-                continue;
-            }
+            if (rcBytes == null) {
+                JSONObject docObj = testJson.optJSONObject("document");
+                if (docObj == null) {
+                    unsupported.add(name + " :: no \"document\" block");
+                    continue;
+                }
 
-            byte[] rcBytes = writer.encodeToByteArray();
-            assertNotNull(rcBytes);
-            assertTrue(rcBytes.length > 0);
-            String base64Doc = Base64.getEncoder().encodeToString(rcBytes);
+                // Compile to binary using RemoteComposeWriter + RemoteComposeJsonParser
+                RemoteComposeWriter writer =
+                        new RemoteComposeWriter(
+                                width,
+                                height,
+                                name,
+                                CoreDocument.DOCUMENT_API_LEVEL,
+                                androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
+                                        | androidx.compose.remote.core.RcProfiles
+                                                .PROFILE_EXPERIMENTAL,
+                                new MockPlatform());
+                RemoteComposeJsonParser parser = new RemoteComposeJsonParser(writer);
+                try {
+                    parser.parse(docObj.toString());
+                } catch (Exception e) {
+                    // The Java parser does not understand some construct in this test. Leave any
+                    // existing gold file untouched and carry on; the gap is reported at the end
+                    // and surfaced in gold-overview.json.
+                    String reason = e.getMessage() == null ? e.toString() : e.getMessage();
+                    reason = reason.replace('\n', ' ').trim();
+                    unsupported.add(name + " :: " + reason);
+                    System.out.println("SKIPPED (java parser gap): " + name + " -- " + reason);
+                    continue;
+                }
+
+                rcBytes = writer.encodeToByteArray();
+                assertNotNull(rcBytes);
+                assertTrue(rcBytes.length > 0);
+                base64Doc = Base64.getEncoder().encodeToString(rcBytes);
+            }
 
             // Ingest into CoreDocument and compute layout
-            RemoteComposeBuffer buffer = RemoteComposeBuffer.fromInputStream(new ByteArrayInputStream(rcBytes));
+            RemoteComposeBuffer buffer =
+                    RemoteComposeBuffer.fromInputStream(new ByteArrayInputStream(rcBytes));
+            Operations.UniqueIntMap<CompanionOperation> fullMap =
+                    Operations.getOperations(
+                            CoreDocument.DOCUMENT_API_LEVEL,
+                            androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
+                                    | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL
+                                    | androidx.compose.remote.core.RcProfiles.PROFILE_DEPRECATED);
+            if (fullMap != null) {
+                buffer.setVersion(
+                        CoreDocument.DOCUMENT_API_LEVEL,
+                        androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
+                                | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL
+                                | androidx.compose.remote.core.RcProfiles.PROFILE_DEPRECATED,
+                        fullMap);
+            }
             HarnessClock clock = new HarnessClock();
             CoreDocument doc = new CoreDocument(clock);
             doc.initFromBuffer(buffer);
+            doc.setMeasureVersion(LayoutManager.COMPOSITIONAL_MEASURE);
 
             HeadlessRemoteContext remote = new HeadlessRemoteContext();
             clock.mContext = remote;
@@ -1887,12 +2389,18 @@ public class ConformanceGoldGeneratorTest {
             StringBuilder dump = new StringBuilder();
             for (int i = 0; i < expectedTreeArr.length(); i++) {
                 JSONObject c = expectedTreeArr.getJSONObject(i);
-                dump.append(String.format(Locale.US, "LAYOUT id=%d x=%.2f y=%.2f w=%.2f h=%.2f\n",
-                        c.getInt("id"), c.getDouble("x"), c.getDouble("y"), c.getDouble("width"), c.getDouble("height")));
+                dump.append(
+                        String.format(
+                                Locale.US,
+                                "LAYOUT id=%d x=%.2f y=%.2f w=%.2f h=%.2f\n",
+                                c.getInt("id"),
+                                c.getDouble("x"),
+                                c.getDouble("y"),
+                                c.getDouble("width"),
+                                c.getDouble("height")));
             }
             goldJson.put("raw_layout_dump", dump.toString().trim());
 
-            File goldFile = new File(goldDir, name + ".gold.json");
             // Derive the portable timeline + checks. These are the gold's only assertion
             // vocabulary; the expected_* keys assembled above are scratch input to the
             // derivation and are stripped again by writeGold.
@@ -1912,15 +2420,22 @@ public class ConformanceGoldGeneratorTest {
             }
             writeGold(goldFile, goldJson);
 
-            System.out.println("Generated gold file: " + goldFile.getName() + " (" + expectedTreeArr.length() + " components)");
+            System.out.println(
+                    "Generated gold file: "
+                            + goldFile.getName()
+                            + " ("
+                            + expectedTreeArr.length()
+                            + " components)");
             processed++;
         }
 
         System.out.println("Successfully generated " + processed + " conformance gold files!");
         if (!unsupported.isEmpty()) {
             System.out.println("");
-            System.out.println("==== " + unsupported.size()
-                    + " layout test(s) the Java generator cannot express ====");
+            System.out.println(
+                    "==== "
+                            + unsupported.size()
+                            + " layout test(s) the Java generator cannot express ====");
             for (String s : unsupported) {
                 System.out.println("  - " + s);
             }
@@ -1929,36 +2444,59 @@ public class ConformanceGoldGeneratorTest {
         }
 
         String envOpt = System.getenv("GENERATE_GOLD_OVERVIEW");
-        boolean generateOverview = envOpt != null
-                ? Boolean.parseBoolean(envOpt)
-                : Boolean.parseBoolean(System.getProperty("generate.gold.overview", "true"));
-        if (generateOverview) {
-            // Exercise the whole corpus before dumping JaCoCo, otherwise coverage only
-            // reflects the layout/expression/particle tests this class encodes itself.
-            replayGoldCorpus(conformanceDir);
+        String propOpt = System.getProperty("generate.gold.overview");
+        boolean writeCoverage =
+                envOpt != null
+                        ? Boolean.parseBoolean(envOpt)
+                        : (propOpt != null
+                                ? Boolean.parseBoolean(propOpt)
+                                : shouldWriteConformanceGolds());
+        // Always replay the corpus so CI verifies every gold document can be played; only write
+        // coverage.json into the source tree when explicitly opted in.
+        replayGoldCorpus(conformanceDir);
+        if (writeCoverage) {
             SubsystemCoverageReport coverage = computeCoverage(conformanceDir);
             writeCoverageReport(conformanceDir, coverage);
         }
     }
 
     /**
-     * Top-level keys this generator authors itself. Anything in a gold file that is not in this
-     * set and not {@linkplain #isLegacyGoldKey legacy} belongs to someone else and is carried
-     * over on regeneration.
+     * Top-level keys this generator authors itself. Anything in a gold file that is not in this set
+     * and not {@linkplain #isLegacyGoldKey legacy} belongs to someone else and is carried over on
+     * regeneration.
      */
-    private static final Set<String> GENERATOR_OWNED_KEYS = new HashSet<>(Arrays.asList(
-            "name", "category", "description", "parameters", "document_base64",
-            "format_version", "profile", "harness", "timeline", "checks",
-            "tags", "suspicious_reason"));
+    private static final Set<String> GENERATOR_OWNED_KEYS =
+            new HashSet<>(
+                    Arrays.asList(
+                            "name",
+                            "category",
+                            "description",
+                            "parameters",
+                            "document_base64",
+                            "format_version",
+                            "profile",
+                            "harness",
+                            "timeline",
+                            "checks",
+                            "tags",
+                            "suspicious_reason"));
 
     /**
      * Pre-v2 assertion keys. These were folded into {@code timeline} + {@code checks} by the
      * one-off migration and must never be resurrected: a stale {@code expected_tree} carried
      * forward onto a freshly measured document would assert the <em>old</em> layout.
      */
-    private static final Set<String> LEGACY_GOLD_KEYS = new HashSet<>(Arrays.asList(
-            "raw_layout_dump", "gold_image_base64", "final_particles", "snapshots",
-            "interactions", "assert_distinct_ids", "instance_args", "tolerance"));
+    private static final Set<String> LEGACY_GOLD_KEYS =
+            new HashSet<>(
+                    Arrays.asList(
+                            "raw_layout_dump",
+                            "gold_image_base64",
+                            "final_particles",
+                            "snapshots",
+                            "interactions",
+                            "assert_distinct_ids",
+                            "instance_args",
+                            "tolerance"));
 
     /** True for a pre-v2 assertion key, which is dropped rather than written or carried. */
     private static boolean isLegacyGoldKey(String key) {
@@ -1966,22 +2504,22 @@ public class ConformanceGoldGeneratorTest {
     }
 
     /**
-     * Carries over anything in the existing {@code goldFile} that this generator cannot
-     * reproduce, so that regenerating never silently weakens a gold.
+     * Carries over anything in the existing {@code goldFile} that this generator cannot reproduce,
+     * so that regenerating never silently weakens a gold.
      *
      * <p>Two things are rescued:
      *
      * <ol>
-     *   <li><b>Unknown top-level keys</b> — {@code known_divergence}, {@code unasserted}, and
-     *       any field added by later tooling.
-     *   <li><b>Foreign checks</b> — entries in {@code checks} whose {@code probe} this
-     *       generator never derives (a {@code raster} comparison, say). Without this merge a
-     *       regenerated gold would quietly drop the assertion and the test would keep
-     *       reporting PASS while verifying strictly less than before.
+     *   <li><b>Unknown top-level keys</b> — {@code known_divergence}, {@code unasserted}, and any
+     *       field added by later tooling.
+     *   <li><b>Foreign checks</b> — entries in {@code checks} whose {@code probe} this generator
+     *       never derives (a {@code raster} comparison, say). Without this merge a regenerated gold
+     *       would quietly drop the assertion and the test would keep reporting PASS while verifying
+     *       strictly less than before.
      * </ol>
      *
-     * <p>A foreign check pinned to a step that no longer exists in the derived timeline is
-     * dropped with a loud warning rather than silently, since it cannot be evaluated.
+     * <p>A foreign check pinned to a step that no longer exists in the derived timeline is dropped
+     * with a loud warning rather than silently, since it cannot be evaluated.
      *
      * @return the list of keys and probes that were carried over, for reporting
      */
@@ -2018,9 +2556,14 @@ public class ConformanceGoldGeneratorTest {
                     if (myProbes.contains(probe)) continue;
                     String at = check.optString("at");
                     if (!steps.contains(at)) {
-                        System.out.println("  WARNING: dropping foreign '" + probe + "' check on "
-                                + goldJson.optString("name") + " -- step '" + at
-                                + "' no longer exists in the derived timeline");
+                        System.out.println(
+                                "  WARNING: dropping foreign '"
+                                        + probe
+                                        + "' check on "
+                                        + goldJson.optString("name")
+                                        + " -- step '"
+                                        + at
+                                        + "' no longer exists in the derived timeline");
                         continue;
                     }
                     mine.put(check);
@@ -2039,10 +2582,19 @@ public class ConformanceGoldGeneratorTest {
         return checks == null ? 0 : checks.length();
     }
 
+    private static boolean shouldWriteConformanceGolds() {
+        return "true".equalsIgnoreCase(System.getenv("UPDATE_CONFORMANCE_GOLDS"))
+                || "true".equalsIgnoreCase(System.getProperty("updateConformanceGolds"))
+                || "true".equalsIgnoreCase(System.getenv("REGENERATE_GOLD_DOCUMENTS"));
+    }
+
     /**
-     * Writes {@code goldJson} in the v2 schema: legacy assertion keys are dropped and the
-     * remaining keys are emitted in a fixed, readable order so regeneration produces no
-     * gratuitous diff. {@code document_base64} goes last because it is one enormous line.
+     * Writes {@code goldJson} in the v2 schema: legacy assertion keys are dropped and the remaining
+     * keys are emitted in a fixed, readable order so regeneration produces no gratuitous diff.
+     * {@code document_base64} goes last because it is one enormous line.
+     *
+     * <p>Disk writes into the source tree are gated on {@link #shouldWriteConformanceGolds()} so
+     * normal test runs and CI ({@code androidx_host_tests}) never dirty the checkout.
      */
     private static void writeGold(File goldFile, JSONObject goldJson) throws IOException {
         for (String key : new ArrayList<>(goldJson.keySet())) {
@@ -2050,8 +2602,12 @@ public class ConformanceGoldGeneratorTest {
                 goldJson.remove(key);
             }
         }
+        String serialized = orderedJson(goldJson);
+        if (!shouldWriteConformanceGolds()) {
+            return;
+        }
         try (FileOutputStream fos = new FileOutputStream(goldFile)) {
-            fos.write(orderedJson(goldJson).getBytes(StandardCharsets.UTF_8));
+            fos.write(serialized.getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -2062,16 +2618,43 @@ public class ConformanceGoldGeneratorTest {
      * unreadable. {@code document_base64} sits last among the top-level keys because it is one
      * enormous line.
      */
-    private static final List<String> GOLD_KEY_ORDER = Arrays.asList(
-            // Top level.
-            "name", "category", "description", "tags", "suspicious_reason",
-            "known_divergence", "known_unimplemented",
-            "format_version", "profile", "parameters", "harness",
-            "timeline", "checks", "unasserted", "document_base64",
-            // Timeline steps and checks.
-            "id", "kind", "label", "step", "at", "probe", "target", "index",
-            "x", "y", "width", "height", "frames", "animation_enabled", "capture",
-            "expect", "tolerance", "advisory");
+    private static final List<String> GOLD_KEY_ORDER =
+            Arrays.asList(
+                    // Top level.
+                    "name",
+                    "category",
+                    "description",
+                    "tags",
+                    "suspicious_reason",
+                    "known_divergence",
+                    "known_unimplemented",
+                    "format_version",
+                    "profile",
+                    "parameters",
+                    "harness",
+                    "timeline",
+                    "checks",
+                    "unasserted",
+                    "document_base64",
+                    // Timeline steps and checks.
+                    "id",
+                    "kind",
+                    "label",
+                    "step",
+                    "at",
+                    "probe",
+                    "target",
+                    "index",
+                    "x",
+                    "y",
+                    "width",
+                    "height",
+                    "frames",
+                    "animation_enabled",
+                    "capture",
+                    "expect",
+                    "tolerance",
+                    "advisory");
 
     /** Serialises a gold file with two-space indentation and {@link #GOLD_KEY_ORDER} applied. */
     private static String orderedJson(JSONObject obj) {
@@ -2128,13 +2711,15 @@ public class ConformanceGoldGeneratorTest {
         return sb.toString();
     }
 
-    private static androidx.compose.remote.core.operations.ParticlesCreate findParticlesCreate(Operation op) {
+    private static androidx.compose.remote.core.operations.ParticlesCreate findParticlesCreate(
+            Operation op) {
         if (op instanceof androidx.compose.remote.core.operations.ParticlesCreate) {
             return (androidx.compose.remote.core.operations.ParticlesCreate) op;
         }
         if (op instanceof Container) {
             for (Operation child : ((Container) op).getList()) {
-                androidx.compose.remote.core.operations.ParticlesCreate found = findParticlesCreate(child);
+                androidx.compose.remote.core.operations.ParticlesCreate found =
+                        findParticlesCreate(child);
                 if (found != null) return found;
             }
         }
@@ -2149,7 +2734,7 @@ public class ConformanceGoldGeneratorTest {
 
         File testsDir = new File(conformanceDir, "tests/expressions");
         File goldDir = new File(conformanceDir, "gold/expressions");
-        if (!goldDir.exists()) {
+        if (shouldWriteConformanceGolds() && !goldDir.exists()) {
             goldDir.mkdirs();
         }
 
@@ -2181,11 +2766,15 @@ public class ConformanceGoldGeneratorTest {
             int width = header != null ? header.optInt("width", 100) : 100;
             int height = header != null ? header.optInt("height", 100) : 100;
 
-            RemoteComposeWriter writer = new RemoteComposeWriter(
-                    width, height, name, CoreDocument.DOCUMENT_API_LEVEL,
-                    androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
-                            | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL,
-                    new MockPlatform());
+            RemoteComposeWriter writer =
+                    new RemoteComposeWriter(
+                            width,
+                            height,
+                            name,
+                            CoreDocument.DOCUMENT_API_LEVEL,
+                            androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
+                                    | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL,
+                            new MockPlatform());
             RemoteComposeJsonParser parser = new RemoteComposeJsonParser(writer);
             try {
                 parser.parse(docObj.toString());
@@ -2201,9 +2790,11 @@ public class ConformanceGoldGeneratorTest {
             assertTrue(rcBytes.length > 0);
             String base64Doc = Base64.getEncoder().encodeToString(rcBytes);
 
-            RemoteComposeBuffer buffer = RemoteComposeBuffer.fromInputStream(new ByteArrayInputStream(rcBytes));
+            RemoteComposeBuffer buffer =
+                    RemoteComposeBuffer.fromInputStream(new ByteArrayInputStream(rcBytes));
             CoreDocument doc = new CoreDocument();
             doc.initFromBuffer(buffer);
+            doc.setMeasureVersion(LayoutManager.COMPOSITIONAL_MEASURE);
 
             HeadlessRemoteContext remote = new HeadlessRemoteContext();
             remote.mWidth = width;
@@ -2234,11 +2825,13 @@ public class ConformanceGoldGeneratorTest {
             // Integer and colour expressions have no name to look up — they are addressed by
             // the id the test assigns them, so the test document is the only place the
             // generator can learn which ids exist.
-            JSONObject expectedIntegers = captureDeclaredIds(docObj, "integerExpressions", remote, false);
+            JSONObject expectedIntegers =
+                    captureDeclaredIds(docObj, "integerExpressions", remote, false);
             if (expectedIntegers.length() > 0) {
                 goldJson.put("expected_integers", expectedIntegers);
             }
-            JSONObject expectedColors = captureDeclaredIds(docObj, "colorExpressions", remote, true);
+            JSONObject expectedColors =
+                    captureDeclaredIds(docObj, "colorExpressions", remote, true);
             if (expectedColors.length() > 0) {
                 goldJson.put("expected_colors", expectedColors);
             }
@@ -2286,14 +2879,21 @@ public class ConformanceGoldGeneratorTest {
             }
             writeGold(goldFile, goldJson);
 
-            System.out.println("Generated expression gold file: " + goldFile.getName() + " (" + expectedVars.length() + " variables)");
+            System.out.println(
+                    "Generated expression gold file: "
+                            + goldFile.getName()
+                            + " ("
+                            + expectedVars.length()
+                            + " variables)");
             processed++;
         }
         System.out.println("Successfully generated " + processed + " expression gold files!");
         if (!unsupported.isEmpty()) {
             System.out.println("");
-            System.out.println("==== " + unsupported.size()
-                    + " expression test(s) the Java generator cannot express ====");
+            System.out.println(
+                    "==== "
+                            + unsupported.size()
+                            + " expression test(s) the Java generator cannot express ====");
             for (String s : unsupported) {
                 System.out.println("  - " + s);
             }
@@ -2310,7 +2910,7 @@ public class ConformanceGoldGeneratorTest {
 
         File testsDir = new File(conformanceDir, "tests/particles");
         File goldDir = new File(conformanceDir, "gold/particles");
-        if (!goldDir.exists()) {
+        if (shouldWriteConformanceGolds() && !goldDir.exists()) {
             goldDir.mkdirs();
         }
 
@@ -2341,11 +2941,15 @@ public class ConformanceGoldGeneratorTest {
             int width = header != null ? header.optInt("width", 200) : 200;
             int height = header != null ? header.optInt("height", 200) : 200;
 
-            RemoteComposeWriter writer = new RemoteComposeWriter(
-                    width, height, name, CoreDocument.DOCUMENT_API_LEVEL,
-                    androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
-                            | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL,
-                    new MockPlatform());
+            RemoteComposeWriter writer =
+                    new RemoteComposeWriter(
+                            width,
+                            height,
+                            name,
+                            CoreDocument.DOCUMENT_API_LEVEL,
+                            androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
+                                    | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL,
+                            new MockPlatform());
             RemoteComposeJsonParser parser = new RemoteComposeJsonParser(writer);
             parser.parse(docObj.toString());
 
@@ -2354,9 +2958,11 @@ public class ConformanceGoldGeneratorTest {
             assertTrue(rcBytes.length > 0);
             String base64Doc = Base64.getEncoder().encodeToString(rcBytes);
 
-            RemoteComposeBuffer buffer = RemoteComposeBuffer.fromInputStream(new ByteArrayInputStream(rcBytes));
+            RemoteComposeBuffer buffer =
+                    RemoteComposeBuffer.fromInputStream(new ByteArrayInputStream(rcBytes));
             CoreDocument doc = new CoreDocument();
             doc.initFromBuffer(buffer);
+            doc.setMeasureVersion(LayoutManager.COMPOSITIONAL_MEASURE);
 
             HeadlessRemoteContext remote = new HeadlessRemoteContext();
             remote.mWidth = width;
@@ -2433,7 +3039,12 @@ public class ConformanceGoldGeneratorTest {
             }
             writeGold(goldFile, goldJson);
 
-            System.out.println("Generated particle gold file: " + goldFile.getName() + " (" + finalMatrix.length + " particles)");
+            System.out.println(
+                    "Generated particle gold file: "
+                            + goldFile.getName()
+                            + " ("
+                            + finalMatrix.length
+                            + " particles)");
             processed++;
         }
         System.out.println("Successfully generated " + processed + " particle gold files!");
@@ -2442,22 +3053,35 @@ public class ConformanceGoldGeneratorTest {
     /**
      * Categories whose gold files are hand-authored: their {@code checks} encode knowledge the
      * generators above cannot derive (glyph run geometry, recorded draw commands, decoded op
-     * names), so nothing here re-derives them. What was missing was any way to rebuild the one
-     * part of those files that *is* mechanically derivable — {@code document_base64}. Without it
-     * the test JSON beside the gold was decoration: editing it changed nothing a player ever saw,
+     * names), so nothing here re-derives them. What was missing was any way to rebuild the one part
+     * of those files that *is* mechanically derivable — {@code document_base64}. Without it the
+     * test JSON beside the gold was decoration: editing it changed nothing a player ever saw,
      * because the binary is what ships.
      *
      * <p>{@link #regenerateGoldDocumentBinaries()} closes that gap for exactly these categories.
      */
-    private static final List<String> DOCUMENT_ONLY_CATEGORIES = Arrays.asList(
-            "animationspec", "canvas", "clock", "colortheme", "conditionals", "dataoperations",
-            "interactivity", "loom", "matrixmath", "pathoperations", "scheduling", "semantics",
-            "shaders", "textoperations", "wire");
+    private static final List<String> DOCUMENT_ONLY_CATEGORIES =
+            Arrays.asList(
+                    "animationspec",
+                    "canvas",
+                    "clock",
+                    "colortheme",
+                    "conditionals",
+                    "dataoperations",
+                    "interactivity",
+                    "loom",
+                    "matrixmath",
+                    "pathoperations",
+                    "scheduling",
+                    "semantics",
+                    "shaders",
+                    "textoperations",
+                    "wire");
 
     /**
-     * Recompiles {@code document_base64} from the test JSON for every gold in
-     * {@link #DOCUMENT_ONLY_CATEGORIES}, leaving every other key — including all hand-authored
-     * assertions — exactly as it found it.
+     * Recompiles {@code document_base64} from the test JSON for every gold in {@link
+     * #DOCUMENT_ONLY_CATEGORIES}, leaving every other key — including all hand-authored assertions
+     * — exactly as it found it.
      *
      * <p>Read-only unless {@code REGENERATE_GOLD_DOCUMENTS=true}, so an ordinary test run reports
      * drift between a test JSON and the binary it is supposed to describe without rewriting
@@ -2515,18 +3139,27 @@ public class ConformanceGoldGeneratorTest {
                 }
                 JSONObject header = docObj.optJSONObject("header");
                 JSONObject params = testJson.optJSONObject("parameters");
-                int width = header != null && header.has("width") ? header.getInt("width")
-                        : params != null ? params.optInt("width", 200) : 200;
-                int height = header != null && header.has("height") ? header.getInt("height")
-                        : params != null ? params.optInt("height", 200) : 200;
+                int width =
+                        header != null && header.has("width")
+                                ? header.getInt("width")
+                                : params != null ? params.optInt("width", 200) : 200;
+                int height =
+                        header != null && header.has("height")
+                                ? header.getInt("height")
+                                : params != null ? params.optInt("height", 200) : 200;
 
                 String base64Doc;
                 try {
-                    RemoteComposeWriter writer = new RemoteComposeWriter(
-                            width, height, name, CoreDocument.DOCUMENT_API_LEVEL,
-                            androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
-                                    | androidx.compose.remote.core.RcProfiles.PROFILE_EXPERIMENTAL,
-                            new MockPlatform());
+                    RemoteComposeWriter writer =
+                            new RemoteComposeWriter(
+                                    width,
+                                    height,
+                                    name,
+                                    CoreDocument.DOCUMENT_API_LEVEL,
+                                    androidx.compose.remote.core.RcProfiles.PROFILE_ANDROIDX
+                                            | androidx.compose.remote.core.RcProfiles
+                                                    .PROFILE_EXPERIMENTAL,
+                                    new MockPlatform());
                     new RemoteComposeJsonParser(writer).parse(docObj.toString());
                     byte[] rcBytes = writer.encodeToByteArray();
                     assertNotNull(rcBytes);
@@ -2534,7 +3167,8 @@ public class ConformanceGoldGeneratorTest {
                     base64Doc = Base64.getEncoder().encodeToString(rcBytes);
                 } catch (Exception e) {
                     String reason = e.getMessage() == null ? e.toString() : e.getMessage();
-                    unsupported.add(category + "/" + name + " :: " + reason.replace('\n', ' ').trim());
+                    unsupported.add(
+                            category + "/" + name + " :: " + reason.replace('\n', ' ').trim());
                     continue;
                 }
 
@@ -2556,8 +3190,12 @@ public class ConformanceGoldGeneratorTest {
             }
         }
 
-        System.out.println("Examined " + examined + " hand-authored golds across "
-                + DOCUMENT_ONLY_CATEGORIES.size() + " categories.");
+        System.out.println(
+                "Examined "
+                        + examined
+                        + " hand-authored golds across "
+                        + DOCUMENT_ONLY_CATEGORIES.size()
+                        + " categories.");
         if (!missingGold.isEmpty()) {
             System.out.println("  no gold file (" + missingGold.size() + "): " + missingGold);
         }
@@ -2570,8 +3208,12 @@ public class ConformanceGoldGeneratorTest {
         } else if (write) {
             System.out.println("  rewrote " + changed.size() + " document binaries.");
         } else {
-            System.out.println("  " + changed.size() + " binaries DRIFT from their test JSON "
-                    + "(set REGENERATE_GOLD_DOCUMENTS=true to rebuild): " + changed);
+            System.out.println(
+                    "  "
+                            + changed.size()
+                            + " binaries DRIFT from their test JSON "
+                            + "(set REGENERATE_GOLD_DOCUMENTS=true to rebuild): "
+                            + changed);
         }
     }
 }

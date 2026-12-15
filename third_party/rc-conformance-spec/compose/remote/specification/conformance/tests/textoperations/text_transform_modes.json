@@ -1,0 +1,83 @@
+{
+  "name": "text_transform_modes",
+  "category": "textoperations",
+  "description": "TextTransform trim, capitalize, uppercase_first_char, non-zero start with len=-1, and variable-backed start/len",
+  "parameters": {
+    "width": 400,
+    "height": 400
+  },
+  "document": {
+    "header": {
+      "width": 400,
+      "height": 400
+    },
+    "resources": {
+      "floats": [
+        {
+          "id": 50,
+          "value": 6
+        },
+        {
+          "id": 51,
+          "value": 7
+        }
+      ],
+      "texts": [
+        {
+          "id": 10,
+          "value": "  Hello Remote  "
+        },
+        {
+          "id": 11,
+          "value": "remote compose ui"
+        },
+        {
+          "id": 12,
+          "value": "RemoteCompose"
+        }
+      ]
+    },
+    "textOperations": [
+      {
+        "type": "textTransform",
+        "textId": 20,
+        "source": 10,
+        "start": 0,
+        "length": -1,
+        "transform": "trim"
+      },
+      {
+        "type": "textTransform",
+        "textId": 21,
+        "source": 11,
+        "start": 0,
+        "length": -1,
+        "transform": "capitalize"
+      },
+      {
+        "type": "textTransform",
+        "textId": 22,
+        "source": 11,
+        "start": 0,
+        "length": -1,
+        "transform": "uppercase_first_char"
+      },
+      {
+        "type": "textTransform",
+        "textId": 23,
+        "source": 11,
+        "start": 7,
+        "length": -1,
+        "transform": "uppercase"
+      },
+      {
+        "type": "textTransform",
+        "textId": 24,
+        "source": 12,
+        "start": "@50",
+        "length": "@51",
+        "transform": "lowercase"
+      }
+    ]
+  }
+}

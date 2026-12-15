@@ -48,8 +48,38 @@ def binaries(detail_path, sha, root, host, change):
         print(f"    {path}  ({len(blob)} bytes)")
 
 
+def modified(detail_path, sha):
+    files = json.load(open(detail_path))["revisions"][sha]["files"]
+    for path in sorted(files):
+        if files[path].get("status", "M") != "A":
+            print(path)
+
+
+def sidecar(detail_path, sha, diff_path, out_path):
+    files = json.load(open(detail_path))["revisions"][sha]["files"]
+    wanted = {p for p, f in files.items() if f.get("status", "M") != "A"}
+    text = open(diff_path).read()
+    chunks, current = [], None
+    for line in text.splitlines(keepends=True):
+        if line.startswith("diff --git "):
+            current = line.split(" b/", 1)[1].strip() if " b/" in line else None
+            if current in wanted:
+                chunks.append(line)
+            continue
+        if current in wanted:
+            chunks.append(line)
+    with open(out_path, "w") as out:
+        out.writelines(chunks)
+
+
 if __name__ == "__main__":
     command, args = sys.argv[1], sys.argv[2:]
-    result = {"revision": revision, "describe": describe, "binaries": binaries}[command](*args)
+    result = {
+        "revision": revision,
+        "describe": describe,
+        "binaries": binaries,
+        "modified": modified,
+        "sidecar": sidecar,
+    }[command](*args)
     if result is not None:
         print(result)

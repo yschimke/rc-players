@@ -1,7 +1,7 @@
 {
   "coverage": {
-    "branch_coverage_pct": 62.27,
-    "covered_lines": 16882,
+    "branch_coverage_pct": 62.3,
+    "covered_lines": 16885,
     "by_subsystem": {
       "animationspec": {
         "branch_coverage_pct": 73.42,
@@ -103,15 +103,15 @@
         "covered_instructions": 1706
       },
       "layout": {
-        "branch_coverage_pct": 82.9,
+        "branch_coverage_pct": 82.98,
         "total_instructions": 35078,
-        "covered_lines": 7815,
-        "instruction_coverage_pct": 92.18,
-        "line_coverage_pct": 92.44,
+        "covered_lines": 7818,
+        "instruction_coverage_pct": 92.21,
+        "line_coverage_pct": 92.48,
         "total_branches": 3849,
-        "covered_branches": 3191,
+        "covered_branches": 3194,
         "total_lines": 8454,
-        "covered_instructions": 32336
+        "covered_instructions": 32346
       },
       "core": {
         "branch_coverage_pct": 47.96,
@@ -2665,15 +2665,15 @@
         "lines_total": 102
       },
       {
-        "instructions_covered": 3013,
-        "branches_covered": 406,
-        "lines_pct": 91.34,
+        "instructions_covered": 3017,
+        "branches_covered": 407,
+        "lines_pct": 91.6,
         "instructions_total": 3232,
-        "lines_covered": 696,
+        "lines_covered": 698,
         "name": "operations/layout/Component",
         "subsystem": "layout",
-        "branches_pct": 84.41,
-        "instructions_pct": 93.22,
+        "branches_pct": 84.62,
+        "instructions_pct": 93.35,
         "branches_total": 481,
         "category": "Operation",
         "lines_total": 762
@@ -3253,15 +3253,15 @@
         "lines_total": 327
       },
       {
-        "instructions_covered": 1304,
-        "branches_covered": 169,
-        "lines_pct": 98.72,
+        "instructions_covered": 1310,
+        "branches_covered": 171,
+        "lines_pct": 99.04,
         "instructions_total": 1317,
-        "lines_covered": 309,
+        "lines_covered": 310,
         "name": "operations/layout/managers/StateLayout",
         "subsystem": "layout",
-        "branches_pct": 82.84,
-        "instructions_pct": 99.01,
+        "branches_pct": 83.82,
+        "instructions_pct": 99.47,
         "branches_total": 204,
         "category": "Layout Manager",
         "lines_total": 313
@@ -5213,21 +5213,21 @@
         "lines_total": 33
       }
     ],
-    "line_coverage_pct": 67.43,
+    "line_coverage_pct": 67.44,
     "subsystem": "androidx.compose.remote.core",
     "total_lines": 25036,
-    "covered_instructions": 73348,
+    "covered_instructions": 73358,
     "total_instructions": 110835,
-    "generated_at": "2026-09-16T21:21:45.244767Z",
-    "instruction_coverage_pct": 66.18,
+    "generated_at": "2026-09-17T06:12:41.383583Z",
+    "instruction_coverage_pct": 66.19,
     "total_branches": 9470,
-    "covered_branches": 5897
+    "covered_branches": 5900
   },
-  "total_gold_files": 361,
-  "total_components": 826,
-  "total_visuals": 198,
-  "total_suspicious": 3,
-  "generated_at": "2026-09-16T21:25:54.953Z",
+  "total_gold_files": 413,
+  "total_components": 2958,
+  "total_visuals": 189,
+  "total_suspicious": 0,
+  "generated_at": "2026-12-11T00:31:31.533Z",
   "subsystems": {
     "layout": {
       "id": "layout",
@@ -5237,12 +5237,12 @@
       "color": "#38bdf8",
       "bgColor": "rgba(56, 189, 248, 0.15)",
       "borderColor": "rgba(56, 189, 248, 0.3)",
-      "total": 179,
-      "active": 176,
-      "suspicious": 3,
-      "visuals": 171,
+      "total": 228,
+      "active": 228,
+      "suspicious": 0,
+      "visuals": 163,
       "verification": "Layout Tree & Bounding Boxes",
-      "description": "Declarative component tree measurement, positioning, constraints, modifiers, scrolling, and multi-pass layouts"
+      "description": "Declarative component tree measurement, positioning, constraints, modifiers, scrolling, multi-pass layouts, and Lean 4 compositional layout oracles"
     },
     "expressions": {
       "id": "expressions",
@@ -5312,10 +5312,10 @@
       "color": "#f59e0b",
       "bgColor": "rgba(245, 158, 11, 0.15)",
       "borderColor": "rgba(245, 158, 11, 0.3)",
-      "total": 12,
-      "active": 12,
+      "total": 13,
+      "active": 13,
       "suspicious": 0,
-      "visuals": 8,
+      "visuals": 7,
       "verification": "Vector Commands, Glyph Placement & Raster Snapshots",
       "description": "Vector graphics drawing primitives, bezier paths, clipRect operations, DrawTextOnPath/DrawTextAnchored/DrawTextOnCircle placement, and 2D matrix stacks"
     },
@@ -5357,8 +5357,8 @@
       "color": "#6366f1",
       "bgColor": "rgba(99, 102, 241, 0.15)",
       "borderColor": "rgba(99, 102, 241, 0.3)",
-      "total": 12,
-      "active": 12,
+      "total": 13,
+      "active": 13,
       "suspicious": 0,
       "visuals": 1,
       "verification": "Touch Event Dispatch & State Mutations",
@@ -5372,8 +5372,8 @@
       "color": "#34d399",
       "bgColor": "rgba(52, 211, 153, 0.15)",
       "borderColor": "rgba(52, 211, 153, 0.3)",
-      "total": 10,
-      "active": 10,
+      "total": 11,
+      "active": 11,
       "suspicious": 0,
       "visuals": 0,
       "verification": "Dynamic Text Formatting & String Buffers",
@@ -5887,7 +5887,7 @@
         "CollapsibleColumnLayout"
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
-      "has_visual": true,
+      "has_visual": false,
       "suspicious": false,
       "suspicious_reason": null,
       "tolerance": 0.5
@@ -6077,8 +6077,8 @@
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
       "has_visual": true,
-      "suspicious": true,
-      "suspicious_reason": "CollapsibleColumn decides which child to collapse by measuring against the viewport (CollapsibleColumnLayout.java:302-319), but ColumnLayout then positions the survivors against the virtual scroll dimension (ColumnLayout.java:316-325) and centres against it (ColumnLayout.java:412-414). That dimension is the pre-collapse 240px, so the two surviving 80px children are centred with a (240-160)/2 = 40px top offset: the collapse frees no space, it only moves the content down. The collapsed child is recorded at the end cursor (y=200). No children overlap.",
+      "suspicious": false,
+      "suspicious_reason": null,
       "tolerance": 0.5
     },
     {
@@ -6244,7 +6244,7 @@
         "CollapsibleRowLayout"
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
-      "has_visual": true,
+      "has_visual": false,
       "suspicious": false,
       "suspicious_reason": null,
       "tolerance": 0.5
@@ -6434,8 +6434,8 @@
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
       "has_visual": true,
-      "suspicious": true,
-      "suspicious_reason": "Horizontal mirror of collapsible_column_scroll: the collapse is decided against the viewport, but RowLayout positions the survivors against the pre-collapse virtual scroll dimension (RowLayout.java:336-347, 472-474), leaving a (240-160)/2 = 40px offset the collapse never reclaims. Separately, the collapsed child is recorded at x=40, the same position as the first surviving child, because RowLayout.java:546-550 assigns x before the isGone check. That is a shared coordinate, not a painted overlap: the child is GONE and is never drawn.",
+      "suspicious": false,
+      "suspicious_reason": null,
       "tolerance": 0.5
     },
     {
@@ -6737,7 +6737,7 @@
         "ColumnLayout"
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
-      "has_visual": true,
+      "has_visual": false,
       "suspicious": false,
       "suspicious_reason": null,
       "tolerance": 0.5
@@ -7179,7 +7179,7 @@
         "FitBoxLayout"
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
-      "has_visual": true,
+      "has_visual": false,
       "suspicious": false,
       "suspicious_reason": null,
       "tolerance": 0.5
@@ -7379,7 +7379,7 @@
         "FlowLayout"
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
-      "has_visual": true,
+      "has_visual": false,
       "suspicious": false,
       "suspicious_reason": null,
       "tolerance": 0.5
@@ -7521,8 +7521,8 @@
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
       "has_visual": true,
-      "suspicious": true,
-      "suspicious_reason": "FlowLayout.segmentComponents runs several times over a single MeasurePass and never clears the GONE flags an earlier pass set -- contrast CollapsibleRowLayout.java:253, which calls clearVisibilityOverride first -- and it treats a GONE child as 0x0 (FlowLayout.java:233-235). The fifth child, correctly dropped by maxLines=2, is therefore re-segmented into the last row and recorded spanning x=200..300, outside the 260px container. It stays GONE and is never painted, so the defect is confined to the reported geometry.",
+      "suspicious": false,
+      "suspicious_reason": null,
       "tolerance": 0.5
     },
     {
@@ -7741,6 +7741,889 @@
       "tolerance": 0.5
     },
     {
+      "name": "lean_animated_decorators",
+      "category": "layout",
+      "description": "Lean 4 live animated decorator bounds & mid-flight redundant relayout stability oracles (50 vectors).",
+      "target_display": "50 vectors · 10 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 50,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Animation",
+        "Modifiers"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_animation_geom",
+      "category": "layout",
+      "description": "Lean 4 dual-box ComponentAnimation geometry retargeting & child POS_ROOT_X propagation oracles (50 vectors).",
+      "target_display": "50 vectors · 302 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 50,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Animation"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_animation_presence",
+      "category": "layout",
+      "description": "Lean 4 PresenceTrack C0-continuous opacity reversal oracles (50 vectors: VISIBLE -> GONE mid-flight reversal -> VISIBLE).",
+      "target_display": "50 vectors · 2 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 50,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Animation"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_box",
+      "category": "layout",
+      "description": "Lean 4 BoxLayout 9-way alignment, fractional fillMax*, and visibility oracles (100 vectors).",
+      "target_display": "100 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 100,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_collapsible_column",
+      "category": "layout",
+      "description": "Lean 4 CollapsibleColumnLayout priority/weight collapse oracles (40 vectors: col_V_40..col_V_79).",
+      "target_display": "40 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 40,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "CollapsibleLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_collapsible_row",
+      "category": "layout",
+      "description": "Lean 4 CollapsibleRowLayout priority/weight collapse oracles (40 vectors: col_H_0..col_H_39).",
+      "target_display": "40 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 40,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "CollapsibleLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_custom_visibility_reversal",
+      "category": "layout",
+      "description": "Lean 4 CUSTOM visibility mid-flight reversal oracles (40 vectors).",
+      "target_display": "40 vectors · 82 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 40,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Visibility"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_custom_visibility_seq",
+      "category": "layout",
+      "description": "Lean 4 CUSTOM visibility paint dispatch & CONCURRENT/BEFORE/AFTER sequencing oracles (60 vectors: VISIBLE -> GONE -> VISIBLE).",
+      "target_display": "60 vectors · 264 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 60,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Visibility"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_density_1_5",
+      "category": "layout",
+      "description": "Lean 4 DP density-scaling oracles at density=1.5x (20 vectors: DP modifier chains + DP Row/Column layouts).",
+      "target_display": "20 vectors · 17 checks",
+      "width": 1200,
+      "height": 1200,
+      "density": 1.5,
+      "component_count": 20,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_density_2_0",
+      "category": "layout",
+      "description": "Lean 4 DP density-scaling oracles at density=2.0x (18 vectors: DP modifier chains + DP Row/Column layouts).",
+      "target_display": "18 vectors · 19 checks",
+      "width": 1200,
+      "height": 1200,
+      "density": 2,
+      "component_count": 18,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_density_2_5",
+      "category": "layout",
+      "description": "Lean 4 DP density-scaling oracles at density=2.5x (21 vectors: DP modifier chains + DP Row/Column layouts).",
+      "target_display": "21 vectors · 29 checks",
+      "width": 1200,
+      "height": 1200,
+      "density": 2.5,
+      "component_count": 21,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_density_3_0",
+      "category": "layout",
+      "description": "Lean 4 DP density-scaling oracles at density=3.0x (21 vectors: DP modifier chains + DP Row/Column layouts).",
+      "target_display": "21 vectors · 19 checks",
+      "width": 1200,
+      "height": 1200,
+      "density": 3,
+      "component_count": 21,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_depth3_collapsible_column",
+      "category": "layout",
+      "description": "Lean 4 depth-3 nested same-axis CollapsibleColumnLayout priority/weight collapse & recovery oracles (30 vectors).",
+      "target_display": "30 vectors · 4 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 30,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "CollapsibleLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_depth3_collapsible_row",
+      "category": "layout",
+      "description": "Lean 4 depth-3 nested same-axis CollapsibleRowLayout priority/weight collapse & recovery oracles (30 vectors).",
+      "target_display": "30 vectors · 4 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 30,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "CollapsibleLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_depth3_tree_anim",
+      "category": "layout",
+      "description": "Lean 4 depth-3 2D multi-ancestor tickTree POS_ROOT_X/Y propagation & ancestor GONE -> VISIBLE re-entry snap oracles (30 vectors).",
+      "target_display": "30 vectors · 487 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 30,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Animation"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_draw_frames",
+      "category": "layout",
+      "description": "Lean 4 paint-phase compositional decorator frame oracles (100 vectors).",
+      "target_display": "100 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 100,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_easing_bounce",
+      "category": "layout",
+      "description": "Lean 4 EASE_OUT_BOUNCE non-linear easing & elapsed-time completion oracles (20 vectors).",
+      "target_display": "20 vectors · 19 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 20,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_easing_overshoot",
+      "category": "layout",
+      "description": "Lean 4 CUBIC_OVERSHOOT non-linear easing & elapsed-time completion oracles (20 vectors).",
+      "target_display": "20 vectors · 17 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 20,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_fill_parent_max_child",
+      "category": "layout",
+      "description": "Lean 4 scroll viewport FILL_PARENT_MAX_* parent-to-child propagation oracles (25 vectors).",
+      "target_display": "25 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 25,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "FillParentMax"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_fill_parent_max_self",
+      "category": "layout",
+      "description": "Lean 4 scroll viewport FILL_PARENT_MAX_* same-node propagation oracles (25 vectors).",
+      "target_display": "25 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 25,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "FillParentMax"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_fitbox",
+      "category": "layout",
+      "description": "Lean 4 FitBoxLayout candidate selection oracles (70 vectors: fit_0..fit_69).",
+      "target_display": "70 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 70,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "FitBox"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_fitbox_recovery",
+      "category": "layout",
+      "description": "Lean 4 4-frame FitBoxLayout shrink-to-zero & recovery oracles (40 vectors).",
+      "target_display": "40 vectors · 4 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 40,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "FitBox"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_fitbox_swap",
+      "category": "layout",
+      "description": "Lean 4 multi-frame FitBoxLayout swap, exit-fade visibility, and ancestor GONE -> VISIBLE descendant snap oracles (50 vectors).",
+      "target_display": "50 vectors · 8 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 50,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "FitBox"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_flow_0",
+      "category": "layout",
+      "description": "Lean 4 FlowLayout multi-row wrapping, maxItemsInEachRow, maxLines, weights, and spacing oracles (75 vectors: flow_0..flow_74).",
+      "target_display": "75 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 75,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "FlowLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_flow_1",
+      "category": "layout",
+      "description": "Lean 4 FlowLayout multi-row wrapping, maxItemsInEachRow, maxLines, weights, and spacing oracles (75 vectors: flow_75..flow_149).",
+      "target_display": "75 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 75,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "FlowLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_hit_test_modifiers",
+      "category": "layout",
+      "description": "Lean 4 compositional modifier-chain hit-testing oracles (50 vectors x 4 probes = 200 clicks).",
+      "target_display": "50 vectors · 200 checks",
+      "width": 4500,
+      "height": 2000,
+      "density": 1,
+      "component_count": 50,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_hit_test_zorder",
+      "category": "layout",
+      "description": "Lean 4 reverse z-index sibling hit-testing oracles (50 vectors).",
+      "target_display": "50 vectors · 50 checks",
+      "width": 2000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 50,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_intrinsic_chains",
+      "category": "layout",
+      "description": "Lean 4 evalModChainWithIntrinsic (INTRINSIC_MIN/MAX + padding chains on RowLayout/ColumnLayout) oracles (25 vectors).",
+      "target_display": "25 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 25,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "IntrinsicSize"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_intrinsic_queries",
+      "category": "layout",
+      "description": "Lean 4 intrinsic linear size query (computeLinearIntrinsic) oracles (25 vectors) exercised via INTRINSIC_MIN/MAX probes.",
+      "target_display": "25 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 25,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "IntrinsicSize"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_linear_column_0",
+      "category": "layout",
+      "description": "Lean 4 unified linear ColumnLayout oracles (62 vectors: lin_V_125..lin_V_186) including weights, arrangements, alignBy baselines, visibility, and unbounded scroll axes.",
+      "target_display": "62 vectors · 1 checks",
+      "width": 2000,
+      "height": 2000,
+      "density": 1,
+      "component_count": 62,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_linear_column_1",
+      "category": "layout",
+      "description": "Lean 4 unified linear ColumnLayout oracles (63 vectors: lin_V_187..lin_V_249) including weights, arrangements, alignBy baselines, visibility, and unbounded scroll axes.",
+      "target_display": "63 vectors · 1 checks",
+      "width": 2000,
+      "height": 2000,
+      "density": 1,
+      "component_count": 63,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_linear_row_0",
+      "category": "layout",
+      "description": "Lean 4 unified linear RowLayout oracles (62 vectors: lin_H_0..lin_H_61) including weights, arrangements, alignBy baselines, visibility, and unbounded scroll axes.",
+      "target_display": "62 vectors · 1 checks",
+      "width": 2000,
+      "height": 2000,
+      "density": 1,
+      "component_count": 62,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_linear_row_1",
+      "category": "layout",
+      "description": "Lean 4 unified linear RowLayout oracles (63 vectors: lin_H_62..lin_H_124) including weights, arrangements, alignBy baselines, visibility, and unbounded scroll axes.",
+      "target_display": "63 vectors · 1 checks",
+      "width": 2000,
+      "height": 2000,
+      "density": 1,
+      "component_count": 63,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_mod_chain_0",
+      "category": "layout",
+      "description": "Lean 4 compositional modifier-chain oracles (125 vectors: pad_before_fill_half..chain_109). Verifies outer (w, h), content (w, h) via END/BOTTOM marker child, and content origin via POS_ROOT_X/Y.",
+      "target_display": "125 vectors · 251 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 125,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_mod_chain_1",
+      "category": "layout",
+      "description": "Lean 4 compositional modifier-chain oracles (125 vectors: chain_110..chain_234). Verifies outer (w, h), content (w, h) via END/BOTTOM marker child, and content origin via POS_ROOT_X/Y.",
+      "target_display": "125 vectors · 251 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 125,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_nested_collapsible_column",
+      "category": "layout",
+      "description": "Lean 4 4-frame nested same-axis CollapsibleColumnLayout partial collapse & shrink-to-zero recovery oracles (35 vectors).",
+      "target_display": "35 vectors · 4 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 35,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "CollapsibleLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_nested_collapsible_row",
+      "category": "layout",
+      "description": "Lean 4 4-frame nested same-axis CollapsibleRowLayout partial collapse & shrink-to-zero recovery oracles (25 vectors).",
+      "target_display": "25 vectors · 4 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 25,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "CollapsibleLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_nested_column_of_rows",
+      "category": "layout",
+      "description": "Lean 4 two-level nested Column-of-Rows oracles (35 vectors).",
+      "target_display": "35 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 35,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_nested_row_of_columns",
+      "category": "layout",
+      "description": "Lean 4 two-level nested Row-of-Columns oracles (35 vectors).",
+      "target_display": "35 vectors · 1 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 35,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_scroll",
+      "category": "layout",
+      "description": "Lean 4 single-pass scroll overflow & content dimension oracles (50 vectors). Verifies host (w, h) in tree and scrollMax/contentDim via float probes.",
+      "target_display": "50 vectors · 101 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 50,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Scroll"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_state_transition_first",
+      "category": "layout",
+      "description": "Lean 4 StateLayout 2-state shared-element transition & mid-flight relayout stability oracles (50 vectors).",
+      "target_display": "50 vectors · 602 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 50,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "StateLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_state_transition_multi",
+      "category": "layout",
+      "description": "Lean 4 StateLayout 3-state mid-flight handoff oracles (50 vectors).",
+      "target_display": "50 vectors · 802 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 50,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "StateLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_vis_chain_hittest",
+      "category": "layout",
+      "description": "Lean 4 3-level parent-child visibility composition, hit-test fallthrough, and dynamic recovery oracles (40 vectors).",
+      "target_display": "40 vectors · 82 checks",
+      "width": 1600,
+      "height": 1040,
+      "density": 1,
+      "component_count": 40,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Visibility"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_vis_hidden_silent",
+      "category": "layout",
+      "description": "Lean 4 GONE <-> INVISIBLE hidden-to-hidden silence oracles (15 vectors).",
+      "target_display": "15 vectors · 7 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 15,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Visibility"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
+      "name": "lean_vis_invisible_roundtrip",
+      "category": "layout",
+      "description": "Lean 4 VISIBLE <-> INVISIBLE round-trip animation & layout preservation oracles (15 vectors).",
+      "target_display": "15 vectors · 34 checks",
+      "width": 1000,
+      "height": 1000,
+      "density": 1,
+      "component_count": 15,
+      "component_kinds": [
+        "Lean4Oracle",
+        "CompositionalMeasure",
+        "Visibility"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.02
+    },
+    {
       "name": "modifier_align_by_baseline",
       "category": "layout",
       "description": "Row with alignByBaseline alignment modifier on children",
@@ -7887,7 +8770,7 @@
         "RootLayoutComponent"
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
-      "has_visual": true,
+      "has_visual": false,
       "suspicious": false,
       "suspicious_reason": null,
       "tolerance": 0.5
@@ -7906,7 +8789,7 @@
         "RootLayoutComponent"
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
-      "has_visual": true,
+      "has_visual": false,
       "suspicious": false,
       "suspicious_reason": null,
       "tolerance": 0.5
@@ -8551,7 +9434,7 @@
         "RowLayout"
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
-      "has_visual": true,
+      "has_visual": false,
       "suspicious": false,
       "suspicious_reason": null,
       "tolerance": 0.5
@@ -8978,6 +9861,26 @@
       "tolerance": 0.5
     },
     {
+      "name": "state_layout_nested_boxes_control",
+      "category": "layout",
+      "description": "Control for state_layout_shared_element_nested_ids: byte-for-byte the same document with every animationId removed, so no shared-element recopy can run. Three concentric centered boxes must lay out as 120x120 at (0,0), 60x60 at (30,30) and 24x24 at (18,18). Any difference between this gold and the shared-element variant is attributable solely to the shared-element measure recopy.",
+      "target_display": "200×200 @ 1x",
+      "width": 200,
+      "height": 200,
+      "density": 1,
+      "component_count": 8,
+      "component_kinds": [
+        "BoxLayout",
+        "RootLayoutComponent",
+        "StateLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.5
+    },
+    {
       "name": "state_layout_padding_container",
       "category": "layout",
       "description": "StateLayout container with outer padding modifier",
@@ -9031,6 +9934,66 @@
         "RootLayoutComponent",
         "ColumnLayout",
         "RowLayout",
+        "StateLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.5
+    },
+    {
+      "name": "state_layout_same_size_shared_element_switch",
+      "category": "layout",
+      "description": "StateLayout positioned below a 200x40 sibling switching between two same-sized (120x120) states whose shared-element animationId 700 appears nested in state 0 and at the pane root in state 1. Verifies that partial relayout resets the active state pane position to (0,0) before shared-element recopy and preserves StateLayout's parent-assigned (0,40) position without requiring an ancestor resize.",
+      "target_display": "200×200 @ 1x",
+      "width": 200,
+      "height": 200,
+      "density": 1,
+      "component_count": 8,
+      "component_kinds": [
+        "BoxLayout",
+        "RootLayoutComponent",
+        "StateLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.5
+    },
+    {
+      "name": "state_layout_shared_element_across_states",
+      "category": "layout",
+      "description": "A shared element paired across two StateLayout states. The 50x50 badge carries animationId 900 in both states: state 0 places it at the start of a row, state 1 at the end. This is the case the shared-element measure recopy in StateLayout exists to serve - statePaintedComponents holds a populated slot for id 900 in both states, so the active state's measure is propagated onto its counterpart in the inactive state. The tree probe records the geometry of both the visible and the GONE instance, so the propagation is directly observable.",
+      "target_display": "300×200 @ 1x",
+      "width": 300,
+      "height": 200,
+      "density": 1,
+      "component_count": 8,
+      "component_kinds": [
+        "BoxLayout",
+        "RootLayoutComponent",
+        "StateLayout"
+      ],
+      "verification_type": "Layout Tree & Bounding Boxes",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null,
+      "tolerance": 0.5
+    },
+    {
+      "name": "state_layout_shared_element_nested_ids",
+      "category": "layout",
+      "description": "A StateLayout state whose nested components all declare the same shared-element animationId. State 0 is three concentric centered boxes (120x120, 60x60, 24x24) that every carry animationId 700; state 1 is a single 40x40 box with the same id. findAnimatedComponents keeps only the last component it sees per state, so the slot for id 700 in state 0 is the innermost box - a descendant of the other two. The shared-element measure recopy must not stamp an ancestor's position onto it: the inner boxes stay centered at (30,30) and (18,18) rather than inheriting their parent's offset.",
+      "target_display": "200×200 @ 1x",
+      "width": 200,
+      "height": 200,
+      "density": 1,
+      "component_count": 8,
+      "component_kinds": [
+        "BoxLayout",
+        "RootLayoutComponent",
         "StateLayout"
       ],
       "verification_type": "Layout Tree & Bounding Boxes",
@@ -9586,12 +10549,14 @@
       "name": "wire_boolean_and_long_primitives",
       "category": "wire",
       "description": "Validates wire deserialization of DATA_BOOLEAN (143) and DATA_LONG (148) primitives.",
-      "target_display": "",
+      "target_display": "2 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 2,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -9602,12 +10567,14 @@
       "name": "wire_buffer_types",
       "category": "wire",
       "description": "WireBuffer serialization and deserialization of all wire protocol primitives",
-      "target_display": "",
+      "target_display": "1 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 1,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -9617,12 +10584,14 @@
       "name": "wire_component_value_and_custom_layout",
       "category": "wire",
       "description": "Validates COMPONENT_VALUE (150), LAYOUT_COMPUTE (238), LAYOUT_CUSTOM (93), MODIFIER_DRAW_CONTENT (174), MODIFIER_RIPPLE (229), and MODIFIER_DIMENSION_CONSTRAINTS (243).",
-      "target_display": "",
+      "target_display": "2 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 2,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -9633,12 +10602,14 @@
       "name": "wire_debug_message_emission",
       "category": "wire",
       "description": "Validates DEBUG_MESSAGE (DebugMessage, opcode 179) wire payload.",
-      "target_display": "",
+      "target_display": "2 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 2,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -9649,12 +10620,14 @@
       "name": "wire_header_version_and_dimensions",
       "category": "wire",
       "description": "Validates HEADER (opcode 0) version, viewport dimensions, and capabilities map.",
-      "target_display": "",
+      "target_display": "2 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 2,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -9665,12 +10638,14 @@
       "name": "wire_id_lookup_table",
       "category": "wire",
       "description": "Validates ID_LOOKUP (IdLookup, opcode 192) wire table mapping.",
-      "target_display": "",
+      "target_display": "2 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 2,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -9681,12 +10656,14 @@
       "name": "wire_include_referenced_operations",
       "category": "wire",
       "description": "Validates INCLUDE_REFERENCED_OPERATIONS (245) and REFERENCED_OPERATIONS (142).",
-      "target_display": "",
+      "target_display": "2 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 2,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -9697,12 +10674,14 @@
       "name": "wire_nan_boxed_float_variables",
       "category": "wire",
       "description": "Validates NaN-boxed variable ID references across float and integer slots.",
-      "target_display": "",
+      "target_display": "2 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 2,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -9713,12 +10692,14 @@
       "name": "wire_referenced_operations",
       "category": "wire",
       "description": "ReferencedOperations definition and IncludeReferencedOperations inlining",
-      "target_display": "",
+      "target_display": "2 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 2,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -9728,12 +10709,14 @@
       "name": "wire_sound_data_and_play_sound",
       "category": "wire",
       "description": "Validates DATA_SOUND (169), PLAY_SOUND (141), and SOUND_EXPRESSION (206).",
-      "target_display": "",
+      "target_display": "2 checks",
       "width": null,
       "height": null,
       "density": 1,
-      "component_count": null,
-      "component_kinds": [],
+      "component_count": 2,
+      "component_kinds": [
+        "wire"
+      ],
       "verification_type": "Binary Serialization & Operation Streams",
       "has_visual": false,
       "suspicious": false,
@@ -10122,14 +11105,34 @@
         "DrawTextAnchored"
       ],
       "verification_type": "Vector Commands, Glyph Placement & Raster Snapshots",
-      "has_visual": true,
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null
+    },
+    {
+      "name": "text_anchored_variable_pan",
+      "category": "canvas",
+      "description": "DRAW_TEXT_ANCHOR (133): literal NaN panY must leave baseline y untouched while variable-backed panY IDs resolve from context and shift baseline y across -1/0/+1",
+      "target_display": "6 placement assertions",
+      "width": 400,
+      "height": 400,
+      "density": 1,
+      "component_count": 6,
+      "component_kinds": [
+        "CanvasOperations",
+        "2DDrawing",
+        "TextPlacement",
+        "DrawTextAnchored"
+      ],
+      "verification_type": "Vector Commands, Glyph Placement & Raster Snapshots",
+      "has_visual": false,
       "suspicious": false,
       "suspicious_reason": null
     },
     {
       "name": "text_on_circle_stream_alignment",
       "category": "canvas",
-      "description": "DRAW_TEXT_ON_CIRCLE (57) is unimplemented in both engines (TS parses it into a stub, Java throws on paint). This pins the honest contract: the op consumes exactly its 27 bytes, draws nothing, and the following text-on-path run is unaffected",
+      "description": "DRAW_TEXT_ON_CIRCLE (57) stream-alignment check using canonical class name DrawTextOnCircle: the op consumes exactly its 27 bytes and the following text-on-path run (\"OK\") is unaffected. AndroidPaintContext and RcPlayer implement rendering, while the opcode currently lives in Operations.getAllKnownOperations rather than PROFILE_ANDROIDX_OPS",
       "target_display": "1 placement assertions",
       "width": 400,
       "height": 400,
@@ -10585,6 +11588,25 @@
       "tolerance": 0.5
     },
     {
+      "name": "interactivity_click_before_and_after_offset",
+      "category": "interactivity",
+      "description": "Modifier order sensitivity for compositional hit testing: onClick after offset(50,20) hit-tests at the shifted frame, while onClick before offset(50,20) hit-tests at the un-offset frame",
+      "target_display": "4 touch actions",
+      "width": 300,
+      "height": 300,
+      "density": 1,
+      "component_count": 4,
+      "component_kinds": [
+        "TouchInteractivity",
+        "GestureHandler",
+        "ClickDispatch"
+      ],
+      "verification_type": "Touch Event Dispatch & State Mutations",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null
+    },
+    {
       "name": "interactivity_click_host_action",
       "category": "interactivity",
       "description": "Tap dispatch via doc.onClick triggering hostNamedAction callback",
@@ -10984,6 +12006,25 @@
       "suspicious": false,
       "suspicious_reason": null,
       "tolerance": 0.5
+    },
+    {
+      "name": "text_transform_modes",
+      "category": "textoperations",
+      "description": "TextTransform trim, capitalize, uppercase_first_char, non-zero start with len=-1, and variable-backed start/len",
+      "target_display": "5 text buffers",
+      "width": null,
+      "height": null,
+      "density": 1,
+      "component_count": 5,
+      "component_kinds": [
+        "TextOperations",
+        "DynamicBuffers",
+        "TextTransform"
+      ],
+      "verification_type": "Dynamic Text Formatting & String Buffers",
+      "has_visual": false,
+      "suspicious": false,
+      "suspicious_reason": null
     },
     {
       "name": "color_expression_dynamic",
@@ -12118,7 +13159,7 @@
     {
       "name": "conditional_skip_api_gate",
       "category": "conditionals",
-      "description": "SKIP (op 241) API gating at parse time: each of api_less_than / api_greater_than / api_equal_to / api_not_equal_to is exercised both true and false against the player's API level 7; skipped operations must be absent from the decoded document and the trailing DrawRect proves the skip byte ranges stayed aligned",
+      "description": "SKIP (op 241) API gating at parse time: each of api_less_than / api_greater_than / api_equal_to / api_not_equal_to is exercised both true and false against the player's API level 8; skipped operations must be absent from the decoded document and the trailing DrawRect proves the skip byte ranges stayed aligned",
       "target_display": "6 branch assertions",
       "width": 400,
       "height": 400,

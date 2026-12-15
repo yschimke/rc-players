@@ -1,0 +1,58 @@
+{
+  "name": "text_transform_modes",
+  "category": "textoperations",
+  "description": "TextTransform trim, capitalize, uppercase_first_char, non-zero start with len=-1, and variable-backed start/len",
+  "format_version": 2,
+  "profile": "core",
+  "parameters": {},
+  "harness": {
+    "text_metrics": "native"
+  },
+  "timeline": [
+    {
+      "id": "initial",
+      "kind": "paint",
+      "frames": 1,
+      "measure": false
+    }
+  ],
+  "checks": [
+    {
+      "at": "initial",
+      "probe": "text",
+      "target": 20,
+      "expect": "Hello Remote"
+    },
+    {
+      "at": "initial",
+      "probe": "text",
+      "target": 21,
+      "expect": "Remote Compose Ui"
+    },
+    {
+      "at": "initial",
+      "probe": "text",
+      "target": 22,
+      "expect": "Remote compose ui"
+    },
+    {
+      "at": "initial",
+      "probe": "text",
+      "target": 23,
+      "expect": "COMPOSE UI"
+    },
+    {
+      "at": "initial",
+      "probe": "text",
+      "target": 24,
+      "expect": "compose"
+    }
+  ],
+  "unasserted": [
+    {
+      "key": "raster@initial",
+      "reason": "the document draws nothing at this step, so there is no reference image to compare against"
+    }
+  ],
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAMABQAEAAABkAAGAAQAAAGQAA4ABAAAAgFQAAAAMkDAAABQAAAAM0DgAABmAAAACgAAABAgIEhlbGxvIFJlbW90ZSAgZgAAAAsAAAARcmVtb3RlIGNvbXBvc2UgdWlmAAAADAAAAA1SZW1vdGVDb21wb3NlxwAAABQAAAAKAAAAAL+AAAAAAAADxwAAABUAAAALAAAAAL+AAAAAAAAExwAAABYAAAALAAAAAL+AAAAAAAAFxwAAABcAAAALQOAAAL+AAAAAAAACxwAAABgAAAAM/4AAMv+AADMAAAAB"
+}

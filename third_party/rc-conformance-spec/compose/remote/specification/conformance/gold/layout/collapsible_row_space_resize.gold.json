@@ -168,7 +168,7 @@
         {
           "id": -7,
           "kind": "BoxLayout",
-          "x": 200,
+          "x": 220,
           "y": 25,
           "width": 90,
           "height": 50,
@@ -230,7 +230,7 @@
         {
           "id": -7,
           "kind": "BoxLayout",
-          "x": 105,
+          "x": 220,
           "y": 25,
           "width": 90,
           "height": 50,
@@ -241,7 +241,7 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 105,
+          "x": 110,
           "y": 25,
           "width": 90,
           "height": 50,
@@ -292,7 +292,7 @@
         {
           "id": -7,
           "kind": "BoxLayout",
-          "x": 25,
+          "x": 220,
           "y": 25,
           "width": 90,
           "height": 50,
@@ -303,7 +303,7 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 25,
+          "x": 110,
           "y": 25,
           "width": 90,
           "height": 50,
@@ -314,7 +314,7 @@
         {
           "id": -5,
           "kind": "BoxLayout",
-          "x": 25,
+          "x": 15,
           "y": 25,
           "width": 90,
           "height": 50,

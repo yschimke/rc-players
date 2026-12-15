@@ -122,7 +122,7 @@ The player integrates with host device sensors to populate dynamic system variab
 ## 5. Theming & Dynamic System Palettes
 
 ### 5.1 Theme Mode Tagging (`THEME`, Opcode 63)
-Governed by `Theme.java` to tag subsequent operations for selective execution during playback:
+Implemented by `Theme.java` to tag subsequent operations for selective execution during playback:
 
 | Value | Constant | Behavior |
 | :--- | :--- | :--- |

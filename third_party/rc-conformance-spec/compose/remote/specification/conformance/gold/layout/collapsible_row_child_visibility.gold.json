@@ -72,8 +72,8 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 130,
-          "y": 25,
+          "x": 0,
+          "y": 0,
           "width": 50,
           "height": 50,
           "depth": 2,
@@ -134,8 +134,8 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 260,
-          "y": 75,
+          "x": 0,
+          "y": 0,
           "width": 50,
           "height": 50,
           "depth": 2,
@@ -196,8 +196,8 @@
         {
           "id": -6,
           "kind": "BoxLayout",
-          "x": 130,
-          "y": 25,
+          "x": 0,
+          "y": 0,
           "width": 50,
           "height": 50,
           "depth": 2,

@@ -34,12 +34,16 @@
         "type": "textTransform",
         "textId": 21,
         "source": 20,
+        "start": 0,
+        "length": -1,
         "transform": "uppercase"
       },
       {
         "type": "textTransform",
         "textId": 22,
         "source": 20,
+        "start": 0,
+        "length": -1,
         "transform": "lowercase"
       },
       {

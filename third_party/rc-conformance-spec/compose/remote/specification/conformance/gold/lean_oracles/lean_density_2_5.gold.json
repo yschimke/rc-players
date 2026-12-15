@@ -1,0 +1,856 @@
+{
+  "name": "lean_density_2_5",
+  "category": "lean_oracles",
+  "description": "Lean 4 DP density-scaling oracles at density=2.5x (21 vectors: DP modifier chains + DP Row/Column layouts).",
+  "format_version": 2,
+  "profile": "core",
+  "parameters": {
+    "width": 1200,
+    "height": 1200,
+    "tolerance": 0.02,
+    "density": 2.5
+  },
+  "harness": {
+    "text_metrics": "ahem"
+  },
+  "timeline": [
+    {
+      "id": "initial",
+      "kind": "paint",
+      "frames": 2
+    }
+  ],
+  "checks": [
+    {
+      "at": "initial",
+      "probe": "tree",
+      "expect": [
+        {
+          "id": -113,
+          "kind": "BoxLayout",
+          "x": 25,
+          "y": 200,
+          "width": 100,
+          "height": 100,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -111,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 65,
+          "width": 150,
+          "height": 120,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -109,
+          "kind": "BoxLayout",
+          "x": 25,
+          "y": 0,
+          "width": 100,
+          "height": 50,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -107,
+          "kind": "ColumnLayout",
+          "x": 0,
+          "y": 0,
+          "width": 150,
+          "height": 300,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -105,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 24,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -103,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 0,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -101,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 105,
+          "width": 150,
+          "height": 315,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -99,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 150,
+          "height": 90,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -97,
+          "kind": "ColumnLayout",
+          "x": 0,
+          "y": 0,
+          "width": 150,
+          "height": 420,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -95,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 480,
+          "width": 100,
+          "height": 60,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -93,
+          "kind": "BoxLayout",
+          "x": 50,
+          "y": 0,
+          "width": 50,
+          "height": 455,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -91,
+          "kind": "ColumnLayout",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 540,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -89,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 75,
+          "height": 90,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -87,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 48,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -85,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 30,
+          "height": 36,
+          "depth": 3,
+          "isGone": true,
+          "visibility": "GONE"
+        },
+        {
+          "id": -83,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 75,
+          "height": 90,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -81,
+          "kind": "BoxLayout",
+          "x": 155,
+          "y": 0,
+          "width": 75,
+          "height": 120,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -79,
+          "kind": "BoxLayout",
+          "x": 65,
+          "y": 15,
+          "width": 75,
+          "height": 90,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -77,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 50,
+          "height": 120,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -75,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 230,
+          "height": 120,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -73,
+          "kind": "BoxLayout",
+          "x": 450,
+          "y": 0,
+          "width": 150,
+          "height": 90,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -71,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 25,
+          "width": 450,
+          "height": 40,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -69,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 600,
+          "height": 90,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -67,
+          "kind": "BoxLayout",
+          "x": 405,
+          "y": 0,
+          "width": 75,
+          "height": 40,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -65,
+          "kind": "BoxLayout",
+          "x": 255,
+          "y": 0,
+          "width": 150,
+          "height": 120,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -63,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 255,
+          "height": 40,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "INVISIBLE"
+        },
+        {
+          "id": -61,
+          "kind": "RowLayout",
+          "x": 0,
+          "y": 0,
+          "width": 480,
+          "height": 120,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -59,
+          "kind": "BoxLayout",
+          "x": 150,
+          "y": 50,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -57,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 190,
+          "height": 110,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -55,
+          "kind": "BoxLayout",
+          "x": 50,
+          "y": 150,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -53,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 70,
+          "height": 160,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -51,
+          "kind": "BoxLayout",
+          "x": 230,
+          "y": 100,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -49,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 300,
+          "height": 130,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -47,
+          "kind": "BoxLayout",
+          "x": 150,
+          "y": 100,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -45,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 180,
+          "height": 160,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -43,
+          "kind": "BoxLayout",
+          "x": 200,
+          "y": 150,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -41,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 220,
+          "height": 200,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -39,
+          "kind": "BoxLayout",
+          "x": 50,
+          "y": 50,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -37,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 110,
+          "height": 110,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -35,
+          "kind": "BoxLayout",
+          "x": 50,
+          "y": 50,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -33,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 70,
+          "height": 50,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -31,
+          "kind": "BoxLayout",
+          "x": 280,
+          "y": 190,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -29,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 300,
+          "height": 240,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -27,
+          "kind": "BoxLayout",
+          "x": 50,
+          "y": 200,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -25,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 70,
+          "height": 280,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -23,
+          "kind": "BoxLayout",
+          "x": 50,
+          "y": 100,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -21,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 160,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -19,
+          "kind": "BoxLayout",
+          "x": 100,
+          "y": 50,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -17,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 130,
+          "height": 70,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -15,
+          "kind": "BoxLayout",
+          "x": 370,
+          "y": 100,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -13,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 400,
+          "height": 110,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -11,
+          "kind": "BoxLayout",
+          "x": 172.5,
+          "y": 200,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -9,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 242.5,
+          "height": 250,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -7,
+          "kind": "BoxLayout",
+          "x": 187.5,
+          "y": 100,
+          "width": 0,
+          "height": 0,
+          "depth": 3,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -5,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 237.5,
+          "height": 110,
+          "depth": 2,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -3,
+          "kind": "BoxLayout",
+          "x": 0,
+          "y": 0,
+          "width": 1200,
+          "height": 1200,
+          "depth": 1,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        },
+        {
+          "id": -2,
+          "kind": "RootLayoutComponent",
+          "x": 0,
+          "y": 0,
+          "width": 1200,
+          "height": 1200,
+          "depth": 0,
+          "isGone": false,
+          "visibility": "VISIBLE"
+        }
+      ],
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm0_rx",
+      "expect": 227.5,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm0_ry",
+      "expect": 100,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm1_rx",
+      "expect": 202.5,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm1_ry",
+      "expect": 240,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm2_rx",
+      "expect": 380,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm2_ry",
+      "expect": 100,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm3_rx",
+      "expect": 130,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm3_ry",
+      "expect": 70,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm4_rx",
+      "expect": 50,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm4_ry",
+      "expect": 130,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm5_rx",
+      "expect": 60,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm5_ry",
+      "expect": 240,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm6_rx",
+      "expect": 300,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm6_ry",
+      "expect": 200,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm7_rx",
+      "expect": 70,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm7_ry",
+      "expect": 50,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm8_rx",
+      "expect": 80,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm8_ry",
+      "expect": 90,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm9_rx",
+      "expect": 210,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm9_ry",
+      "expect": 180,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm10_rx",
+      "expect": 160,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm10_ry",
+      "expect": 140,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm11_rx",
+      "expect": 270,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm11_ry",
+      "expect": 120,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm12_rx",
+      "expect": 60,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm12_ry",
+      "expect": 150,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm13_rx",
+      "expect": 150,
+      "tolerance": 0.02
+    },
+    {
+      "at": "initial",
+      "probe": "float",
+      "target": "dm13_ry",
+      "expect": 70,
+      "tolerance": 0.02
+    }
+  ],
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAUABQAEAAAEsAAGAAQAAASwAA4ABAAAAgEAGwAEAAAAAgARAAQAAAAFjAAAAGQAAAACjAAAAGUAAAAAiQAAAGYAAAABAAAABmRtMF9yeIkAAABnAAAAAQAAAAZkbTBfcnmJAAAAaAAAAAEAAAAGZG0xX3J4iQAAAGkAAAABAAAABmRtMV9yeYkAAABqAAAAAQAAAAZkbTJfcniJAAAAawAAAAEAAAAGZG0yX3J5iQAAAGwAAAABAAAABmRtM19yeIkAAABtAAAAAQAAAAZkbTNfcnmJAAAAbgAAAAEAAAAGZG00X3J4iQAAAG8AAAABAAAABmRtNF9yeYkAAABwAAAAAQAAAAZkbTVfcniJAAAAcQAAAAEAAAAGZG01X3J5iQAAAHIAAAABAAAABmRtNl9yeIkAAABzAAAAAQAAAAZkbTZfcnmJAAAAdAAAAAEAAAAGZG03X3J4iQAAAHUAAAABAAAABmRtN19yeYkAAAB2AAAAAQAAAAZkbThfcniJAAAAdwAAAAEAAAAGZG04X3J5iQAAAHgAAAABAAAABmRtOV9yeIkAAAB5AAAAAQAAAAZkbTlfcnmJAAAAegAAAAEAAAAHZG0xMF9yeIkAAAB7AAAAAQAAAAdkbTEwX3J5iQAAAHwAAAABAAAAB2RtMTFfcniJAAAAfQAAAAEAAAAHZG0xMV9yeYkAAAB+AAAAAQAAAAdkbTEyX3J4iQAAAH8AAAABAAAAB2RtMTJfcnmJAAAAgAAAAAEAAAAHZG0xM19yeIkAAACBAAAAAQAAAAdkbTEzX3J5yP////7K/////f////8AAAABAAAABBAAAAAAQ/AAAEMAAAAAQ/AAAMn////8yv////v/////AAAAAwAAAAXnAAAAAELwAADoAAAAAELAAAA6QYAAAAAAAABAgAAAQIAAABAAAAABP0AAAEMAAAAAQiAAAMn////6yv////n/////AAAAAQAAAATJ////+NbW1tbK////9/////8AAAADAAAABecAAAAAQvAAAOgAAAAAQ0gAADpBQAAAQYAAAEGAAABAgAAAEAAAAAE/QAAAQwAAAABCoAAAyf////bK////9f////8AAAABAAAABMn////01tbW1sr////z/////wAAAAMAAAAF5wAAAABDIAAA6AAAAABCwAAAOkCAAAAAAAAAQQAAAECAAAAQAAAAAT+AAABDAAAAAEIgAADJ////8sr////x/////wAAAAEAAAAEyf////DW1tbWyv///+//////AAAAAwAAAAXnAAAAAENwAADoAAAAAEMQAAA6QUAAAEEAAAAAAAAAAAAAAOdCIAAAQqAAAEMAAAAAQaAAAMn////uyv///+3/////AAAAAQAAAATJ////7NbW1tbK////6/////8AAAADAAAABecAAAAAQvAAAOgAAAAAQxAAADoAAAAAQUAAAECAAABBQAAA50GgAABDIAAAQwAAAABCIAAAyf///+rK////6f////8AAAABAAAABMn////o1tbW1sr////n/////wAAAAMAAAAF5wAAAABC8AAA6AAAAABDSAAAOkCAAABBgAAAQIAAAEGAAADnQaAAAEMgAABDAAAAAEKgAADJ////5sr////l/////wAAAAEAAAAEyf///+TW1tbWyv///+P/////AAAAAwAAAAXnAAAAAELwAADoAAAAAELAAAA6QQAAAECAAAAAAAAAQYAAABAAAAABP4AAAEMAAAAAQsgAAMn////iyv///+H/////AAAAAQAAAATJ////4NbW1tbK////3/////8AAAADAAAABecAAAAAQvAAAOgAAAAAQxAAADpBAAAAAAAAAAAAAAAAAAAA8wJBoAAAQvAAAEMAAAAAQaAAAMn////eyv///93/////AAAAAQAAAATJ////3NbW1tbK////2/////8AAAADAAAABecAAAAAQvAAAOgAAAAAQxAAADpBQAAAQYAAAEFAAABBAAAA8wJBoAAAQyAAAEMAAAAAQaAAAMn////ayv///9n/////AAAAAQAAAATJ////2NbW1tbK////1/////8AAAADAAAABecAAAAAQyAAAOgAAAAAQsAAADpAgAAAQUAAAECAAABBAAAAEAAAAABCoAAAQwAAAABCcAAAyf///9bK////1f////8AAAABAAAABMn////U1tbW1sr////T/////wAAAAMAAAAF5wAAAABDIAAA6AAAAABDSAAAOkCAAABBgAAAQQAAAEEAAADzAkJwAABCoAAAQwAAAABCIAAAyf///9LK////0f////8AAAABAAAABMn////Q1tbW1sr////P/////wAAAAMAAAAF5wAAAABC8AAA6AAAAABDEAAAOkGAAABBAAAAQUAAAECAAAAQAAAAAT+AAABDAAAAAEIgAADJ////zsr////N/////wAAAAEAAAAEyf///8zW1tbWyv///8v/////AAAAAwAAAAXnAAAAAEMgAADoAAAAAENIAAA6QIAAAAAAAABAgAAAQIAAAPMCQaAAAEKgAABDAAAAAEJwAADJ////ysr////J/////wAAAAEAAAAEyf///8jW1tbWyv///8f/////AAAAAwAAAAXnAAAAAENwAADoAAAAAELAAAA6AAAAAEEAAABBgAAAQYAAABAAAAAAQnAAAEMAAAAAQaAAAMn////Gyv///8X/////AAAAAQAAAATJ////xNbW1tbL////w/////8AAAAGAAAABAAAAADnAAAAAENAAADoAAAAAEMoAADJ////wsr////B/////wAAAAEAAAAEEAAAAANAAAAAQwAAAABBgAAA0wAAAGTJ////wNbWyv///7//////AAAAAQAAAAQQAAAAAEJwAABDAAAAAEJAAADJ////vtbWyv///73/////AAAAAQAAAAQQAAAAAEHwAABDAAAAAEGAAADTAAAAZMn///+81tbW1sv///+7/////wAAAAYAAAACAAAAAOcAAAAAQ3AAAOgAAAAAQygAAMn///+6yv///7n/////AAAAAQAAAAQQAAAAAz+AAABDAAAAAEGAAADJ////uNbWyv///7f/////AAAAAQAAAAQQAAAAAEJwAABDAAAAAEIQAADJ////ttbW1tbL////tf////8AAAADAAAAAkDAAADnAAAAAEMQAADoAAAAAELwAADJ////tMr///+z/////wAAAAEAAAAEEAAAAABBoAAAQwAAAABCQAAA0wAAAGTJ////stbWyv///7H/////AAAAAQAAAAQQAAAAAEHwAABDAAAAAEIQAADJ////sNbWyv///6//////AAAAAQAAAAQQAAAAAEHwAABDAAAAAEJAAADJ////rtbW1tbL////rf////8AAAAGAAAAAgAAAADnAAAAAEMQAADoAAAAAEMoAADJ////rMr///+r/////wAAAAEAAAAEEAAAAABB8AAAQwAAAABCEAAA0wAAAGXJ////qtbWyv///6n/////AAAAAQAAAAQQAAAAAEIgAABDAAAAAEJAAADTAAAAZcn///+o1tbK////p/////8AAAABAAAABBAAAAAAQfAAAEMAAAAAQhAAANMAAABkyf///6bW1tbWzP///6X/////AAAAAwAAAAJBIAAA5wAAAABDcAAA6AAAAABDWAAAyf///6TK////o/////8AAAABAAAABBAAAAAAQaAAAEMAAAADQAAAANMAAABkyf///6LW1sr///+h/////wAAAAEAAAAEEAAAAABCIAAAQwAAAABBwAAAyf///6DW1tbWzP///5//////AAAAAQAAAAVAwAAA5wAAAABDcAAA6AAAAABDKAAAyf///57K////nf////8AAAABAAAABBAAAAAAQnAAAEMAAAAAQhAAANMAAABkyf///5zW1sr///+b/////wAAAAEAAAAEEAAAAABCcAAAQwAAAAM/gAAAyf///5rW1sr///+Z/////wAAAAEAAAAEEAAAAABCcAAAQwAAAANAAAAA0wAAAGXJ////mNbWyv///5f/////AAAAAQAAAAQQAAAAAEIgAABDAAAAAEHAAADTAAAAZcn///+W1tbW1sz///+V/////wAAAAIAAAAFQMAAAOcAAAAAQxAAAOgAAAAAQvAAAMn///+Uyv///5P/////AAAAAQAAAAQQAAAAAEIgAABDAAAAAz+AAADJ////ktbWyv///5H/////AAAAAQAAAAQQAAAAAEJwAABDAAAAAEJAAADJ////kNbWyv///4//////AAAAAQAAAAQQAAAAAEIgAABDAAAAA0AAAADJ////jtbW1tbW1taWAAAABP////kAAABmlgAAAAX////5AAAAZ5YAAAAE////9QAAAGiWAAAABf////UAAABplgAAAAT////xAAAAapYAAAAF////8QAAAGuWAAAABP///+0AAABslgAAAAX////tAAAAbZYAAAAE////6QAAAG6WAAAABf///+kAAABvlgAAAAT////lAAAAcJYAAAAF////5QAAAHGWAAAABP///+EAAABylgAAAAX////hAAAAc5YAAAAE////3QAAAHSWAAAABf///90AAAB1lgAAAAT////ZAAAAdpYAAAAF////2QAAAHeWAAAABP///9UAAAB4lgAAAAX////VAAAAeZYAAAAE////0QAAAHqWAAAABf///9EAAAB7lgAAAAT////NAAAAfJYAAAAF////zQAAAH2WAAAABP///8kAAAB+lgAAAAX////JAAAAf5YAAAAE////xQAAAICWAAAABf///8UAAACB"
+}

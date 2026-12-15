@@ -40,10 +40,18 @@ DIFF="$(ls "$WORK"/*.diff)"
 echo "==> applying"
 mkdir -p "$WORK/tree"
 git -C "$WORK/tree" init -q .
+# Files the change *modifies* (rather than adds) are AOSP sources this repository does not carry —
+# since patch set 3, fixes to the reference player in remote-core. They cannot be applied to an
+# empty tree, so they are kept verbatim as a sidecar diff instead of being dropped silently.
+MODIFIED=()
+while IFS= read -r path; do
+  [[ -n "$path" ]] && MODIFIED+=("--exclude=$path")
+done < <(python3 "$HERE/refresh_helper.py" modified "$WORK/detail.json" "$SHA")
+python3 "$HERE/refresh_helper.py" sidecar "$WORK/detail.json" "$SHA" "$DIFF" "$WORK/upstream-source-changes.diff"
 # Gerrit's patch output omits the full index line for binaries, so git cannot apply them.
 git -C "$WORK/tree" apply --whitespace=nowarn \
   --exclude='*.ttf' --exclude='*.otf' --exclude='*.png' --exclude='*.jpg' --exclude='*.webp' \
-  "$DIFF"
+  "${MODIFIED[@]}" "$DIFF"
 
 echo "==> fetching binary files"
 python3 "$HERE/refresh_helper.py" binaries "$WORK/detail.json" "$SHA" "$WORK/tree" "$HOST" "$CHANGE"
@@ -51,6 +59,11 @@ python3 "$HERE/refresh_helper.py" binaries "$WORK/detail.json" "$SHA" "$WORK/tre
 echo "==> replacing tree"
 rm -rf "$HERE/compose"
 cp -R "$WORK/tree/compose" "$HERE/compose"
+if [[ -s "$WORK/upstream-source-changes.diff" ]]; then
+  cp "$WORK/upstream-source-changes.diff" "$HERE/upstream-source-changes.diff"
+else
+  rm -f "$HERE/upstream-source-changes.diff"
+fi
 
 echo "==> done. Review with: git status && git diff --stat"
 echo "    Remember to update the Revision / status lines in PROVENANCE.md."

@@ -1,0 +1,117 @@
+{
+  "name": "interactivity_click_before_and_after_offset",
+  "category": "interactivity",
+  "description": "Modifier order sensitivity for compositional hit testing: onClick after offset(50,20) hit-tests at the shifted frame, while onClick before offset(50,20) hit-tests at the un-offset frame",
+  "format_version": 2,
+  "profile": "extended",
+  "parameters": {
+    "width": 300,
+    "height": 300
+  },
+  "harness": {
+    "text_metrics": "native"
+  },
+  "timeline": [
+    {
+      "id": "initial",
+      "kind": "paint",
+      "frames": 1,
+      "measure": false
+    },
+    {
+      "id": "act_0",
+      "kind": "click",
+      "label": "Box A un-offset region misses",
+      "x": 25,
+      "y": 30,
+      "repaint": false
+    },
+    {
+      "id": "act_1",
+      "kind": "click",
+      "label": "Box A shifted region hits",
+      "x": 100,
+      "y": 50,
+      "repaint": false
+    },
+    {
+      "id": "act_2",
+      "kind": "click",
+      "label": "Box B shifted region misses",
+      "x": 125,
+      "y": 110,
+      "repaint": false
+    },
+    {
+      "id": "act_3",
+      "kind": "click",
+      "label": "Box B un-offset region hits",
+      "x": 25,
+      "y": 90,
+      "repaint": false
+    }
+  ],
+  "checks": [
+    {
+      "at": "act_0",
+      "probe": "trace",
+      "expect": false,
+      "channel": "handled"
+    },
+    {
+      "at": "act_1",
+      "probe": "trace",
+      "expect": true,
+      "channel": "handled"
+    },
+    {
+      "at": "act_2",
+      "probe": "trace",
+      "expect": false,
+      "channel": "handled"
+    },
+    {
+      "at": "act_3",
+      "probe": "trace",
+      "expect": true,
+      "channel": "handled"
+    },
+    {
+      "at": "act_3",
+      "probe": "float",
+      "target": "hit_after",
+      "expect": 1,
+      "tolerance": 0.05
+    },
+    {
+      "at": "act_3",
+      "probe": "float",
+      "target": "hit_before",
+      "expect": 1,
+      "tolerance": 0.05
+    }
+  ],
+  "unasserted": [
+    {
+      "key": "raster@initial",
+      "reason": "the document draws nothing at this step, so there is no reference image to compare against"
+    },
+    {
+      "key": "raster@act_0",
+      "reason": "the document draws nothing at this step, so there is no reference image to compare against"
+    },
+    {
+      "key": "raster@act_1",
+      "reason": "the document draws nothing at this step, so there is no reference image to compare against"
+    },
+    {
+      "key": "raster@act_2",
+      "reason": "the document draws nothing at this step, so there is no reference image to compare against"
+    },
+    {
+      "key": "raster@act_3",
+      "reason": "the document draws nothing at this step, so there is no reference image to compare against"
+    }
+  ],
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAMABQAEAAABLAAGAAQAAAEsAA4ABAAAAgGJAAAAKgAAAAEAAAAJaGl0X2FmdGVyUAAAACoAAAAAiQAAACsAAAABAAAACmhpdF9iZWZvcmVQAAAAKwAAAABRAAAALAAAAAP/gAAqP4AAAP+xAAFRAAAALQAAAAP/gAArP4AAAP+xAAHI/////sz////9/////wAAAAAAAAAAAAAAABAAAAABP4AAAEMAAAABP4AAAMn/////yv////z/////AAAAAQAAAATdQkgAAEGgAAAQAAAAAELIAABDAAAAAEJwAAA74wAAACoAAAAs1sn/////1tbK////+/////8AAAABAAAABBAAAAAAQsgAAEMAAAAAQnAAADvjAAAAKwAAAC3W3UJIAABBoAAAyf/////W1tbW1g=="
+}

@@ -1,0 +1,146 @@
+diff --git a/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/Component.java b/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/Component.java
+index 16413f7..2ba5788 100644
+--- a/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/Component.java
++++ b/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/Component.java
+@@ -1351,6 +1351,9 @@
+         if (!canAnimate) {
+             snapToAuthoritativeLayout(
+                     context, /* triggerLayout= */ false, /* syncDecorators= */ false);
++            if (holdingBefore) {
++                m.setVisibility(mLayoutVisibility);
++            }
+             mFirstLayout = false;
+             return;
+         }
+@@ -1369,6 +1372,9 @@
+                     targetVisibility)) {
+                 snapToAuthoritativeLayout(
+                         context, /* triggerLayout= */ false, /* syncDecorators= */ false);
++                if (holdingBefore) {
++                    m.setVisibility(mLayoutVisibility);
++                }
+                 mFirstLayout = false;
+                 return;
+             }
+@@ -1399,15 +1405,22 @@
+             // exits) so descendants continue painting inside the exit layer; for entering
+             // animations (including INVISIBLE -> VISIBLE with BEFORE), propagate VISIBLE right away
+             // so child components render inside the enter layer instead of popping in at
+-            // completion.
++            // completion, and sync MeasurePass visibility so cached ancestor relayouts do not
++            // observe stale pre-enter INVISIBLE after holdingBefore becomes false.
+             if (!mComponentAnimation.isExiting()) {
+                 setCurrentVisibility(mLayoutVisibility);
++                if (holdingBefore) {
++                    m.setVisibility(mLayoutVisibility);
++                }
+             }
+             updateComponentValues(context, mWidth, mHeight);
+             markNeedsBoundsAnimation();
+         } else {
+             snapToAuthoritativeLayout(
+                     context, mComponentAnimation.isHoldingLayout(), /* syncDecorators= */ false);
++            if (holdingBefore) {
++                m.setVisibility(mLayoutVisibility);
++            }
+         }
+         mFirstLayout = false;
+     }
+diff --git a/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/RootLayoutComponent.java b/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/RootLayoutComponent.java
+index 6e92386..f0e4efe 100644
+--- a/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/RootLayoutComponent.java
++++ b/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/RootLayoutComponent.java
+@@ -429,6 +429,7 @@
+             DebugLog.clear();
+         }
+         mNeedsMeasure = false;
++        mDirtyBoundaries.clear();
+         context.mLastComponent = this;
+         float newWidth = context.mWidth;
+         float newHeight = context.mHeight;
+@@ -463,7 +464,6 @@
+         mHasRootTargetSize = true;
+ 
+         layout(context, measurePass);
+-        mDirtyBoundaries.clear();
+         measurePass.setContext(null);
+         if (context.isLayoutDebug()) {
+             DebugLog.display();
+@@ -478,6 +478,7 @@
+             float minHeight,
+             float maxHeight) {
+         mNeedsMeasure = false;
++        mDirtyBoundaries.clear();
+         context.mLastComponent = this;
+         float newWidth = context.mWidth;
+         float newHeight = context.mHeight;
+@@ -536,7 +537,6 @@
+         mHasRootTargetSize = true;
+ 
+         layout(context, measurePass);
+-        mDirtyBoundaries.clear();
+         measurePass.setContext(null);
+     }
+ 
+diff --git a/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/modifiers/DimensionInModifierOperation.java b/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/modifiers/DimensionInModifierOperation.java
+index bba9469..ec5e75c 100644
+--- a/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/modifiers/DimensionInModifierOperation.java
++++ b/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/modifiers/DimensionInModifierOperation.java
+@@ -46,6 +46,14 @@
+         mParent = parent;
+     }
+ 
++    @Override
++    public void markDirty() {
++        super.markDirty();
++        if (mParent != null && mParent.isCompositionalMeasure()) {
++            mParent.invalidateMeasure();
++        }
++    }
++
+     public DimensionInModifierOperation(int opcode, float min, float max) {
+         mOpCode = opcode;
+         mValue1 = min;
+@@ -76,7 +84,9 @@
+         if (LayoutManager.isCompositionalMeasure(context)
+                 && (Float.compare(prevV1, mV1) != 0 || Float.compare(prevV2, mV2) != 0)) {
+             if (mParent != null) {
+-                mParent.invalidateMeasure();
++                if (!mParent.needsMeasure()) {
++                    mParent.invalidateMeasure();
++                }
+             } else if (context.getDocument() != null
+                     && context.getDocument().getRootLayoutComponent() != null) {
+                 context.getDocument().getRootLayoutComponent().invalidateMeasure();
+diff --git a/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/modifiers/PaddingModifierOperation.java b/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/modifiers/PaddingModifierOperation.java
+index 3f4025f..1a3078a 100644
+--- a/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/modifiers/PaddingModifierOperation.java
++++ b/compose/remote/remote-core/src/main/java/androidx/compose/remote/core/operations/layout/modifiers/PaddingModifierOperation.java
+@@ -277,6 +277,14 @@
+     }
+ 
+     @Override
++    public void markDirty() {
++        super.markDirty();
++        if (mParent != null && mParent.isCompositionalMeasure()) {
++            mParent.invalidateMeasure();
++        }
++    }
++
++    @Override
+     public void updateVariables(@NonNull RemoteContext context) {
+         float prevL = mLeftValue;
+         float prevT = mTopValue;
+@@ -305,7 +313,11 @@
+                         || prevT != mTopValue
+                         || prevR != mRightValue
+                         || prevB != mBottomValue)) {
+-            mParent.onPaddingUpdated();
++            if (!mParent.needsMeasure()) {
++                mParent.onPaddingUpdated();
++            } else {
++                mParent.updatePaddingFromModifiers();
++            }
+         }
+     }
+ }

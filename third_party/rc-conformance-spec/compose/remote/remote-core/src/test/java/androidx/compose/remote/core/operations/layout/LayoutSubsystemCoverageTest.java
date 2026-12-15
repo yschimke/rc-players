@@ -26,11 +26,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyFloat;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.withSettings;
 
 import androidx.compose.remote.core.CoreDocument;
@@ -44,13 +43,13 @@ import androidx.compose.remote.core.RemoteComposeState;
 import androidx.compose.remote.core.RemoteContext;
 import androidx.compose.remote.core.ScrollingEdgeEffect;
 import androidx.compose.remote.core.SerializableToString;
-import androidx.compose.remote.core.semantics.ScrollableComponent;
 import androidx.compose.remote.core.WireBuffer;
 import androidx.compose.remote.core.documentation.DocumentationBuilder;
 import androidx.compose.remote.core.operations.ComponentValue;
+import androidx.compose.remote.core.operations.DataDynamicListFloat;
 import androidx.compose.remote.core.operations.Header;
+import androidx.compose.remote.core.operations.TouchExpression;
 import androidx.compose.remote.core.operations.Utils;
-import androidx.compose.remote.core.operations.layout.AnimatableValue;
 import androidx.compose.remote.core.operations.layout.animation.AnimateMeasure;
 import androidx.compose.remote.core.operations.layout.animation.AnimationSpec;
 import androidx.compose.remote.core.operations.layout.animation.Particle;
@@ -82,19 +81,14 @@ import androidx.compose.remote.core.operations.layout.measure.ComponentMeasurePo
 import androidx.compose.remote.core.operations.layout.measure.FlatMeasurePass;
 import androidx.compose.remote.core.operations.layout.measure.MeasurePass;
 import androidx.compose.remote.core.operations.layout.measure.Size;
-import androidx.compose.remote.core.operations.DataDynamicListFloat;
 import androidx.compose.remote.core.operations.layout.modifiers.AlignByModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.BackgroundModifierOperation;
-import androidx.compose.remote.core.operations.layout.modifiers.ShapeType;
-import androidx.compose.remote.core.operations.utilities.ArrayAccess;
-import androidx.compose.remote.core.operations.utilities.CollectionsAccess;
 import androidx.compose.remote.core.operations.layout.modifiers.BorderModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ClipRectModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.CollapsiblePriorityModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ComponentModifiers;
 import androidx.compose.remote.core.operations.layout.modifiers.ComponentVisibilityOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.DimensionConstraintsModifierOperation;
-import androidx.compose.remote.core.operations.layout.modifiers.DimensionInModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.DimensionModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.DrawContentOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.GraphicsLayerModifierOperation;
@@ -105,13 +99,13 @@ import androidx.compose.remote.core.operations.layout.modifiers.HostActionOperat
 import androidx.compose.remote.core.operations.layout.modifiers.HostNamedActionOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.LayoutComputeOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.MarqueeModifierOperation;
-import androidx.compose.remote.core.operations.layout.modifiers.ModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.OffsetModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.PaddingModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.RippleModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.RoundedClipRectModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.RunActionOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ScrollModifierOperation;
+import androidx.compose.remote.core.operations.layout.modifiers.ShapeType;
 import androidx.compose.remote.core.operations.layout.modifiers.ValueFloatChangeActionOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ValueFloatExpressionChangeActionOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ValueIntegerChangeActionOperation;
@@ -121,16 +115,15 @@ import androidx.compose.remote.core.operations.layout.modifiers.WidthInModifierO
 import androidx.compose.remote.core.operations.layout.modifiers.WidthModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ZIndexModifierOperation;
 import androidx.compose.remote.core.operations.layout.utils.DebugLog;
-import androidx.compose.remote.core.TouchListener;
-import androidx.compose.remote.core.operations.TextData;
-import androidx.compose.remote.core.operations.TouchExpression;
 import androidx.compose.remote.core.operations.loom.LoomWireBuffer;
 import androidx.compose.remote.core.operations.loom.RemapContext;
-import androidx.compose.remote.core.operations.paint.PaintBundle;
+import androidx.compose.remote.core.operations.utilities.ArrayAccess;
+import androidx.compose.remote.core.operations.utilities.CollectionsAccess;
 import androidx.compose.remote.core.operations.utilities.StringSerializer;
 import androidx.compose.remote.core.operations.utilities.easing.GeneralEasing;
 import androidx.compose.remote.core.semantics.AccessibleComponent;
 import androidx.compose.remote.core.semantics.CoreSemantics;
+import androidx.compose.remote.core.semantics.ScrollableComponent;
 import androidx.compose.remote.core.serialize.MapSerializer;
 
 import org.junit.Before;
@@ -153,7 +146,8 @@ public class LayoutSubsystemCoverageTest {
     @Before
     public void setUp() {
         mRemoteContext = mock(RemoteContext.class);
-        mPaintContext = mock(PaintContext.class, withSettings().extraInterfaces(CustomContext.class));
+        mPaintContext =
+                mock(PaintContext.class, withSettings().extraInterfaces(CustomContext.class));
         mDocument = mock(CoreDocument.class);
         mState = new RemoteComposeState();
         mClock = mock(RemoteClock.class);
@@ -216,7 +210,8 @@ public class LayoutSubsystemCoverageTest {
         try {
             LoopOperation.read(errBuf1, new ArrayList<>());
             fail("Expected step=0 exception");
-        } catch (RuntimeException expected) {}
+        } catch (RuntimeException expected) {
+        }
 
         WireBuffer errBuf2 = new WireBuffer();
         LoopOperation.apply(errBuf2, 10, 0f, -1f, 10f);
@@ -225,7 +220,8 @@ public class LayoutSubsystemCoverageTest {
         try {
             LoopOperation.read(errBuf2, new ArrayList<>());
             fail("Expected negative step exception");
-        } catch (RuntimeException expected) {}
+        } catch (RuntimeException expected) {
+        }
 
         // register listening and update variables
         float nanVar = Utils.asNan(101);
@@ -337,7 +333,7 @@ public class LayoutSubsystemCoverageTest {
         assertEquals(10, hostOp.getActionId());
         assertEquals("HOST_ACTION", hostOp.serializedName());
         hostOp.apply(mRemoteContext);
-        hostOp.runAction(mRemoteContext, mDocument, dummy, 5f, 5f);
+        hostOp.runAction(mRemoteContext, mDocument);
         WireBuffer buf = new WireBuffer();
         hostOp.write(buf);
         buf.setIndex(0);
@@ -363,10 +359,10 @@ public class LayoutSubsystemCoverageTest {
         mState.updateFloat(100, 1.23f);
         mState.updateInteger(101, 456);
         mState.updateData(102, "test-string");
-        mState.updateData(103, new float[]{1f, 2f});
+        mState.updateData(103, new float[] {1f, 2f});
         for (int t : types) {
             HostNamedActionOperation named = new HostNamedActionOperation(20, t, 100);
-            named.runAction(mRemoteContext, mDocument, dummy, 0f, 0f);
+            named.runAction(mRemoteContext, mDocument);
             named.serialize(mockMapSerializer());
             named.serializeToString(0, ss);
         }
@@ -386,10 +382,10 @@ public class LayoutSubsystemCoverageTest {
         HostActionMetadataOperation metaOp = new HostActionMetadataOperation(30, 301);
         assertEquals(30, metaOp.getActionId());
         assertEquals("HOST_METADATA_ACTION", metaOp.serializedName());
-        metaOp.runAction(mRemoteContext, mDocument, dummy, 0f, 0f);
+        metaOp.runAction(mRemoteContext, mDocument);
         // with null text
         when(mRemoteContext.getText(301)).thenReturn(null);
-        metaOp.runAction(mRemoteContext, mDocument, dummy, 0f, 0f);
+        metaOp.runAction(mRemoteContext, mDocument);
         metaOp.apply(mRemoteContext);
         WireBuffer mBuf = new WireBuffer();
         metaOp.write(mBuf);
@@ -442,7 +438,7 @@ public class LayoutSubsystemCoverageTest {
         // ValueFloatChangeActionOperation
         ValueFloatChangeActionOperation vf = new ValueFloatChangeActionOperation(10, 42.5f);
         vf.apply(mRemoteContext);
-        vf.runAction(mRemoteContext, mDocument, dummy, 0f, 0f);
+        vf.runAction(mRemoteContext, mDocument);
         WireBuffer buf = new WireBuffer();
         vf.write(buf);
         buf.setIndex(0);
@@ -455,7 +451,7 @@ public class LayoutSubsystemCoverageTest {
         // ValueIntegerChangeActionOperation
         ValueIntegerChangeActionOperation vi = new ValueIntegerChangeActionOperation(11, 42);
         vi.apply(mRemoteContext);
-        vi.runAction(mRemoteContext, mDocument, dummy, 0f, 0f);
+        vi.runAction(mRemoteContext, mDocument);
         buf.reset(0);
         vi.write(buf);
         buf.setIndex(0);
@@ -468,7 +464,7 @@ public class LayoutSubsystemCoverageTest {
         // ValueStringChangeActionOperation
         ValueStringChangeActionOperation vs = new ValueStringChangeActionOperation(12, 100);
         vs.apply(mRemoteContext);
-        vs.runAction(mRemoteContext, mDocument, dummy, 0f, 0f);
+        vs.runAction(mRemoteContext, mDocument);
         buf.reset(0);
         vs.write(buf);
         buf.setIndex(0);
@@ -479,9 +475,10 @@ public class LayoutSubsystemCoverageTest {
         assertNotNull(vs.deepToString(""));
 
         // ValueFloatExpressionChangeActionOperation
-        ValueFloatExpressionChangeActionOperation vfe = new ValueFloatExpressionChangeActionOperation(13, 200);
+        ValueFloatExpressionChangeActionOperation vfe =
+                new ValueFloatExpressionChangeActionOperation(13, 200);
         vfe.apply(mRemoteContext);
-        vfe.runAction(mRemoteContext, mDocument, dummy, 0f, 0f);
+        vfe.runAction(mRemoteContext, mDocument);
         buf.reset(0);
         vfe.write(buf);
         buf.setIndex(0);
@@ -492,9 +489,10 @@ public class LayoutSubsystemCoverageTest {
         assertNotNull(vfe.deepToString(""));
 
         // ValueIntegerExpressionChangeActionOperation
-        ValueIntegerExpressionChangeActionOperation vie = new ValueIntegerExpressionChangeActionOperation(14, 201);
+        ValueIntegerExpressionChangeActionOperation vie =
+                new ValueIntegerExpressionChangeActionOperation(14, 201);
         vie.apply(mRemoteContext);
-        vie.runAction(mRemoteContext, mDocument, dummy, 0f, 0f);
+        vie.runAction(mRemoteContext, mDocument);
         buf.reset(0);
         vie.write(buf);
         buf.setIndex(0);
@@ -631,19 +629,26 @@ public class LayoutSubsystemCoverageTest {
 
     @Test
     public void testTextLayoutComprehensive() {
-        int textAlignDynamic = (TextLayout.FLAG_IS_DYNAMIC_COLOR << 16) | TextLayout.TEXT_ALIGN_CENTER;
-        TextLayout textLayout = new TextLayout(
-                null, 10, -1, 0, 0, 100, 50,
-                100, // textId
-                0xFFFF0000,
-                18f,
-                0,
-                400f,
-                200, // fontFamilyId
-                textAlignDynamic,
-                TextLayout.OVERFLOW_ELLIPSIS,
-                2
-        );
+        int textAlignDynamic =
+                (TextLayout.FLAG_IS_DYNAMIC_COLOR << 16) | TextLayout.TEXT_ALIGN_CENTER;
+        TextLayout textLayout =
+                new TextLayout(
+                        null,
+                        10,
+                        -1,
+                        0,
+                        0,
+                        100,
+                        50,
+                        100, // textId
+                        0xFFFF0000,
+                        18f,
+                        0,
+                        400f,
+                        200, // fontFamilyId
+                        textAlignDynamic,
+                        TextLayout.OVERFLOW_ELLIPSIS,
+                        2);
 
         assertEquals(100, (int) textLayout.getTextId());
         assertEquals(18f, textLayout.getFontSize(), 0.01f);
@@ -664,7 +669,8 @@ public class LayoutSubsystemCoverageTest {
         MeasurePass measure = new FlatMeasurePass(100);
         textLayout.computeSize(mPaintContext, 0f, 200f, 0f, 100f, measure);
         Size wrapSize = new Size(0, 0);
-        textLayout.computeWrapSize(mPaintContext, 0f, 200f, 0f, 100f, true, true, measure, wrapSize);
+        textLayout.computeWrapSize(
+                mPaintContext, 0f, 200f, 0f, 100f, true, true, measure, wrapSize);
         textLayout.internalLayoutMeasure(mPaintContext, measure);
         textLayout.layout(mRemoteContext, measure);
         textLayout.paint(mPaintContext);
@@ -693,16 +699,42 @@ public class LayoutSubsystemCoverageTest {
     @Test
     public void testCustomComprehensive() {
         List<Custom.CustomProperty> props = new ArrayList<>();
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.INT_PROP, Custom.CustomProperty.INT_PROP, 42));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.FLOAT_PROP, Custom.CustomProperty.FLOAT_PROP, 3.14f));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.STRING_PROP, Custom.CustomProperty.STRING_PROP, 100));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.FLOAT_RETURN, Custom.CustomProperty.FLOAT_RETURN, 1.0f));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.TEXT_RETURN, Custom.CustomProperty.TEXT_RETURN, 101));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.INT_RETURN, Custom.CustomProperty.INT_RETURN, 102));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.COLOR_RETURN, Custom.CustomProperty.COLOR_RETURN, 103));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.COLOR_ID_PROP, Custom.CustomProperty.COLOR_ID_PROP, 104));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.COLOR_PROP, Custom.CustomProperty.COLOR_PROP, 105));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.INT_ID_PROP, Custom.CustomProperty.INT_ID_PROP, 106));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.INT_PROP, Custom.CustomProperty.INT_PROP, 42));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.FLOAT_PROP, Custom.CustomProperty.FLOAT_PROP, 3.14f));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.STRING_PROP, Custom.CustomProperty.STRING_PROP, 100));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.FLOAT_RETURN,
+                        Custom.CustomProperty.FLOAT_RETURN,
+                        1.0f));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.TEXT_RETURN, Custom.CustomProperty.TEXT_RETURN, 101));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.INT_RETURN, Custom.CustomProperty.INT_RETURN, 102));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.COLOR_RETURN,
+                        Custom.CustomProperty.COLOR_RETURN,
+                        103));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.COLOR_ID_PROP,
+                        Custom.CustomProperty.COLOR_ID_PROP,
+                        104));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.COLOR_PROP, Custom.CustomProperty.COLOR_PROP, 105));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.INT_ID_PROP, Custom.CustomProperty.INT_ID_PROP, 106));
 
         Custom custom = new Custom(null, 5, -1, 0, 0, 100, 100, 200, "custom-config", props);
         when(mRemoteContext.getText(200)).thenReturn("custom-config-resolved");
@@ -758,7 +790,8 @@ public class LayoutSubsystemCoverageTest {
         img.internalLayoutMeasure(mPaintContext, measure);
         img.layout(mRemoteContext, measure);
 
-        androidx.compose.remote.core.operations.BitmapData bd = mock(androidx.compose.remote.core.operations.BitmapData.class);
+        androidx.compose.remote.core.operations.BitmapData bd =
+                mock(androidx.compose.remote.core.operations.BitmapData.class);
         when(bd.getWidth()).thenReturn(200);
         when(bd.getHeight()).thenReturn(200);
         when(mRemoteContext.getObject(500)).thenReturn(bd);
@@ -867,8 +900,8 @@ public class LayoutSubsystemCoverageTest {
         List<Operation> ops = new ArrayList<>();
 
         // LayoutComputeOperation (Measure & Position)
-        LayoutComputeOperation lcMeasure = new LayoutComputeOperation(
-                LayoutComputeOperation.TYPE_MEASURE, 10, true);
+        LayoutComputeOperation lcMeasure =
+                new LayoutComputeOperation(LayoutComputeOperation.TYPE_MEASURE, 10, true);
         lcMeasure.setParent(parent);
         lcMeasure.apply(mRemoteContext);
         lcMeasure.registerListening(mRemoteContext);
@@ -887,14 +920,13 @@ public class LayoutSubsystemCoverageTest {
         assertNotNull(lcMeasure.deepToString(""));
         assertNotNull(lcMeasure.toString());
 
-        LayoutComputeOperation lcPos = new LayoutComputeOperation(
-                LayoutComputeOperation.TYPE_POSITION, 11, false);
+        LayoutComputeOperation lcPos =
+                new LayoutComputeOperation(LayoutComputeOperation.TYPE_POSITION, 11, false);
         lcPos.setParent(parent);
         lcPos.applyToMeasure(mPaintContext, cm, cm);
 
         // MarqueeModifierOperation
-        MarqueeModifierOperation marquee = new MarqueeModifierOperation(
-                3, 0, 500f, 100f, 20f, 30f);
+        MarqueeModifierOperation marquee = new MarqueeModifierOperation(3, 0, 500f, 100f, 20f, 30f);
         marquee.setContentWidth(150f);
         marquee.setContentHeight(50f);
         marquee.contentWidth();
@@ -939,7 +971,8 @@ public class LayoutSubsystemCoverageTest {
             DimensionConstraintsModifierOperation.REQUIRED_VERTICAL_CONSTRAINTS
         };
         for (int ct : constraintTypes) {
-            DimensionConstraintsModifierOperation dco = new DimensionConstraintsModifierOperation(ct, 10f, 80f);
+            DimensionConstraintsModifierOperation dco =
+                    new DimensionConstraintsModifierOperation(ct, 10f, 80f);
             dco.applyWidthConstraint(50f);
             dco.applyHeightConstraint(50f);
             buf.reset(0);
@@ -979,7 +1012,8 @@ public class LayoutSubsystemCoverageTest {
         assertNotNull(wIn.deepToString(""));
 
         // RoundedClipRectModifierOperation
-        RoundedClipRectModifierOperation rClip = new RoundedClipRectModifierOperation(8f, 8f, 8f, 8f);
+        RoundedClipRectModifierOperation rClip =
+                new RoundedClipRectModifierOperation(8f, 8f, 8f, 8f);
         rClip.layout(mRemoteContext, parent, 100f, 100f);
         rClip.paint(mPaintContext);
         when(mPaintContext.getDensityBehavior()).thenReturn(CoreDocument.DENSITY_BEHAVIOR_DP);
@@ -1013,7 +1047,8 @@ public class LayoutSubsystemCoverageTest {
         assertNotNull(drawContent.toString());
 
         // AlignByModifierOperation
-        AlignByModifierOperation alignBy = new AlignByModifierOperation(AlignByModifierOperation.FIRST_BASELINE, 0);
+        AlignByModifierOperation alignBy =
+                new AlignByModifierOperation(AlignByModifierOperation.FIRST_BASELINE, 0);
         alignBy.getValue(mPaintContext);
         buf.reset(0);
         alignBy.write(buf);
@@ -1056,18 +1091,18 @@ public class LayoutSubsystemCoverageTest {
         ComponentMeasure end = new ComponentMeasure(dummy.getComponentId(), 10, 10, 100, 100);
 
         // AnimateMeasure
-        AnimateMeasure anim = new AnimateMeasure(
-                1000L,
-                dummy,
-                start,
-                end,
-                300f,
-                300f,
-                AnimationSpec.ANIMATION.FADE_IN,
-                AnimationSpec.ANIMATION.FADE_OUT,
-                GeneralEasing.CUBIC_STANDARD,
-                GeneralEasing.CUBIC_ACCELERATE
-        );
+        AnimateMeasure anim =
+                new AnimateMeasure(
+                        1000L,
+                        dummy,
+                        start,
+                        end,
+                        300f,
+                        300f,
+                        AnimationSpec.ANIMATION.FADE_IN,
+                        AnimationSpec.ANIMATION.FADE_OUT,
+                        GeneralEasing.CUBIC_STANDARD,
+                        GeneralEasing.CUBIC_ACCELERATE);
         assertEquals(start, anim.getOriginal());
         assertEquals(end, anim.getTarget());
         mRemoteContext.currentTime = 1150L;
@@ -1088,18 +1123,22 @@ public class LayoutSubsystemCoverageTest {
         assertNotNull(anim.toString());
 
         // RootAnimateMeasure
-        RootAnimateMeasure rootAnim = new RootAnimateMeasure(
-                1000L,
-                dummy,
-                start,
-                end,
-                0f, 0f, 10f, 10f,
-                300f, 300f,
-                AnimationSpec.ANIMATION.FADE_IN,
-                AnimationSpec.ANIMATION.FADE_OUT,
-                GeneralEasing.CUBIC_STANDARD,
-                GeneralEasing.CUBIC_ACCELERATE
-        );
+        RootAnimateMeasure rootAnim =
+                new RootAnimateMeasure(
+                        1000L,
+                        dummy,
+                        start,
+                        end,
+                        0f,
+                        0f,
+                        10f,
+                        10f,
+                        300f,
+                        300f,
+                        AnimationSpec.ANIMATION.FADE_IN,
+                        AnimationSpec.ANIMATION.FADE_OUT,
+                        GeneralEasing.CUBIC_STANDARD,
+                        GeneralEasing.CUBIC_ACCELERATE);
         when(mDocument.getOriginX()).thenReturn(10f);
         when(mDocument.getOriginY()).thenReturn(10f);
         rootAnim.apply(mRemoteContext);
@@ -1137,10 +1176,15 @@ public class LayoutSubsystemCoverageTest {
         AnimationSpec disabledSpec = AnimationSpec.DISABLED;
         assertFalse(disabledSpec.isAnimationEnabled());
 
-        AnimationSpec customSpec = new AnimationSpec(
-                1, 400f, GeneralEasing.CUBIC_STANDARD, 400f, GeneralEasing.CUBIC_DECELERATE,
-                AnimationSpec.ANIMATION.SLIDE_LEFT, AnimationSpec.ANIMATION.SLIDE_RIGHT
-        );
+        AnimationSpec customSpec =
+                new AnimationSpec(
+                        1,
+                        400f,
+                        GeneralEasing.CUBIC_STANDARD,
+                        400f,
+                        GeneralEasing.CUBIC_DECELERATE,
+                        AnimationSpec.ANIMATION.SLIDE_LEFT,
+                        AnimationSpec.ANIMATION.SLIDE_RIGHT);
         assertEquals(1, customSpec.getAnimationId());
         assertEquals(400f, customSpec.getMotionDuration(), 0.01f);
         assertEquals(GeneralEasing.CUBIC_STANDARD, customSpec.getMotionEasingType());
@@ -1176,7 +1220,8 @@ public class LayoutSubsystemCoverageTest {
 
         // With wrapping
         legacyRow.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.WRAP);
-        legacyRow.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.WRAP);
+        legacyRow.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.WRAP);
         LegacyMeasurePolicy.INSTANCE.measure(legacyRow, mPaintContext, 0, 200, 0, 200, measure);
 
         // With horizontal scroll and vertical scroll
@@ -1192,8 +1237,10 @@ public class LayoutSubsystemCoverageTest {
         modernBox.getComponentModifiers().add(new HeightInModifierOperation(10f, 80f));
         BaseModernMeasurePolicy.INSTANCE.measure(modernBox, mPaintContext, 0, 200, 0, 200, measure);
 
-        EnforceConstraintsMeasurePolicy.INSTANCE.measure(modernBox, mPaintContext, 0, 200, 0, 200, measure);
-        InlineExpressionMeasurePolicy.INSTANCE.measure(modernBox, mPaintContext, 0, 200, 0, 200, measure);
+        EnforceConstraintsMeasurePolicy.INSTANCE.measure(
+                modernBox, mPaintContext, 0, 200, 0, 200, measure);
+        InlineExpressionMeasurePolicy.INSTANCE.measure(
+                modernBox, mPaintContext, 0, 200, 0, 200, measure);
         InsetWrapMeasurePolicy.INSTANCE.measure(modernBox, mPaintContext, 0, 200, 0, 200, measure);
     }
 
@@ -1327,7 +1374,8 @@ public class LayoutSubsystemCoverageTest {
 
         MeasurePass measure = new FlatMeasurePass(100);
         stateLayout.computeSize(mPaintContext, 0, 200, 0, 200, measure);
-        stateLayout.computeWrapSize(mPaintContext, 0, 200, 0, 200, true, true, measure, new Size(0, 0));
+        stateLayout.computeWrapSize(
+                mPaintContext, 0, 200, 0, 200, true, true, measure, new Size(0, 0));
         stateLayout.internalLayoutMeasure(mPaintContext, measure);
         stateLayout.measure(mPaintContext, 0, 200, 0, 200, measure);
         stateLayout.layout(mRemoteContext, measure);
@@ -1367,7 +1415,9 @@ public class LayoutSubsystemCoverageTest {
 
     @Test
     public void testFitBoxLayoutComprehensive() {
-        FitBoxLayout fitBox = new FitBoxLayout(null, 20, -1, 0, 0, 100, 100, FitBoxLayout.CENTER, FitBoxLayout.CENTER);
+        FitBoxLayout fitBox =
+                new FitBoxLayout(
+                        null, 20, -1, 0, 0, 100, 100, FitBoxLayout.CENTER, FitBoxLayout.CENTER);
         fitBox.mWidthModifier = new WidthModifierOperation(100f);
         fitBox.mHeightModifier = new HeightModifierOperation(100f);
         assertEquals("FitBoxLayout", FitBoxLayout.name());
@@ -1393,7 +1443,8 @@ public class LayoutSubsystemCoverageTest {
         fitBox.paintingComponent(mPaintContext);
 
         // Other alignments
-        FitBoxLayout fitStart = new FitBoxLayout(null, 23, -1, FitBoxLayout.START, FitBoxLayout.TOP);
+        FitBoxLayout fitStart =
+                new FitBoxLayout(null, 23, -1, FitBoxLayout.START, FitBoxLayout.TOP);
         fitStart.mWidthModifier = new WidthModifierOperation(100f);
         fitStart.mHeightModifier = new HeightModifierOperation(100f);
         fitStart.getChildrenComponents().add(smallChild);
@@ -1424,8 +1475,10 @@ public class LayoutSubsystemCoverageTest {
         BoxLayout parent = new BoxLayout(null, 1, -1, 0, 0, 200, 200, 0, 0);
         Component child = new Component(2, 0, 0, 100, 100, parent);
 
-        ComponentMeasure startVis = new ComponentMeasure(2, 0, 0, 100, 100, Component.Visibility.VISIBLE);
-        ComponentMeasure endGone = new ComponentMeasure(2, 0, 0, 100, 100, Component.Visibility.GONE);
+        ComponentMeasure startVis =
+                new ComponentMeasure(2, 0, 0, 100, 100, Component.Visibility.VISIBLE);
+        ComponentMeasure endGone =
+                new ComponentMeasure(2, 0, 0, 100, 100, Component.Visibility.GONE);
 
         AnimationSpec.ANIMATION[] exitAnims = {
             AnimationSpec.ANIMATION.FADE_OUT,
@@ -1437,18 +1490,27 @@ public class LayoutSubsystemCoverageTest {
         };
 
         for (AnimationSpec.ANIMATION exitAnim : exitAnims) {
-            AnimateMeasure am = new AnimateMeasure(
-                    1000L, child, startVis, endGone, 300f, 300f,
-                    AnimationSpec.ANIMATION.FADE_IN, exitAnim,
-                    GeneralEasing.CUBIC_STANDARD, GeneralEasing.CUBIC_STANDARD
-            );
+            AnimateMeasure am =
+                    new AnimateMeasure(
+                            1000L,
+                            child,
+                            startVis,
+                            endGone,
+                            300f,
+                            300f,
+                            AnimationSpec.ANIMATION.FADE_IN,
+                            exitAnim,
+                            GeneralEasing.CUBIC_STANDARD,
+                            GeneralEasing.CUBIC_STANDARD);
             mRemoteContext.currentTime = 1150L;
             am.apply(mRemoteContext);
             am.paint(mPaintContext);
         }
 
-        ComponentMeasure startGone = new ComponentMeasure(2, 0, 0, 100, 100, Component.Visibility.GONE);
-        ComponentMeasure endVis = new ComponentMeasure(2, 0, 0, 100, 100, Component.Visibility.VISIBLE);
+        ComponentMeasure startGone =
+                new ComponentMeasure(2, 0, 0, 100, 100, Component.Visibility.GONE);
+        ComponentMeasure endVis =
+                new ComponentMeasure(2, 0, 0, 100, 100, Component.Visibility.VISIBLE);
 
         AnimationSpec.ANIMATION[] enterAnims = {
             AnimationSpec.ANIMATION.ROTATE,
@@ -1461,11 +1523,18 @@ public class LayoutSubsystemCoverageTest {
         };
 
         for (AnimationSpec.ANIMATION enterAnim : enterAnims) {
-            AnimateMeasure am = new AnimateMeasure(
-                    1000L, child, startGone, endVis, 300f, 300f,
-                    enterAnim, AnimationSpec.ANIMATION.FADE_OUT,
-                    GeneralEasing.CUBIC_STANDARD, GeneralEasing.CUBIC_STANDARD
-            );
+            AnimateMeasure am =
+                    new AnimateMeasure(
+                            1000L,
+                            child,
+                            startGone,
+                            endVis,
+                            300f,
+                            300f,
+                            enterAnim,
+                            AnimationSpec.ANIMATION.FADE_OUT,
+                            GeneralEasing.CUBIC_STANDARD,
+                            GeneralEasing.CUBIC_STANDARD);
             mRemoteContext.currentTime = 1150L;
             am.apply(mRemoteContext);
             am.paint(mPaintContext);
@@ -1477,11 +1546,7 @@ public class LayoutSubsystemCoverageTest {
         MeasurePass measure = new FlatMeasurePass(100);
         Size size = new Size(0, 0);
 
-        int[] hAlignments = {
-            ColumnLayout.START,
-            ColumnLayout.CENTER,
-            ColumnLayout.END
-        };
+        int[] hAlignments = {ColumnLayout.START, ColumnLayout.CENTER, ColumnLayout.END};
         int[] vAlignments = {
             ColumnLayout.TOP,
             ColumnLayout.CENTER,
@@ -1511,7 +1576,9 @@ public class LayoutSubsystemCoverageTest {
         }
 
         // Column with weighted children
-        ColumnLayout colWeighted = new ColumnLayout(null, 33, -1, 0, 0, 200, 200, ColumnLayout.START, ColumnLayout.TOP, 0f);
+        ColumnLayout colWeighted =
+                new ColumnLayout(
+                        null, 33, -1, 0, 0, 200, 200, ColumnLayout.START, ColumnLayout.TOP, 0f);
         colWeighted.mWidthModifier = new WidthModifierOperation(200f);
         colWeighted.mHeightModifier = new HeightModifierOperation(200f);
         BoxLayout wChild1 = new BoxLayout(colWeighted, 34, -1, 0, 0, 50, 50, 0, 0);
@@ -1533,11 +1600,7 @@ public class LayoutSubsystemCoverageTest {
             RowLayout.SPACE_EVENLY,
             RowLayout.SPACE_AROUND
         };
-        int[] rowVAlignments = {
-            RowLayout.TOP,
-            RowLayout.CENTER,
-            RowLayout.BOTTOM
-        };
+        int[] rowVAlignments = {RowLayout.TOP, RowLayout.CENTER, RowLayout.BOTTOM};
 
         for (int ha : rowHAlignments) {
             for (int va : rowVAlignments) {
@@ -1559,7 +1622,8 @@ public class LayoutSubsystemCoverageTest {
         }
 
         // Row with weighted children
-        RowLayout rowWeighted = new RowLayout(null, 43, -1, 0f, 0f, 200f, 200f, RowLayout.START, RowLayout.TOP, 0f);
+        RowLayout rowWeighted =
+                new RowLayout(null, 43, -1, 0f, 0f, 200f, 200f, RowLayout.START, RowLayout.TOP, 0f);
         rowWeighted.mWidthModifier = new WidthModifierOperation(200f);
         rowWeighted.mHeightModifier = new HeightModifierOperation(200f);
         BoxLayout rwChild1 = new BoxLayout(rowWeighted, 44, -1, 0, 0, 50, 50, 0, 0);
@@ -1597,19 +1661,29 @@ public class LayoutSubsystemCoverageTest {
         when(mRemoteContext.getFloat(503)).thenReturn(0.3f);
         when(mRemoteContext.getFloat(504)).thenReturn(1.0f);
 
-        BackgroundModifierOperation bg1 = new BackgroundModifierOperation(
-                0, 0, 0, 0, 1f, 0f, 0f, 1f, ShapeType.RECTANGLE);
+        BackgroundModifierOperation bg1 =
+                new BackgroundModifierOperation(0, 0, 0, 0, 1f, 0f, 0f, 1f, ShapeType.RECTANGLE);
         bg1.layout(mRemoteContext, dummy, 100f, 100f);
         bg1.paint(mPaintContext);
 
-        BackgroundModifierOperation bg2 = new BackgroundModifierOperation(
-                BackgroundModifierOperation.COLOR_REF, 200, 0, 0, 0f, 1f, 0f, 1f, ShapeType.CIRCLE);
+        BackgroundModifierOperation bg2 =
+                new BackgroundModifierOperation(
+                        BackgroundModifierOperation.COLOR_REF,
+                        200,
+                        0,
+                        0,
+                        0f,
+                        1f,
+                        0f,
+                        1f,
+                        ShapeType.CIRCLE);
         when(mRemoteContext.getColor(200)).thenReturn(0xFF00FF00);
         bg2.layout(mRemoteContext, dummy, 100f, 100f);
         bg2.paint(mPaintContext);
 
-        BackgroundModifierOperation bg3 = new BackgroundModifierOperation(
-                0, 0, 0, 0, nanR, nanG, nanB, nanA, ShapeType.ROUNDED_RECTANGLE);
+        BackgroundModifierOperation bg3 =
+                new BackgroundModifierOperation(
+                        0, 0, 0, 0, nanR, nanG, nanB, nanA, ShapeType.ROUNDED_RECTANGLE);
         bg3.registerListening(mRemoteContext);
         bg3.updateVariables(mRemoteContext);
         bg3.layout(mRemoteContext, dummy, 100f, 100f);
@@ -1631,18 +1705,31 @@ public class LayoutSubsystemCoverageTest {
         when(mRemoteContext.getFloat(505)).thenReturn(4f);
         when(mRemoteContext.getFloat(506)).thenReturn(8f);
 
-        BorderModifierOperation b1 = new BorderModifierOperation(
-                0, 0, 0, 0, 2f, 4f, 1f, 0f, 0f, 1f, ShapeType.RECTANGLE);
+        BorderModifierOperation b1 =
+                new BorderModifierOperation(
+                        0, 0, 0, 0, 2f, 4f, 1f, 0f, 0f, 1f, ShapeType.RECTANGLE);
         b1.layout(mRemoteContext, dummy, 100f, 100f);
         b1.paint(mPaintContext);
 
-        BorderModifierOperation b2 = new BorderModifierOperation(
-                BorderModifierOperation.COLOR_REF, 200, 0, 0, 2f, 4f, 0f, 0f, 0f, 1f, ShapeType.ROUNDED_RECTANGLE);
+        BorderModifierOperation b2 =
+                new BorderModifierOperation(
+                        BorderModifierOperation.COLOR_REF,
+                        200,
+                        0,
+                        0,
+                        2f,
+                        4f,
+                        0f,
+                        0f,
+                        0f,
+                        1f,
+                        ShapeType.ROUNDED_RECTANGLE);
         b2.layout(mRemoteContext, dummy, 100f, 100f);
         b2.paint(mPaintContext);
 
-        BorderModifierOperation b3 = new BorderModifierOperation(
-                0, 0, 0, 0, nanW, nanRad, 0f, 0f, 1f, 1f, ShapeType.CIRCLE);
+        BorderModifierOperation b3 =
+                new BorderModifierOperation(
+                        0, 0, 0, 0, nanW, nanRad, 0f, 0f, 1f, 1f, ShapeType.CIRCLE);
         b3.registerListening(mRemoteContext);
         b3.updateVariables(mRemoteContext);
         b3.layout(mRemoteContext, dummy, 100f, 100f);
@@ -1757,15 +1844,17 @@ public class LayoutSubsystemCoverageTest {
         when(mRemoteContext.getCollectionsAccess()).thenReturn(access);
         ArrayAccess array = mock(ArrayAccess.class);
         when(access.getArray(anyInt())).thenReturn(array);
-        when(array.getFloats()).thenReturn(new float[]{10f, 20f, 30f, 40f, 50f, 60f});
+        when(array.getFloats()).thenReturn(new float[] {10f, 20f, 30f, 40f, 50f, 60f});
 
-        LayoutComputeOperation lcMeasure = new LayoutComputeOperation(LayoutComputeOperation.TYPE_MEASURE, 10, true);
+        LayoutComputeOperation lcMeasure =
+                new LayoutComputeOperation(LayoutComputeOperation.TYPE_MEASURE, 10, true);
         lcMeasure.setParent(parent);
         assertTrue(lcMeasure.applyToMeasure(mPaintContext, cm, cm));
         assertEquals(30f, cm.getW(), 0.01f);
         assertEquals(40f, cm.getH(), 0.01f);
 
-        LayoutComputeOperation lcPos = new LayoutComputeOperation(LayoutComputeOperation.TYPE_POSITION, 11, false);
+        LayoutComputeOperation lcPos =
+                new LayoutComputeOperation(LayoutComputeOperation.TYPE_POSITION, 11, false);
         lcPos.setParent(parent);
         assertTrue(lcPos.applyToMeasure(mPaintContext, cm, cm));
         assertEquals(10f, cm.getX(), 0.01f);
@@ -1773,7 +1862,7 @@ public class LayoutSubsystemCoverageTest {
 
         LayoutComputeOperation lcBoth = new LayoutComputeOperation(999, 12, false);
         lcBoth.setParent(parent);
-        when(array.getFloats()).thenReturn(new float[]{55f, 65f, 75f, 85f, 50f, 60f});
+        when(array.getFloats()).thenReturn(new float[] {55f, 65f, 75f, 85f, 50f, 60f});
         assertTrue(lcBoth.applyToMeasure(mPaintContext, cm, cm));
     }
 
@@ -1826,9 +1915,12 @@ public class LayoutSubsystemCoverageTest {
             DimensionModifierOperation.Type t = DimensionModifierOperation.Type.fromInt(i);
             assertNotNull(t);
         }
-        assertEquals(DimensionModifierOperation.Type.EXACT, DimensionModifierOperation.Type.fromInt(999));
+        assertEquals(
+                DimensionModifierOperation.Type.EXACT,
+                DimensionModifierOperation.Type.fromInt(999));
 
-        WidthModifierOperation wExact = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 120f);
+        WidthModifierOperation wExact =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 120f);
         assertTrue(wExact.isExact());
         assertFalse(wExact.isWrap());
         assertFalse(wExact.isFill());
@@ -1849,17 +1941,21 @@ public class LayoutSubsystemCoverageTest {
         RootLayoutComponent root = mock(RootLayoutComponent.class);
         when(mDocument.getRootLayoutComponent()).thenReturn(root);
 
-        WidthModifierOperation wDp = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT_DP, 50f);
+        WidthModifierOperation wDp =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT_DP, 50f);
         assertTrue(wDp.isExact());
         wDp.updateVariables(mRemoteContext);
 
-        WidthModifierOperation wNan = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, Utils.asNan(101));
+        WidthModifierOperation wNan =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, Utils.asNan(101));
         wNan.registerListening(mRemoteContext);
         when(mRemoteContext.getFloat(101)).thenReturn(75f);
         wNan.updateVariables(mRemoteContext);
         assertEquals(75f, wNan.getValue(), 0.01f);
 
-        WidthModifierOperation wDpNan = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT_DP, Utils.asNan(102));
+        WidthModifierOperation wDpNan =
+                new WidthModifierOperation(
+                        DimensionModifierOperation.Type.EXACT_DP, Utils.asNan(102));
         wDpNan.registerListening(mRemoteContext);
         when(mRemoteContext.getFloat(102)).thenReturn(40f);
         when(mRemoteContext.getDensity()).thenReturn(2f);
@@ -1878,7 +1974,8 @@ public class LayoutSubsystemCoverageTest {
         assertEquals("WidthModifierOperation", WidthModifierOperation.name());
         assertEquals(Operations.MODIFIER_WIDTH, WidthModifierOperation.id());
 
-        HeightModifierOperation hExact = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 80f);
+        HeightModifierOperation hExact =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 80f);
         buf.reset(0);
         hExact.write(buf);
         buf.setIndex(0);
@@ -1927,10 +2024,12 @@ public class LayoutSubsystemCoverageTest {
         flat.clear();
         Component testComp = new Component(10, 0, 0, 100, 100, null);
         when(mDocument.getComponent(10)).thenReturn(testComp);
-        ComponentMeasure cmObtained = flat.obtain(testComp, 0, 0, 100, 100, Component.Visibility.VISIBLE);
+        ComponentMeasure cmObtained =
+                flat.obtain(testComp, 0, 0, 100, 100, Component.Visibility.VISIBLE);
         try {
             flat.add(cmObtained);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
         assertTrue(flat.contains(10));
         flat.recycle(cmObtained);
     }
@@ -1941,32 +2040,32 @@ public class LayoutSubsystemCoverageTest {
         DocumentationBuilder doc = mockDoc();
         MapSerializer ms = mockMapSerializer();
 
-        TextStyle style = new TextStyle(
-                10,
-                0xFFFF0000,
-                -1,
-                20f,
-                10f,
-                40f,
-                0,
-                700f,
-                -1,
-                CoreText.TEXT_ALIGN_CENTER,
-                CoreText.OVERFLOW_ELLIPSIS,
-                2,
-                0.5f,
-                2f,
-                1.5f,
-                CoreText.BREAK_STRATEGY_HIGH_QUALITY,
-                CoreText.HYPHENATION_FREQUENCY_FULL,
-                CoreText.JUSTIFICATION_MODE_INTER_CHARACTER,
-                true,
-                false,
-                null,
-                null,
-                false,
-                -1
-        );
+        TextStyle style =
+                new TextStyle(
+                        10,
+                        0xFFFF0000,
+                        -1,
+                        20f,
+                        10f,
+                        40f,
+                        0,
+                        700f,
+                        -1,
+                        CoreText.TEXT_ALIGN_CENTER,
+                        CoreText.OVERFLOW_ELLIPSIS,
+                        2,
+                        0.5f,
+                        2f,
+                        1.5f,
+                        CoreText.BREAK_STRATEGY_HIGH_QUALITY,
+                        CoreText.HYPHENATION_FREQUENCY_FULL,
+                        CoreText.JUSTIFICATION_MODE_INTER_CHARACTER,
+                        true,
+                        false,
+                        null,
+                        null,
+                        false,
+                        -1);
 
         buf.reset(0);
         style.write(buf);
@@ -1979,12 +2078,36 @@ public class LayoutSubsystemCoverageTest {
         style.apply(mRemoteContext);
         assertNotNull(style.toString());
 
-        CoreText coreText = new CoreText(
-                null, 1, -1, 100, 0xFF000000, -1, 16f, 10f, 30f, 0, 400f, -1,
-                CoreText.TEXT_ALIGN_START, CoreText.OVERFLOW_CLIP, 1, 0f, 0f, 1f,
-                CoreText.BREAK_STRATEGY_SIMPLE, CoreText.HYPHENATION_FREQUENCY_NONE,
-                CoreText.JUSTIFICATION_MODE_NONE, false, false, null, null, false, 0, -1
-        );
+        CoreText coreText =
+                new CoreText(
+                        null,
+                        1,
+                        -1,
+                        100,
+                        0xFF000000,
+                        -1,
+                        16f,
+                        10f,
+                        30f,
+                        0,
+                        400f,
+                        -1,
+                        CoreText.TEXT_ALIGN_START,
+                        CoreText.OVERFLOW_CLIP,
+                        1,
+                        0f,
+                        0f,
+                        1f,
+                        CoreText.BREAK_STRATEGY_SIMPLE,
+                        CoreText.HYPHENATION_FREQUENCY_NONE,
+                        CoreText.JUSTIFICATION_MODE_NONE,
+                        false,
+                        false,
+                        null,
+                        null,
+                        false,
+                        0,
+                        -1);
 
         when(mRemoteContext.getText(100)).thenReturn("Test Text Content");
         coreText.registerListening(mRemoteContext);
@@ -1995,7 +2118,8 @@ public class LayoutSubsystemCoverageTest {
         coreText.mWidthModifier = new WidthModifierOperation(100f);
         coreText.mHeightModifier = new HeightModifierOperation(50f);
         coreText.computeSize(mPaintContext, 0, 200, 0, 200, measure);
-        coreText.computeWrapSize(mPaintContext, 0, 200, 0, 200, true, true, measure, new Size(0, 0));
+        coreText.computeWrapSize(
+                mPaintContext, 0, 200, 0, 200, true, true, measure, new Size(0, 0));
         coreText.measure(mPaintContext, 0, 200, 0, 200, measure);
         coreText.layout(mRemoteContext, measure);
         coreText.paintingComponent(mPaintContext);
@@ -2024,7 +2148,20 @@ public class LayoutSubsystemCoverageTest {
         MeasurePass measure = new FlatMeasurePass(100);
 
         // 1. FlowLayout
-        FlowLayout flow = new FlowLayout(null, 1, -1, 0, 0, 300, 200, FlowLayout.CENTER, FlowLayout.CENTER, 8f, 3, 2);
+        FlowLayout flow =
+                new FlowLayout(
+                        null,
+                        1,
+                        -1,
+                        0,
+                        0,
+                        300,
+                        200,
+                        FlowLayout.CENTER,
+                        FlowLayout.CENTER,
+                        8f,
+                        3,
+                        2);
         FlowLayout flow2 = new FlowLayout(null, 2, -1, FlowLayout.START, FlowLayout.TOP, 4f, 2, 2);
         assertEquals(Operations.LAYOUT_FLOW, FlowLayout.id());
         assertNotNull(flow.toString());
@@ -2057,7 +2194,8 @@ public class LayoutSubsystemCoverageTest {
         FlowLayout.documentation(doc);
 
         // 2. BoxLayout
-        BoxLayout box = new BoxLayout(null, 1, -1, 0, 0, 200, 200, BoxLayout.CENTER, BoxLayout.CENTER);
+        BoxLayout box =
+                new BoxLayout(null, 1, -1, 0, 0, 200, 200, BoxLayout.CENTER, BoxLayout.CENTER);
         BoxLayout box2 = new BoxLayout(null, 2, -1, BoxLayout.START, BoxLayout.TOP);
         assertEquals(Operations.LAYOUT_BOX, BoxLayout.id());
         assertEquals("BoxLayout", BoxLayout.name());
@@ -2105,8 +2243,12 @@ public class LayoutSubsystemCoverageTest {
         glMap.put(GraphicsLayerModifierOperation.AMBIENT_SHADOW_COLOR, 0xFF0000FF);
         glMap.put(GraphicsLayerModifierOperation.BLUR_RADIUS_X, 8f);
         glMap.put(GraphicsLayerModifierOperation.BLUR_RADIUS_Y, 8f);
-        glMap.put(GraphicsLayerModifierOperation.BLUR_TILE_MODE, GraphicsLayerModifierOperation.TILE_MODE_CLAMP);
-        glMap.put(GraphicsLayerModifierOperation.SHAPE, GraphicsLayerModifierOperation.SHAPE_ROUND_RECT);
+        glMap.put(
+                GraphicsLayerModifierOperation.BLUR_TILE_MODE,
+                GraphicsLayerModifierOperation.TILE_MODE_CLAMP);
+        glMap.put(
+                GraphicsLayerModifierOperation.SHAPE,
+                GraphicsLayerModifierOperation.SHAPE_ROUND_RECT);
         glMap.put(GraphicsLayerModifierOperation.SHAPE_RADIUS, 16f);
 
         buf.reset(0);
@@ -2135,7 +2277,9 @@ public class LayoutSubsystemCoverageTest {
         assertFalse(attrMap.isEmpty());
 
         // 4. LegacyMeasurePolicy
-        ColumnLayout lm = new ColumnLayout(null, 100, -1, 0, 0, 200, 200, ColumnLayout.START, ColumnLayout.TOP, 0f);
+        ColumnLayout lm =
+                new ColumnLayout(
+                        null, 100, -1, 0, 0, 200, 200, ColumnLayout.START, ColumnLayout.TOP, 0f);
         lm.mWidthModifier = new WidthModifierOperation(150f);
         lm.mHeightModifier = new HeightModifierOperation(150f);
         lm.getChildrenComponents().add(new Component(101, 0, 0, 50, 50, lm));
@@ -2145,8 +2289,10 @@ public class LayoutSubsystemCoverageTest {
         lm.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.WRAP);
         LegacyMeasurePolicy.INSTANCE.measure(lm, mPaintContext, 0, 300, 0, 300, measure);
 
-        lm.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.INTRINSIC_MIN);
-        lm.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.INTRINSIC_MIN);
+        lm.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.INTRINSIC_MIN);
+        lm.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.INTRINSIC_MIN);
         LegacyMeasurePolicy.INSTANCE.measure(lm, mPaintContext, 0, 300, 0, 300, measure);
 
         lm.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.FILL);
@@ -2162,7 +2308,8 @@ public class LayoutSubsystemCoverageTest {
     @Test
     public void testComponentDeepTouchAndLifecycleCoverage() throws Exception {
         RootLayoutComponent root = new RootLayoutComponent(1);
-        BoxLayout parent = new BoxLayout(root, 2, -1, 0, 0, 300, 300, BoxLayout.START, BoxLayout.TOP);
+        BoxLayout parent =
+                new BoxLayout(root, 2, -1, 0, 0, 300, 300, BoxLayout.START, BoxLayout.TOP);
         parent.mWidthModifier = new WidthModifierOperation(300f);
         parent.mHeightModifier = new HeightModifierOperation(300f);
         root.getList().add(parent);
@@ -2218,16 +2365,30 @@ public class LayoutSubsystemCoverageTest {
 
         assertTrue(Component.Visibility.hasOverride(Component.Visibility.OVERRIDE_VISIBLE));
         assertFalse(Component.Visibility.hasOverride(Component.Visibility.VISIBLE));
-        assertEquals(Component.Visibility.VISIBLE, Component.Visibility.clearOverride(Component.Visibility.VISIBLE | Component.Visibility.OVERRIDE_VISIBLE));
-        assertEquals(Component.Visibility.VISIBLE | Component.Visibility.OVERRIDE_VISIBLE, Component.Visibility.add(Component.Visibility.VISIBLE, Component.Visibility.OVERRIDE_VISIBLE));
-        assertEquals(Component.Visibility.VISIBLE, Component.Visibility.add(Component.Visibility.VISIBLE, Component.Visibility.CLEAR_OVERRIDE));
+        assertEquals(
+                Component.Visibility.VISIBLE,
+                Component.Visibility.clearOverride(
+                        Component.Visibility.VISIBLE | Component.Visibility.OVERRIDE_VISIBLE));
+        assertEquals(
+                Component.Visibility.VISIBLE | Component.Visibility.OVERRIDE_VISIBLE,
+                Component.Visibility.add(
+                        Component.Visibility.VISIBLE, Component.Visibility.OVERRIDE_VISIBLE));
+        assertEquals(
+                Component.Visibility.VISIBLE,
+                Component.Visibility.add(
+                        Component.Visibility.VISIBLE, Component.Visibility.CLEAR_OVERRIDE));
 
         assertEquals("VISIBLE", Component.Visibility.toString(Component.Visibility.VISIBLE));
         assertEquals("INVISIBLE", Component.Visibility.toString(Component.Visibility.INVISIBLE));
         assertEquals("GONE", Component.Visibility.toString(Component.Visibility.GONE));
-        assertEquals("OVERRIDE_GONE", Component.Visibility.toString(Component.Visibility.OVERRIDE_GONE));
-        assertEquals("OVERRIDE_VISIBLE", Component.Visibility.toString(Component.Visibility.OVERRIDE_VISIBLE));
-        assertEquals("OVERRIDE_INVISIBLE", Component.Visibility.toString(Component.Visibility.OVERRIDE_INVISIBLE));
+        assertEquals(
+                "OVERRIDE_GONE", Component.Visibility.toString(Component.Visibility.OVERRIDE_GONE));
+        assertEquals(
+                "OVERRIDE_VISIBLE",
+                Component.Visibility.toString(Component.Visibility.OVERRIDE_VISIBLE));
+        assertEquals(
+                "OVERRIDE_INVISIBLE",
+                Component.Visibility.toString(Component.Visibility.OVERRIDE_INVISIBLE));
         assertEquals("7", Component.Visibility.toString(7));
 
         child.setVisibility(Component.Visibility.INVISIBLE);
@@ -2248,7 +2409,8 @@ public class LayoutSubsystemCoverageTest {
         float[] loc = new float[2];
         child.getLocationInWindow(mRemoteContext, loc);
         assertTrue(loc[0] >= 0);
-        loc[0] = 0; loc[1] = 0;
+        loc[0] = 0;
+        loc[1] = 0;
         child.getLocationInWindow(mRemoteContext, loc, false);
 
         int[] bounds = new int[4];
@@ -2367,7 +2529,8 @@ public class LayoutSubsystemCoverageTest {
         try {
             detached.getRoot();
             fail("Should throw Exception");
-        } catch (Exception expected) {}
+        } catch (Exception expected) {
+        }
         detached.invalidateMeasure();
     }
 
@@ -2380,7 +2543,8 @@ public class LayoutSubsystemCoverageTest {
 
         PaddingModifierOperation padding = new PaddingModifierOperation(10f, 15f, 10f, 15f);
         ClickModifierOperation click = new ClickModifierOperation();
-        MultiClickModifier multiClick = new MultiClickModifier(MultiClickModifier.CLICK_TYPE_SINGLE);
+        MultiClickModifier multiClick =
+                new MultiClickModifier(MultiClickModifier.CLICK_TYPE_SINGLE);
         ScrollModifierOperation scroll = new ScrollModifierOperation(0, 0f, 100f, 50f);
 
         cm.add(padding);
@@ -2437,8 +2601,10 @@ public class LayoutSubsystemCoverageTest {
 
     @Test
     public void testScrollModifierOperationDeepCoverage() {
-        ScrollModifierOperation vScroll = new ScrollModifierOperation(0, Utils.asNan(10), Utils.asNan(11), Utils.asNan(12));
-        ScrollModifierOperation hScroll = new ScrollModifierOperation(1, Utils.asNan(20), Utils.asNan(21), Utils.asNan(22));
+        ScrollModifierOperation vScroll =
+                new ScrollModifierOperation(0, Utils.asNan(10), Utils.asNan(11), Utils.asNan(12));
+        ScrollModifierOperation hScroll =
+                new ScrollModifierOperation(1, Utils.asNan(20), Utils.asNan(21), Utils.asNan(22));
 
         assertTrue(vScroll.isVerticalScroll());
         assertFalse(vScroll.isHorizontalScroll());
@@ -2528,15 +2694,18 @@ public class LayoutSubsystemCoverageTest {
         ColumnLayout c2 = new ColumnLayout(null, 2, -1, 0, 0, 50, 50, 0, 0, 0f);
         c2.mWidthModifier = new WidthModifierOperation(50f);
         c2.mHeightModifier = new HeightModifierOperation(50f);
-        c2.getComponentModifiers().add(new CollapsiblePriorityModifierOperation(CollapsiblePriority.VERTICAL, 5f));
+        c2.getComponentModifiers()
+                .add(new CollapsiblePriorityModifierOperation(CollapsiblePriority.VERTICAL, 5f));
 
         ColumnLayout c3 = new ColumnLayout(null, 3, -1, 0, 0, 50, 50, 0, 0, 0f);
         c3.mWidthModifier = new WidthModifierOperation(50f);
         c3.mHeightModifier = new HeightModifierOperation(50f);
-        c3.getComponentModifiers().add(new CollapsiblePriorityModifierOperation(CollapsiblePriority.VERTICAL, 10f));
+        c3.getComponentModifiers()
+                .add(new CollapsiblePriorityModifierOperation(CollapsiblePriority.VERTICAL, 10f));
 
         // CollapsibleColumnLayout
-        CollapsibleColumnLayout col = new CollapsibleColumnLayout(null, 10, -1, 0, 0, 100, 100, 0, 0, 5f);
+        CollapsibleColumnLayout col =
+                new CollapsibleColumnLayout(null, 10, -1, 0, 0, 100, 100, 0, 0, 5f);
         col.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.WRAP);
         col.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.WRAP);
         CollapsibleColumnLayout col6 = new CollapsibleColumnLayout(null, 11, -1, 0, 0, 5f);
@@ -2586,11 +2755,13 @@ public class LayoutSubsystemCoverageTest {
         RowLayout r2 = new RowLayout(null, 20, -1, 0, 0, 50, 50, 0, 0, 0f);
         r2.mWidthModifier = new WidthModifierOperation(50f);
         r2.mHeightModifier = new HeightModifierOperation(50f);
-        r2.getComponentModifiers().add(new CollapsiblePriorityModifierOperation(CollapsiblePriority.HORIZONTAL, 5f));
+        r2.getComponentModifiers()
+                .add(new CollapsiblePriorityModifierOperation(CollapsiblePriority.HORIZONTAL, 5f));
         RowLayout r3 = new RowLayout(null, 21, -1, 0, 0, 50, 50, 0, 0, 0f);
         r3.mWidthModifier = new WidthModifierOperation(50f);
         r3.mHeightModifier = new HeightModifierOperation(50f);
-        r3.getComponentModifiers().add(new CollapsiblePriorityModifierOperation(CollapsiblePriority.HORIZONTAL, 10f));
+        r3.getComponentModifiers()
+                .add(new CollapsiblePriorityModifierOperation(CollapsiblePriority.HORIZONTAL, 10f));
 
         CollapsibleRowLayout row = new CollapsibleRowLayout(null, 30, -1, 0, 0, 100, 100, 0, 0, 5f);
         row.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.WRAP);
@@ -2629,13 +2800,31 @@ public class LayoutSubsystemCoverageTest {
     public void testCustomDeepCoverage() {
 
         List<Custom.CustomProperty> props = new ArrayList<>();
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.INT_PROP, Custom.CustomProperty.INT_PROP, 42));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.FLOAT_PROP, Custom.CustomProperty.FLOAT_PROP, 3.14f));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.STRING_PROP, Custom.CustomProperty.STRING_PROP, 100));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.FLOAT_RETURN, Custom.CustomProperty.FLOAT_RETURN, Utils.asNan(1)));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.TEXT_RETURN, Custom.CustomProperty.TEXT_RETURN, 101));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.COLOR_ID_PROP, Custom.CustomProperty.COLOR_ID_PROP, 104));
-        props.add(new Custom.CustomProperty(Custom.CustomProperty.INT_ID_PROP, Custom.CustomProperty.INT_ID_PROP, 106));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.INT_PROP, Custom.CustomProperty.INT_PROP, 42));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.FLOAT_PROP, Custom.CustomProperty.FLOAT_PROP, 3.14f));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.STRING_PROP, Custom.CustomProperty.STRING_PROP, 100));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.FLOAT_RETURN,
+                        Custom.CustomProperty.FLOAT_RETURN,
+                        Utils.asNan(1)));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.TEXT_RETURN, Custom.CustomProperty.TEXT_RETURN, 101));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.COLOR_ID_PROP,
+                        Custom.CustomProperty.COLOR_ID_PROP,
+                        104));
+        props.add(
+                new Custom.CustomProperty(
+                        Custom.CustomProperty.INT_ID_PROP, Custom.CustomProperty.INT_ID_PROP, 106));
 
         // 6-arg constructor
         Custom custom6 = new Custom(null, 50, -1, -1, "static-config", props);
@@ -2676,7 +2865,8 @@ public class LayoutSubsystemCoverageTest {
         try {
             custom6.computeSize(plainPaintContext, 0, 100, 0, 100, new FlatMeasurePass(100));
             fail("Expected RuntimeException");
-        } catch (RuntimeException expected) {}
+        } catch (RuntimeException expected) {
+        }
     }
 
     @Test
@@ -2714,8 +2904,10 @@ public class LayoutSubsystemCoverageTest {
         LegacyMeasurePolicy.INSTANCE.measure(box, mPaintContext, 0, 200, 0, 200, measure);
 
         // With weight
-        box.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.WEIGHT, 1.0f);
-        box.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.WEIGHT, 1.0f);
+        box.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.WEIGHT, 1.0f);
+        box.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.WEIGHT, 1.0f);
         LegacyMeasurePolicy.INSTANCE.measure(box, mPaintContext, 0, 200, 0, 200, measure);
 
         // LayoutComponent padding & constraints
@@ -2877,34 +3069,8 @@ public class LayoutSubsystemCoverageTest {
         nanCt.registerListening(mRemoteContext);
         CoreText noListenCt =
                 new CoreText(
-                        null,
-                        13,
-                        23,
-                        -1,
-                        0,
-                        -1,
-                        14f,
-                        -1f,
-                        -1f,
-                        0,
-                        400f,
-                        -1,
-                        1,
-                        1,
-                        1,
-                        0f,
-                        0f,
-                        1f,
-                        0,
-                        0,
-                        0,
-                        false,
-                        false,
-                        null,
-                        null,
-                        false,
-                        0,
-                        -1);
+                        null, 13, 23, -1, 0, -1, 14f, -1f, -1f, 0, 400f, -1, 1, 1, 1, 0f, 0f, 1f, 0,
+                        0, 0, false, false, null, null, false, 0, -1);
         noListenCt.registerListening(mRemoteContext);
 
         when(mRemoteContext.getObject(50)).thenReturn(fullStyle);
@@ -2918,7 +3084,8 @@ public class LayoutSubsystemCoverageTest {
         nanCt.updateVariables(mRemoteContext);
 
         int[] familyIds = new int[] {10, 11, 12, 13, 14};
-        String[] familyNames = new String[] {"default", "sans-serif", "serif", "monospace", "custom_font"};
+        String[] familyNames =
+                new String[] {"default", "sans-serif", "serif", "monospace", "custom_font"};
         for (int i = 0; i < familyIds.length; i++) {
             when(mRemoteContext.getText(familyIds[i])).thenReturn(familyNames[i]);
             CoreText famCt =
@@ -3137,8 +3304,14 @@ public class LayoutSubsystemCoverageTest {
         fakeComputed.mHyphen = true;
         autoCt.computeSize(mPaintContext, 0, 100, 0, 40, measure);
 
-        assertEquals(0f, ct.getAlignValue(mPaintContext, AlignByModifierOperation.FIRST_BASELINE), 0.001f);
-        assertEquals(0f, ct.getAlignValue(mPaintContext, AlignByModifierOperation.LAST_BASELINE), 0.001f);
+        assertEquals(
+                0f,
+                ct.getAlignValue(mPaintContext, AlignByModifierOperation.FIRST_BASELINE),
+                0.001f);
+        assertEquals(
+                0f,
+                ct.getAlignValue(mPaintContext, AlignByModifierOperation.LAST_BASELINE),
+                0.001f);
         when(mRemoteContext.getFloat(501)).thenReturn(12.5f);
         assertEquals(12.5f, ct.getAlignValue(mPaintContext, Utils.asNan(501)), 0.001f);
         assertEquals(0f, ct.getAlignValue(mPaintContext, Float.NaN), 0.001f);
@@ -3198,7 +3371,8 @@ public class LayoutSubsystemCoverageTest {
                     0,
                     -1);
             fail("Expected IllegalStateException for fontAxis mismatch");
-        } catch (IllegalStateException expected) {}
+        } catch (IllegalStateException expected) {
+        }
 
         CoreText.documentation(mockDoc());
     }
@@ -3246,15 +3420,15 @@ public class LayoutSubsystemCoverageTest {
         when(mRemoteContext.getObject(5)).thenReturn(ts);
         TextStyle targetWithParent =
                 new TextStyle(
-                        20, -1, -1, 16f, 0f, 0f, 0, 400f, -1, 0, 0, 1, 0f, 0f, 1f, 0, 0, 0,
-                        false, false, null, null, false, 5);
+                        20, -1, -1, 16f, 0f, 0f, 0, 400f, -1, 0, 0, 1, 0f, 0f, 1f, 0, 0, 0, false,
+                        false, null, null, false, 5);
         targetWithParent.apply(mRemoteContext);
 
         when(mRemoteContext.getObject(6)).thenReturn("not_style");
         TextStyle targetWithParent2 =
                 new TextStyle(
-                        21, -1, -1, 16f, 0f, 0f, 0, 400f, -1, 0, 0, 1, 0f, 0f, 1f, 0, 0, 0,
-                        false, false, null, null, false, 6);
+                        21, -1, -1, 16f, 0f, 0f, 0, 400f, -1, 0, 0, 1, 0f, 0f, 1f, 0, 0, 0, false,
+                        false, null, null, false, 6);
         targetWithParent2.apply(mRemoteContext);
 
         WireBuffer buffer = new WireBuffer();
@@ -3282,7 +3456,8 @@ public class LayoutSubsystemCoverageTest {
 
     @Test
     public void testTextLayoutDeepBranchCoverage() {
-        int dynamicTextAlign = CoreText.TEXT_ALIGN_CENTER | (TextLayout.FLAG_IS_DYNAMIC_COLOR << 16);
+        int dynamicTextAlign =
+                CoreText.TEXT_ALIGN_CENTER | (TextLayout.FLAG_IS_DYNAMIC_COLOR << 16);
         TextLayout tl =
                 new TextLayout(
                         null,
@@ -3345,23 +3520,13 @@ public class LayoutSubsystemCoverageTest {
         tl.updateVariables(mRemoteContext);
 
         int[] familyIds = new int[] {30, 31, 32, 33, 34};
-        String[] familyNames = new String[] {"default", "sans-serif", "serif", "monospace", "unknown"};
+        String[] familyNames =
+                new String[] {"default", "sans-serif", "serif", "monospace", "unknown"};
         for (int i = 0; i < familyIds.length; i++) {
             when(mRemoteContext.getText(familyIds[i])).thenReturn(familyNames[i]);
             TextLayout famTl =
                     new TextLayout(
-                            null,
-                            50 + i,
-                            -1,
-                            3,
-                            0xFF000000,
-                            14f,
-                            0,
-                            400f,
-                            familyIds[i],
-                            1,
-                            1,
-                            1);
+                            null, 50 + i, -1, 3, 0xFF000000, 14f, 0, 400f, familyIds[i], 1, 1, 1);
             when(mRemoteContext.getText(3)).thenReturn("Fam Text " + i);
             famTl.updateVariables(mRemoteContext);
         }
@@ -3401,9 +3566,23 @@ public class LayoutSubsystemCoverageTest {
         comp.mWidth = 50f;
         comp.mHeight = 20f;
         when(mPaintContext.layoutComplexText(
-                        anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyFloat(),
-                        anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyInt(), anyInt(), anyInt(),
-                        anyBoolean(), anyBoolean(), anyInt()))
+                        anyInt(),
+                        anyInt(),
+                        anyInt(),
+                        anyInt(),
+                        anyInt(),
+                        anyInt(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyInt(),
+                        anyInt(),
+                        anyInt(),
+                        anyBoolean(),
+                        anyBoolean(),
+                        anyInt()))
                 .thenAnswer(inv -> {
                     comp.mCurrentMaxLines = inv.getArgument(5);
                     return comp;
@@ -3452,8 +3631,14 @@ public class LayoutSubsystemCoverageTest {
         MeasurePass measure = new FlatMeasurePass(100);
         overflowTl.computeSize(mPaintContext, 0, 100, 0, 50, measure);
 
-        assertEquals(0f, tl.getAlignValue(mPaintContext, AlignByModifierOperation.FIRST_BASELINE), 0.001f);
-        assertEquals(0f, tl.getAlignValue(mPaintContext, AlignByModifierOperation.LAST_BASELINE), 0.001f);
+        assertEquals(
+                0f,
+                tl.getAlignValue(mPaintContext, AlignByModifierOperation.FIRST_BASELINE),
+                0.001f);
+        assertEquals(
+                0f,
+                tl.getAlignValue(mPaintContext, AlignByModifierOperation.LAST_BASELINE),
+                0.001f);
         when(mRemoteContext.getFloat(502)).thenReturn(14f);
         assertEquals(14f, tl.getAlignValue(mPaintContext, Utils.asNan(502)), 0.001f);
         assertEquals(0f, tl.getAlignValue(mPaintContext, Float.NaN), 0.001f);
@@ -3494,9 +3679,14 @@ public class LayoutSubsystemCoverageTest {
         assertEquals("GONE", Component.Visibility.toString(Component.Visibility.GONE));
         assertEquals("VISIBLE", Component.Visibility.toString(Component.Visibility.VISIBLE));
         assertEquals("INVISIBLE", Component.Visibility.toString(Component.Visibility.INVISIBLE));
-        assertEquals("OVERRIDE_GONE", Component.Visibility.toString(Component.Visibility.OVERRIDE_GONE));
-        assertEquals("OVERRIDE_VISIBLE", Component.Visibility.toString(Component.Visibility.OVERRIDE_VISIBLE));
-        assertEquals("OVERRIDE_INVISIBLE", Component.Visibility.toString(Component.Visibility.OVERRIDE_INVISIBLE));
+        assertEquals(
+                "OVERRIDE_GONE", Component.Visibility.toString(Component.Visibility.OVERRIDE_GONE));
+        assertEquals(
+                "OVERRIDE_VISIBLE",
+                Component.Visibility.toString(Component.Visibility.OVERRIDE_VISIBLE));
+        assertEquals(
+                "OVERRIDE_INVISIBLE",
+                Component.Visibility.toString(Component.Visibility.OVERRIDE_INVISIBLE));
         assertEquals("3", Component.Visibility.toString(3));
         assertEquals("128", Component.Visibility.toString(Component.Visibility.CLEAR_OVERRIDE));
 
@@ -3514,8 +3704,14 @@ public class LayoutSubsystemCoverageTest {
 
         assertTrue(Component.Visibility.hasOverride(Component.Visibility.OVERRIDE_GONE));
         assertFalse(Component.Visibility.hasOverride(Component.Visibility.VISIBLE));
-        assertEquals(Component.Visibility.VISIBLE, Component.Visibility.clearOverride(Component.Visibility.OVERRIDE_VISIBLE | Component.Visibility.VISIBLE));
-        assertEquals(Component.Visibility.VISIBLE, Component.Visibility.add(Component.Visibility.VISIBLE, Component.Visibility.CLEAR_OVERRIDE));
+        assertEquals(
+                Component.Visibility.VISIBLE,
+                Component.Visibility.clearOverride(
+                        Component.Visibility.OVERRIDE_VISIBLE | Component.Visibility.VISIBLE));
+        assertEquals(
+                Component.Visibility.VISIBLE,
+                Component.Visibility.add(
+                        Component.Visibility.VISIBLE, Component.Visibility.CLEAR_OVERRIDE));
 
         assertTrue(child.isVisible());
         assertFalse(child.isGone());
@@ -3560,7 +3756,9 @@ public class LayoutSubsystemCoverageTest {
 
         when(mockTouch.onTouchDown(any(), any(), any(), anyFloat(), anyFloat())).thenReturn(true);
         when(mockTouch.onTouchDrag(any(), any(), any(), anyFloat(), anyFloat())).thenReturn(true);
-        when(mockTouch.onTouchUp(any(), any(), any(), anyFloat(), anyFloat(), anyFloat(), anyFloat())).thenReturn(true);
+        when(mockTouch.onTouchUp(
+                        any(), any(), any(), anyFloat(), anyFloat(), anyFloat(), anyFloat()))
+                .thenReturn(true);
         when(mockTouch.onTouchCancel(any(), any(), any(), anyFloat(), anyFloat())).thenReturn(true);
 
         assertTrue(root.onTouchDown(mRemoteContext, mDocument, 50, 50));
@@ -3642,14 +3840,18 @@ public class LayoutSubsystemCoverageTest {
 
         DimensionConstraintsModifierOperation reqW =
                 new DimensionConstraintsModifierOperation(
-                        DimensionConstraintsModifierOperation.REQUIRED_HORIZONTAL_CONSTRAINTS, 50f, 150f);
+                        DimensionConstraintsModifierOperation.REQUIRED_HORIZONTAL_CONSTRAINTS,
+                        50f,
+                        150f);
         wMod.setWidthIn(reqW);
         assertEquals(50f, lc.applyWidthConstraints(20f), 0.001f);
         assertEquals(150f, lc.applyWidthConstraints(200f), 0.001f);
 
         DimensionConstraintsModifierOperation reqH =
                 new DimensionConstraintsModifierOperation(
-                        DimensionConstraintsModifierOperation.REQUIRED_VERTICAL_CONSTRAINTS, 50f, 150f);
+                        DimensionConstraintsModifierOperation.REQUIRED_VERTICAL_CONSTRAINTS,
+                        50f,
+                        150f);
         hMod.setHeightIn(reqH);
         assertEquals(50f, lc.applyHeightConstraints(20f), 0.001f);
         assertEquals(150f, lc.applyHeightConstraints(200f), 0.001f);
@@ -3671,7 +3873,8 @@ public class LayoutSubsystemCoverageTest {
 
     @Test
     public void testScrollModifierOperationCoverage() {
-        ScrollModifierOperation scrollV = new ScrollModifierOperation(0, Utils.asNan(1), Utils.asNan(2), Utils.asNan(3));
+        ScrollModifierOperation scrollV =
+                new ScrollModifierOperation(0, Utils.asNan(1), Utils.asNan(2), Utils.asNan(3));
         ScrollModifierOperation scrollH = new ScrollModifierOperation(1, 100f, 200f, 300f);
 
         assertTrue(scrollV.isVerticalScroll());
@@ -3743,7 +3946,8 @@ public class LayoutSubsystemCoverageTest {
     @Test
     public void testFitBoxLayoutComprehensiveCoverage() {
         FitBoxLayout fb =
-                new FitBoxLayout(null, 1, 0, 0, 0, 200, 200, FitBoxLayout.CENTER, FitBoxLayout.CENTER);
+                new FitBoxLayout(
+                        null, 1, 0, 0, 0, 200, 200, FitBoxLayout.CENTER, FitBoxLayout.CENTER);
         assertEquals("FitBoxLayout", FitBoxLayout.name());
         assertEquals(Operations.LAYOUT_FIT_BOX, FitBoxLayout.id());
         assertNotNull(fb.toString());
@@ -4012,17 +4216,7 @@ public class LayoutSubsystemCoverageTest {
 
         BorderModifierOperation bRect =
                 new BorderModifierOperation(
-                        0,
-                        -1,
-                        0,
-                        0,
-                        2f,
-                        0f,
-                        1f,
-                        0f,
-                        0f,
-                        1f,
-                        ShapeType.RECTANGLE);
+                        0, -1, 0, 0, 2f, 0f, 1f, 0f, 0f, 1f, ShapeType.RECTANGLE);
         BorderModifierOperation bCircle =
                 new BorderModifierOperation(
                         BorderModifierOperation.COLOR_REF,
@@ -4038,17 +4232,7 @@ public class LayoutSubsystemCoverageTest {
                         ShapeType.CIRCLE);
         BorderModifierOperation bRound =
                 new BorderModifierOperation(
-                        0,
-                        -1,
-                        0,
-                        0,
-                        2f,
-                        8f,
-                        0f,
-                        0f,
-                        1f,
-                        1f,
-                        ShapeType.ROUNDED_RECTANGLE);
+                        0, -1, 0, 0, 2f, 8f, 0f, 0f, 1f, 1f, ShapeType.ROUNDED_RECTANGLE);
 
         bCircle.registerListening(mRemoteContext);
         when(mRemoteContext.getFloat(1)).thenReturn(3f);
@@ -4069,8 +4253,10 @@ public class LayoutSubsystemCoverageTest {
         BorderModifierOperation.documentation(mockDoc());
         bRect.serialize(mockMapSerializer());
 
-        LayoutComputeOperation lcMeasure = new LayoutComputeOperation(LayoutComputeOperation.TYPE_MEASURE, 1, false);
-        LayoutComputeOperation lcPos = new LayoutComputeOperation(LayoutComputeOperation.TYPE_POSITION, 1, true);
+        LayoutComputeOperation lcMeasure =
+                new LayoutComputeOperation(LayoutComputeOperation.TYPE_MEASURE, 1, false);
+        LayoutComputeOperation lcPos =
+                new LayoutComputeOperation(LayoutComputeOperation.TYPE_POSITION, 1, true);
         LayoutComponent lcParent = new LayoutComponent(null, 1, 0, 0, 0, 100, 100);
         lcMeasure.setParent(lcParent);
         lcPos.setParent(lcParent);
@@ -4106,23 +4292,24 @@ public class LayoutSubsystemCoverageTest {
     @Test
     public void testBranchCoverageBoost() throws Exception {
         // 1. ComponentStart types: covers 14 branches in ComponentStart.typeDescription
-        int[] types = new int[] {
-            ComponentStart.UNKNOWN,
-            ComponentStart.DEFAULT,
-            ComponentStart.ROOT_LAYOUT,
-            ComponentStart.LAYOUT,
-            ComponentStart.LAYOUT_CONTENT,
-            ComponentStart.SCROLL_CONTENT,
-            ComponentStart.BUTTON,
-            ComponentStart.CHECKBOX,
-            ComponentStart.TEXT,
-            ComponentStart.CURVED_TEXT,
-            ComponentStart.STATE_HOST,
-            ComponentStart.LOTTIE,
-            ComponentStart.CUSTOM,
-            ComponentStart.IMAGE,
-            999
-        };
+        int[] types =
+                new int[] {
+                    ComponentStart.UNKNOWN,
+                    ComponentStart.DEFAULT,
+                    ComponentStart.ROOT_LAYOUT,
+                    ComponentStart.LAYOUT,
+                    ComponentStart.LAYOUT_CONTENT,
+                    ComponentStart.SCROLL_CONTENT,
+                    ComponentStart.BUTTON,
+                    ComponentStart.CHECKBOX,
+                    ComponentStart.TEXT,
+                    ComponentStart.CURVED_TEXT,
+                    ComponentStart.STATE_HOST,
+                    ComponentStart.LOTTIE,
+                    ComponentStart.CUSTOM,
+                    ComponentStart.IMAGE,
+                    999
+                };
         for (int t : types) {
             assertNotNull(ComponentStart.typeDescription(t));
         }
@@ -4153,10 +4340,12 @@ public class LayoutSubsystemCoverageTest {
         assertFalse(csOps.isEmpty());
 
         // 2. LayoutComputeOperation branches
-        LayoutComputeOperation lcoEmpty = new LayoutComputeOperation(LayoutComputeOperation.TYPE_MEASURE, 1, false);
+        LayoutComputeOperation lcoEmpty =
+                new LayoutComputeOperation(LayoutComputeOperation.TYPE_MEASURE, 1, false);
         assertEquals("LayoutComputeOperation()", lcoEmpty.toString());
 
-        LayoutComputeOperation lcoFull = new LayoutComputeOperation(LayoutComputeOperation.TYPE_POSITION, 2, true);
+        LayoutComputeOperation lcoFull =
+                new LayoutComputeOperation(LayoutComputeOperation.TYPE_POSITION, 2, true);
         ClickModifierOperation dirtyClick = new ClickModifierOperation();
         dirtyClick.markDirty();
         ClickModifierOperation notDirtyClick = new ClickModifierOperation();
@@ -4204,7 +4393,8 @@ public class LayoutSubsystemCoverageTest {
         ArrayAccess nullBoundsArray = mock(ArrayAccess.class);
         when(nullBoundsArray.getFloats()).thenReturn(null);
         when(collAccess.getArray(3)).thenReturn(nullBoundsArray);
-        LayoutComputeOperation lcoNullBounds = new LayoutComputeOperation(LayoutComputeOperation.TYPE_MEASURE, 3, false);
+        LayoutComputeOperation lcoNullBounds =
+                new LayoutComputeOperation(LayoutComputeOperation.TYPE_MEASURE, 3, false);
         assertFalse(lcoNullBounds.applyToMeasure(mPaintContext, cm, parentCm));
 
         // 3. FlatMeasurePass branches
@@ -4212,12 +4402,14 @@ public class LayoutSubsystemCoverageTest {
         flatPass.setContext(mRemoteContext);
         // Clear when generation reaches MAX_VALUE
         try {
-            java.lang.reflect.Field genField = FlatMeasurePass.class.getDeclaredField("mGeneration");
+            java.lang.reflect.Field genField =
+                    FlatMeasurePass.class.getDeclaredField("mGeneration");
             genField.setAccessible(true);
             genField.setInt(flatPass, Integer.MAX_VALUE - 1);
             flatPass.clear();
             assertEquals(1, genField.getInt(flatPass));
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
 
         // obtain with context null and not null
         FlatMeasurePass noCtxPass = new FlatMeasurePass(2);
@@ -4245,7 +4437,8 @@ public class LayoutSubsystemCoverageTest {
         try {
             flatPass.add(badMeasure);
             fail("Expected exception for id -1");
-        } catch (Exception expected) {}
+        } catch (Exception expected) {
+        }
 
         // add with internalLayoutIndex < 0 and expansion
         ComponentMeasure expandMeasure = new ComponentMeasure(20, 0, 0, 10, 10, 1);
@@ -4330,12 +4523,21 @@ public class LayoutSubsystemCoverageTest {
         ComponentModifiers cMods = new ComponentModifiers();
         childWithMods.getList().add(cMods);
         class CustomSerializableOp extends Operation implements SerializableToString {
-            @Override public void serializeToString(int indent, StringSerializer serializer) {
+            @Override
+            public void serializeToString(int indent, StringSerializer serializer) {
                 serializer.append(indent, "CUSTOM_SERIALIZABLE");
             }
-            @Override public String deepToString(String indent) { return "CUSTOM_SERIALIZABLE"; }
-            @Override public void write(WireBuffer buffer) {}
-            @Override public void apply(RemoteContext context) {}
+
+            @Override
+            public String deepToString(String indent) {
+                return "CUSTOM_SERIALIZABLE";
+            }
+
+            @Override
+            public void write(WireBuffer buffer) {}
+
+            @Override
+            public void apply(RemoteContext context) {}
         }
         childWithMods.getList().add(new CustomSerializableOp());
         root.getList().add(childWithMods);
@@ -4346,26 +4548,28 @@ public class LayoutSubsystemCoverageTest {
             for (int vp : new int[] {BoxLayout.TOP, BoxLayout.CENTER, BoxLayout.BOTTOM}) {
                 BoxLayout box = new BoxLayout(null, 20, 0, 0, 0, 100, 100, hp, vp);
                 LayoutComponent boxChild = new LayoutComponent(box, 21, 0, 0, 0, 40, 40);
-                LayoutComputeOperation boxChildLco = new LayoutComputeOperation(LayoutComputeOperation.TYPE_POSITION, 2, false);
+                LayoutComputeOperation boxChildLco =
+                        new LayoutComputeOperation(LayoutComputeOperation.TYPE_POSITION, 2, false);
                 boxChild.getList().add(boxChildLco);
                 box.getList().add(boxChild);
                 box.inflate();
                 boxChild.inflate();
                 MeasurePass bp = new MeasurePass();
                 box.measure(mPaintContext, 0, 100, 0, 100, bp);
-                box.computeWrapSize(mPaintContext, 0, 100, 0, 100, true, true, bp, new Size(0f, 0f));
+                box.computeWrapSize(
+                        mPaintContext, 0, 100, 0, 100, true, true, bp, new Size(0f, 0f));
                 box.internalLayoutMeasure(mPaintContext, bp);
             }
         }
 
         // 6. ColumnLayout & RowLayout positioning, weights, and scroll branches
-        int[] vertPositions = new int[] {
-            ColumnLayout.TOP, ColumnLayout.CENTER, ColumnLayout.BOTTOM,
-            ColumnLayout.SPACE_BETWEEN, ColumnLayout.SPACE_EVENLY, ColumnLayout.SPACE_AROUND
-        };
-        int[] horizPositions = new int[] {
-            ColumnLayout.START, ColumnLayout.CENTER, ColumnLayout.END
-        };
+        int[] vertPositions =
+                new int[] {
+                    ColumnLayout.TOP, ColumnLayout.CENTER, ColumnLayout.BOTTOM,
+                    ColumnLayout.SPACE_BETWEEN, ColumnLayout.SPACE_EVENLY, ColumnLayout.SPACE_AROUND
+                };
+        int[] horizPositions =
+                new int[] {ColumnLayout.START, ColumnLayout.CENTER, ColumnLayout.END};
         for (int vp : vertPositions) {
             for (int hp : horizPositions) {
                 ColumnLayout col = new ColumnLayout(null, 30, 0, 0, 0, 100, 200, hp, vp, 4f);
@@ -4382,7 +4586,18 @@ public class LayoutSubsystemCoverageTest {
             }
         }
         // Column with 1 child for SPACE_BETWEEN
-        ColumnLayout colSingle = new ColumnLayout(null, 33, 0, 0, 0, 100, 200, ColumnLayout.CENTER, ColumnLayout.SPACE_BETWEEN, 0f);
+        ColumnLayout colSingle =
+                new ColumnLayout(
+                        null,
+                        33,
+                        0,
+                        0,
+                        0,
+                        100,
+                        200,
+                        ColumnLayout.CENTER,
+                        ColumnLayout.SPACE_BETWEEN,
+                        0f);
         LayoutComponent sc1 = new LayoutComponent(colSingle, 34, 0, 0, 0, 50, 30);
         colSingle.getList().add(sc1);
         colSingle.inflate();
@@ -4392,9 +4607,12 @@ public class LayoutSubsystemCoverageTest {
         colSingle.internalLayoutMeasure(mPaintContext, singlePass);
 
         // Column with weights and constraints
-        ColumnLayout colWeights = new ColumnLayout(null, 35, 0, 0, 0, 100, 200, ColumnLayout.START, ColumnLayout.TOP, 0f);
+        ColumnLayout colWeights =
+                new ColumnLayout(
+                        null, 35, 0, 0, 0, 100, 200, ColumnLayout.START, ColumnLayout.TOP, 0f);
         LayoutComponent wChild1 = new LayoutComponent(colWeights, 36, 0, 0, 0, 50, 0);
-        HeightModifierOperation hMod1 = new HeightModifierOperation(DimensionModifierOperation.Type.WEIGHT);
+        HeightModifierOperation hMod1 =
+                new HeightModifierOperation(DimensionModifierOperation.Type.WEIGHT);
         hMod1.setValue(1f);
         hMod1.setHeightIn(new HeightInModifierOperation(10f, 80f));
         wChild1.getList().add(hMod1);
@@ -4406,18 +4624,18 @@ public class LayoutSubsystemCoverageTest {
         wChild2.inflate();
         MeasurePass wPass = new MeasurePass();
         colWeights.measure(mPaintContext, 0, 100, 0, 200, wPass);
-        colWeights.computeWrapSize(mPaintContext, 0, 100, 0, 200, true, true, wPass, new Size(0f, 0f));
+        colWeights.computeWrapSize(
+                mPaintContext, 0, 100, 0, 200, true, true, wPass, new Size(0f, 0f));
         colWeights.internalLayoutMeasure(mPaintContext, wPass);
         colWeights.minIntrinsicHeight(mRemoteContext);
 
         // RowLayout positions
-        int[] rowHorizPositions = new int[] {
-            RowLayout.START, RowLayout.CENTER, RowLayout.END,
-            RowLayout.SPACE_BETWEEN, RowLayout.SPACE_EVENLY, RowLayout.SPACE_AROUND
-        };
-        int[] rowVertPositions = new int[] {
-            RowLayout.TOP, RowLayout.CENTER, RowLayout.BOTTOM
-        };
+        int[] rowHorizPositions =
+                new int[] {
+                    RowLayout.START, RowLayout.CENTER, RowLayout.END,
+                    RowLayout.SPACE_BETWEEN, RowLayout.SPACE_EVENLY, RowLayout.SPACE_AROUND
+                };
+        int[] rowVertPositions = new int[] {RowLayout.TOP, RowLayout.CENTER, RowLayout.BOTTOM};
         for (int hp : rowHorizPositions) {
             for (int vp : rowVertPositions) {
                 RowLayout row = new RowLayout(null, 40, 0, 0, 0, 200, 100, hp, vp, 4f);
@@ -4434,7 +4652,9 @@ public class LayoutSubsystemCoverageTest {
             }
         }
         // Row with 1 child for SPACE_BETWEEN
-        RowLayout rowSingle = new RowLayout(null, 43, 0, 0, 0, 200, 100, RowLayout.SPACE_BETWEEN, RowLayout.CENTER, 0f);
+        RowLayout rowSingle =
+                new RowLayout(
+                        null, 43, 0, 0, 0, 200, 100, RowLayout.SPACE_BETWEEN, RowLayout.CENTER, 0f);
         LayoutComponent sr1 = new LayoutComponent(rowSingle, 44, 0, 0, 0, 40, 50);
         rowSingle.getList().add(sr1);
         rowSingle.inflate();
@@ -4444,9 +4664,11 @@ public class LayoutSubsystemCoverageTest {
         rowSingle.internalLayoutMeasure(mPaintContext, rSinglePass);
 
         // Row with weights and constraints
-        RowLayout rowWeights = new RowLayout(null, 45, 0, 0, 0, 200, 100, RowLayout.START, RowLayout.TOP, 0f);
+        RowLayout rowWeights =
+                new RowLayout(null, 45, 0, 0, 0, 200, 100, RowLayout.START, RowLayout.TOP, 0f);
         LayoutComponent rwChild1 = new LayoutComponent(rowWeights, 46, 0, 0, 0, 0, 50);
-        WidthModifierOperation rwMod1 = new WidthModifierOperation(DimensionModifierOperation.Type.WEIGHT);
+        WidthModifierOperation rwMod1 =
+                new WidthModifierOperation(DimensionModifierOperation.Type.WEIGHT);
         rwMod1.setValue(1f);
         rwMod1.setWidthIn(new WidthInModifierOperation(10f, 80f));
         rwChild1.getList().add(rwMod1);
@@ -4458,13 +4680,16 @@ public class LayoutSubsystemCoverageTest {
         rwChild2.inflate();
         MeasurePass rwPass = new MeasurePass();
         rowWeights.measure(mPaintContext, 0, 200, 0, 100, rwPass);
-        rowWeights.computeWrapSize(mPaintContext, 0, 200, 0, 100, true, true, rwPass, new Size(0f, 0f));
+        rowWeights.computeWrapSize(
+                mPaintContext, 0, 200, 0, 100, true, true, rwPass, new Size(0f, 0f));
         rowWeights.internalLayoutMeasure(mPaintContext, rwPass);
         rowWeights.minIntrinsicWidth(mRemoteContext);
 
         // 7. ScrollModifierOperation deep branch coverage
-        ScrollModifierOperation scrollV = new ScrollModifierOperation(0, 0f, Utils.asNan(601), Utils.asNan(602));
-        ScrollModifierOperation scrollH = new ScrollModifierOperation(1, 0f, Utils.asNan(603), Utils.asNan(604));
+        ScrollModifierOperation scrollV =
+                new ScrollModifierOperation(0, 0f, Utils.asNan(601), Utils.asNan(602));
+        ScrollModifierOperation scrollH =
+                new ScrollModifierOperation(1, 0f, Utils.asNan(603), Utils.asNan(604));
         scrollV.setVerticalScrollDimension(100f, 300f);
         scrollH.setHorizontalScrollDimension(100f, 300f);
 
@@ -4490,7 +4715,8 @@ public class LayoutSubsystemCoverageTest {
         scrollH.onTouchUp(mRemoteContext, dummyDoc, scrollHost, 20f, 50f, -5f, 0f);
 
         // Scroll directions
-        for (ScrollableComponent.ScrollDirection dir : ScrollableComponent.ScrollDirection.values()) {
+        for (ScrollableComponent.ScrollDirection dir :
+                ScrollableComponent.ScrollDirection.values()) {
             scrollV.scrollDirection(mRemoteContext, dir);
             scrollH.scrollDirection(mRemoteContext, dir);
         }
@@ -4830,34 +5056,8 @@ public class LayoutSubsystemCoverageTest {
         ctCompVis.minIntrinsicHeight(mRemoteContext);
         CoreText ctNullStr =
                 new CoreText(
-                        null,
-                        524,
-                        -1,
-                        -1,
-                        0,
-                        -1,
-                        16f,
-                        -1f,
-                        -1f,
-                        0,
-                        400f,
-                        -1,
-                        1,
-                        1,
-                        1,
-                        0f,
-                        0f,
-                        1f,
-                        0,
-                        0,
-                        0,
-                        false,
-                        false,
-                        null,
-                        null,
-                        false,
-                        0,
-                        -1);
+                        null, 524, -1, -1, 0, -1, 16f, -1f, -1f, 0, 400f, -1, 1, 1, 1, 0f, 0f, 1f,
+                        0, 0, 0, false, false, null, null, false, 0, -1);
         ctNullStr.paintingComponent(mPaintContext);
 
         // CoreText computeWrapSize multiline ellipsis loop
@@ -4883,15 +5083,14 @@ public class LayoutSubsystemCoverageTest {
                         anyBoolean(),
                         anyBoolean(),
                         anyInt()))
-                .thenAnswer(
-                        inv -> {
-                            int maxL = inv.getArgument(5);
-                            tallLayout.mCurrentMaxLines = maxL;
-                            if (maxL <= 1) {
-                                tallLayout.mHeight = 20f;
-                            }
-                            return tallLayout;
-                        });
+                .thenAnswer(inv -> {
+                    int maxL = inv.getArgument(5);
+                    tallLayout.mCurrentMaxLines = maxL;
+                    if (maxL <= 1) {
+                        tallLayout.mHeight = 20f;
+                    }
+                    return tallLayout;
+                });
         CoreText ctEllipsisLoop =
                 new CoreText(
                         null,
@@ -4964,9 +5163,7 @@ public class LayoutSubsystemCoverageTest {
             tl.updateVariables(mRemoteContext);
             tl.paintingComponent(mPaintContext);
         }
-        TextLayout tlNull =
-                new TextLayout(
-                        null, 610, -1, -1, 0, 16f, 0, 400f, -1, 1, 1, 1);
+        TextLayout tlNull = new TextLayout(null, 610, -1, -1, 0, 16f, 0, 400f, -1, 1, 1, 1);
         tlNull.paintingComponent(mPaintContext);
 
         TextLayout tlCompVis =
@@ -5037,8 +5234,7 @@ public class LayoutSubsystemCoverageTest {
                         1);
         when(mRemoteContext.getText(18)).thenReturn("Wide");
         tlWide.updateVariables(mRemoteContext);
-        tlWide.computeWrapSize(
-                mPaintContext, 0, 30, 0, 40, false, false, tlPass, new Size(0f, 0f));
+        tlWide.computeWrapSize(mPaintContext, 0, 30, 0, 40, false, false, tlPass, new Size(0f, 0f));
         tlWide.paintingComponent(mPaintContext);
 
         // 3. StateLayout branches
@@ -5046,7 +5242,8 @@ public class LayoutSubsystemCoverageTest {
         try {
             emptyState.getLayout(0);
             fail("Expected exception for empty StateLayout");
-        } catch (RuntimeException expected) {}
+        } catch (RuntimeException expected) {
+        }
 
         StateLayout nonLmState = new StateLayout(null, 702, -1, 0f, 0f, 100f, 100f, 0);
         LayoutComponent rawLc = new LayoutComponent(nonLmState, 703, 0, 0, 0, 50, 50);
@@ -5055,21 +5252,22 @@ public class LayoutSubsystemCoverageTest {
         try {
             nonLmState.getLayout(0);
             fail("Expected exception for child not LayoutManager");
-        } catch (RuntimeException expected) {}
+        } catch (RuntimeException expected) {
+        }
 
         try {
             nonLmState.getLayout(99);
             fail("Expected exception for first child not LayoutManager");
-        } catch (RuntimeException expected) {}
+        } catch (RuntimeException expected) {
+        }
 
         StateLayout clickState = new StateLayout(null, 704, -1, 10f, 10f, 100f, 100f, 0);
         BoxLayout clickChild =
-                new BoxLayout(
-                        clickState, 705, 0, 0, 0, 100, 100, BoxLayout.START, BoxLayout.TOP);
+                new BoxLayout(clickState, 705, 0, 0, 0, 100, 100, BoxLayout.START, BoxLayout.TOP);
         clickState.getList().add(clickChild);
         clickState.inflate();
         assertFalse(clickState.onClick(mRemoteContext, mDocument, 5f, 5f));
-        assertTrue(clickState.onClick(mRemoteContext, mDocument, 20f, 20f) || true);
+        clickState.onClick(mRemoteContext, mDocument, 20f, 20f);
 
         StateLayout hideState = new StateLayout(null, 706, -1, 0f, 0f, 100f, 100f, 0);
         BoxLayout pane0 =
@@ -5112,25 +5310,31 @@ public class LayoutSubsystemCoverageTest {
         mState.updateInteger(888, 0);
         StateLayout transState = new StateLayout(null, 720, -1, 0f, 0f, 200f, 200f, 888);
         BoxLayout prevBox =
-                new BoxLayout(
-                        transState, 721, 0, 0, 0, 200, 200, BoxLayout.START, BoxLayout.TOP);
-        prevBox.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 200f);
-        prevBox.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 200f);
+                new BoxLayout(transState, 721, 0, 0, 0, 200, 200, BoxLayout.START, BoxLayout.TOP);
+        prevBox.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 200f);
+        prevBox.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 200f);
         for (int i = 0; i < 20; i++) {
             LayoutComponent c =
                     new LayoutComponent(prevBox, 730 + i, (i == 0 ? 901 : -1), 0, 0, 10, 10);
-            c.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 10f);
-            c.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 10f);
+            c.mWidthModifier =
+                    new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 10f);
+            c.mHeightModifier =
+                    new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 10f);
             prevBox.getChildrenComponents().add(c);
         }
         BoxLayout nextBox =
-                new BoxLayout(
-                        transState, 722, 0, 0, 0, 200, 200, BoxLayout.START, BoxLayout.TOP);
-        nextBox.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 200f);
-        nextBox.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 200f);
+                new BoxLayout(transState, 722, 0, 0, 0, 200, 200, BoxLayout.START, BoxLayout.TOP);
+        nextBox.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 200f);
+        nextBox.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 200f);
         LayoutComponent sharedNext = new LayoutComponent(nextBox, 760, 901, 0, 0, 20, 20);
-        sharedNext.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 20f);
-        sharedNext.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 20f);
+        sharedNext.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 20f);
+        sharedNext.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 20f);
         nextBox.getChildrenComponents().add(sharedNext);
 
         transState.getChildrenComponents().add(prevBox);
@@ -5167,15 +5371,21 @@ public class LayoutSubsystemCoverageTest {
         ColumnLayout colGone =
                 new ColumnLayout(
                         null, 780, 0, 0, 0, 100, 100, ColumnLayout.START, ColumnLayout.TOP, 4f);
-        colGone.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 100f);
-        colGone.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 100f);
+        colGone.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 100f);
+        colGone.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 100f);
         LayoutComponent cGone = new LayoutComponent(colGone, 781, 0, 0, 0, 50, 50);
-        cGone.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
-        cGone.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
+        cGone.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
+        cGone.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
         cGone.setVisibility(Component.Visibility.GONE);
         LayoutComponent cVis = new LayoutComponent(colGone, 782, 0, 0, 0, 50, 50);
-        cVis.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
-        cVis.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
+        cVis.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
+        cVis.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
         colGone.getChildrenComponents().add(cGone);
         colGone.getChildrenComponents().add(cVis);
         MeasurePass colGonePass = new MeasurePass();
@@ -5189,17 +5399,22 @@ public class LayoutSubsystemCoverageTest {
         colGone.maxIntrinsicHeight(mRemoteContext);
 
         RowLayout rowGone =
-                new RowLayout(
-                        null, 790, 0, 0, 0, 100, 100, RowLayout.START, RowLayout.TOP, 4f);
-        rowGone.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 100f);
-        rowGone.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 100f);
+                new RowLayout(null, 790, 0, 0, 0, 100, 100, RowLayout.START, RowLayout.TOP, 4f);
+        rowGone.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 100f);
+        rowGone.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 100f);
         LayoutComponent rGone = new LayoutComponent(rowGone, 791, 0, 0, 0, 50, 50);
-        rGone.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
-        rGone.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
+        rGone.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
+        rGone.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
         rGone.setVisibility(Component.Visibility.GONE);
         LayoutComponent rVis = new LayoutComponent(rowGone, 792, 0, 0, 0, 50, 50);
-        rVis.mWidthModifier = new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
-        rVis.mHeightModifier = new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
+        rVis.mWidthModifier =
+                new WidthModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
+        rVis.mHeightModifier =
+                new HeightModifierOperation(DimensionModifierOperation.Type.EXACT, 50f);
         rowGone.getChildrenComponents().add(rGone);
         rowGone.getChildrenComponents().add(rVis);
         MeasurePass rowGonePass = new MeasurePass();
@@ -5311,7 +5526,8 @@ public class LayoutSubsystemCoverageTest {
         try {
             LoopOperation.read(zeroStepBuf, new ArrayList<>());
             fail("Expected exception for step == 0");
-        } catch (RuntimeException expected) {}
+        } catch (RuntimeException expected) {
+        }
 
         WireBuffer negStepBuf = new WireBuffer();
         LoopOperation.apply(negStepBuf, 1, 0f, -1f, 5f);
@@ -5320,7 +5536,8 @@ public class LayoutSubsystemCoverageTest {
         try {
             LoopOperation.read(negStepBuf, new ArrayList<>());
             fail("Expected exception for negative step with from < until");
-        } catch (RuntimeException expected) {}
+        } catch (RuntimeException expected) {
+        }
 
         WireBuffer validNegStepBuf = new WireBuffer();
         LoopOperation.apply(validNegStepBuf, 1, 5f, -1f, 0f);
@@ -5361,7 +5578,8 @@ public class LayoutSubsystemCoverageTest {
         widthInLit.apply(mRemoteContext);
         assertNotNull(widthInLit.deepToString("  "));
 
-        WidthInModifierOperation widthInVars = new WidthInModifierOperation(Utils.asNan(701), Utils.asNan(702));
+        WidthInModifierOperation widthInVars =
+                new WidthInModifierOperation(Utils.asNan(701), Utils.asNan(702));
         widthInVars.registerListening(mRemoteContext);
         mState.updateFloat(701, 20f);
         mState.updateFloat(702, 80f);
@@ -5405,7 +5623,8 @@ public class LayoutSubsystemCoverageTest {
         avBranch.evaluate(mPaintContext);
 
         // 10. FitBoxLayout priority fix & positioning branches
-        FitBoxLayout fitBoxOriginal = new FitBoxLayout(null, 801, 0, FitBoxLayout.START, FitBoxLayout.TOP);
+        FitBoxLayout fitBoxOriginal =
+                new FitBoxLayout(null, 801, 0, FitBoxLayout.START, FitBoxLayout.TOP);
         fitBoxOriginal.inflate();
         BoxLayout childOrig = new BoxLayout(fitBoxOriginal, 802, -1, 0, 0, 100, 100, 0, 0);
         childOrig.inflate();
@@ -5414,13 +5633,16 @@ public class LayoutSubsystemCoverageTest {
         when(mPaintContext.useFeature(Header.FEATURE_PRIORITY_FIX)).thenReturn(false);
         MeasurePass mpOriginal = new MeasurePass();
         Size szOriginal = new Size(0f, 0f);
-        fitBoxOriginal.computeWrapSize(mPaintContext, 0f, 200f, 0f, 200f, false, false, mpOriginal, szOriginal);
+        fitBoxOriginal.computeWrapSize(
+                mPaintContext, 0f, 200f, 0f, 200f, false, false, mpOriginal, szOriginal);
         fitBoxOriginal.computeSize(mPaintContext, 0f, 200f, 0f, 200f, mpOriginal);
 
-        fitBoxOriginal.computeWrapSize(mPaintContext, 0f, 50f, 0f, 50f, false, false, mpOriginal, szOriginal);
+        fitBoxOriginal.computeWrapSize(
+                mPaintContext, 0f, 50f, 0f, 50f, false, false, mpOriginal, szOriginal);
         fitBoxOriginal.computeSize(mPaintContext, 0f, 50f, 0f, 50f, mpOriginal);
 
-        FitBoxLayout fitBoxPositions = new FitBoxLayout(null, 803, 0, FitBoxLayout.CENTER, FitBoxLayout.CENTER);
+        FitBoxLayout fitBoxPositions =
+                new FitBoxLayout(null, 803, 0, FitBoxLayout.CENTER, FitBoxLayout.CENTER);
         fitBoxPositions.inflate();
         BoxLayout childPos = new BoxLayout(fitBoxPositions, 804, -1, 0, 0, 80, 80, 0, 0);
         childPos.inflate();
@@ -5429,10 +5651,12 @@ public class LayoutSubsystemCoverageTest {
         when(mPaintContext.useFeature(Header.FEATURE_PRIORITY_FIX)).thenReturn(true);
         MeasurePass mpPos = new MeasurePass();
         Size szPos = new Size(0f, 0f);
-        fitBoxPositions.computeWrapSize(mPaintContext, 0f, 200f, 0f, 200f, false, false, mpPos, szPos);
+        fitBoxPositions.computeWrapSize(
+                mPaintContext, 0f, 200f, 0f, 200f, false, false, mpPos, szPos);
         fitBoxPositions.computeSize(mPaintContext, 0f, 200f, 0f, 200f, mpPos);
 
-        FitBoxLayout fitBoxEnd = new FitBoxLayout(null, 805, 0, FitBoxLayout.END, FitBoxLayout.BOTTOM);
+        FitBoxLayout fitBoxEnd =
+                new FitBoxLayout(null, 805, 0, FitBoxLayout.END, FitBoxLayout.BOTTOM);
         fitBoxEnd.inflate();
         BoxLayout childEnd = new BoxLayout(fitBoxEnd, 806, -1, 0, 0, 50, 50, 0, 0);
         childEnd.inflate();
@@ -5448,11 +5672,24 @@ public class LayoutSubsystemCoverageTest {
         int mCurrentMaxLines = 10;
         boolean mHyphen = false;
 
-        @Override public float getWidth() { return mWidth; }
-        @Override public float getHeight() { return mCurrentMaxLines == 1 ? mHeight / 2f : mHeight; }
-        @Override public int getVisibleLineCount() { return Math.min(mLines, mCurrentMaxLines); }
-        @Override public boolean isHyphenatedText() { return mHyphen; }
+        @Override
+        public float getWidth() {
+            return mWidth;
+        }
+
+        @Override
+        public float getHeight() {
+            return mCurrentMaxLines == 1 ? mHeight / 2f : mHeight;
+        }
+
+        @Override
+        public int getVisibleLineCount() {
+            return Math.min(mLines, mCurrentMaxLines);
+        }
+
+        @Override
+        public boolean isHyphenatedText() {
+            return mHyphen;
+        }
     }
 }
-
-

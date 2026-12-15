@@ -3,21 +3,8 @@
 /**
  * generate-gold-overview.mjs
  *
- * Generates gold-overview.json and gold-overview.html covering all 14 RemoteCompose subsystems:
- *   1. Layout Conformance (173 tests)
- *   2. Expression Engine (14 tests)
- *   3. Particle System (8 tests)
- *   4. Wire Protocol & Loom (13 tests)
- *   5. 2D Canvas (7 tests)
- *   6. Clock & Time Simulation (3 tests)
- *   7. Interactivity & Gestures (7 tests)
- *   8. Text Operations (2 tests)
- *   9. Color Theme & Palettes (2 tests)
- *  10. Data Operations (2 tests)
- *  11. Path Operations & Morphing (2 tests)
- *  12. Shader Data & AGSL (2 tests)
- *  13. Semantics & Accessibility (2 tests)
- *  14. Autonomous Scheduling (2 tests)
+ * Generates gold-overview.json and gold-overview.html covering all RemoteCompose subsystems
+ * (including formally verified Lean 4 layout oracles).
  *
  * Preserves Android reference JaCoCo instruction, line, and branch coverage metrics.
  */
@@ -79,7 +66,7 @@ const SUBSYSTEM_CONFIG = {
     color: '#38bdf8',
     bgColor: 'rgba(56, 189, 248, 0.15)',
     borderColor: 'rgba(56, 189, 248, 0.3)',
-    description: 'Declarative component tree measurement, positioning, constraints, modifiers, scrolling, and multi-pass layouts',
+    description: 'Declarative component tree measurement, positioning, constraints, modifiers, scrolling, multi-pass layouts, and Lean 4 compositional layout oracles',
     verification: 'Layout Tree & Bounding Boxes'
   },
   expressions: {
@@ -353,9 +340,35 @@ export function runGenerator(baseDir, outDir = baseDir) {
   const allGoldFiles = [];
   const subsystemStats = {};
 
-  for (const catId of Object.keys(SUBSYSTEM_CONFIG)) {
-    const catConf = SUBSYSTEM_CONFIG[catId];
-    const catDir = join(goldBaseDir, catId);
+  // Gold directories folded into an existing subsystem rather than shown as a separate area.
+  const FOLDED_GOLD_DIRS = {
+    layout: ['layout', 'lean_oracles']
+  };
+  const foldedSourceDirs = new Set(Object.values(FOLDED_GOLD_DIRS).flat());
+
+  const discoveredCats = existsSync(goldBaseDir)
+    ? readdirSync(goldBaseDir)
+        .filter(d => statSync(join(goldBaseDir, d)).isDirectory())
+        .sort()
+    : [];
+  const catIds = [
+    ...Object.keys(SUBSYSTEM_CONFIG),
+    ...discoveredCats.filter(d => !(d in SUBSYSTEM_CONFIG) && !foldedSourceDirs.has(d))
+  ];
+
+  for (const catId of catIds) {
+    const catConf = SUBSYSTEM_CONFIG[catId] || {
+      id: catId,
+      title: catId,
+      shortName: catId,
+      icon: '🧪',
+      color: '#94a3b8',
+      bgColor: 'rgba(148, 163, 184, 0.15)',
+      borderColor: 'rgba(148, 163, 184, 0.3)',
+      description: `Conformance gold files in category ${catId}`,
+      verification: 'Conformance Checks'
+    };
+    const sourceDirs = FOLDED_GOLD_DIRS[catId] || [catId];
     subsystemStats[catId] = {
       id: catId,
       title: catConf.title,
@@ -372,12 +385,18 @@ export function runGenerator(baseDir, outDir = baseDir) {
       description: catConf.description
     };
 
-    if (!existsSync(catDir)) continue;
+    const fileItems = [];
+    for (const srcDirName of sourceDirs) {
+      const catDir = join(goldBaseDir, srcDirName);
+      if (!existsSync(catDir)) continue;
+      for (const entry of readdirSync(catDir).filter(e => e.endsWith('.gold.json')).sort()) {
+        fileItems.push({ srcDirName, entry, filePath: join(catDir, entry) });
+      }
+    }
+    if (fileItems.length === 0) continue;
 
-    const entries = readdirSync(catDir).filter(e => e.endsWith('.gold.json')).sort();
-    for (const entry of entries) {
+    for (const { srcDirName, entry, filePath } of fileItems) {
       const name = entry.replace('.gold.json', '');
-      const filePath = join(catDir, entry);
       let raw = null;
       try {
         raw = JSON.parse(readFileSync(filePath, 'utf8'));
@@ -414,7 +433,29 @@ export function runGenerator(baseDir, outDir = baseDir) {
       // adding a branch here just to be counted.
       const st = checkStats(raw);
 
-      if (catId === 'layout') {
+      if (catId === 'layout' && srcDirName === 'lean_oracles') {
+        const checkCount = st.count('tree', 'float', 'int') || st.count();
+        const vecMatch = (raw.description || '').match(/(\d+)\s+vectors?/i);
+        const vectorCount = vecMatch ? parseInt(vecMatch[1], 10) : null;
+        componentCount = vectorCount || st.widest('tree') || checkCount || 1;
+        const kinds = new Set(['Lean4Oracle', 'CompositionalMeasure']);
+        if (name.includes('anim') || name.includes('presence') || name.includes('lifecycle')) kinds.add('Animation');
+        if (name.includes('vis')) kinds.add('Visibility');
+        if (name.includes('scroll')) kinds.add('Scroll');
+        if (name.includes('flow')) kinds.add('FlowLayout');
+        if (name.includes('collapsible')) kinds.add('CollapsibleLayout');
+        if (name.includes('weight')) kinds.add('Weights');
+        if (name.includes('intrinsic')) kinds.add('IntrinsicSize');
+        if (name.includes('fill_parent')) kinds.add('FillParentMax');
+        if (name.includes('fitbox')) kinds.add('FitBox');
+        if (name.includes('text')) kinds.add('CoreText');
+        if (name.includes('state')) kinds.add('StateLayout');
+        if (name.includes('padding') || name.includes('offset') || name.includes('decorator')) kinds.add('Modifiers');
+        componentKinds = Array.from(kinds);
+        targetDisplay = vectorCount
+          ? `${vectorCount} vectors · ${checkCount} checks`
+          : `${checkCount} checks`;
+      } else if (catId === 'layout') {
         // For a layout test the interesting number is the size of the tree it pins, which is
         // the largest single tree assertion rather than the sum over resize steps.
         if (!componentCount) componentCount = st.widest('tree') || 3;
@@ -571,6 +612,11 @@ export function runGenerator(baseDir, outDir = baseDir) {
         if (st.has('records:component_bindings')) componentKinds.push('ComponentBinding');
         if (name.includes('defaults')) componentKinds.push('SpecDefaults');
         targetDisplay = `${sCount} spec assertions`;
+      } else {
+        const checkCount = st.count();
+        componentCount = st.widest('tree') || checkCount || 1;
+        componentKinds = [catId];
+        targetDisplay = `${checkCount} checks`;
       }
 
       const goldRecord = {
@@ -600,7 +646,7 @@ export function runGenerator(baseDir, outDir = baseDir) {
   }
 
   // Sort tests by category order, then name
-  const catOrder = Object.keys(SUBSYSTEM_CONFIG);
+  const catOrder = catIds;
   allGoldFiles.sort((a, b) => {
     const idxA = catOrder.indexOf(a.category);
     const idxB = catOrder.indexOf(b.category);
@@ -788,7 +834,7 @@ function renderGoldOverviewHtml(data) {
   }).join('');
 
   const goldRowsHtml = data.gold_files.map(gf => {
-    const sub = SUBSYSTEM_CONFIG[gf.category] || SUBSYSTEM_CONFIG.layout;
+    const sub = SUBSYSTEM_CONFIG[gf.category] || data.subsystems[gf.category] || SUBSYSTEM_CONFIG.layout;
     const kindTags = (gf.component_kinds || []).map(k => {
       let cls = 'tag';
       if (k.endsWith('Layout') || k === 'CoreText') cls = 'tag tag-manager';
@@ -919,11 +965,11 @@ function renderGoldOverviewHtml(data) {
       <div class="badge-bar">
         <span class="badge">RemoteCompose Conformance</span>
         <span class="badge" style="color:#10b981; border-color:#059669;">Reference Engine: Android</span>
-        <span class="badge" style="color:#a855f7; border-color:#9333ea;">Subsystems: ${Object.keys(SUBSYSTEM_CONFIG).length}</span>
+        <span class="badge" style="color:#a855f7; border-color:#9333ea;">Subsystems: ${Object.keys(data.subsystems).length}</span>
         <span class="badge" style="color:#f59e0b; border-color:#d97706;">Total Gold Files: ${data.total_gold_files}</span>
       </div>
       <h1>RemoteCompose Conformance — Gold Files & Subsystems Overview</h1>
-      <div class="subtitle">Complete specification gold file catalog, verification types, and reference implementation coverage across all ${Object.keys(SUBSYSTEM_CONFIG).length} RemoteCompose subsystems</div>
+      <div class="subtitle">Complete specification gold file catalog, verification types, and reference implementation coverage across all ${Object.keys(data.subsystems).length} RemoteCompose subsystems</div>
     </header>
 
     <div class="grid">
@@ -934,7 +980,7 @@ function renderGoldOverviewHtml(data) {
       </div>
       <div class="card">
         <div class="card-label">Subsystems Covered</div>
-        <div class="card-val" style="color:#a855f7;">${Object.keys(SUBSYSTEM_CONFIG).length}</div>
+        <div class="card-val" style="color:#a855f7;">${Object.keys(data.subsystems).length}</div>
         <div class="card-sub">Layout, Wire, Shaders, Canvas, Time...</div>
       </div>
       <div class="card">
@@ -957,8 +1003,8 @@ function renderGoldOverviewHtml(data) {
     <div class="notice-box">
       <div class="notice-title">Scope of RemoteCompose Conformance Testing</div>
       <div class="notice-desc">
-        This conformance suite indexes <strong>${data.total_gold_files} gold specification files</strong> spanning all ${Object.keys(SUBSYSTEM_CONFIG).length} RemoteCompose subsystems.
-        Verification includes box coordinate trees, dynamic math expression evaluation, multi-frame particle simulations, binary wire macros, 2D vector drawing commands &amp; text-on-path glyph placement, AGSL/gradient shaders &amp; uniform bindings, clock second-hand sweeps, touch dispatch, text buffer transforms, light/dark themes, dynamic float lists, path morphing, accessibility semantics, autonomous wake/impulse scheduling, conditional branch execution, matrix expression evaluation, and animation specifications.
+        This conformance suite indexes <strong>${data.total_gold_files} gold specification files</strong> spanning all ${Object.keys(data.subsystems).length} RemoteCompose subsystems.
+        Verification includes box coordinate trees, formally verified Lean 4 compositional layout oracle batches (2,100 vectors), dynamic math expression evaluation, multi-frame particle simulations, binary wire macros, 2D vector drawing commands &amp; text-on-path glyph placement, AGSL/gradient shaders &amp; uniform bindings, clock second-hand sweeps, touch dispatch, text buffer transforms, light/dark themes, dynamic float lists, path morphing, accessibility semantics, autonomous wake/impulse scheduling, conditional branch execution, matrix expression evaluation, and animation specifications.
       </div>
     </div>
 
@@ -975,7 +1021,7 @@ ${data.gold_files.filter(gf => gf.suspicious).map(gf =>
       </ul>
     </div>` : ''}
 
-    <!-- 18 Subsystem Breakdown Cards -->
+    <!-- Subsystem Breakdown Cards -->
     <div class="section-title">
       <span>Subsystems &amp; Verification Domains (${Object.keys(data.subsystems).length} Areas)</span>
       <span style="font-size:13px; color:var(--text-muted); font-weight:normal;">Click any subsystem to filter the test catalog below</span>

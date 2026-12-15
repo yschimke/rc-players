@@ -1,0 +1,75 @@
+{
+  "name": "text_anchored_variable_pan",
+  "category": "canvas",
+  "description": "DRAW_TEXT_ANCHOR (133): literal NaN panY must leave baseline y untouched while variable-backed panY IDs resolve from context and shift baseline y across -1/0/+1",
+  "format_version": 2,
+  "profile": "extended",
+  "parameters": {
+    "width": 400,
+    "height": 400
+  },
+  "harness": {
+    "text_metrics": "native"
+  },
+  "timeline": [
+    {
+      "id": "initial",
+      "kind": "paint",
+      "frames": 1,
+      "measure": false
+    }
+  ],
+  "checks": [
+    {
+      "at": "initial",
+      "probe": "records",
+      "expect": [
+        {
+          "y": 200
+        },
+        {},
+        {},
+        {}
+      ],
+      "tolerance": 0.01,
+      "channel": "anchor_runs"
+    },
+    {
+      "at": "initial",
+      "probe": "ops",
+      "expect": [
+        "DrawTextAnchored"
+      ],
+      "channel": "present"
+    },
+    {
+      "at": "initial",
+      "probe": "relation",
+      "expect": [
+        {
+          "kind": "strictly_increasing",
+          "axis": "y",
+          "runs": [
+            1,
+            2,
+            3
+          ],
+          "why": "variable-backed panY -1/0/+1 moves the baseline down"
+        },
+        {
+          "kind": "equal_gaps",
+          "axis": "y",
+          "runs": [
+            1,
+            2,
+            3
+          ],
+          "why": "each variable-backed panY step is exactly half the text height"
+        }
+      ],
+      "tolerance": 0.01,
+      "channel": "anchor_runs"
+    }
+  ],
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAMABQAEAAABkAAGAAQAAAGQAA4ABAAAAgFQAAAAMr+AAABQAAAAMwAAAABQAAAAND+AAADI/////s3////9/////xAAAAABP4AAAEMAAAABP4AAAMn////8KAAAAAUAAAAE/zi9+AAAAAgAAAABQcAAAGYAAAAqAAAABkFuY2hvcoUAAAAqQ0gAAENIAAAAAAAAf8AAAAAAAACFAAAAKkNIAABDSAAAAAAAAP+AADIAAAAAhQAAACpDSAAAQ0gAAAAAAAD/gAAzAAAAAIUAAAAqQ0gAAENIAAAAAAAA/4AANAAAAADW1tY="
+}
