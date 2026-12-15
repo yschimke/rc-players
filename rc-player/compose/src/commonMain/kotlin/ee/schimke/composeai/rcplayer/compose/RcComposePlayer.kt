@@ -6479,8 +6479,10 @@ private class RcDrawTargetState(
       offscreen += Offscreen(target, canvas, size, clipped = true)
       return
     }
-    val source =
-      requireNotNull(images[bitmapId]) { "DrawToBitmap references missing bitmap $bitmapId" }
+    // A bitmap id the document never defined has no pixels to back a canvas. The AndroidX player
+    // redirects only when the id resolves to a bitmap, so the stream keeps drawing to the target it
+    // was already on rather than failing the document.
+    val source = images[bitmapId] ?: return
     val canvas = offscreenTargets.canvasFor(bitmapId, source, images)
     val size = Size(source.width.toFloat(), source.height.toFloat())
     if (byComponent) offscreen += Offscreen(target, canvas, size, clipped = false)
@@ -8144,12 +8146,15 @@ internal fun tweenPathData(
   require(first.words.size >= second.words.size) {
     "Path $path1Id has fewer words than path $path2Id"
   }
-  val commandIndexes = pathCommandIndexes(first.words)
+  // AndroidPaintContext.getPathArray: word by word over the second path, keeping the first path's
+  // word wherever either side is a NaN marker (a command, padding) and interpolating the rest. It
+  // does not walk the command structure, so a path whose words are not well-formed commands still
+  // tweens; only drawing it has to make sense of them.
   val words =
     List(second.words.size) { index ->
       val firstWord = first.words[index]
       val secondWord = second.words[index]
-      if (index in commandIndexes) {
+      if (firstWord.isPathMarker() || secondWord.isPathMarker()) {
         firstWord
       } else {
         val start = state.resolve(firstWord)
@@ -8160,24 +8165,18 @@ internal fun tweenPathData(
   return RcPathData(outId, words)
 }
 
-private fun pathCommandIndexes(words: List<RcFloatWord>): Set<Int> {
-  val indexes = mutableSetOf<Int>()
-  var index = 0
-  while (index < words.size) {
-    indexes += index
-    when (words[index].referencedId) {
-      RcPathCommands.MOVE -> index += 3
-      RcPathCommands.LINE -> index += 5
-      RcPathCommands.QUADRATIC -> index += 7
-      RcPathCommands.CONIC -> index += 8
-      RcPathCommands.CUBIC -> index += 9
-      RcPathCommands.CLOSE,
-      RcPathCommands.DONE -> index += 1
-      else -> error("Path command at word $index is invalid")
-    }
-  }
-  return indexes
+/**
+ * Whether a path word stays NaN once AndroidX's `PathData.updateVariables` has resolved the path: a
+ * NaN that `Utils.isVariable` does not count as a variable. Ids 10 to 40 (the path commands among
+ * them) and id 0 are markers; every other NaN is a variable whose value replaces it.
+ */
+private fun RcFloatWord.isPathMarker(): Boolean {
+  val id = referencedId ?: return false
+  return id == 0 || id in 10..40
 }
+
+/** AndroidX `Utils.idFromNan`: the low 22 bits, read whether or not the word is a NaN. */
+private fun RcFloatWord.pathCommand(): Int = bits and 0x003fffff
 
 private fun trimPath(path: Path, start: Float, stop: Float): Path {
   if (start <= 0f && stop >= 1f) return path
@@ -8243,8 +8242,13 @@ private fun DrawScope.drawRcPath(path: Path, paint: RcPaintState) {
   }
 }
 
+/**
+ * The path [id] names, or an empty one when the document never defined it: AndroidPaintContext's
+ * `getPath` hands back a fresh `Path` when there is no path data, so a `DrawPath` draws nothing, a
+ * `ClipPath` clips everything away and a `MatrixFromPath` measures a zero-length path.
+ */
 private fun pathForId(id: Int, state: RcPlayerState, computedPaths: Map<Int, Path>): Path =
-  computedPaths[id] ?: state.path(id)?.let { buildPath(it, state) } ?: error("Missing path $id")
+  computedPaths[id] ?: state.path(id)?.let { buildPath(it, state) } ?: Path()
 
 /** Convert AndroidX's padded float-word path encoding without canonicalising command NaNs. */
 private fun buildPath(data: RcPathData, state: RcPlayerState): Path {
@@ -8267,10 +8271,9 @@ private fun buildPath(data: RcPathData, state: RcPlayerState): Path {
     index += 2
   }
   while (index < data.words.size) {
-    val command =
-      data.words[index++].referencedId
-        ?: error("PathData ${data.id} command at word ${index - 1} is not NaN-encoded")
-    when (command) {
+    // AndroidX reads the command with `idFromNan` alone, so a word that is not a NaN still names a
+    // command by its low bits.
+    when (data.words[index++].pathCommand()) {
       RcPathCommands.MOVE -> {
         lastX = argument()
         lastY = argument()
@@ -8318,7 +8321,9 @@ private fun buildPath(data: RcPathData, state: RcPlayerState): Path {
         lastY = contourY
       }
       RcPathCommands.DONE -> return path
-      else -> error("PathData ${data.id} has unknown command $command")
+      // AndroidX's `FloatsToPath.genPath` logs an odd command and never moves past it, so nothing
+      // after it reaches the path. Keep what came before, as the GPUI player does.
+      else -> return path
     }
   }
   return path
