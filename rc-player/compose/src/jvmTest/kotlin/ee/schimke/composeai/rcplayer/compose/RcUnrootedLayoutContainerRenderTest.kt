@@ -5,12 +5,15 @@ import androidx.compose.ui.unit.Density
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClipRectModifier
+import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
@@ -23,6 +26,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcTouchUpModifier
 import ee.schimke.composeai.rcplayer.protocol.RcTransform2
 import ee.schimke.composeai.rcplayer.protocol.RcValueFloatChangeAction
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
+import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -169,6 +173,53 @@ class RcUnrootedLayoutContainerRenderTest {
       )
     assertNotEquals(0, bitmap.getColor(10, 10))
     assertEquals(0, bitmap.getColor(60, 60))
+  }
+
+  /**
+   * `LayoutComponent.inflate()` sizes a component from its own modifiers, and
+   * `internalPaintingComponent` lays its decorators out to that size as it paints: a rootless 50 x
+   * 50 canvas clips to 50 x 50, not to nothing.
+   */
+  @Test
+  fun anUnrootedComponentClipsToItsModifierDefinedSize() {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val bitmap =
+      render(
+        listOf(
+          RcCanvasLayout(5, -1),
+          RcWidthModifier(RcDimensionType.EXACT, lit(50f)),
+          RcHeightModifier(RcDimensionType.EXACT, lit(50f)),
+          RcClipRectModifier,
+          RcNoArg(RcOpcodes.CANVAS_OPERATIONS),
+          rect(10f, 10f, 90f, 90f),
+          end,
+          end,
+        ),
+      )
+    assertNotEquals(0, bitmap.getColor(20, 20))
+    assertEquals(0, bitmap.getColor(70, 70))
+  }
+
+  /** `ComponentModifiers.paint` applies an offset, which translates what the component draws. */
+  @Test
+  fun anUnrootedComponentAppliesItsOffset() {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val bitmap =
+      render(
+        listOf(
+          RcCanvasLayout(5, -1),
+          RcOffsetModifier(lit(50f), lit(0f)),
+          RcNoArg(RcOpcodes.CANVAS_OPERATIONS),
+          rect(0f, 0f, 20f, 20f),
+          end,
+          end,
+          // The offset stays inside the component.
+          rect(0f, 60f, 20f, 80f),
+        ),
+      )
+    assertEquals(0, bitmap.getColor(10, 10))
+    assertNotEquals(0, bitmap.getColor(60, 10))
+    assertNotEquals(0, bitmap.getColor(10, 70))
   }
 
   private fun lit(value: Float) = RcFloatWord.literal(value)
