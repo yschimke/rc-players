@@ -3,6 +3,7 @@ package ee.schimke.composeai.rcplayer.compose
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
@@ -208,6 +209,20 @@ public var SemanticsPropertyReceiver.rcContentInset: Offset by RcContentInsetKey
 
 /** Sets [RcScrollOffsetKey]. */
 public var SemanticsPropertyReceiver.rcScrollOffset: Offset by RcScrollOffsetKey
+
+/**
+ * Where this component's click and touch handlers take presses, in the component's own coordinates.
+ *
+ * The handlers sit at their wire position in the modifier chain, as a Compose `clickable` does, so
+ * a padding written before them is outside what they can be pressed in, and an offset written
+ * before them moves it. The component's semantics node keeps its outer box under inspection, which
+ * is what the tree reports, so a reader that asks whether a press lands on a handler reads this
+ * instead of the node's bounds. Published only when it differs from them.
+ */
+public val RcPressBoundsKey: SemanticsPropertyKey<Rect> = SemanticsPropertyKey("RcPressBounds")
+
+/** Sets [RcPressBoundsKey]. */
+public var SemanticsPropertyReceiver.rcPressBounds: Rect by RcPressBoundsKey
 
 /**
  * Marks a click action that only accessibility services can trigger.

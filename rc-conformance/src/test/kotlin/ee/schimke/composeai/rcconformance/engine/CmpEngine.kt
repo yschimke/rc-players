@@ -11,6 +11,7 @@ import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -48,6 +49,7 @@ import ee.schimke.composeai.rcplayer.compose.RcContentInsetKey
 import ee.schimke.composeai.rcplayer.compose.RcDocumentStateKey
 import ee.schimke.composeai.rcplayer.compose.RcDrawObserver
 import ee.schimke.composeai.rcplayer.compose.RcPlayerTheme
+import ee.schimke.composeai.rcplayer.compose.RcPressBoundsKey
 import ee.schimke.composeai.rcplayer.compose.RcScrollOffsetKey
 import ee.schimke.composeai.rcplayer.compose.RcTextRun
 import ee.schimke.composeai.rcplayer.protocol.RcAccessibilitySemantics
@@ -584,8 +586,13 @@ private class CmpSession(
       action in node.config &&
         !(action == SemanticsActions.OnClick &&
           node.config.getOrElseNullable(RcAccessibilityOnlyClickKey) { false } == true)
+    // The handlers' own box where the player publishes one: a padding written before them is
+    // outside it, though inside the component's node (`RcPressBoundsKey`).
+    fun pressBounds(node: SemanticsNode): Rect =
+      node.config.getOrElseNullable(RcPressBoundsKey) { null }?.translate(node.positionInRoot)
+        ?: node.boundsInRoot
     fun hit(node: SemanticsNode): Boolean =
-      (node.layoutInfo.isPlaced && handles(node) && node.boundsInRoot.contains(point)) ||
+      (node.layoutInfo.isPlaced && handles(node) && pressBounds(node).contains(point)) ||
         node.children.any(::hit)
     return semanticsRoot()?.let(::hit) ?: false
   }
