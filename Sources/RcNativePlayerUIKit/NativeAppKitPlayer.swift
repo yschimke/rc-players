@@ -3012,9 +3012,12 @@ private final class NativeMacComponentView: NSView, NSGestureRecognizerDelegate,
   ///     position takes back out, as `layoutTree` does: `POS_X`/`POS_Y` publish what the layout
   ///     manager assigned, and padding and offset are modifier translation.
   ///   - root: the view whose coordinates `POS_ROOT_X`/`POS_ROOT_Y` are in; the top component.
+  ///   - parentShift: a moving container marquee's slide, which it adds to its children's frames
+  ///     but the reference applies at paint time, so `POS_X` takes it back out as `layoutTree` does.
   func collectMeasuredSizes(
     of wanted: Set<Int>, into result: inout [Int: NativeSwiftMeasuredSize],
-    inherited: CGSize? = nil, parentPadding: MacInsets = .zero, root: NSView? = nil
+    inherited: CGSize? = nil, parentPadding: MacInsets = .zero, root: NSView? = nil,
+    parentShift: CGFloat = 0
   ) {
     let root = root ?? self
     let measurable = bounds.size == .zero ? inherited : bounds.size
@@ -3024,16 +3027,18 @@ private final class NativeMacComponentView: NSView, NSGestureRecognizerDelegate,
         width: Float(measurable.width), height: Float(measurable.height),
         scroll: scrollMeasurement,
         position: NativeSwiftPoint(
-          x: Float(frame.origin.x - parentPadding.left - CGFloat(node.offsetX)),
+          x: Float(frame.origin.x - parentPadding.left - CGFloat(node.offsetX) - parentShift),
           y: Float(frame.origin.y - parentPadding.top - CGFloat(node.offsetY))),
         rootPosition: NativeSwiftPoint(x: Float(rootOrigin.x), y: Float(rootOrigin.y)))
     }
     // A structural wrapper carries no padding of its own; its children sit against the nearest
     // named ancestor's, as the tree dump reads them.
     let padding = node.componentKind.isEmpty ? parentPadding : insets
+    let shift = node.marquee != nil && node.kind != .text ? marqueeOffset : 0
     for child in componentChildren {
       child.collectMeasuredSizes(
-        of: wanted, into: &result, inherited: measurable, parentPadding: padding, root: root)
+        of: wanted, into: &result, inherited: measurable, parentPadding: padding, root: root,
+        parentShift: shift)
     }
   }
 
