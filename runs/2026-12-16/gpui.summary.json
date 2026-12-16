@@ -8,13 +8,13 @@
   "gold_count": 413
  },
  "summary": {
-  "passed": 400,
-  "failed": 13,
+  "passed": 405,
+  "failed": 8,
   "errored": 0,
   "skipped": 0,
   "suspicious": 0,
   "checks_total": 4849,
-  "checks_failed": 27,
+  "checks_failed": 19,
   "advisory_total": 587,
   "advisory_failed": 226
  },
@@ -199,16 +199,12 @@
    "name": "canvas_draw_primitives",
    "category": "canvas",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "raster": 1
-   },
-   "raster_failures": [
-    "initial"
-   ]
+   "checks_failed": 0,
+   "diffs_by_probe": {},
+   "raster_failures": []
   },
   {
    "name": "canvas_draw_text_run_and_content",
@@ -282,31 +278,26 @@
    "name": "text_on_path_glyph_placement",
    "category": "canvas",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 4,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "raster": 1
-   },
-   "raster_failures": [
-    "initial"
-   ]
+   "checks_failed": 0,
+   "diffs_by_probe": {},
+   "raster_failures": []
   },
   {
    "name": "clock_analog_hands",
    "category": "clock",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 8,
-   "checks_failed": 1,
+   "checks_failed": 0,
    "diffs_by_probe": {
-    "raster": 2
+    "raster": 1
    },
    "raster_failures": [
-    "initial",
-    "snap_1"
+    "initial"
    ]
   },
   {
@@ -1112,13 +1103,12 @@
    "name": "animation_state_3_states",
    "category": "layout",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 4,
+   "checks_failed": 0,
    "diffs_by_probe": {
-    "raster": 3,
-    "tree": 16
+    "raster": 3
    },
    "raster_failures": [
     "frame_0",
@@ -4145,13 +4135,11 @@
    "name": "lean_state_transition_multi",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 802,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 190
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {

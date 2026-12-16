@@ -2,15 +2,15 @@
 
 Every player in this repository, scored against the AndroidX RemoteCompose conformance corpus. The corpus comes from an unmerged AOSP Gerrit change and is held on `vendor/androidx-rc-conformance`; it is deliberately not in the main line.
 
-Measured at `a91eb127ce3668605d9013d859cc843a75ec2dfc` on `main`.
+Measured at `c18f24148c6741eb0304f012339e50ac51ffaf2b` on `main`.
 
 ## Lanes
 
 | lane | core golds | pass rate | extended | raster disagreements | errored |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `cmp` | 338 / 403 | 83.9% | 10 / 10 | 148 | 2 |
-| `native-appkit` | 339 / 403 | 84.1% | 9 / 10 | 214 | 0 |
-| `gpui` | 390 / 403 | 96.8% | 10 / 10 | 229 | 0 |
+| `native-appkit` | 352 / 403 | 87.3% | 10 / 10 | 214 | 0 |
+| `gpui` | 395 / 403 | 98.0% | 10 / 10 | 226 | 0 |
 | `typescript` | 352 / 353 | 99.7% | 8 / 8 | 174 | 0 |
 
 ## Where the subject lane stands alone
