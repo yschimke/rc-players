@@ -2,13 +2,13 @@
 
 Every player in this repository, scored against the AndroidX RemoteCompose conformance corpus. The corpus comes from an unmerged AOSP Gerrit change and is held on `vendor/androidx-rc-conformance`; it is deliberately not in the main line.
 
-Measured at `79d651f7ad162b758c6e7d07de8b37a587346b0f` on `main`.
+Measured at `a91eb127ce3668605d9013d859cc843a75ec2dfc` on `main`.
 
 ## Lanes
 
 | lane | core golds | pass rate | extended | raster disagreements | errored |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cmp` | 333 / 403 | 82.6% | 10 / 10 | 148 | 2 |
+| `cmp` | 338 / 403 | 83.9% | 10 / 10 | 148 | 2 |
 | `native-appkit` | 339 / 403 | 84.1% | 9 / 10 | 214 | 0 |
 | `gpui` | 390 / 403 | 96.8% | 10 / 10 | 229 | 0 |
 | `typescript` | 352 / 353 | 99.7% | 8 / 8 | 174 | 0 |
@@ -79,7 +79,7 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 
 | subsystem |  | passed | pass rate |
 | --- | --- | ---: | ---: |
-| lean_oracles | `████················` | 10 / 45 | 22.2% |
+| lean_oracles | `███████·············` | 15 / 45 | 33.3% |
 | layout | `██████████████████··` | 165 / 183 | 90.2% |
 | particles | `····················` | 0 / 10 | 0.0% |
 | canvas | `█████████████████···` | 11 / 13 | 84.6% |
@@ -105,11 +105,11 @@ Counted as **diffs**, not checks: one `particles` check compares a whole emitter
 
 | probe | diffs | of which the lane cannot observe |
 | --- | ---: | ---: |
-| `tree` | 16363 | — |
-| `float` | 1881 | — |
+| `tree` | 7518 | — |
+| `float` | 1405 | — |
 | `particles` | 780 | — |
 | `raster` | 148 | — |
-| `int` | 85 | — |
+| `int` | 28 | — |
 | `ops:present` | 11 | — |
 | `ops:total_glyphs` | 1 | — |
 | `records:glyph_runs` | 1 | — |
