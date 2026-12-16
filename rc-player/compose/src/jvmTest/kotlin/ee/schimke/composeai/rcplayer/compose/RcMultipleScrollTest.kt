@@ -124,6 +124,43 @@ class RcMultipleScrollTest {
       assertEquals(SIZE.toInt() / 2, box.size.width)
     }
 
+  /**
+   * `verticalScroll -> height(20) -> verticalScroll` in the 40px scene: the outer scroll's viewport
+   * is the scene's 40px, and the exact height bounds the inner scroll again, so it sets a 20px
+   * viewport for what is inside it and a `fillParentMaxHeight(0.5)` child is 10px. A scroll sets
+   * the viewport on its axis exactly when its incoming maximum there is bounded, as AndroidX's
+   * compositional measure does.
+   *
+   * The box's own height is left to wrap: written as an exact 40 it would also fix the minimum,
+   * which a scroll keeps (AndroidX's `KIND_SCROLL` and Compose's `verticalScroll` lift only the
+   * maximum), and the inner `height(20)` would then come out at 40 in both.
+   */
+  @Test
+  fun aScrollBoundedAgainSetsTheViewportInsideIt() =
+    runSkikoComposeUiTest(size = Size(SIZE, SIZE), density = Density(1f)) {
+      setContent {
+        CompositionLocalProvider(LocalRcInspection provides true) {
+          RcComposePlayer(
+            document(
+              RcScrollModifier.VERTICAL,
+              RcScrollModifier.VERTICAL,
+              childHeight =
+                RcHeightModifier(RcDimensionType.FILL_PARENT_MAX_HEIGHT, RcFloatWord.literal(0.5f)),
+              height = RcHeightModifier(RcDimensionType.WRAP, RcFloatWord.literal(0f)),
+              betweenScrolls =
+                listOf(RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(SIZE / 2))),
+            ),
+            Modifier.fillMaxSize(),
+          )
+        }
+      }
+      waitForIdle()
+      val child =
+        onNode(SemanticsMatcher.expectValue(RcComponentIdKey, CHILD_ID), useUnmergedTree = true)
+          .fetchSemanticsNode()
+      assertEquals(SIZE.toInt() / 4, child.size.height)
+    }
+
   private fun SkikoComposeUiTest.drag(by: Offset) {
     onRoot().performTouchInput {
       val slop = viewConfiguration.touchSlop
@@ -150,6 +187,7 @@ class RcMultipleScrollTest {
     childHeight: RcHeightModifier =
       RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(CONTENT)),
     width: RcWidthModifier = RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(SIZE)),
+    height: RcHeightModifier = RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(SIZE)),
     betweenScrolls: List<RcOperation> = emptyList(),
   ): RcDocument {
     val end = RcNoArg(RcOpcodes.CONTAINER_END)
@@ -173,7 +211,7 @@ class RcMultipleScrollTest {
         RcLayoutContent(2),
         RcBoxLayout(3, 30, 1, 1),
         width,
-        RcHeightModifier(RcDimensionType.EXACT, exact(SIZE)),
+        height,
         scroll(outer),
         end,
       ) +

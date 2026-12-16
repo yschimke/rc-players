@@ -148,6 +148,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -4048,54 +4049,51 @@ private fun Modifier.applyComponentModifiers(
   // dimension of each axis only.
   val compositional = state.document.header.compositionalMeasure
   // The viewport a `fillParentMax*` reads (measure version 5): the one the nearest scroll above
-  // set, less the paddings applied since, or this component's own once its scroll on that axis is
-  // applied. Tracked per axis, as AndroidX's `CompositionalMeasurePolicy` tracks `vpW` and `vpH`:
-  // in
-  // `verticalScroll -> fillParentMaxWidth -> horizontalScroll` the fill reads the width above, not
-  // the one the horizontal scroll inside it measures (which would halve again on every measure).
+  // set, less the paddings applied since. Kept per chain position, as AndroidX's
+  // `CompositionalMeasurePolicy` passes `vpW` and `vpH` down the chain: each scroll has a viewport
+  // of
+  // its own, which sets its axis to the incoming maximum when that is bounded and otherwise keeps
+  // the one before it, and keeps the one before it on the other axis. A scroll's viewport is
+  // written only in its own measure, before anything that reads it, so no two writers alternate and
+  // no reader measures what it depends on: `verticalScroll -> fillParentMaxWidth ->
+  // horizontalScroll` reads the width above, and `height(40) -> verticalScroll -> height(20) ->
+  // verticalScroll` gives what is inside the 20px. The component's last scroll's viewport is the
+  // one its children read.
   val viewportLocal = if (compositional) LocalRcViewport.current else null
   val ownViewport = viewportLocal?.takeIf { it.modifiers === modifiers }
-  var widthViewport = if (ownViewport != null) ownViewport.parent else viewportLocal
-  var heightViewport = widthViewport
+  val scrollViewports =
+    if (ownViewport == null) emptyList()
+    else
+      remember(ownViewport, modifiers.scrolls.size) {
+        List(modifiers.scrolls.size) { index ->
+          if (index == modifiers.scrolls.lastIndex) ownViewport
+          else RcViewport(modifiers, ownViewport.parent)
+        }
+      }
+  var chainViewport = if (ownViewport != null) ownViewport.parent else viewportLocal
   var viewportPaddingWidth = 0f
   var viewportPaddingHeight = 0f
   fun Modifier.applyViewport(index: Int): Modifier {
-    val own = ownViewport ?: return this
-    fun RcScrollBlock.isVertical() = operation.direction == RcScrollModifier.VERTICAL
-    val vertical = modifiers.scrolls[index].isVertical()
-    // Each axis has one writer, so two scrolls never overwrite each other's value on every measure
-    // (the layout would then never settle): the outermost scroll on an axis sets it, as AndroidX's
-    // compositional measure takes the viewport from the first scroll on an axis that is still
-    // bounded; and the component's first scroll gives an axis none of them scroll the viewport
-    // above.
-    val outermost = modifiers.scrolls.indexOfFirst { it.isVertical() == vertical } == index
-    val first = index == 0
-    val above = ownViewport.parent
-    val scrollsVertically = modifiers.scrolls.any { it.isVertical() }
-    val scrollsHorizontally = modifiers.scrolls.any { !it.isVertical() }
-    if (outermost) {
-      if (vertical) {
-        heightViewport = own
-        viewportPaddingHeight = 0f
-      } else {
-        widthViewport = own
-        viewportPaddingWidth = 0f
-      }
-    } else if (!first) {
-      return this
-    }
+    val own = scrollViewports.getOrNull(index) ?: return this
+    val vertical = modifiers.scrolls[index].operation.direction == RcScrollModifier.VERTICAL
+    val before = chainViewport
+    val paddingWidth = viewportPaddingWidth
+    val paddingHeight = viewportPaddingHeight
+    chainViewport = own
+    viewportPaddingWidth = 0f
+    viewportPaddingHeight = 0f
+    fun kept(value: Int?, padding: Float): Int =
+      if (value == null || value < 0) -1 else (value - padding).roundHalfUpToInt().coerceAtLeast(0)
     return layout { measurable, constraints ->
-      if (outermost && !vertical) {
-        own.width = if (constraints.hasBoundedWidth) constraints.maxWidth else above?.width ?: -1
-      } else if (first && !scrollsHorizontally) {
-        own.width = above?.width ?: -1
-      }
-      if (outermost && vertical) {
-        own.height =
-          if (constraints.hasBoundedHeight) constraints.maxHeight else above?.height ?: -1
-      } else if (first && !scrollsVertically) {
-        own.height = above?.height ?: -1
-      }
+      own.set(
+        this,
+        width =
+          if (!vertical && constraints.hasBoundedWidth) constraints.maxWidth
+          else kept(before?.width(this), paddingWidth),
+        height =
+          if (vertical && constraints.hasBoundedHeight) constraints.maxHeight
+          else kept(before?.height(this), paddingHeight),
+      )
       val placeable = measurable.measure(constraints)
       layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
@@ -4313,7 +4311,7 @@ private fun Modifier.applyComponentModifiers(
               result.rcFillParentMax(
                 horizontal = true,
                 state.fillFraction(operation.value),
-                widthViewport,
+                chainViewport,
                 viewportPaddingWidth,
               )
             } else if (compositional && operation.type == RcDimensionType.INTRINSIC_MIN) {
@@ -4332,7 +4330,7 @@ private fun Modifier.applyComponentModifiers(
               result.rcFillParentMax(
                 horizontal = false,
                 state.fillFraction(operation.value),
-                heightViewport,
+                chainViewport,
                 viewportPaddingHeight,
               )
             } else if (compositional && operation.type == RcDimensionType.INTRINSIC_MIN) {
@@ -6014,8 +6012,28 @@ private class RcContentInsetProbe(val modifiers: RcLayoutModifiers) {
 private class RcViewport(val modifiers: RcLayoutModifiers, val parent: RcViewport?) {
   // Snapshot state: a `fillParentMax*` below reads it in its measure, and its own constraints do
   // not change when the viewport does (the scrolled axis stays unbounded), so it has to be told.
-  var width: Int by mutableIntStateOf(-1)
-  var height: Int by mutableIntStateOf(-1)
+  // One value per layout pass: under a layout animation the lookahead and the approach pass measure
+  // at different sizes, and a value both wrote would invalidate the other pass's readers forever.
+  private val approachWidth = mutableIntStateOf(-1)
+  private val approachHeight = mutableIntStateOf(-1)
+  private val lookaheadWidth = mutableIntStateOf(-1)
+  private val lookaheadHeight = mutableIntStateOf(-1)
+
+  fun width(scope: IntrinsicMeasureScope): Int =
+    (if (scope.isLookingAhead) lookaheadWidth else approachWidth).intValue
+
+  fun height(scope: IntrinsicMeasureScope): Int =
+    (if (scope.isLookingAhead) lookaheadHeight else approachHeight).intValue
+
+  fun set(scope: IntrinsicMeasureScope, width: Int, height: Int) {
+    if (scope.isLookingAhead) {
+      lookaheadWidth.intValue = width
+      lookaheadHeight.intValue = height
+    } else {
+      approachWidth.intValue = width
+      approachHeight.intValue = height
+    }
+  }
 }
 
 private val LocalRcViewport = compositionLocalOf<RcViewport?> { null }
@@ -6074,7 +6092,7 @@ private fun Modifier.rcFillParentMax(
   padding: Float,
 ): Modifier = layout { measurable, constraints ->
   val f = if (fraction < 1f) (if (fraction > 0f) fraction else 0f) else 1f
-  val raw = viewport?.let { if (horizontal) it.width else it.height } ?: -1
+  val raw = viewport?.let { if (horizontal) it.width(this) else it.height(this) } ?: -1
   val maximum = if (horizontal) constraints.maxWidth else constraints.maxHeight
   val basis =
     when {
