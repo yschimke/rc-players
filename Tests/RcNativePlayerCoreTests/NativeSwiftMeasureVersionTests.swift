@@ -62,4 +62,22 @@ struct NativeSwiftMeasureVersionTests {
     // The collapsed fields earlier versions read are unchanged: the first width wins.
     #expect(box.widthValue == 50)
   }
+
+  /// `fillMaxWidth()` writes its fraction as a NaN with no id (`Utils.isNanId` is false), which
+  /// AndroidX's `clampFillFraction` reads as the whole axis — not as a read of variable 0.
+  @Test func aFillWithAnUnsetFractionTakesTheWholeAxis() throws {
+    let writer = Writer()
+    writer.header(width: 400, height: 400)
+    writer.u8(Op.layoutRoot).int(1)
+    writer.u8(Op.layoutBox).int(5).int(-1).int(1).int(1)
+    writer.u8(Op.modifierWidth).int(NativeSwiftDimensionType.fill)
+      .float(Float.nan)
+    writer.u8(Op.layoutContent).int(-1).u8(Op.containerEnd)
+    writer.u8(Op.containerEnd).u8(Op.containerEnd)
+
+    #expect(
+      try Self.box(writer).layoutModifiers == [
+        .dimension(horizontal: true, type: NativeSwiftDimensionType.fill, value: 1)
+      ])
+  }
 }

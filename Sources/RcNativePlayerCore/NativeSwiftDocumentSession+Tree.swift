@@ -314,6 +314,11 @@ extension NativeSwiftDocumentSession {
     _ modifier: ParsedLayoutModifier, values: [Int: Float]
   ) -> NativeSwiftLayoutModifier {
     func finite(_ word: UInt32, otherwise fallback: Float) -> Float {
+      // `Utils.isNanId`: a NaN whose payload is id 0 references nothing — it is the modifier's own
+      // "unset" NaN (a plain `fillMaxWidth()` writes one), not a read of variable 0.
+      if Float(bitPattern: word).isNaN, NativeSwiftFloatExpression.referenceID(word) == 0 {
+        return fallback
+      }
       let value = NativeSwiftFloatExpression.resolve(word, values: values)
       return value.isFinite ? value : fallback
     }
