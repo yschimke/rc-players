@@ -1,0 +1,35 @@
+name: Diag Swift macOS crash
+on:
+  push:
+    branches: [agent/swift-macos-test-crash-diag]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode-26
+      - name: Build tests
+        env:
+          RC_COMPOSE_PLAYER_NATIVE_ONLY: 1
+        run: swift build --build-tests
+      - name: UIKit tests serially
+        env:
+          RC_COMPOSE_PLAYER_NATIVE_ONLY: 1
+          SWIFT_BACKTRACE: enable=yes,interactive=no,limit=200,top=40
+        run: swift test --skip-build --no-parallel --filter RcNativePlayerUIKitTests 2>&1 | tail -n 400
+      - name: Whole suite serially
+        if: always()
+        env:
+          RC_COMPOSE_PLAYER_NATIVE_ONLY: 1
+          SWIFT_BACKTRACE: enable=yes,interactive=no,limit=200,top=40
+        run: swift test --skip-build --no-parallel --skip NativeSwiftFuzzTests 2>&1 | tail -n 400
+      - name: Crash reports
+        if: always()
+        run: |
+          ls -la ~/Library/Logs/DiagnosticReports/ || true
+          for f in ~/Library/Logs/DiagnosticReports/*swiftpm* ~/Library/Logs/DiagnosticReports/*xctest* ; do [ -f "$f" ] && head -c 60000 "$f"; done || true
