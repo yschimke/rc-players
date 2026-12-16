@@ -140,6 +140,18 @@ impl LayoutHost for GpuiLayoutHost<'_> {
         text_element_for(props, None, self.snap).max_word_width(self.window)
     }
 
+    fn text_baseline(&mut self, _node: &RcNode, props: &RcTextProps) -> f32 {
+        let el = text_element_for(props, None, self.snap);
+        if el.ahem_metrics {
+            // Ahem's ascent is 0.8 em.
+            el.font_size * 0.8
+        } else {
+            let text_system = self.window.text_system();
+            let font_id = text_system.resolve_font(&el.font());
+            f32::from(text_system.ascent(font_id, px(el.font_size)))
+        }
+    }
+
     fn bitmap_size(&self, bitmap_id: i32) -> Option<(f32, f32)> {
         let scale = self.snap.unit_scale;
         self.snap
