@@ -1663,12 +1663,14 @@ fn execute_single_draw_command(
                 let mut first_pos = (0.0f32, 0.0f32);
                 let mut have_first = false;
                 let mut glyphs = Vec::new();
+                let family = canvas_font_family(snap);
+                let outlines = crate::outline_fonts::has_font_outlines(&family);
                 for ch in text.chars() {
                     let s = ch.to_string();
                     let run = TextRun {
                         len: s.len(),
                         font: Font {
-                            family: canvas_font_family(snap),
+                            family: family.clone(),
                             weight: FontWeight::NORMAL,
                             ..Default::default()
                         },
@@ -1698,13 +1700,37 @@ fn execute_single_draw_command(
                             have_first = true;
                         }
                         let pt = ctx.to_pt(scale, gx, gy);
-                        let origin = point(pt.x, pt.y - shaped.ascent);
-                        let line_height = unleaded_line_height(&shaped);
-                        ctx.ops.push(PreparedOp::Text {
-                            line: Box::new(shaped),
-                            origin,
-                            line_height,
-                        });
+                        // GPUI paints glyphs upright; a glyph turned off the horizontal is drawn
+                        // from its outline when the host registered the font's.
+                        let rotation = sample.ty.atan2(sample.tx);
+                        let turned = rotation.sin().abs() > 1e-4 || rotation.cos() < 0.0;
+                        let outline = if turned && outlines {
+                            crate::outline_fonts::glyph_outline(
+                                &family,
+                                ch,
+                                crate::outline_fonts::GlyphPlacement {
+                                    origin: pt,
+                                    rotation,
+                                    font_size,
+                                },
+                            )
+                        } else {
+                            None
+                        };
+                        if let Some(path) = outline {
+                            ctx.ops.push(PreparedOp::Path {
+                                path: Some(path),
+                                bg: Background::from(color),
+                            });
+                        } else if !(turned && outlines) {
+                            let origin = point(pt.x, pt.y - shaped.ascent);
+                            let line_height = unleaded_line_height(&shaped);
+                            ctx.ops.push(PreparedOp::Text {
+                                line: Box::new(shaped),
+                                origin,
+                                line_height,
+                            });
+                        }
                     }
                     dist += adv_doc;
                     total_w += adv_doc;
