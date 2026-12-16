@@ -211,13 +211,16 @@ public var SemanticsPropertyReceiver.rcContentInset: Offset by RcContentInsetKey
 public var SemanticsPropertyReceiver.rcScrollOffset: Offset by RcScrollOffsetKey
 
 /**
- * Where this component's click and touch handlers take presses, in the component's own coordinates.
+ * Where this component's click and touch handlers take presses, in root coordinates.
  *
  * The handlers sit at their wire position in the modifier chain, as a Compose `clickable` does, so
  * a padding written before them is outside what they can be pressed in, and an offset written
  * before them moves it. The component's semantics node keeps its outer box under inspection, which
  * is what the tree reports, so a reader that asks whether a press lands on a handler reads this
- * instead of the node's bounds. Published only when it differs from them.
+ * instead of the node's bounds. Mapped as Compose's hit test maps a press: through every ancestor
+ * transform (a scale or rotation layer) and cut by every clipping layer (a clip or scroll viewport)
+ * between the handlers and the root. Published only when the handlers do not cover the whole
+ * component.
  */
 public val RcPressBoundsKey: SemanticsPropertyKey<Rect> = SemanticsPropertyKey("RcPressBounds")
 

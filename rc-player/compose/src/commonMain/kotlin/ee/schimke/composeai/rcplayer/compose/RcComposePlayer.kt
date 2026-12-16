@@ -156,6 +156,7 @@ import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -4194,7 +4195,8 @@ private fun Modifier.applyComponentModifiers(
   fun applyPressHandlers(modifier: Modifier): Modifier {
     if (pressHandlersApplied) return modifier
     pressHandlersApplied = true
-    var handled = pressProbe?.let { probe -> modifier.onPlaced { probe.press = it } } ?: modifier
+    var handled =
+      pressProbe?.let { probe -> modifier.onGloballyPositioned { probe.press = it } } ?: modifier
     // No indication on the clickable itself: AndroidX draws no press feedback unless the document
     // asks for a ripple, and Compose's default indication would wash the component on press, hover
     // and focus. When it does ask, the clickable's presses reach the ripple's `Indication` through
@@ -5843,7 +5845,8 @@ private fun Modifier.inspectComponent(
   val kind = node.androidXComponentKind() ?: return this
   val insetProbed = insetProbe?.let { probe -> onPlaced { probe.outer = it }.then(this) } ?: this
   val probed =
-    pressProbe?.let { probe -> onPlaced { probe.outer = it }.then(insetProbed) } ?: insetProbed
+    pressProbe?.let { probe -> onGloballyPositioned { probe.outer = it }.then(insetProbed) }
+      ?: insetProbed
   // A clickable merges what it holds, and a node that merges takes its bounds from its outermost
   // merging modifier: the clickable's, which is inside any padding written before it. Merging here
   // too keeps the component's reported box its outer one; the clickable merged the node already.
@@ -5858,8 +5861,9 @@ private fun Modifier.inspectComponent(
 }
 
 /**
- * Where a component's press handlers sit inside it, measured under inspection: the outermost
- * modifier's coordinates and those the handlers were applied at, as each is placed. See
+ * Where a component's press handlers take presses, measured under inspection: the outermost
+ * modifier's coordinates and those the handlers were applied at, each time either moves on screen
+ * (an ancestor's scroll or transform included, hence `onGloballyPositioned`). See
  * [RcPressBoundsKey].
  */
 private class RcPressProbe(val modifiers: RcLayoutModifiers) {
@@ -5891,7 +5895,12 @@ private class RcPressProbe(val modifiers: RcLayoutModifiers) {
         outer.size.width.toFloat(),
         outer.size.height.toFloat(),
       )
-    bounds = rect.takeUnless { it == whole }
+    // Compared in the component's own space; published in the root's, mapped as Compose's own hit
+    // test maps a press: through every transform between the handlers and the root, and cut by
+    // every clipping layer on the way (an ancestor's clip or scroll viewport).
+    bounds =
+      if (rect == whole) null
+      else press.findRootCoordinates().localBoundingBoxOf(press, clipBounds = true)
   }
 }
 

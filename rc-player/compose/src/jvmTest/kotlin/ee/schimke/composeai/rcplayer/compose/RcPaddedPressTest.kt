@@ -1,12 +1,22 @@
 package ee.schimke.composeai.rcplayer.compose
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
@@ -14,6 +24,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
@@ -134,6 +145,55 @@ class RcPaddedPressTest {
             "paddingFirst=$paddingFirst press=$press",
           )
         }
+      }
+    }
+  }
+
+  /**
+   * Under inspection the press box is published where a press lands on screen: mapped through an
+   * ancestor's scale and cut by an ancestor's clip, as Compose's own hit test maps a press. The
+   * content (40..80 inside the 120px box, padding written first) is 80..160 under a 2x scale, and
+   * 40..60 high under a clip to the top 60px (the box itself still laid out 120px high).
+   */
+  @Test
+  fun thePublishedPressBoxFollowsAnAncestorsScaleAndClip() {
+    val cases =
+      listOf(
+        Modifier.graphicsLayer(
+          scaleX = 2f,
+          scaleY = 2f,
+          transformOrigin = TransformOrigin(0f, 0f),
+        ) to ComposeRect(80f, 80f, 160f, 160f),
+        Modifier.size(SIZE.dp, (SIZE / 2).dp)
+          .clipToBounds()
+          .wrapContentHeight(Alignment.Top, unbounded = true) to ComposeRect(40f, 40f, 80f, 60f),
+      )
+    for ((ancestor, expected) in cases) {
+      runSkikoComposeUiTest(size = Size(2 * SIZE, 2 * SIZE), density = Density(1f)) {
+        val events = mutableListOf<RcPlayerEvent>()
+        setContent {
+          CompositionLocalProvider(LocalRcInspection provides true) {
+            Box(ancestor) {
+              RcComposePlayer(
+                document(multiClick = false, paddingFirst = true, ripple = false),
+                onEvent = events::add,
+              )
+            }
+          }
+        }
+        waitForIdle()
+        val published =
+          onAllNodes(SemanticsMatcher.keyIsDefined(RcPressBoundsKey), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .map { it.config[RcPressBoundsKey] }
+        assertEquals(listOf(expected), published)
+        // Compose's own hit test agrees: a press just inside the published box fires.
+        onRoot().performTouchInput {
+          down(Offset(expected.right - 2f, expected.bottom - 2f))
+          up()
+        }
+        mainClock.advanceTimeBy(1_500)
+        assertEquals(listOf<RcPlayerEvent>(RcPlayerEvent.HostAction(77)), events)
       }
     }
   }

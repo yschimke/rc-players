@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -591,8 +590,6 @@ private class CmpSession(
       handlerHitBounds(
         action,
         node.config.getOrElseNullable(RcPressBoundsKey) { null },
-        node.positionInRoot,
-        node.size,
         node.boundsInRoot,
       )
     fun hit(node: SemanticsNode): Boolean =
@@ -1533,36 +1530,16 @@ private object SixtyHertzFrames : MotionDurationScale {
  * Where a component's handler for [action] takes presses, in root coordinates, for `handlesAt`.
  *
  * A click or long click answers in the click handlers' own box where the player publishes one
- * ([pressBounds], in the component's coordinates: a padding written before the handlers is outside
- * it, though inside the component's node). Any other action, a scroll's included, keeps the node's
- * bounds: `scroll -> padding -> onClick` scrolls from the whole viewport.
- *
- * [pressBounds] is not clipped, so it is cut where an ancestor's clip or scroll viewport cut the
- * node: on each side where [clippedBounds] (the node's `boundsInRoot`) stops short of the unclipped
- * box at [position] and [size]. A side the clip left alone stays open, so an offset written before
- * the handlers can still carry them past the node's own box.
+ * ([pressBounds], `RcPressBoundsKey`: a padding written before the handlers is outside it, though
+ * inside the component's node). The player maps it to the root itself, through ancestor transforms
+ * and clips, since only it holds the handlers' coordinates. Any other action, a scroll's included,
+ * keeps the node's bounds: `scroll -> padding -> onClick` scrolls from the whole viewport.
  */
 internal fun handlerHitBounds(
   action: SemanticsPropertyKey<*>,
   pressBounds: Rect?,
-  position: Offset,
-  size: IntSize,
-  clippedBounds: Rect,
+  nodeBounds: Rect,
 ): Rect {
   val clickAction = action == SemanticsActions.OnClick || action == SemanticsActions.OnLongClick
-  if (!clickAction || pressBounds == null) return clippedBounds
-  val unclipped = Rect(position, Size(size.width.toFloat(), size.height.toFloat()))
-  val press = pressBounds.translate(position)
-  return Rect(
-    left =
-      if (clippedBounds.left > unclipped.left) maxOf(press.left, clippedBounds.left)
-      else press.left,
-    top = if (clippedBounds.top > unclipped.top) maxOf(press.top, clippedBounds.top) else press.top,
-    right =
-      if (clippedBounds.right < unclipped.right) minOf(press.right, clippedBounds.right)
-      else press.right,
-    bottom =
-      if (clippedBounds.bottom < unclipped.bottom) minOf(press.bottom, clippedBounds.bottom)
-      else press.bottom,
-  )
+  return if (clickAction && pressBounds != null) pressBounds else nodeBounds
 }
