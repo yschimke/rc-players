@@ -46,7 +46,10 @@ class RcMultipleScrollTest {
     runSkikoComposeUiTest(size = Size(SIZE, SIZE), density = Density(1f)) {
       setContent {
         CompositionLocalProvider(LocalRcInspection provides true) {
-          RcComposePlayer(document(), Modifier.fillMaxSize())
+          RcComposePlayer(
+            document(RcScrollModifier.VERTICAL, RcScrollModifier.HORIZONTAL),
+            Modifier.fillMaxSize(),
+          )
         }
       }
       waitForIdle()
@@ -58,6 +61,35 @@ class RcMultipleScrollTest {
       // Each drag moves its own axis by about its length; the slop it starts with is not exact.
       assertTrue(offset.x < -DRAG / 2, "the horizontal scroll did not move: $offset")
       assertTrue(offset.y < -DRAG / 2, "the vertical scroll did not move: $offset")
+    }
+
+  /**
+   * Two vertical scrolls: the outer one sets the viewport a `fillParentMaxHeight` reads, and the
+   * inner one, unbounded by it, leaves it alone. The child is half the 40px viewport high; were the
+   * inner scroll to write the axis too, the viewport would be lost, and the two writes would keep
+   * invalidating each other's measure.
+   */
+  @Test
+  fun twoScrollsOnOneAxisKeepTheOutermostViewport() =
+    runSkikoComposeUiTest(size = Size(SIZE, SIZE), density = Density(1f)) {
+      setContent {
+        CompositionLocalProvider(LocalRcInspection provides true) {
+          RcComposePlayer(
+            document(
+              RcScrollModifier.VERTICAL,
+              RcScrollModifier.VERTICAL,
+              childHeight =
+                RcHeightModifier(RcDimensionType.FILL_PARENT_MAX_HEIGHT, RcFloatWord.literal(0.5f)),
+            ),
+            Modifier.fillMaxSize(),
+          )
+        }
+      }
+      waitForIdle()
+      val child =
+        onNode(SemanticsMatcher.expectValue(RcComponentIdKey, CHILD_ID), useUnmergedTree = true)
+          .fetchSemanticsNode()
+      assertEquals(SIZE.toInt() / 2, child.size.height)
     }
 
   private fun SkikoComposeUiTest.drag(by: Offset) {
@@ -80,7 +112,12 @@ class RcMultipleScrollTest {
       .fetchSemanticsNode()
       .config[RcScrollOffsetKey]
 
-  private fun document(): RcDocument {
+  private fun document(
+    outer: Int,
+    inner: Int,
+    childHeight: RcHeightModifier =
+      RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(CONTENT)),
+  ): RcDocument {
     val end = RcNoArg(RcOpcodes.CONTAINER_END)
     fun scroll(direction: Int) =
       RcScrollModifier(
@@ -103,14 +140,14 @@ class RcMultipleScrollTest {
         RcBoxLayout(3, 30, 1, 1),
         RcWidthModifier(RcDimensionType.EXACT, exact(SIZE)),
         RcHeightModifier(RcDimensionType.EXACT, exact(SIZE)),
-        scroll(RcScrollModifier.VERTICAL),
+        scroll(outer),
         end,
-        scroll(RcScrollModifier.HORIZONTAL),
+        scroll(inner),
         end,
         RcLayoutContent(4),
-        RcCanvasLayout(5, 50),
+        RcCanvasLayout(CHILD_ID, 50),
         RcWidthModifier(RcDimensionType.EXACT, exact(CONTENT)),
-        RcHeightModifier(RcDimensionType.EXACT, exact(CONTENT)),
+        childHeight,
         RcBackgroundModifier(
           flags = 0,
           colorId = 0,
@@ -134,5 +171,6 @@ class RcMultipleScrollTest {
     const val SIZE = 40f
     const val CONTENT = 120f
     const val DRAG = 30f
+    const val CHILD_ID = 5
   }
 }

@@ -4,8 +4,10 @@ import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
+import ee.schimke.composeai.rcplayer.protocol.RcScrollModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.runtime.RcLayoutModifiers
+import ee.schimke.composeai.rcplayer.runtime.RcScrollBlock
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -113,12 +115,25 @@ class RcModifierFilteringTest {
   @Suppress("DEPRECATION")
   @Test
   fun theDeprecatedPositionStillMoves() {
+    val scroll =
+      RcScrollBlock(
+        RcScrollModifier(
+          RcScrollModifier.VERTICAL,
+          RcFloatWord.literal(0f),
+          RcFloatWord.literal(0f),
+          RcFloatWord.literal(0f),
+        ),
+        emptyList(),
+      )
     val modifiers =
       RcLayoutModifiers(
         ordered = listOf(padding, offset),
         padding = listOf(padding),
+        scroll = scroll,
         scrollPosition = 1,
       )
-    assertEquals(0, modifiers.withoutPadding().scrollPosition)
+    val filtered = modifiers.withoutPadding()
+    assertEquals(0, filtered.scrollPosition)
+    assertEquals(listOf(scroll), filtered.scrolls)
   }
 }

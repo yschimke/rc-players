@@ -54,63 +54,144 @@ import ee.schimke.composeai.rcplayer.protocol.RcZIndexModifier
 import ee.schimke.composeai.rcplayer.trace.RcTraceCategory
 import ee.schimke.composeai.rcplayer.trace.rcTrace
 
-public data class RcLayoutModifiers(
+/**
+ * A component's modifiers, as the player reads them.
+ *
+ * Shaped as a data class (equality, `copy`, `componentN`), but written out by hand: the deprecated
+ * [scroll] and [scrollPosition] arguments are folded into [scrolls] and [scrollPositions], which a
+ * generated `copy` cannot do. A caller that still passes only `scroll` gets the same component as
+ * before; one that passes the lists gets every scroll, and `scroll` then names the last of them.
+ */
+public class RcLayoutModifiers(
   /** Direct component operations in wire order. AndroidX modifier semantics are order-sensitive. */
-  val ordered: List<RcOperation> = emptyList(),
+  public val ordered: List<RcOperation> = emptyList(),
   /** Last AndroidX animation policy attached to this component. */
-  val animationSpec: RcAnimationSpec? = null,
-  val width: RcWidthModifier? = null,
-  val height: RcHeightModifier? = null,
+  public val animationSpec: RcAnimationSpec? = null,
+  public val width: RcWidthModifier? = null,
+  public val height: RcHeightModifier? = null,
   /** AndroidX applies padding modifiers cumulatively, in wire order. */
-  val padding: List<RcPaddingModifier> = emptyList(),
+  public val padding: List<RcPaddingModifier> = emptyList(),
   /** Paint decorators retain wire order because nesting changes their result. */
-  val paintDecorators: List<RcOperation> = emptyList(),
+  public val paintDecorators: List<RcOperation> = emptyList(),
   /** Placement and stacking modifiers retain wire order and compose cumulatively. */
-  val placementModifiers: List<RcOperation> = emptyList(),
+  public val placementModifiers: List<RcOperation> = emptyList(),
   /** Extra size constraints are evaluated before the component's requested dimensions. */
-  val dimensionConstraints: List<RcOperation> = emptyList(),
-  val collapsiblePriority: RcCollapsiblePriorityModifier? = null,
-  val alignBy: RcAlignByModifier? = null,
-  val layoutComputes: List<RcLayoutComputeBlock> = emptyList(),
-  val accessibility: List<RcAccessibilitySemantics> = emptyList(),
-  val clicks: List<RcClickActionBlock> = emptyList(),
-  val touchActions: List<RcTouchActionBlock> = emptyList(),
-  /** The last of [scrolls], kept for source compatibility. */
-  @Deprecated(
-    "A component can carry several scroll modifiers; read scrolls.",
-    ReplaceWith("scrolls.lastOrNull()"),
-  )
-  val scroll: RcScrollBlock? = null,
-  /** Number of direct operation modifiers preceding [scroll] in wire order. */
-  @Deprecated(
-    "A component can carry several scroll modifiers; read scrollPositions.",
-    ReplaceWith("scrollPositions.lastOrNull()"),
-  )
-  val scrollPosition: Int? = null,
-  val marquee: RcMarqueeModifier? = null,
-  val visibility: RcVisibilityModifier? = null,
-  val graphicsLayer: RcGraphicsLayerModifier? = null,
+  public val dimensionConstraints: List<RcOperation> = emptyList(),
+  public val collapsiblePriority: RcCollapsiblePriorityModifier? = null,
+  public val alignBy: RcAlignByModifier? = null,
+  public val layoutComputes: List<RcLayoutComputeBlock> = emptyList(),
+  public val accessibility: List<RcAccessibilitySemantics> = emptyList(),
+  public val clicks: List<RcClickActionBlock> = emptyList(),
+  public val touchActions: List<RcTouchActionBlock> = emptyList(),
+  scroll: RcScrollBlock? = null,
+  scrollPosition: Int? = null,
+  public val marquee: RcMarqueeModifier? = null,
+  public val visibility: RcVisibilityModifier? = null,
+  public val graphicsLayer: RcGraphicsLayerModifier? = null,
   /**
    * Number of direct operation modifiers preceding the first of [clicks] and [touchActions] in wire
    * order, or null when the component has neither. An offset written before the handler moves where
    * it is pressed; one written after it does not.
    */
-  val pressHandlerPosition: Int? = null,
+  public val pressHandlerPosition: Int? = null,
+  scrolls: List<RcScrollBlock> = emptyList(),
+  scrollPositions: List<Int> = emptyList(),
+) {
   /**
    * Every scroll modifier on the component, in wire order. AndroidX's compositional measure applies
    * each at its place in the chain (`CompositionalMeasurePolicy`), so `verticalScroll ->
-   * horizontalScroll` scrolls both axes, as the same chain does in Compose.
+   * horizontalScroll` scrolls both axes, as the same chain does in Compose. Given only the
+   * deprecated `scroll`, it is that one.
    */
-  val scrolls: List<RcScrollBlock> = emptyList(),
+  public val scrolls: List<RcScrollBlock> =
+    if (scrolls.isEmpty() && scroll != null) listOf(scroll) else scrolls
+
   /**
    * For each of [scrolls], the number of direct operation modifiers preceding it in wire order: its
    * index into [ordered]. Non-decreasing; two scrolls with no operation between them share one.
+   * Given only the deprecated `scroll`, its `scrollPosition`, or the end of [ordered] without one,
+   * where the player has always applied a scroll with no position.
    */
-  val scrollPositions: List<Int> = emptyList(),
-) {
+  public val scrollPositions: List<Int> =
+    if (scrolls.isEmpty() && scroll != null) listOf(scrollPosition ?: ordered.size)
+    else scrollPositions
+
+  /** The last of [scrolls], kept for source compatibility. */
+  @Deprecated(
+    "A component can carry several scroll modifiers; read scrolls.",
+    ReplaceWith("scrolls.lastOrNull()"),
+  )
+  public val scroll: RcScrollBlock?
+    get() = scrolls.lastOrNull()
+
+  /** Number of direct operation modifiers preceding [scroll] in wire order. */
+  @Deprecated(
+    "A component can carry several scroll modifiers; read scrollPositions.",
+    ReplaceWith("scrollPositions.lastOrNull()"),
+  )
+  public val scrollPosition: Int?
+    get() = scrollPositions.lastOrNull()
+
   /**
-   * The constructor before [scrolls] and [scrollPositions], kept so code compiled against it still
-   * links. A component it describes has at most the one [scroll].
+   * A copy with the given values. Passing a different deprecated `scroll` or `scrollPosition`, and
+   * no lists, replaces every scroll with that one, as it did before the lists existed.
+   */
+  @Suppress("DEPRECATION")
+  public fun copy(
+    ordered: List<RcOperation> = this.ordered,
+    animationSpec: RcAnimationSpec? = this.animationSpec,
+    width: RcWidthModifier? = this.width,
+    height: RcHeightModifier? = this.height,
+    padding: List<RcPaddingModifier> = this.padding,
+    paintDecorators: List<RcOperation> = this.paintDecorators,
+    placementModifiers: List<RcOperation> = this.placementModifiers,
+    dimensionConstraints: List<RcOperation> = this.dimensionConstraints,
+    collapsiblePriority: RcCollapsiblePriorityModifier? = this.collapsiblePriority,
+    alignBy: RcAlignByModifier? = this.alignBy,
+    layoutComputes: List<RcLayoutComputeBlock> = this.layoutComputes,
+    accessibility: List<RcAccessibilitySemantics> = this.accessibility,
+    clicks: List<RcClickActionBlock> = this.clicks,
+    touchActions: List<RcTouchActionBlock> = this.touchActions,
+    scroll: RcScrollBlock? = this.scroll,
+    scrollPosition: Int? = this.scrollPosition,
+    marquee: RcMarqueeModifier? = this.marquee,
+    visibility: RcVisibilityModifier? = this.visibility,
+    graphicsLayer: RcGraphicsLayerModifier? = this.graphicsLayer,
+    pressHandlerPosition: Int? = this.pressHandlerPosition,
+    scrolls: List<RcScrollBlock> =
+      if (scroll == this.scroll && scrollPosition == this.scrollPosition) this.scrolls
+      else emptyList(),
+    scrollPositions: List<Int> =
+      if (scroll == this.scroll && scrollPosition == this.scrollPosition) this.scrollPositions
+      else emptyList(),
+  ): RcLayoutModifiers =
+    RcLayoutModifiers(
+      ordered = ordered,
+      animationSpec = animationSpec,
+      width = width,
+      height = height,
+      padding = padding,
+      paintDecorators = paintDecorators,
+      placementModifiers = placementModifiers,
+      dimensionConstraints = dimensionConstraints,
+      collapsiblePriority = collapsiblePriority,
+      alignBy = alignBy,
+      layoutComputes = layoutComputes,
+      accessibility = accessibility,
+      clicks = clicks,
+      touchActions = touchActions,
+      scroll = scroll,
+      scrollPosition = scrollPosition,
+      marquee = marquee,
+      visibility = visibility,
+      graphicsLayer = graphicsLayer,
+      pressHandlerPosition = pressHandlerPosition,
+      scrolls = scrolls,
+      scrollPositions = scrollPositions,
+    )
+
+  /**
+   * The constructor before [scrolls] and [scrollPositions], kept so code compiled against it links.
    */
   @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
   public constructor(
@@ -135,31 +216,30 @@ public data class RcLayoutModifiers(
     graphicsLayer: RcGraphicsLayerModifier? = null,
     pressHandlerPosition: Int? = null,
   ) : this(
-    ordered,
-    animationSpec,
-    width,
-    height,
-    padding,
-    paintDecorators,
-    placementModifiers,
-    dimensionConstraints,
-    collapsiblePriority,
-    alignBy,
-    layoutComputes,
-    accessibility,
-    clicks,
-    touchActions,
-    scroll,
-    scrollPosition,
-    marquee,
-    visibility,
-    graphicsLayer,
-    pressHandlerPosition,
-    scrolls = listOfNotNull(scroll),
-    scrollPositions = listOfNotNull(scrollPosition.takeIf { scroll != null }),
+    ordered = ordered,
+    animationSpec = animationSpec,
+    width = width,
+    height = height,
+    padding = padding,
+    paintDecorators = paintDecorators,
+    placementModifiers = placementModifiers,
+    dimensionConstraints = dimensionConstraints,
+    collapsiblePriority = collapsiblePriority,
+    alignBy = alignBy,
+    layoutComputes = layoutComputes,
+    accessibility = accessibility,
+    clicks = clicks,
+    touchActions = touchActions,
+    scroll = scroll,
+    scrollPosition = scrollPosition,
+    marquee = marquee,
+    visibility = visibility,
+    graphicsLayer = graphicsLayer,
+    pressHandlerPosition = pressHandlerPosition,
   )
 
   /** The `copy` before [scrolls] and [scrollPositions], kept so code compiled against it links. */
+  @Suppress("DEPRECATION")
   @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
   public fun copy(
     ordered: List<RcOperation> = this.ordered,
@@ -183,32 +263,156 @@ public data class RcLayoutModifiers(
     graphicsLayer: RcGraphicsLayerModifier? = this.graphicsLayer,
     pressHandlerPosition: Int? = this.pressHandlerPosition,
   ): RcLayoutModifiers =
-    RcLayoutModifiers(
-      ordered,
-      animationSpec,
-      width,
-      height,
-      padding,
-      paintDecorators,
-      placementModifiers,
-      dimensionConstraints,
-      collapsiblePriority,
-      alignBy,
-      layoutComputes,
-      accessibility,
-      clicks,
-      touchActions,
-      scroll,
-      scrollPosition,
-      marquee,
-      visibility,
-      graphicsLayer,
-      pressHandlerPosition,
-      scrolls = if (scroll == this.scroll) scrolls else listOfNotNull(scroll),
+    copy(
+      ordered = ordered,
+      animationSpec = animationSpec,
+      width = width,
+      height = height,
+      padding = padding,
+      paintDecorators = paintDecorators,
+      placementModifiers = placementModifiers,
+      dimensionConstraints = dimensionConstraints,
+      collapsiblePriority = collapsiblePriority,
+      alignBy = alignBy,
+      layoutComputes = layoutComputes,
+      accessibility = accessibility,
+      clicks = clicks,
+      touchActions = touchActions,
+      scroll = scroll,
+      scrollPosition = scrollPosition,
+      marquee = marquee,
+      visibility = visibility,
+      graphicsLayer = graphicsLayer,
+      pressHandlerPosition = pressHandlerPosition,
+      scrolls =
+        if (scroll == this.scroll && scrollPosition == this.scrollPosition) this.scrolls
+        else emptyList(),
       scrollPositions =
-        if (scroll == this.scroll && scrollPosition == this.scrollPosition) scrollPositions
-        else listOfNotNull(scrollPosition.takeIf { scroll != null }),
+        if (scroll == this.scroll && scrollPosition == this.scrollPosition) this.scrollPositions
+        else emptyList(),
     )
+
+  @Suppress("DEPRECATION") public operator fun component1(): List<RcOperation> = ordered
+
+  @Suppress("DEPRECATION") public operator fun component2(): RcAnimationSpec? = animationSpec
+
+  @Suppress("DEPRECATION") public operator fun component3(): RcWidthModifier? = width
+
+  @Suppress("DEPRECATION") public operator fun component4(): RcHeightModifier? = height
+
+  @Suppress("DEPRECATION") public operator fun component5(): List<RcPaddingModifier> = padding
+
+  @Suppress("DEPRECATION") public operator fun component6(): List<RcOperation> = paintDecorators
+
+  @Suppress("DEPRECATION") public operator fun component7(): List<RcOperation> = placementModifiers
+
+  @Suppress("DEPRECATION")
+  public operator fun component8(): List<RcOperation> = dimensionConstraints
+
+  @Suppress("DEPRECATION")
+  public operator fun component9(): RcCollapsiblePriorityModifier? = collapsiblePriority
+
+  @Suppress("DEPRECATION") public operator fun component10(): RcAlignByModifier? = alignBy
+
+  @Suppress("DEPRECATION")
+  public operator fun component11(): List<RcLayoutComputeBlock> = layoutComputes
+
+  @Suppress("DEPRECATION")
+  public operator fun component12(): List<RcAccessibilitySemantics> = accessibility
+
+  @Suppress("DEPRECATION") public operator fun component13(): List<RcClickActionBlock> = clicks
+
+  @Suppress("DEPRECATION")
+  public operator fun component14(): List<RcTouchActionBlock> = touchActions
+
+  @Suppress("DEPRECATION") public operator fun component15(): RcScrollBlock? = scroll
+
+  @Suppress("DEPRECATION") public operator fun component16(): Int? = scrollPosition
+
+  @Suppress("DEPRECATION") public operator fun component17(): RcMarqueeModifier? = marquee
+
+  @Suppress("DEPRECATION") public operator fun component18(): RcVisibilityModifier? = visibility
+
+  @Suppress("DEPRECATION")
+  public operator fun component19(): RcGraphicsLayerModifier? = graphicsLayer
+
+  @Suppress("DEPRECATION") public operator fun component20(): Int? = pressHandlerPosition
+
+  @Suppress("DEPRECATION") public operator fun component21(): List<RcScrollBlock> = scrolls
+
+  @Suppress("DEPRECATION") public operator fun component22(): List<Int> = scrollPositions
+
+  override fun equals(other: Any?): Boolean =
+    this === other ||
+      other is RcLayoutModifiers &&
+        ordered == other.ordered &&
+        animationSpec == other.animationSpec &&
+        width == other.width &&
+        height == other.height &&
+        padding == other.padding &&
+        paintDecorators == other.paintDecorators &&
+        placementModifiers == other.placementModifiers &&
+        dimensionConstraints == other.dimensionConstraints &&
+        collapsiblePriority == other.collapsiblePriority &&
+        alignBy == other.alignBy &&
+        layoutComputes == other.layoutComputes &&
+        accessibility == other.accessibility &&
+        clicks == other.clicks &&
+        touchActions == other.touchActions &&
+        marquee == other.marquee &&
+        visibility == other.visibility &&
+        graphicsLayer == other.graphicsLayer &&
+        pressHandlerPosition == other.pressHandlerPosition &&
+        scrolls == other.scrolls &&
+        scrollPositions == other.scrollPositions
+
+  override fun hashCode(): Int {
+    var result = ordered.hashCode()
+    result = 31 * result + animationSpec.hashCode()
+    result = 31 * result + width.hashCode()
+    result = 31 * result + height.hashCode()
+    result = 31 * result + padding.hashCode()
+    result = 31 * result + paintDecorators.hashCode()
+    result = 31 * result + placementModifiers.hashCode()
+    result = 31 * result + dimensionConstraints.hashCode()
+    result = 31 * result + collapsiblePriority.hashCode()
+    result = 31 * result + alignBy.hashCode()
+    result = 31 * result + layoutComputes.hashCode()
+    result = 31 * result + accessibility.hashCode()
+    result = 31 * result + clicks.hashCode()
+    result = 31 * result + touchActions.hashCode()
+    result = 31 * result + marquee.hashCode()
+    result = 31 * result + visibility.hashCode()
+    result = 31 * result + graphicsLayer.hashCode()
+    result = 31 * result + pressHandlerPosition.hashCode()
+    result = 31 * result + scrolls.hashCode()
+    result = 31 * result + scrollPositions.hashCode()
+    return result
+  }
+
+  override fun toString(): String =
+    "RcLayoutModifiers(" +
+      "ordered=$ordered" +
+      ", animationSpec=$animationSpec" +
+      ", width=$width" +
+      ", height=$height" +
+      ", padding=$padding" +
+      ", paintDecorators=$paintDecorators" +
+      ", placementModifiers=$placementModifiers" +
+      ", dimensionConstraints=$dimensionConstraints" +
+      ", collapsiblePriority=$collapsiblePriority" +
+      ", alignBy=$alignBy" +
+      ", layoutComputes=$layoutComputes" +
+      ", accessibility=$accessibility" +
+      ", clicks=$clicks" +
+      ", touchActions=$touchActions" +
+      ", marquee=$marquee" +
+      ", visibility=$visibility" +
+      ", graphicsLayer=$graphicsLayer" +
+      ", pressHandlerPosition=$pressHandlerPosition" +
+      ", scrolls=$scrolls" +
+      ", scrollPositions=$scrollPositions" +
+      ")"
 }
 
 public data class RcLayoutComputeBlock(

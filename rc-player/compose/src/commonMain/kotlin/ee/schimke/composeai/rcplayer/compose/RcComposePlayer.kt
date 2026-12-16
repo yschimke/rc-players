@@ -4054,29 +4054,36 @@ private fun Modifier.applyComponentModifiers(
   var chainViewport = if (ownViewport != null) ownViewport.parent else viewportLocal
   var viewportPaddingWidth = 0f
   var viewportPaddingHeight = 0f
-  fun Modifier.applyViewport(scroll: RcScrollBlock): Modifier {
+  fun Modifier.applyViewport(index: Int): Modifier {
     val own = ownViewport ?: return this
-    val vertical = scroll.operation.direction == RcScrollModifier.VERTICAL
-    // Each scroll sets its own axis only, and an axis none of the component's scrolls set keeps the
-    // viewport above. With `verticalScroll -> horizontalScroll` the two would otherwise write each
-    // other's axis back on every measure, and the layout would never settle.
+    fun RcScrollBlock.isVertical() = operation.direction == RcScrollModifier.VERTICAL
+    val vertical = modifiers.scrolls[index].isVertical()
+    // Each axis has one writer, so two scrolls never overwrite each other's value on every measure
+    // (the layout would then never settle): the outermost scroll on an axis sets it, as AndroidX's
+    // compositional measure takes the viewport from the first scroll on an axis that is still
+    // bounded; and the component's first scroll gives an axis none of them scroll the viewport
+    // above.
+    val outermost = modifiers.scrolls.indexOfFirst { it.isVertical() == vertical } == index
+    val first = index == 0
     val above = ownViewport.parent
-    val scrollsVertically =
-      modifiers.scrolls.any { it.operation.direction == RcScrollModifier.VERTICAL }
-    val scrollsHorizontally =
-      modifiers.scrolls.any { it.operation.direction != RcScrollModifier.VERTICAL }
+    val scrollsVertically = modifiers.scrolls.any { it.isVertical() }
+    val scrollsHorizontally = modifiers.scrolls.any { !it.isVertical() }
     chainViewport = own
-    if (vertical) viewportPaddingHeight = 0f else viewportPaddingWidth = 0f
+    if (outermost) {
+      if (vertical) viewportPaddingHeight = 0f else viewportPaddingWidth = 0f
+    } else if (!first) {
+      return this
+    }
     return layout { measurable, constraints ->
-      if (!vertical) {
+      if (outermost && !vertical) {
         own.width = if (constraints.hasBoundedWidth) constraints.maxWidth else above?.width ?: -1
-      } else if (!scrollsHorizontally) {
+      } else if (first && !scrollsHorizontally) {
         own.width = above?.width ?: -1
       }
-      if (vertical) {
+      if (outermost && vertical) {
         own.height =
           if (constraints.hasBoundedHeight) constraints.maxHeight else above?.height ?: -1
-      } else if (!scrollsVertically) {
+      } else if (first && !scrollsVertically) {
         own.height = above?.height ?: -1
       }
       val placeable = measurable.measure(constraints)
@@ -4256,10 +4263,11 @@ private fun Modifier.applyComponentModifiers(
   @Composable
   fun applyScrollsAt(position: Int) {
     while (scrollsAt(position)) {
-      val scroll = modifiers.scrolls[scrollsApplied++]
+      val index = scrollsApplied++
+      val scroll = modifiers.scrolls[index]
       result =
         result
-          .applyViewport(scroll)
+          .applyViewport(index)
           .applyAndroidXScroll(scroll, state, geometryComponentIds, scrollOffsets)
       clipLayerApplied = true
       // Published once, where the first scroll sits; read when the semantics are, by which time
@@ -5576,11 +5584,11 @@ internal fun RcLayoutModifiers.removingOrdered(
 ): RcLayoutModifiers {
   fun moved(position: Int) = position - ordered.take(position).count(predicate)
   val handler = pressHandlerPosition
-  @Suppress("DEPRECATION") val position = scrollPosition
+  // The deprecated `scrollPosition` is the last of `scrollPositions`, so it moves with them.
   return copy(
     ordered = ordered.filterNot(predicate),
+    scrolls = scrolls,
     scrollPositions = scrollPositions.map(::moved),
-    scrollPosition = position?.let(::moved),
     pressHandlerPosition = handler?.minus(ordered.take(handler).count(predicate)),
   )
 }
