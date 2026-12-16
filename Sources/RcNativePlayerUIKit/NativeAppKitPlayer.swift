@@ -1725,21 +1725,28 @@ private final class NativeMacDocumentView: NSView, NativeMacInputOwner {
   func layoutTree() -> [[String: Any]] {
     var nodes: [[String: Any]] = []
     func walk(
-      _ view: NativeMacComponentView, depth: Int, parentPadding: MacInsets, parentShift: CGFloat
+      _ view: NativeMacComponentView, depth: Int, parentPadding: MacInsets, parentShift: CGFloat,
+      ancestorIsGone: Bool, ancestorIsInvisible: Bool
     ) {
       let kind = view.node.componentKind
       let named = !kind.isEmpty
       var childDepth = depth
+      // The effective visibility, not the document's: a container that collapsed this child away
+      // — or a state layout that is showing another branch — has hidden it, and the corpus reads
+      // that as GONE. Taking the document's own field reported a dropped child as VISIBLE while
+      // its pixels were absent, which is exactly the disagreement the tree channel exists to
+      // catch. An ancestor's counts too, as `Component.isGone` / `isInvisible` combine
+      // `mAncestorVisibility`: a box inside an invisible one is INVISIBLE, inside a gone one GONE.
+      let gone =
+        ancestorIsGone || view.isHidden
+        || (view.node.visibility == NativeSwiftVisibility.gone && !view.ignoresOwnVisibility)
+      let invisible =
+        !gone
+        && (ancestorIsInvisible
+          || (view.node.visibility == NativeSwiftVisibility.invisible
+            && !view.ignoresOwnVisibility))
       if named {
         let frame = view.frame
-        // The effective visibility, not the document's: a container that collapsed this child away
-        // — or a state layout that is showing another branch — has hidden it, and the corpus reads
-        // that as GONE. Taking the document's own field reported a dropped child as VISIBLE while
-        // its pixels were absent, which is exactly the disagreement the tree channel exists to
-        // catch.
-        let gone =
-           view.isHidden
-             || (view.node.visibility == NativeSwiftVisibility.gone && !view.ignoresOwnVisibility)
         var entry: [String: Any] = [
           "id": view.node.componentID,
           "kind": kind,
@@ -1750,11 +1757,7 @@ private final class NativeMacDocumentView: NSView, NativeMacInputOwner {
           "height": Double(frame.size.height),
           "depth": depth,
           "isGone": gone,
-          "visibility": gone
-             ? "GONE"
-              : (view.node.visibility == NativeSwiftVisibility.invisible
-                && !view.ignoresOwnVisibility
-                ? "INVISIBLE" : "VISIBLE"),
+          "visibility": gone ? "GONE" : (invisible ? "INVISIBLE" : "VISIBLE"),
         ]
         // §4.3 reports the paint translation on the scrolled component, while its children keep
         // their layout positions. Zero is omitted rather than serialized as a meaningless field.
@@ -1782,10 +1785,14 @@ private final class NativeMacDocumentView: NSView, NativeMacInputOwner {
       // already carry the slide, so only the direct children take it back out.
       let shift = view.node.marquee != nil && view.node.kind != .text ? view.marqueeOffset : 0
       for child in view.componentChildren {
-        walk(child, depth: childDepth, parentPadding: padding, parentShift: shift)
+        walk(
+          child, depth: childDepth, parentPadding: padding, parentShift: shift,
+          ancestorIsGone: gone, ancestorIsInvisible: invisible)
       }
     }
-    walk(component, depth: 0, parentPadding: MacInsets.zero, parentShift: 0)
+    walk(
+      component, depth: 0, parentPadding: MacInsets.zero, parentShift: 0, ancestorIsGone: false,
+      ancestorIsInvisible: false)
     // §4.3: nodes are sorted by component id ascending, which puts a node after all its descendants.
     return nodes.sorted { ($0["id"] as? Int ?? 0) < ($1["id"] as? Int ?? 0) }
   }
