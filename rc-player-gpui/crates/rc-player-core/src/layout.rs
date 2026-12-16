@@ -1433,8 +1433,8 @@ impl<H: LayoutHost> Engine<'_, H> {
                 self.host.text_baseline(c, props)
             }
             Some(0) => 0.0,
-            Some(_) => self.host.value(line),
-            None => line.as_f32(),
+            // An explicit line is a length: scale it into layout units like any dimension.
+            _ => self.host.dimension(line),
         })
     }
 
