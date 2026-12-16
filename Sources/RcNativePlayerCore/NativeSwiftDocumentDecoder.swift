@@ -1476,7 +1476,9 @@ enum NativeSwiftDocumentDecoder {
         // No payload. The reference clips to the component's laid-out width and height at paint
         // time, taking them from layout rather than the wire, so all this has to record is that the
         // component clips at all.
-        try currentNode(stack, input: input).clipsToBounds = true
+        let node = try currentNode(stack, input: input)
+        node.clipsToBounds = true
+        node.pressSteps.append(.clip)
       case NativeSwiftWireOpcode.modifierGraphicsLayer:  // Graphics layer
         // INT length, then that many [INT tag, value] pairs. The tag's low 10 bits are the
         // attribute id and bits 10-11 its data type: 1 is a float, anything else an int.
@@ -1498,9 +1500,11 @@ enum NativeSwiftDocumentDecoder {
           try input.word(
             NativeSwiftWireField.cornerRadius)
         }
+        node.pressSteps.append(.clip)
       case NativeSwiftWireOpcode.modifierClick:  // Click modifier encloses its action operations.
         let node = try currentNode(stack, input: input)
         node.isClickable = true
+        node.pressSteps.append(.handler(.tap))
         modifierContainers.append(ParsedModifierContainer(node: node, gesture: .tap))
       case NativeSwiftWireOpcode.modifierMultiClick:  // Multi-click modifier.
         let node = try currentNode(stack, input: input)
@@ -1513,6 +1517,7 @@ enum NativeSwiftDocumentDecoder {
         default: throw input.malformed("Unknown multi-click type \(raw)")
         }
         node.isClickable = true
+        node.pressSteps.append(.handler(gesture))
         modifierContainers.append(ParsedModifierContainer(node: node, gesture: gesture))
       case NativeSwiftWireOpcode.modifierTouchDown, NativeSwiftWireOpcode.modifierTouchUp,
         NativeSwiftWireOpcode.modifierTouchCancel:
@@ -1523,6 +1528,7 @@ enum NativeSwiftDocumentDecoder {
           ? .touchDown
           : (opcode == NativeSwiftWireOpcode.modifierTouchUp ? .touchUp : .touchCancel)
         node.isClickable = true
+        node.pressSteps.append(.handler(gesture))
         modifierContainers.append(ParsedModifierContainer(node: node, gesture: gesture))
       case NativeSwiftWireOpcode.matrixSave:  // Matrix save
         try drawingNode().commands.append(
@@ -1618,6 +1624,7 @@ enum NativeSwiftDocumentDecoder {
           right: try input.word(NativeSwiftWireField.paddingRight),
           bottom: try input.word(NativeSwiftWireField.paddingBottom))
         node.layoutModifiers.append(.padding(node.paddingWords))
+        node.pressSteps.append(.padding(node.paddingWords))
       case NativeSwiftWireOpcode.modifierHeight:  // Height
         let node = try currentNode(stack, input: input)
         let heightType = try input.dimensionType("height type")
@@ -2475,6 +2482,9 @@ enum NativeSwiftDocumentDecoder {
         let node = try currentNode(stack, input: input)
         node.offsetXWord = try input.word("offset x")
         node.offsetYWord = try input.word("offset y")
+        if let x = node.offsetXWord, let y = node.offsetYWord {
+          node.pressSteps.append(.offset(x: x, y: y))
+        }
       case NativeSwiftWireOpcode.modifierVisibility:  // Visibility modifier
         // An id, not a value: the modifier names an integer the document updates, so visibility
         // follows that integer rather than being fixed when the document is written.
@@ -3524,6 +3534,15 @@ enum ParsedLayoutModifier {
   case scroll(NativeSwiftScrollDirection)
 }
 
+/// A modifier that moves or cuts where a press handler answers, or a handler itself, in wire
+/// order: what `NativeSwiftPressRegion` is built from.
+enum ParsedPressStep {
+  case padding(ParsedInsetWords)
+  case offset(x: UInt32, y: UInt32)
+  case clip
+  case handler(NativeSwiftGestureKind)
+}
+
 /// One component of a decoded document.
 ///
 /// Ownership: a node is built and mutated only while `NativeSwiftDocumentDecoder.decode` runs --
@@ -3627,6 +3646,8 @@ final class ParsedNode {
   fileprivate(set) var custom: ParsedCustom?
   /// The component's `LayoutComputeOperation` modifiers, in wire order.
   fileprivate(set) var layoutComputes: [ParsedLayoutCompute] = []
+  /// Paddings, offsets, clips and press handlers in wire order, for `NativeSwiftPressRegion`.
+  fileprivate(set) var pressSteps: [ParsedPressStep] = []
 
   init(kind: NativeSwiftNodeSnapshot.Kind, componentID: Int) {
     self.kind = kind
