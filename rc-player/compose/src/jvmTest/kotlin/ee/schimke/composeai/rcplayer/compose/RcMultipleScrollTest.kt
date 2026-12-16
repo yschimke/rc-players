@@ -23,6 +23,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
 import ee.schimke.composeai.rcplayer.protocol.RcScrollModifier
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
@@ -92,6 +93,37 @@ class RcMultipleScrollTest {
       assertEquals(SIZE.toInt() / 2, child.size.height)
     }
 
+  /**
+   * `verticalScroll -> fillParentMaxWidth(0.5) -> horizontalScroll`: the fill reads the width
+   * viewport from above the component (here the 40px scene), not the one the horizontal scroll
+   * inside it measures. Reading that one halved the width again on every measure.
+   */
+  @Test
+  fun aFillBetweenTwoScrollsReadsTheViewportAboveIt() =
+    runSkikoComposeUiTest(size = Size(SIZE, SIZE), density = Density(1f)) {
+      setContent {
+        CompositionLocalProvider(LocalRcInspection provides true) {
+          RcComposePlayer(
+            document(
+              RcScrollModifier.VERTICAL,
+              RcScrollModifier.HORIZONTAL,
+              width = RcWidthModifier(RcDimensionType.WRAP, RcFloatWord.literal(0f)),
+              betweenScrolls =
+                listOf(
+                  RcWidthModifier(RcDimensionType.FILL_PARENT_MAX_WIDTH, RcFloatWord.literal(0.5f)),
+                ),
+            ),
+            Modifier.fillMaxSize(),
+          )
+        }
+      }
+      waitForIdle()
+      val box =
+        onNode(SemanticsMatcher.expectValue(RcComponentIdKey, BOX_ID), useUnmergedTree = true)
+          .fetchSemanticsNode()
+      assertEquals(SIZE.toInt() / 2, box.size.width)
+    }
+
   private fun SkikoComposeUiTest.drag(by: Offset) {
     onRoot().performTouchInput {
       val slop = viewConfiguration.touchSlop
@@ -117,6 +149,8 @@ class RcMultipleScrollTest {
     inner: Int,
     childHeight: RcHeightModifier =
       RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(CONTENT)),
+    width: RcWidthModifier = RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(SIZE)),
+    betweenScrolls: List<RcOperation> = emptyList(),
   ): RcDocument {
     val end = RcNoArg(RcOpcodes.CONTAINER_END)
     fun scroll(direction: Int) =
@@ -138,32 +172,35 @@ class RcMultipleScrollTest {
         RcRootLayout(1),
         RcLayoutContent(2),
         RcBoxLayout(3, 30, 1, 1),
-        RcWidthModifier(RcDimensionType.EXACT, exact(SIZE)),
+        width,
         RcHeightModifier(RcDimensionType.EXACT, exact(SIZE)),
         scroll(outer),
         end,
-        scroll(inner),
-        end,
-        RcLayoutContent(4),
-        RcCanvasLayout(CHILD_ID, 50),
-        RcWidthModifier(RcDimensionType.EXACT, exact(CONTENT)),
-        childHeight,
-        RcBackgroundModifier(
-          flags = 0,
-          colorId = 0,
-          reserved1 = 0,
-          reserved2 = 0,
-          red = RcFloatWord.literal(0f),
-          green = RcFloatWord.literal(0f),
-          blue = RcFloatWord.literal(1f),
-          alpha = RcFloatWord.literal(1f),
-          shapeType = RcBackgroundModifier.SHAPE_RECTANGLE,
+      ) +
+        betweenScrolls +
+        listOf(
+          scroll(inner),
+          end,
+          RcLayoutContent(4),
+          RcCanvasLayout(CHILD_ID, 50),
+          RcWidthModifier(RcDimensionType.EXACT, exact(CONTENT)),
+          childHeight,
+          RcBackgroundModifier(
+            flags = 0,
+            colorId = 0,
+            reserved1 = 0,
+            reserved2 = 0,
+            red = RcFloatWord.literal(0f),
+            green = RcFloatWord.literal(0f),
+            blue = RcFloatWord.literal(1f),
+            alpha = RcFloatWord.literal(1f),
+            shapeType = RcBackgroundModifier.SHAPE_RECTANGLE,
+          ),
+          end,
+          end,
+          end,
+          end,
         ),
-        end,
-        end,
-        end,
-        end,
-      ),
     )
   }
 
@@ -172,5 +209,6 @@ class RcMultipleScrollTest {
     const val CONTENT = 120f
     const val DRAG = 30f
     const val CHILD_ID = 5
+    const val BOX_ID = 3
   }
 }

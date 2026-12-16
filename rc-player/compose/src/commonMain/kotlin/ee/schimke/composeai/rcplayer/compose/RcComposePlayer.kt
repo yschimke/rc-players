@@ -4048,10 +4048,15 @@ private fun Modifier.applyComponentModifiers(
   // dimension of each axis only.
   val compositional = state.document.header.compositionalMeasure
   // The viewport a `fillParentMax*` reads (measure version 5): the one the nearest scroll above
-  // set, less the paddings applied since, or this component's own once its scroll is applied.
+  // set, less the paddings applied since, or this component's own once its scroll on that axis is
+  // applied. Tracked per axis, as AndroidX's `CompositionalMeasurePolicy` tracks `vpW` and `vpH`:
+  // in
+  // `verticalScroll -> fillParentMaxWidth -> horizontalScroll` the fill reads the width above, not
+  // the one the horizontal scroll inside it measures (which would halve again on every measure).
   val viewportLocal = if (compositional) LocalRcViewport.current else null
   val ownViewport = viewportLocal?.takeIf { it.modifiers === modifiers }
-  var chainViewport = if (ownViewport != null) ownViewport.parent else viewportLocal
+  var widthViewport = if (ownViewport != null) ownViewport.parent else viewportLocal
+  var heightViewport = widthViewport
   var viewportPaddingWidth = 0f
   var viewportPaddingHeight = 0f
   fun Modifier.applyViewport(index: Int): Modifier {
@@ -4068,9 +4073,14 @@ private fun Modifier.applyComponentModifiers(
     val above = ownViewport.parent
     val scrollsVertically = modifiers.scrolls.any { it.isVertical() }
     val scrollsHorizontally = modifiers.scrolls.any { !it.isVertical() }
-    chainViewport = own
     if (outermost) {
-      if (vertical) viewportPaddingHeight = 0f else viewportPaddingWidth = 0f
+      if (vertical) {
+        heightViewport = own
+        viewportPaddingHeight = 0f
+      } else {
+        widthViewport = own
+        viewportPaddingWidth = 0f
+      }
     } else if (!first) {
       return this
     }
@@ -4303,7 +4313,7 @@ private fun Modifier.applyComponentModifiers(
               result.rcFillParentMax(
                 horizontal = true,
                 state.fillFraction(operation.value),
-                chainViewport,
+                widthViewport,
                 viewportPaddingWidth,
               )
             } else if (compositional && operation.type == RcDimensionType.INTRINSIC_MIN) {
@@ -4322,7 +4332,7 @@ private fun Modifier.applyComponentModifiers(
               result.rcFillParentMax(
                 horizontal = false,
                 state.fillFraction(operation.value),
-                chainViewport,
+                heightViewport,
                 viewportPaddingHeight,
               )
             } else if (compositional && operation.type == RcDimensionType.INTRINSIC_MIN) {
