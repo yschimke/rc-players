@@ -140,6 +140,9 @@ pub struct RcLaidOutComponent {
     /// Root-relative coordinates in document units (for hit-testing & `ComponentValue` ROOT_X/Y).
     pub root_x: f32,
     pub root_y: f32,
+    /// The box as painted, root-relative, for pointer hit-testing. Under measure version 5 the
+    /// view paints the layout box while `root_x/root_y`, `width/height` follow the animation.
+    pub hit_box: [f32; 4],
     pub visibility: RcVisibility,
     pub scroll_x: f32,
     pub scroll_y: f32,
@@ -152,6 +155,14 @@ pub struct RcLaidOutComponent {
     pub touch_down_actions: Vec<RcAction>,
     pub touch_up_actions: Vec<RcAction>,
     pub touch_cancel_actions: Vec<RcAction>,
+}
+
+impl RcLaidOutComponent {
+    /// Whether the root-relative point falls inside the painted box.
+    pub fn hit_contains(&self, x: f32, y: f32) -> bool {
+        let [bx, by, bw, bh] = self.hit_box;
+        x >= bx && x < bx + bw && y >= by && y < by + bh
+    }
 }
 
 /// One text draw record captured during canvas prepaint for conformance `records:*_runs` probes.

@@ -487,6 +487,11 @@ impl Element for RcTrackedComponent {
                     height: rep_h,
                     root_x: rx,
                     root_y: ry,
+                    hit_box: if v5.is_some() {
+                        [hx, hy, bw, bh]
+                    } else {
+                        [rx, ry, rep_w, rep_h]
+                    },
                     visibility: self.meta.visibility,
                     scroll_x,
                     scroll_y,
@@ -726,6 +731,7 @@ impl Element for RcGoneMarker {
                 height: 0.0,
                 root_x: 0.0,
                 root_y: 0.0,
+                hit_box: [0.0; 4],
                 visibility: RcVisibility::Gone,
                 scroll_x: 0.0,
                 scroll_y: 0.0,
@@ -804,6 +810,7 @@ fn record_gone_entries_now(
             height,
             root_x: 0.0,
             root_y: 0.0,
+            hit_box: [0.0; 4],
             visibility: RcVisibility::Gone,
             scroll_x: 0.0,
             scroll_y: 0.0,
