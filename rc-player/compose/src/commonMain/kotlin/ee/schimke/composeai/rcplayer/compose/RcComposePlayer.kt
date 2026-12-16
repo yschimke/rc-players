@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -4175,10 +4174,10 @@ private fun Modifier.applyComponentModifiers(
               )
             } else if (compositional && operation.type == RcDimensionType.INTRINSIC_MIN) {
               // Measure version 5 fixes the width at what the rest of the chain asks for: Compose's
-              // own intrinsic width modifier (`CompositionalMeasurePolicy.evalIntrinsicChain`).
-              result.width(IntrinsicSize.Min)
+              // own intrinsic width (`CompositionalMeasurePolicy.evalIntrinsicChain`).
+              result.rcIntrinsicSize(horizontal = true, max = false)
             } else if (compositional && operation.type == RcDimensionType.INTRINSIC_MAX) {
-              result.width(IntrinsicSize.Max)
+              result.rcIntrinsicSize(horizontal = true, max = true)
             } else result.applyWidth(operation, state, density)
           }
         is RcHeightModifier ->
@@ -4193,9 +4192,9 @@ private fun Modifier.applyComponentModifiers(
                 viewportPaddingHeight,
               )
             } else if (compositional && operation.type == RcDimensionType.INTRINSIC_MIN) {
-              result.height(IntrinsicSize.Min)
+              result.rcIntrinsicSize(horizontal = false, max = false)
             } else if (compositional && operation.type == RcDimensionType.INTRINSIC_MAX) {
-              result.height(IntrinsicSize.Max)
+              result.rcIntrinsicSize(horizontal = false, max = true)
             } else result.applyHeight(operation, state, density)
           }
         is RcWidthInModifier,
@@ -5769,6 +5768,48 @@ private class RcViewport(val modifiers: RcLayoutModifiers, val parent: RcViewpor
 }
 
 private val LocalRcViewport = compositionLocalOf<RcViewport?> { null }
+
+/**
+ * An INTRINSIC_MIN / INTRINSIC_MAX dimension under measure version 5: the axis fixed at the rest of
+ * the chain's intrinsic size, as `Modifier.width(IntrinsicSize.Min)` and its siblings fix it, and
+ * clamped into the incoming constraints.
+ *
+ * Compose's own modifier throws when the content below it holds a `SubcomposeLayout` — a FitBox,
+ * whose alternatives this player measures in one — because those cannot answer intrinsics. The
+ * document would then crash where AndroidX lays it out, so a query that throws falls back to the
+ * size the content measures at with the axis left free (wrap content).
+ */
+internal fun Modifier.rcIntrinsicSize(horizontal: Boolean, max: Boolean): Modifier =
+  layout { measurable, constraints ->
+    val intrinsic =
+      try {
+        when {
+          horizontal && max -> measurable.maxIntrinsicWidth(constraints.maxHeight)
+          horizontal -> measurable.minIntrinsicWidth(constraints.maxHeight)
+          max -> measurable.maxIntrinsicHeight(constraints.maxWidth)
+          else -> measurable.minIntrinsicHeight(constraints.maxWidth)
+        }
+      } catch (_: IllegalStateException) {
+        null
+      }
+    val childConstraints =
+      if (intrinsic != null) {
+        if (horizontal) {
+          val width = constraints.constrainWidth(intrinsic)
+          constraints.copy(minWidth = width, maxWidth = width)
+        } else {
+          val height = constraints.constrainHeight(intrinsic)
+          constraints.copy(minHeight = height, maxHeight = height)
+        }
+      } else if (horizontal) constraints.copy(minWidth = 0) else constraints.copy(minHeight = 0)
+    val placeable = measurable.measure(childConstraints)
+    layout(
+      constraints.constrainWidth(placeable.width),
+      constraints.constrainHeight(placeable.height),
+    ) {
+      placeable.place(0, 0)
+    }
+  }
 
 /**
  * `fillParentMax*` under measure version 5: [fraction] of the [viewport] less the paddings applied

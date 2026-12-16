@@ -8,6 +8,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcColumnLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcFitBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
@@ -138,6 +139,38 @@ class RcCompositionalMeasureRenderTest {
     val pixels = render(null, children)
     assertEquals(0, pixels.topOf(RED))
     assertEquals(0, pixels.topOf(GREEN))
+  }
+
+  @Test
+  fun intrinsicSizeAroundAFitBoxDoesNotCrash() {
+    // A FitBox measures in a `SubcomposeLayout`, which throws when asked for intrinsics; an
+    // INTRINSIC_MIN or INTRINSIC_MAX above it falls back to the size its content measures at.
+    listOf(RcDimensionType.INTRINSIC_MIN, RcDimensionType.INTRINSIC_MAX).forEach { type ->
+      val children =
+        listOf(
+          RcBoxLayout(5, 50, START, TOP),
+          RcWidthModifier(type, RcFloatWord.literal(0f)),
+          RcHeightModifier(type, RcFloatWord.literal(0f)),
+          RcLayoutContent(51),
+          RcFitBoxLayout(6, 60, START, TOP),
+          RcLayoutContent(61),
+          RcBoxLayout(7, 70, START, TOP),
+          exactWidth(30f),
+          exactHeight(20f),
+          background(RED),
+          RcLayoutContent(71),
+          END_CONTAINER,
+          END_CONTAINER,
+          END_CONTAINER,
+          END_CONTAINER,
+          END_CONTAINER,
+          END_CONTAINER,
+        )
+
+      val pixels = render(null, children)
+      assertEquals(30, pixels.widthOf(RED), "intrinsic type $type")
+      assertEquals(20, pixels.heightOf(RED), "intrinsic type $type")
+    }
   }
 
   private class Pixels(val bitmap: Bitmap, val width: Int, val height: Int) {
