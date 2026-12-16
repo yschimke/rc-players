@@ -75,8 +75,17 @@ public data class RcLayoutModifiers(
   val accessibility: List<RcAccessibilitySemantics> = emptyList(),
   val clicks: List<RcClickActionBlock> = emptyList(),
   val touchActions: List<RcTouchActionBlock> = emptyList(),
+  /** The last of [scrolls], kept for source compatibility. */
+  @Deprecated(
+    "A component can carry several scroll modifiers; read scrolls.",
+    ReplaceWith("scrolls.lastOrNull()"),
+  )
   val scroll: RcScrollBlock? = null,
   /** Number of direct operation modifiers preceding [scroll] in wire order. */
+  @Deprecated(
+    "A component can carry several scroll modifiers; read scrollPositions.",
+    ReplaceWith("scrollPositions.lastOrNull()"),
+  )
   val scrollPosition: Int? = null,
   val marquee: RcMarqueeModifier? = null,
   val visibility: RcVisibilityModifier? = null,
@@ -87,7 +96,120 @@ public data class RcLayoutModifiers(
    * it is pressed; one written after it does not.
    */
   val pressHandlerPosition: Int? = null,
-)
+  /**
+   * Every scroll modifier on the component, in wire order. AndroidX's compositional measure applies
+   * each at its place in the chain (`CompositionalMeasurePolicy`), so `verticalScroll ->
+   * horizontalScroll` scrolls both axes, as the same chain does in Compose.
+   */
+  val scrolls: List<RcScrollBlock> = emptyList(),
+  /**
+   * For each of [scrolls], the number of direct operation modifiers preceding it in wire order: its
+   * index into [ordered]. Non-decreasing; two scrolls with no operation between them share one.
+   */
+  val scrollPositions: List<Int> = emptyList(),
+) {
+  /**
+   * The constructor before [scrolls] and [scrollPositions], kept so code compiled against it still
+   * links. A component it describes has at most the one [scroll].
+   */
+  @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+  public constructor(
+    ordered: List<RcOperation> = emptyList(),
+    animationSpec: RcAnimationSpec? = null,
+    width: RcWidthModifier? = null,
+    height: RcHeightModifier? = null,
+    padding: List<RcPaddingModifier> = emptyList(),
+    paintDecorators: List<RcOperation> = emptyList(),
+    placementModifiers: List<RcOperation> = emptyList(),
+    dimensionConstraints: List<RcOperation> = emptyList(),
+    collapsiblePriority: RcCollapsiblePriorityModifier? = null,
+    alignBy: RcAlignByModifier? = null,
+    layoutComputes: List<RcLayoutComputeBlock> = emptyList(),
+    accessibility: List<RcAccessibilitySemantics> = emptyList(),
+    clicks: List<RcClickActionBlock> = emptyList(),
+    touchActions: List<RcTouchActionBlock> = emptyList(),
+    scroll: RcScrollBlock? = null,
+    scrollPosition: Int? = null,
+    marquee: RcMarqueeModifier? = null,
+    visibility: RcVisibilityModifier? = null,
+    graphicsLayer: RcGraphicsLayerModifier? = null,
+    pressHandlerPosition: Int? = null,
+  ) : this(
+    ordered,
+    animationSpec,
+    width,
+    height,
+    padding,
+    paintDecorators,
+    placementModifiers,
+    dimensionConstraints,
+    collapsiblePriority,
+    alignBy,
+    layoutComputes,
+    accessibility,
+    clicks,
+    touchActions,
+    scroll,
+    scrollPosition,
+    marquee,
+    visibility,
+    graphicsLayer,
+    pressHandlerPosition,
+    scrolls = listOfNotNull(scroll),
+    scrollPositions = listOfNotNull(scrollPosition.takeIf { scroll != null }),
+  )
+
+  /** The `copy` before [scrolls] and [scrollPositions], kept so code compiled against it links. */
+  @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+  public fun copy(
+    ordered: List<RcOperation> = this.ordered,
+    animationSpec: RcAnimationSpec? = this.animationSpec,
+    width: RcWidthModifier? = this.width,
+    height: RcHeightModifier? = this.height,
+    padding: List<RcPaddingModifier> = this.padding,
+    paintDecorators: List<RcOperation> = this.paintDecorators,
+    placementModifiers: List<RcOperation> = this.placementModifiers,
+    dimensionConstraints: List<RcOperation> = this.dimensionConstraints,
+    collapsiblePriority: RcCollapsiblePriorityModifier? = this.collapsiblePriority,
+    alignBy: RcAlignByModifier? = this.alignBy,
+    layoutComputes: List<RcLayoutComputeBlock> = this.layoutComputes,
+    accessibility: List<RcAccessibilitySemantics> = this.accessibility,
+    clicks: List<RcClickActionBlock> = this.clicks,
+    touchActions: List<RcTouchActionBlock> = this.touchActions,
+    scroll: RcScrollBlock? = this.scroll,
+    scrollPosition: Int? = this.scrollPosition,
+    marquee: RcMarqueeModifier? = this.marquee,
+    visibility: RcVisibilityModifier? = this.visibility,
+    graphicsLayer: RcGraphicsLayerModifier? = this.graphicsLayer,
+    pressHandlerPosition: Int? = this.pressHandlerPosition,
+  ): RcLayoutModifiers =
+    RcLayoutModifiers(
+      ordered,
+      animationSpec,
+      width,
+      height,
+      padding,
+      paintDecorators,
+      placementModifiers,
+      dimensionConstraints,
+      collapsiblePriority,
+      alignBy,
+      layoutComputes,
+      accessibility,
+      clicks,
+      touchActions,
+      scroll,
+      scrollPosition,
+      marquee,
+      visibility,
+      graphicsLayer,
+      pressHandlerPosition,
+      scrolls = if (scroll == this.scroll) scrolls else listOfNotNull(scroll),
+      scrollPositions =
+        if (scroll == this.scroll && scrollPosition == this.scrollPosition) scrollPositions
+        else listOfNotNull(scrollPosition.takeIf { scroll != null }),
+    )
+}
 
 public data class RcLayoutComputeBlock(
   val operation: RcLayoutCompute,
@@ -647,13 +769,12 @@ public object RcLayoutTree {
       container.children.filterIsInstance<RcLinkedNode.Container>().filter {
         it.operation is RcScrollModifier
       }
-    // AndroidX keeps one scroll modifier per component: each one it meets replaces the last, so
-    // the final one in wire order owns the component's scroll state.
-    val scrollContainer = scrollContainers.lastOrNull()
-    val scroll = scrollContainer?.let {
+    // AndroidX's compositional measure applies every scroll modifier at its place in the chain,
+    // each one unbounding its own axis.
+    val scrolls = scrollContainers.map {
       RcScrollBlock(it.operation as RcScrollModifier, it.children)
     }
-    val scrollPosition = scrollContainer?.let { target ->
+    val scrollPositions = scrollContainers.map { target ->
       container.children.takeWhile { it !== target }.count { it is RcLinkedNode.Operation }
     }
     val pressHandlerPosition =
@@ -727,10 +848,12 @@ public object RcLayoutTree {
             }
           type?.let { RcTouchActionBlock(it, child.children) }
         },
-      scroll = scroll,
-      scrollPosition = scrollPosition,
+      scroll = scrolls.lastOrNull(),
+      scrollPosition = scrollPositions.lastOrNull(),
       marquee = operations.singleModifier<RcMarqueeModifier>(container.operation),
       pressHandlerPosition = pressHandlerPosition,
+      scrolls = scrolls,
+      scrollPositions = scrollPositions,
     )
   }
 

@@ -60,6 +60,7 @@ import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -1441,7 +1442,7 @@ private fun RenderLayoutNode(
       else -> null
     }
   val hasChildLayerModifier =
-    node.modifiers.scroll != null ||
+    node.modifiers.scrolls.isNotEmpty() ||
       node.modifiers.ordered.any { it is RcClipRectModifier || it is RcRoundedClipRectModifier }
   val childDrawnInto = if (hasChildLayerModifier) null else nodeDrawnInto
   val content: @Composable () -> Unit = {
@@ -1680,11 +1681,13 @@ private fun RenderLayoutNodeContent(
   // keeps the padding sum, its translation being reported apart (see `rcScrollOffset`).
   val parentViewport = LocalRcViewport.current
   val ownViewport =
-    if (state.document.header.compositionalMeasure && node.modifiers.scroll != null)
+    if (state.document.header.compositionalMeasure && node.modifiers.scrolls.isNotEmpty())
       remember(node.modifiers, parentViewport) { RcViewport(node.modifiers, parentViewport) }
     else null
   val insetProbe =
-    if (inspecting && state.document.header.compositionalMeasure && layoutModifiers.scroll == null)
+    if (
+      inspecting && state.document.header.compositionalMeasure && layoutModifiers.scrolls.isEmpty()
+    )
       remember(layoutModifiers) { RcContentInsetProbe(layoutModifiers) }
     else null
   val pressProbe =
@@ -4054,15 +4057,28 @@ private fun Modifier.applyComponentModifiers(
   fun Modifier.applyViewport(scroll: RcScrollBlock): Modifier {
     val own = ownViewport ?: return this
     val vertical = scroll.operation.direction == RcScrollModifier.VERTICAL
-    val before = chainViewport
+    // Each scroll sets its own axis only, and an axis none of the component's scrolls set keeps the
+    // viewport above. With `verticalScroll -> horizontalScroll` the two would otherwise write each
+    // other's axis back on every measure, and the layout would never settle.
+    val above = ownViewport.parent
+    val scrollsVertically =
+      modifiers.scrolls.any { it.operation.direction == RcScrollModifier.VERTICAL }
+    val scrollsHorizontally =
+      modifiers.scrolls.any { it.operation.direction != RcScrollModifier.VERTICAL }
     chainViewport = own
     if (vertical) viewportPaddingHeight = 0f else viewportPaddingWidth = 0f
     return layout { measurable, constraints ->
-      own.width =
-        if (!vertical && constraints.hasBoundedWidth) constraints.maxWidth else before?.width ?: -1
-      own.height =
-        if (vertical && constraints.hasBoundedHeight) constraints.maxHeight
-        else before?.height ?: -1
+      if (!vertical) {
+        own.width = if (constraints.hasBoundedWidth) constraints.maxWidth else above?.width ?: -1
+      } else if (!scrollsHorizontally) {
+        own.width = above?.width ?: -1
+      }
+      if (vertical) {
+        own.height =
+          if (constraints.hasBoundedHeight) constraints.maxHeight else above?.height ?: -1
+      } else if (!scrollsVertically) {
+        own.height = above?.height ?: -1
+      }
       val placeable = measurable.measure(constraints)
       layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
@@ -4228,18 +4244,38 @@ private fun Modifier.applyComponentModifiers(
     else
       modulateAlphaLayer.drawnIntoOffset(modifiers.graphicsLayer, afterLayer = graphicsLayerApplied)
 
-  var scrollApplied = false
-  var operationIndex = 0
-  while (operationIndex < modifiers.ordered.size) {
-    if (modifiers.scrollPosition == operationIndex) {
-      modifiers.scroll?.let {
-        result = result.applyViewport(it).applyAndroidXScroll(it, state, geometryComponentIds)
-        scrollApplied = true
-        clipLayerApplied = true
+  // Every scroll at its place in the chain, as AndroidX's compositional measure applies each:
+  // `verticalScroll -> horizontalScroll` scrolls both axes. Under inspection each reports the
+  // offset it draws its content under, and the component publishes their sum.
+  val scrollOffsets = if (LocalRcInspection.current) mutableListOf<State<Offset>>() else null
+  var scrollsApplied = 0
+  fun scrollsAt(position: Int): Boolean =
+    scrollsApplied < modifiers.scrolls.size &&
+      modifiers.scrollPositions.getOrElse(scrollsApplied) { position } <= position
+
+  @Composable
+  fun applyScrollsAt(position: Int) {
+    while (scrollsAt(position)) {
+      val scroll = modifiers.scrolls[scrollsApplied++]
+      result =
+        result
+          .applyViewport(scroll)
+          .applyAndroidXScroll(scroll, state, geometryComponentIds, scrollOffsets)
+      clipLayerApplied = true
+      // Published once, where the first scroll sits; read when the semantics are, by which time
+      // every later scroll has added its own offset.
+      if (scrollsApplied == 1 && scrollOffsets != null) {
+        result = result.semantics {
+          rcScrollOffset = scrollOffsets.map { it.value }.reduce { sum, offset -> sum + offset }
+        }
       }
     }
+  }
+  var operationIndex = 0
+  while (operationIndex < modifiers.ordered.size) {
+    if (scrollsAt(operationIndex)) applyScrollsAt(operationIndex)
     // The handlers at their wire position (see `applyPressHandlers`). Written at the same place as
-    // the scroll, they go inside it, where the chain has always put them.
+    // a scroll, they go inside it, where the chain has always put them.
     if (modifiers.pressHandlerPosition == operationIndex) {
       result = applyPressHandlers(applyPendingGraphicsLayer(result))
     }
@@ -4341,11 +4377,7 @@ private fun Modifier.applyComponentModifiers(
       }
     operationIndex++
   }
-  if (!scrollApplied) {
-    modifiers.scroll?.let {
-      result = result.applyViewport(it).applyAndroidXScroll(it, state, geometryComponentIds)
-    }
-  }
+  if (scrollsAt(modifiers.ordered.size)) applyScrollsAt(modifiers.ordered.size)
   if (!appliedCanvasOperations) {
     // The layer goes on first so the canvas stream is drawn *inside* it: a component whose paint
     // arrives as canvas operations — `modifier_graphics_layer`'s scaled rect, the translation
@@ -4532,7 +4564,7 @@ private fun rcChainOrigin(
  * handlers go on, which sit between the paddings on either side of them.
  */
 internal fun RcLayoutModifiers.breaksPaddingRunAt(index: Int): Boolean =
-  scrollPosition == index || pressHandlerPosition == index
+  index in scrollPositions || pressHandlerPosition == index
 
 /**
  * An interaction source whose presses reach [target] moved by [inset]: the presses of a handler in
@@ -5192,6 +5224,7 @@ private fun Modifier.applyAndroidXScroll(
   block: RcScrollBlock,
   state: RcPlayerState,
   geometryComponentIds: List<Int> = emptyList(),
+  scrollOffsets: MutableList<State<Offset>>? = null,
 ): Modifier {
   val operation = block.operation
   val touch =
@@ -5319,12 +5352,12 @@ private fun Modifier.applyAndroidXScroll(
     } else {
       boundary.horizontalScroll(scrollState, flingBehavior = flingBehavior)
     }
-  if (!LocalRcInspection.current) return scrolled
+  if (scrollOffsets == null) return scrolled
   // The offset the children are drawn under, published so the tree reader can take it back out of
   // their positions and report it as `scroll_x`/`scroll_y` instead. Derived rather than read at
   // composition: a scroll does not recompose, so a plain read here would report the offset the
   // container had when it was last composed.
-  val scrollOffset by
+  val scrollOffset =
     remember(scrollState, operation.direction) {
       derivedStateOf {
         if (operation.direction == RcScrollModifier.VERTICAL) {
@@ -5334,7 +5367,8 @@ private fun Modifier.applyAndroidXScroll(
         }
       }
     }
-  return scrolled.semantics { rcScrollOffset = scrollOffset }
+  scrollOffsets += scrollOffset
+  return scrolled
 }
 
 /**
@@ -5529,22 +5563,24 @@ internal fun RcLayoutModifiers.withoutDimensions(): RcLayoutModifiers {
 
 /**
  * Drops the operations [predicate] selects from `ordered`, moving
- * [RcLayoutModifiers.scrollPosition] with them.
+ * [RcLayoutModifiers.scrollPositions] with them.
  *
- * `scrollPosition` counts the operations that precede the scroll in wire order, so it is an index
- * into `ordered` — filtering an operation out from in front of it leaves the index pointing at the
- * wrong place. `padding -> scroll -> offset` became `[offset]` with the position still at 1, and
- * `applyComponentModifiers` then never matched it and appended scrolling *after* the offset,
- * reversing the two.
+ * Each of `scrollPositions` counts the operations that precede the scroll in wire order, so it is
+ * an index into `ordered` — filtering an operation out from in front of it leaves the index
+ * pointing at the wrong place. `padding -> scroll -> offset` became `[offset]` with the position
+ * still at 1, and `applyComponentModifiers` then never matched it and appended scrolling *after*
+ * the offset, reversing the two.
  */
 internal fun RcLayoutModifiers.removingOrdered(
   predicate: (RcOperation) -> Boolean,
 ): RcLayoutModifiers {
-  val position = scrollPosition
+  fun moved(position: Int) = position - ordered.take(position).count(predicate)
   val handler = pressHandlerPosition
+  @Suppress("DEPRECATION") val position = scrollPosition
   return copy(
     ordered = ordered.filterNot(predicate),
-    scrollPosition = position?.minus(ordered.take(position).count(predicate)),
+    scrollPositions = scrollPositions.map(::moved),
+    scrollPosition = position?.let(::moved),
     pressHandlerPosition = handler?.minus(ordered.take(handler).count(predicate)),
   )
 }

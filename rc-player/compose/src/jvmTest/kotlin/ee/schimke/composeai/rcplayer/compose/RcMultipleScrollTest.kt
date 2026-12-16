@@ -1,0 +1,138 @@
+package ee.schimke.composeai.rcplayer.compose
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
+import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
+import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
+import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
+import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
+import ee.schimke.composeai.rcplayer.protocol.RcScrollModifier
+import ee.schimke.composeai.rcplayer.protocol.RcVersion
+import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * A component with `verticalScroll -> horizontalScroll` scrolls both axes, as AndroidX's
+ * compositional measure applies every scroll modifier in the chain. This player once kept only the
+ * last one; and with both applied, each wrote the other's viewport axis on every measure, so the
+ * layout never settled and `waitForIdle` never returned.
+ *
+ * The 40px box holds a 120px square, so each axis scrolls `0..80`.
+ */
+@OptIn(ExperimentalTestApi::class)
+class RcMultipleScrollTest {
+  @Test
+  fun bothScrollsOfOneComponentScrollTheirAxis() =
+    runSkikoComposeUiTest(size = Size(SIZE, SIZE), density = Density(1f)) {
+      setContent {
+        CompositionLocalProvider(LocalRcInspection provides true) {
+          RcComposePlayer(document(), Modifier.fillMaxSize())
+        }
+      }
+      waitForIdle()
+      assertEquals(Offset.Zero, scrollOffset())
+
+      drag(Offset(-DRAG, 0f))
+      drag(Offset(0f, -DRAG))
+      val offset = scrollOffset()
+      // Each drag moves its own axis by about its length; the slop it starts with is not exact.
+      assertTrue(offset.x < -DRAG / 2, "the horizontal scroll did not move: $offset")
+      assertTrue(offset.y < -DRAG / 2, "the vertical scroll did not move: $offset")
+    }
+
+  private fun SkikoComposeUiTest.drag(by: Offset) {
+    onRoot().performTouchInput {
+      val slop = viewConfiguration.touchSlop
+      val start = Offset(SIZE - 2f, SIZE - 2f)
+      val travel = Offset(by.x - if (by.x < 0f) slop else 0f, by.y - if (by.y < 0f) slop else 0f)
+      down(start)
+      // Slowly, so the release does not fling.
+      val steps = 20
+      for (step in 1..steps) moveTo(start + travel * (step / steps.toFloat()), delayMillis = 50)
+      advanceEventTime(500)
+      up()
+    }
+    waitForIdle()
+  }
+
+  private fun SkikoComposeUiTest.scrollOffset(): Offset =
+    onNode(SemanticsMatcher.keyIsDefined(RcScrollOffsetKey), useUnmergedTree = true)
+      .fetchSemanticsNode()
+      .config[RcScrollOffsetKey]
+
+  private fun document(): RcDocument {
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    fun scroll(direction: Int) =
+      RcScrollModifier(
+        direction,
+        RcFloatWord.literal(0f),
+        RcFloatWord.literal(0f),
+        RcFloatWord.literal(0f),
+      )
+    fun exact(size: Float) = RcFloatWord.literal(size)
+    return RcDocument(
+      RcHeader(
+        RcVersion(1, 0, 0),
+        legacyWidth = SIZE.toInt(),
+        legacyHeight = SIZE.toInt(),
+        modern = false,
+      ),
+      listOf(
+        RcRootLayout(1),
+        RcLayoutContent(2),
+        RcBoxLayout(3, 30, 1, 1),
+        RcWidthModifier(RcDimensionType.EXACT, exact(SIZE)),
+        RcHeightModifier(RcDimensionType.EXACT, exact(SIZE)),
+        scroll(RcScrollModifier.VERTICAL),
+        end,
+        scroll(RcScrollModifier.HORIZONTAL),
+        end,
+        RcLayoutContent(4),
+        RcCanvasLayout(5, 50),
+        RcWidthModifier(RcDimensionType.EXACT, exact(CONTENT)),
+        RcHeightModifier(RcDimensionType.EXACT, exact(CONTENT)),
+        RcBackgroundModifier(
+          flags = 0,
+          colorId = 0,
+          reserved1 = 0,
+          reserved2 = 0,
+          red = RcFloatWord.literal(0f),
+          green = RcFloatWord.literal(0f),
+          blue = RcFloatWord.literal(1f),
+          alpha = RcFloatWord.literal(1f),
+          shapeType = RcBackgroundModifier.SHAPE_RECTANGLE,
+        ),
+        end,
+        end,
+        end,
+        end,
+      ),
+    )
+  }
+
+  private companion object {
+    const val SIZE = 40f
+    const val CONTENT = 120f
+    const val DRAG = 30f
+  }
+}
