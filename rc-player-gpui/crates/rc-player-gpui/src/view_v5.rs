@@ -140,16 +140,23 @@ impl LayoutHost for GpuiLayoutHost<'_> {
         text_element_for(props, None, self.snap).max_word_width(self.window)
     }
 
-    fn text_baseline(&mut self, _node: &RcNode, props: &RcTextProps) -> f32 {
+    /// The first line's baseline as the text element paints it. `ShapedLine::paint` centres the
+    /// glyph box in the line, so the baseline sits at `(line_height - ascent - descent) / 2 +
+    /// ascent`; autosized text uses the size its last measure settled on.
+    fn text_baseline(&mut self, node: &RcNode, props: &RcTextProps) -> f32 {
         let el = text_element_for(props, None, self.snap);
-        if el.ahem_metrics {
-            // Ahem's ascent is 0.8 em.
-            el.font_size * 0.8
+        let size = self
+            .autosize
+            .get(&key(node))
+            .copied()
+            .unwrap_or(el.font_size);
+        let (ascent, descent) = if el.ahem_metrics {
+            // Ahem's ascent is 0.8 em and its descent 0.2 em.
+            (size * 0.8, size * 0.2)
         } else {
-            let text_system = self.window.text_system();
-            let font_id = text_system.resolve_font(&el.font());
-            f32::from(text_system.ascent(font_id, px(el.font_size)))
-        }
+            el.line_metrics(size, self.window)
+        };
+        painted_baseline(el.line_height(size), ascent, descent)
     }
 
     fn bitmap_size(&self, bitmap_id: i32) -> Option<(f32, f32)> {
@@ -160,6 +167,11 @@ impl LayoutHost for GpuiLayoutHost<'_> {
             .get(&bitmap_id)
             .map(|bm| (bm.width as f32 * scale, bm.height as f32 * scale))
     }
+}
+
+/// Where `ShapedLine::paint` puts the baseline inside a line box of `line_height`.
+fn painted_baseline(line_height: f32, ascent: f32, descent: f32) -> f32 {
+    (line_height - ascent - descent) * 0.5 + ascent
 }
 
 pub(super) struct V5Context<'a> {
@@ -842,4 +854,17 @@ fn summarize(node: &RcNode, snap: &RcFrameSnapshot) -> ModifierSummary {
         }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::painted_baseline;
+
+    #[test]
+    fn baseline_follows_the_painted_line_box() {
+        // Ahem at 20px with no leading: the baseline is the 0.8 em ascent.
+        assert_eq!(painted_baseline(20.0, 16.0, 4.0), 16.0);
+        // Extra leading is split above and below the glyph box.
+        assert_eq!(painted_baseline(30.0, 16.0, 4.0), 21.0);
+    }
 }
