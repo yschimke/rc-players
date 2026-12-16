@@ -429,6 +429,14 @@ impl Element for RcTrackedComponent {
                     self.meta.anim_easing,
                 );
                 (ax, ay, aw, ah)
+            } else if frozen && v5.is_some() {
+                // A frozen redraw (e.g. the white-backdrop raster pass) shows the frame the live
+                // pass presented instead of jumping to the destination.
+                let rt = self.snap.runtime.borrow();
+                let [ax, ay, aw, ah] = rt
+                    .last_presented(self.meta.component_id)
+                    .unwrap_or([lx, ly, bw, bh]);
+                (ax, ay, aw, ah)
             } else {
                 (lx, ly, bw, bh)
             };

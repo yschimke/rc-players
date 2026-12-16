@@ -61,3 +61,18 @@ fn easing_curves_match_float_animation() {
     assert!((eval_layout_easing(LINEAR, 0.3) - 0.3).abs() < 1e-3);
     assert!(eval_layout_easing(6, 0.6) > 1.0);
 }
+
+#[test]
+fn frozen_redraws_reuse_the_last_presented_box() {
+    let mut rt = RcRuntimeStore::from_doc(&RcDocument::default(), 0);
+    at(&mut rt, 0.0);
+    rt.step_component_animation(7, Some([0.0, 0.0, 10.0, 10.0]), true, 100.0, LINEAR);
+    rt.step_component_animation(7, Some([100.0, 0.0, 10.0, 10.0]), true, 100.0, LINEAR);
+    at(&mut rt, 50.0);
+    rt.step_component_animation(7, Some([100.0, 0.0, 10.0, 10.0]), true, 100.0, LINEAR);
+    // Reading does not advance the track, even if the clock has moved on.
+    at(&mut rt, 90.0);
+    let shown = rt.last_presented(7).unwrap();
+    assert!((shown[0] - 50.0).abs() < 0.01);
+    assert_eq!(rt.last_presented(8), None);
+}

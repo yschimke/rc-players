@@ -989,6 +989,15 @@ impl RcRuntimeStore {
         layout.map(|_| presented)
     }
 
+    /// The box a measure version 5 geometry track presented at its last step, without
+    /// advancing it (frozen redraws reuse it so they publish what the live frame did).
+    pub fn last_presented(&self, comp_id: i32) -> Option<[f32; 4]> {
+        self.component_anims
+            .get(&comp_id)
+            .filter(|a| a.layout.is_some())
+            .map(|a| a.presented)
+    }
+
     pub fn resolve_word(&self, word: FloatWord) -> f32 {
         resolve_float(word, &self.floats)
     }
