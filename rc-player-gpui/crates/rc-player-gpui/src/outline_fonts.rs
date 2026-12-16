@@ -47,19 +47,36 @@ pub struct GlyphPlacement {
     pub font_size: f32,
 }
 
-/// The filled outline of `ch` in `family`, placed by `placement`. `None` when the family has no
-/// registered outlines or the glyph has no outline (a space).
-pub fn glyph_outline(family: &str, ch: char, placement: GlyphPlacement) -> Option<gpui::Path> {
-    let data = registry()
+/// What the registered outlines can draw for one character.
+pub enum GlyphOutline {
+    /// The glyph's filled outline, placed.
+    Path(gpui::Path),
+    /// A glyph that draws nothing on purpose: whitespace, which has no contours.
+    Empty,
+    /// No usable outline: the family has none registered, the font lacks the character, or it
+    /// has the glyph only as a bitmap or colour image. Draw it another way.
+    Unsupported,
+}
+
+/// The filled outline of `ch` in `family`, placed by `placement`.
+pub fn glyph_outline(family: &str, ch: char, placement: GlyphPlacement) -> GlyphOutline {
+    let Some(data) = registry()
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .get(family)
-        .cloned()?;
-    let face = ttf_parser::Face::parse(&data, 0).ok()?;
-    let glyph = face.glyph_index(ch)?;
+        .cloned()
+    else {
+        return GlyphOutline::Unsupported;
+    };
+    let Ok(face) = ttf_parser::Face::parse(&data, 0) else {
+        return GlyphOutline::Unsupported;
+    };
+    let Some(glyph) = face.glyph_index(ch) else {
+        return GlyphOutline::Unsupported;
+    };
     let units = f32::from(face.units_per_em());
     if units <= 0.0 {
-        return None;
+        return GlyphOutline::Unsupported;
     }
     let mut sink = OutlineSink {
         builder: PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
@@ -70,8 +87,19 @@ pub fn glyph_outline(family: &str, ch: char, placement: GlyphPlacement) -> Optio
         sin: placement.rotation.sin(),
         origin: placement.origin,
     };
-    face.outline_glyph(glyph, &mut sink)?;
-    sink.builder.build().ok()
+    // `outline_glyph` has no answer both for a glyph without contours and for one that exists
+    // only as a bitmap or colour image; only whitespace is meant to draw nothing.
+    if face.outline_glyph(glyph, &mut sink).is_none() {
+        return if ch.is_whitespace() {
+            GlyphOutline::Empty
+        } else {
+            GlyphOutline::Unsupported
+        };
+    }
+    match sink.builder.build() {
+        Ok(path) => GlyphOutline::Path(path),
+        Err(_) => GlyphOutline::Unsupported,
+    }
 }
 
 struct OutlineSink {
@@ -124,6 +152,40 @@ impl ttf_parser::OutlineBuilder for OutlineSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn kind(outline: GlyphOutline) -> &'static str {
+        match outline {
+            GlyphOutline::Path(_) => "path",
+            GlyphOutline::Empty => "empty",
+            GlyphOutline::Unsupported => "unsupported",
+        }
+    }
+
+    #[test]
+    fn missing_glyphs_are_unsupported_and_whitespace_is_empty() {
+        let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../Tests/RcNativePlayerUIKitTests/Fixtures/fonts/Roboto-Regular.ttf");
+        let Ok(bytes) = std::fs::read(&font) else {
+            return;
+        };
+        assert!(register_font_outlines(
+            "OutlineTestRoboto",
+            Arc::from(bytes)
+        ));
+        let at = GlyphPlacement {
+            origin: point(px(10.0), px(10.0)),
+            rotation: std::f32::consts::FRAC_PI_2,
+            font_size: 24.0,
+        };
+        assert_eq!(kind(glyph_outline("OutlineTestRoboto", 'X', at)), "path");
+        assert_eq!(kind(glyph_outline("OutlineTestRoboto", ' ', at)), "empty");
+        // Roboto has no snowman.
+        assert_eq!(
+            kind(glyph_outline("OutlineTestRoboto", '\u{2603}', at)),
+            "unsupported"
+        );
+        assert_eq!(kind(glyph_outline("NoSuchFamily", 'X', at)), "unsupported");
+    }
 
     #[test]
     fn data_that_is_not_a_font_registers_nothing() {

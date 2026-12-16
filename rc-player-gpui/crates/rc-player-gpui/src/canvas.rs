@@ -1701,7 +1701,9 @@ fn execute_single_draw_command(
                         }
                         let pt = ctx.to_pt(scale, gx, gy);
                         // GPUI paints glyphs upright; a glyph turned off the horizontal is drawn
-                        // from its outline when the host registered the font's.
+                        // from its outline when the host registered the font's. One the outlines
+                        // cannot draw (missing, or a bitmap or colour glyph) stays upright rather
+                        // than leaving a gap.
                         let rotation = sample.ty.atan2(sample.tx);
                         let turned = rotation.sin().abs() > 1e-4 || rotation.cos() < 0.0;
                         let outline = if turned && outlines {
@@ -1715,21 +1717,25 @@ fn execute_single_draw_command(
                                 },
                             )
                         } else {
-                            None
+                            crate::outline_fonts::GlyphOutline::Unsupported
                         };
-                        if let Some(path) = outline {
-                            ctx.ops.push(PreparedOp::Path {
-                                path: Some(path),
-                                bg: Background::from(color),
-                            });
-                        } else if !(turned && outlines) {
-                            let origin = point(pt.x, pt.y - shaped.ascent);
-                            let line_height = unleaded_line_height(&shaped);
-                            ctx.ops.push(PreparedOp::Text {
-                                line: Box::new(shaped),
-                                origin,
-                                line_height,
-                            });
+                        match outline {
+                            crate::outline_fonts::GlyphOutline::Path(path) => {
+                                ctx.ops.push(PreparedOp::Path {
+                                    path: Some(path),
+                                    bg: Background::from(color),
+                                });
+                            }
+                            crate::outline_fonts::GlyphOutline::Empty => {}
+                            crate::outline_fonts::GlyphOutline::Unsupported => {
+                                let origin = point(pt.x, pt.y - shaped.ascent);
+                                let line_height = unleaded_line_height(&shaped);
+                                ctx.ops.push(PreparedOp::Text {
+                                    line: Box::new(shaped),
+                                    origin,
+                                    line_height,
+                                });
+                            }
                         }
                     }
                     dist += adv_doc;
