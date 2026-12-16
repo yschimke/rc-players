@@ -35,8 +35,8 @@ player refused every document. It now plays `path_draw_tween_path_render`,
 `path_tween_morph_interpolation`, `canvas_clip_path_and_skew` and `matrix_from_path_tangent_frame`
 the way AndroidPaintContext would: their paths are not valid AndroidX path data, and AndroidX tweens
 them word by word, never gets past the first path command it does not know, and draws an undefined
-path id as an empty path. AndroidX's own JVM player refuses 13 and fails the other 7. The native
-Swift player loads all twenty and still fails 19 of them on the value check. Several documents are
+path id as an empty path. The native Swift player plays `path_draw_tween_path_render` and
+`canvas_clip_path_and_skew` the same way. AndroidX's own JVM player refuses 13 and fails the other 7. Several documents are
 not valid by AndroidX's wire format:
 
 | gold | defect | evidence |
@@ -146,16 +146,12 @@ such as the `canvas_*` primitives. Others look like a missed flag within a singl
 
 **Ask:** confirm that the 21 are intended.
 
-## 8. `conditional_skip_api_gate` assumes API level 7, but AndroidX is on level 8
+## 8. Settled: `conditional_skip_api_gate` now gates against API level 8
 
-The gold says it exercises each `Skip` comparison "against the player's API level 7". AndroidX alpha19
-reports `CoreDocument.DOCUMENT_API_LEVEL = 8`, and so does this player's decoder, so the
-`api_equal_to` and `api_not_equal_to` gates resolve the other way. The census failures that follow
-(`DrawLine` present, `DrawArc` absent) come from the gold's API level being stale, not from how the
-player skips.
-
-**Ask:** regenerate against the current level, or have the gold state which level it assumes so a
-runner can decode at that level.
+Patch set 2's gold exercised each `Skip` comparison "against the player's API level 7", while AndroidX
+reports `CoreDocument.DOCUMENT_API_LEVEL = 8`. Patch set 9 regenerated it against level 8. The CMP
+and GPUI decoders already compared against 8; the native Swift decoder compared against 7 until it
+too moved to AndroidX's level (`NativeSwiftSkipCondition.libraryAPILevel`).
 
 ## 9. `interactivity_hit_testing_bounds` hit-tests a box where it is not drawn
 
@@ -251,20 +247,16 @@ switches. The check asserts the constant's own value.
 
 **Ask:** use `THEME_DARK`/`THEME_LIGHT`, and add `theme` steps as `color_theme_mode_switching` does.
 
-## 17. `matrix_constant_3x3_and_4x4` expands a 3×3 matrix inconsistently
+## 17. Settled: `matrix_constant_3x3_and_4x4` expands a 3×3 matrix as AndroidX does
 
 The gold declares the 3×3 matrix `[2, 0, 5, 0, 3, 7, 0, 0, 1]` and applies it to `(1, 1, 0)` with
-`MATRIX_VECTOR_MATH` type 0, which adds each row's translation. It expects `(7, 3, 0)`: row 0 adds
-its translation (2 + 5 = 7) and row 1 does not (3, not 3 + 7). No single reading of a 3×3 affine
-matrix gives that. The standard embedding gives `(7, 10, 0)`. The expected values come from an
-embedding that puts the third column in the translation slot for row 0 and in the z column for
-row 1, and the CMP and TypeScript players both implement that embedding. The native player keeps
-the standard embedding and fails this check.
-
-**Ask:** state how a 3×3 `MATRIX_CONSTANT` maps to the 4×4 that `MATRIX_VECTOR_MATH` multiplies by,
-or use a 4×4 matrix in this gold.
-**Settled by:** a stated layout. If upstream says the asymmetric one is intended, the native player
-adopts it.
+`MATRIX_VECTOR_MATH` type 0, which adds each row's translation. It expects `(7, 3, 0)`, where the
+standard embedding gives `(7, 10, 0)`. Patch set 9 states where that comes from in a
+`known_divergence`: AndroidX's `Matrix.copyFrom(float[])` (Matrix.java:408-424) maps a 3×3 onto
+slots 0, 1, 3 / 4, 5, 6 / 8, 9, 10, so row 1's translation lands in the z column. The corpus asserts
+AndroidX's value and calls the standard embedding the intended one. The CMP, TypeScript and GPUI
+players implement AndroidX's layout, and the native Swift player now does too. If AndroidX fixes
+`copyFrom`, every player follows it.
 
 ## 18. Drags assume no touch slop
 
@@ -377,6 +369,23 @@ The checks expect something else. -8 (and the `StateLayout` -6) are 60×60, and 
 (30, 30), which is the middle box's geometry stamped onto the innermost one. That is the very
 recopy the description says a player must not do. §20 lists this gold among the hidden-state
 bookkeeping cases. Its `step_0` diffs are that, but its `initial` diffs are not.
+
+**Patch set 9.** The regenerated gold no longer shrinks -8 and -6: both are 120×120. -12 is still
+expected at (30, 30) 60×60, and so is the state-1 box -13 at `step_0`, which seeds from it. A new
+sibling, `state_layout_same_size_shared_element_switch`, has the same three panes with a 120×120
+state 1 and asserts the same stamping. It also fails on the GPUI player for this reason alone: its
+other check, the `StateLayout` keeping its parent-assigned (0, 40), passes.
+
+The stamping comes from `StateLayout.measure`'s recopy loop (androidx-main, read 2026-12-16). For
+each animated component `c` of the active pane, in depth-first order, the loop copies
+`measure.get(c)` onto every slot of `c`'s animation id. `findAnimatedComponents` keeps only the
+last component per pane, so state 0's slot is -12. The loop copies -8's box onto -12, then -10's
+box. When it reaches -12, it skips the copy (`c == ac`) and copies -12's now-stamped box onto -13.
+`collapsePaintedComponents` plays no part. Every inflated `LayoutComponent` carries its
+`ComponentModifiers` in `mList`, and that is a `PaintOperation` with the default
+`suitableForTransition() == false`, so no two layout components are ever merged. The stamping
+therefore follows from the loop, not from a deliberate rule, and the description says a player
+must not do it.
 
 **Ask:** regenerate the gold from a player that keeps each nested box's own geometry, or correct
 the description if the stamping is intended.
