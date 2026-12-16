@@ -67,6 +67,22 @@ class RcLayoutModifiersTest {
     assertNull(removed.scroll)
   }
 
+  /** The new API removes scrolling with empty lists; the deprecated defaults must not undo it. */
+  @Test
+  fun copyingWithEmptyListsRemovesEveryScroll() {
+    for (modifiers in
+      listOf(
+        RcLayoutModifiers(scrolls = listOf(vertical, horizontal), scrollPositions = listOf(0, 0)),
+        RcLayoutModifiers(scroll = vertical, scrollPosition = 0),
+      )) {
+      val copied = modifiers.copy(scrolls = emptyList(), scrollPositions = emptyList())
+      assertEquals(emptyList(), copied.scrolls)
+      assertEquals(emptyList(), copied.scrollPositions)
+      assertNull(copied.scroll)
+      assertNull(copied.scrollPosition)
+    }
+  }
+
   @Test
   fun copyingAnythingElseKeepsEveryScroll() {
     val modifiers =

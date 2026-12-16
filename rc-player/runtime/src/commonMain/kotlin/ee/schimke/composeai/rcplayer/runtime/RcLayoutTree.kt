@@ -133,8 +133,9 @@ public class RcLayoutModifiers(
     get() = scrollPositions.lastOrNull()
 
   /**
-   * A copy with the given values. Passing a different deprecated `scroll` or `scrollPosition`, and
-   * no lists, replaces every scroll with that one, as it did before the lists existed.
+   * A copy with the given values. The lists given (or kept) are authoritative, an empty one
+   * included. Passing a different deprecated `scroll` or `scrollPosition`, and no lists, replaces
+   * every scroll with that one, as it did before the lists existed.
    */
   @Suppress("DEPRECATION")
   public fun copy(
@@ -164,8 +165,11 @@ public class RcLayoutModifiers(
     scrollPositions: List<Int> =
       if (scroll == this.scroll && scrollPosition == this.scrollPosition) this.scrollPositions
       else emptyList(),
-  ): RcLayoutModifiers =
-    RcLayoutModifiers(
+  ): RcLayoutModifiers {
+    // The deprecated arguments count only when they change: forwarding the defaults would make an
+    // explicitly empty `scrolls` read as legacy input and put the last scroll back.
+    val legacy = scroll != this.scroll || scrollPosition != this.scrollPosition
+    return RcLayoutModifiers(
       ordered = ordered,
       animationSpec = animationSpec,
       width = width,
@@ -180,8 +184,8 @@ public class RcLayoutModifiers(
       accessibility = accessibility,
       clicks = clicks,
       touchActions = touchActions,
-      scroll = scroll,
-      scrollPosition = scrollPosition,
+      scroll = scroll.takeIf { legacy },
+      scrollPosition = scrollPosition.takeIf { legacy },
       marquee = marquee,
       visibility = visibility,
       graphicsLayer = graphicsLayer,
@@ -189,6 +193,7 @@ public class RcLayoutModifiers(
       scrolls = scrolls,
       scrollPositions = scrollPositions,
     )
+  }
 
   /**
    * The constructor before [scrolls] and [scrollPositions], kept so code compiled against it links.
