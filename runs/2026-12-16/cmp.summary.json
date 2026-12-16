@@ -8,13 +8,13 @@
   "gold_count": 413
  },
  "summary": {
-  "passed": 341,
-  "failed": 70,
+  "passed": 343,
+  "failed": 68,
   "errored": 2,
   "skipped": 0,
   "suspicious": 0,
   "checks_total": 4849,
-  "checks_failed": 2192,
+  "checks_failed": 2175,
   "advisory_total": 587,
   "advisory_failed": 148
  },
@@ -1113,10 +1113,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 4,
    "diffs_by_probe": {
     "raster": 3,
-    "tree": 29
+    "tree": 64
    },
    "raster_failures": [
     "frame_0",
@@ -1131,10 +1131,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 4,
    "diffs_by_probe": {
     "raster": 3,
-    "tree": 50
+    "tree": 100
    },
    "raster_failures": [
     "frame_0",
@@ -1149,10 +1149,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 4,
    "diffs_by_probe": {
     "raster": 3,
-    "tree": 18
+    "tree": 37
    },
    "raster_failures": [
     "frame_0",
@@ -3155,9 +3155,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 3,
+   "checks_failed": 1,
    "diffs_by_probe": {
-    "tree": 8
+    "tree": 13
    },
    "raster_failures": []
   },
@@ -3168,9 +3168,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 3,
-   "checks_failed": 2,
+   "checks_failed": 1,
    "diffs_by_probe": {
-    "tree": 6
+    "tree": 16
    },
    "raster_failures": []
   },
@@ -3203,9 +3203,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 17
+    "tree": 36
    },
    "raster_failures": []
   },
@@ -3218,7 +3218,7 @@
    "checks_total": 3,
    "checks_failed": 3,
    "diffs_by_probe": {
-    "tree": 18
+    "tree": 34
    },
    "raster_failures": []
   },
@@ -3229,9 +3229,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 3,
-   "checks_failed": 3,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 6
+    "tree": 15
    },
    "raster_failures": []
   },
@@ -3244,7 +3244,7 @@
    "checks_total": 3,
    "checks_failed": 3,
    "diffs_by_probe": {
-    "tree": 18
+    "tree": 34
    },
    "raster_failures": []
   },
@@ -3276,9 +3276,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 13
+    "tree": 18
    },
    "raster_failures": []
   },
@@ -3579,7 +3579,7 @@
    "checks_total": 1,
    "checks_failed": 1,
    "diffs_by_probe": {
-    "tree": 173
+    "tree": 26
    },
    "raster_failures": []
   },
@@ -3592,7 +3592,7 @@
    "checks_total": 1,
    "checks_failed": 1,
    "diffs_by_probe": {
-    "tree": 229
+    "tree": 27
    },
    "raster_failures": []
   },
@@ -3631,7 +3631,7 @@
    "checks_total": 1,
    "checks_failed": 1,
    "diffs_by_probe": {
-    "tree": 20
+    "tree": 19
    },
    "raster_failures": []
   },
@@ -3644,7 +3644,7 @@
    "checks_total": 1,
    "checks_failed": 1,
    "diffs_by_probe": {
-    "tree": 52
+    "tree": 48
    },
    "raster_failures": []
   },
@@ -3756,26 +3756,22 @@
    "name": "lean_nested_column_of_rows",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 58
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_nested_row_of_columns",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 62
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -3796,10 +3792,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 602,
-   "checks_failed": 187,
+   "checks_failed": 186,
    "diffs_by_probe": {
     "float": 185,
-    "tree": 100
+    "tree": 261
    },
    "raster_failures": []
   },
@@ -3810,10 +3806,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 802,
-   "checks_failed": 712,
+   "checks_failed": 711,
    "diffs_by_probe": {
     "float": 710,
-    "tree": 608
+    "tree": 940
    },
    "raster_failures": []
   },
@@ -3840,7 +3836,7 @@
    "checks_total": 7,
    "checks_failed": 7,
    "diffs_by_probe": {
-    "tree": 354
+    "tree": 414
    },
    "raster_failures": []
   },

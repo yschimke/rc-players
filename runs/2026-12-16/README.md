@@ -2,15 +2,15 @@
 
 Every player in this repository, scored against the AndroidX RemoteCompose conformance corpus. The corpus comes from an unmerged AOSP Gerrit change and is held on `vendor/androidx-rc-conformance`; it is deliberately not in the main line.
 
-Measured at `0f0d938b03b1cb1196985f528b7139bad8c6cb2a` on `main`.
+Measured at `79d651f7ad162b758c6e7d07de8b37a587346b0f` on `main`.
 
 ## Lanes
 
 | lane | core golds | pass rate | extended | raster disagreements | errored |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cmp` | 331 / 403 | 82.1% | 10 / 10 | 148 | 2 |
-| `native-appkit` | 310 / 403 | 76.9% | 9 / 10 | 202 | 0 |
-| `gpui` | 370 / 403 | 91.8% | 10 / 10 | 229 | 0 |
+| `cmp` | 333 / 403 | 82.6% | 10 / 10 | 148 | 2 |
+| `native-appkit` | 339 / 403 | 84.1% | 9 / 10 | 214 | 0 |
+| `gpui` | 390 / 403 | 96.8% | 10 / 10 | 229 | 0 |
 | `typescript` | 352 / 353 | 99.7% | 8 / 8 | 174 | 0 |
 
 ## Where the subject lane stands alone
@@ -31,9 +31,9 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 **31 the player: the reference draws or reports it and this one does not.**
 
 - `animation_box_offset` — tree ×5, raster ×2
-- `animation_state_3_states` — tree ×29, raster ×3
-- `animation_state_row_to_column` — tree ×50, raster ×3
-- `animation_state_transition` — tree ×18, raster ×3
+- `animation_state_3_states` — tree ×64, raster ×3
+- `animation_state_row_to_column` — tree ×100, raster ×3
+- `animation_state_transition` — tree ×37, raster ×3
 - `canvas_draw_text_run_and_content` — ops:present ×1
 - `expr_integer_bitwise_ops` — int ×8
 - `fitbox_child_visibility` — tree ×12
@@ -54,11 +54,11 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 - `particle_linear_drift` — particles ×72, raster ×6
 - `particle_radial_burst` — particles ×84, raster ×7
 - `particle_restart_threshold` — particles ×56, raster ×9
-- `state_layout_expandable_card` — tree ×8
-- `state_layout_nested_boxes_control` — tree ×6
-- `state_layout_row_to_column` — tree ×17
-- `state_layout_shared_element_across_states` — tree ×6
-- `state_layout_switch_visibility` — tree ×13
+- `state_layout_expandable_card` — tree ×13
+- `state_layout_nested_boxes_control` — tree ×16
+- `state_layout_row_to_column` — tree ×36
+- `state_layout_shared_element_across_states` — tree ×15
+- `state_layout_switch_visibility` — tree ×18
 - `text_on_circle_stream_alignment` — records:glyph_runs ×1, ops:total_glyphs ×1
 - `wire_component_value_and_custom_layout` — ops:present ×3
 
@@ -79,7 +79,7 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 
 | subsystem |  | passed | pass rate |
 | --- | --- | ---: | ---: |
-| lean_oracles | `████················` | 8 / 45 | 17.8% |
+| lean_oracles | `████················` | 10 / 45 | 22.2% |
 | layout | `██████████████████··` | 165 / 183 | 90.2% |
 | particles | `····················` | 0 / 10 | 0.0% |
 | canvas | `█████████████████···` | 11 / 13 | 84.6% |
@@ -105,7 +105,7 @@ Counted as **diffs**, not checks: one `particles` check compares a whole emitter
 
 | probe | diffs | of which the lane cannot observe |
 | --- | ---: | ---: |
-| `tree` | 16100 | — |
+| `tree` | 16363 | — |
 | `float` | 1881 | — |
 | `particles` | 780 | — |
 | `raster` | 148 | — |

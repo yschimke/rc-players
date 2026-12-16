@@ -8,15 +8,15 @@
   "gold_count": 413
  },
  "summary": {
-  "passed": 319,
-  "failed": 94,
+  "passed": 348,
+  "failed": 65,
   "errored": 0,
   "skipped": 0,
   "suspicious": 0,
   "checks_total": 4849,
-  "checks_failed": 3755,
+  "checks_failed": 2393,
   "advisory_total": 587,
-  "advisory_failed": 199
+  "advisory_failed": 211
  },
  "results": [
   {
@@ -1136,10 +1136,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 4,
    "diffs_by_probe": {
     "raster": 3,
-    "tree": 59
+    "tree": 71
    },
    "raster_failures": [
     "frame_0",
@@ -1154,10 +1154,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 4,
    "diffs_by_probe": {
     "raster": 3,
-    "tree": 90
+    "tree": 108
    },
    "raster_failures": [
     "frame_0",
@@ -1172,10 +1172,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 4,
    "diffs_by_probe": {
     "raster": 3,
-    "tree": 32
+    "tree": 38
    },
    "raster_failures": [
     "frame_0",
@@ -1458,14 +1458,18 @@
    "name": "collapsible_column_scroll",
    "category": "layout",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 3,
-   "checks_failed": 3,
+   "checks_failed": 0,
    "diffs_by_probe": {
-    "tree": 17
+    "raster": 3
    },
-   "raster_failures": []
+   "raster_failures": [
+    "initial",
+    "resize_0",
+    "resize_1"
+   ]
   },
   {
    "name": "collapsible_column_space_resize",
@@ -1658,14 +1662,18 @@
    "name": "collapsible_row_scroll",
    "category": "layout",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 3,
-   "checks_failed": 3,
+   "checks_failed": 0,
    "diffs_by_probe": {
-    "tree": 17
+    "raster": 3
    },
-   "raster_failures": []
+   "raster_failures": [
+    "initial",
+    "resize_0",
+    "resize_1"
+   ]
   },
   {
    "name": "collapsible_row_space_resize",
@@ -2175,14 +2183,18 @@
    "name": "fitbox_child_visibility",
    "category": "layout",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 3,
-   "checks_failed": 3,
+   "checks_failed": 0,
    "diffs_by_probe": {
-    "tree": 12
+    "raster": 3
    },
-   "raster_failures": []
+   "raster_failures": [
+    "initial",
+    "resize_0",
+    "resize_1"
+   ]
   },
   {
    "name": "fitbox_fit",
@@ -2381,13 +2393,12 @@
    "name": "image_layout_sizing_options",
    "category": "layout",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 3,
-   "checks_failed": 3,
+   "checks_failed": 0,
    "diffs_by_probe": {
-    "raster": 3,
-    "tree": 9
+    "raster": 3
    },
    "raster_failures": [
     "initial",
@@ -2556,14 +2567,18 @@
    "name": "modifier_constraints_in",
    "category": "layout",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 3,
-   "checks_failed": 3,
+   "checks_failed": 0,
    "diffs_by_probe": {
-    "tree": 9
+    "raster": 3
    },
-   "raster_failures": []
+   "raster_failures": [
+    "initial",
+    "resize_0",
+    "resize_1"
+   ]
   },
   {
    "name": "modifier_fill_parent",
@@ -3281,9 +3296,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 4,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 21
+    "tree": 17
    },
    "raster_failures": []
   },
@@ -3294,7 +3309,7 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 3,
-   "checks_failed": 2,
+   "checks_failed": 1,
    "diffs_by_probe": {
     "tree": 18
    },
@@ -3329,9 +3344,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 48
+    "tree": 42
    },
    "raster_failures": []
   },
@@ -3344,7 +3359,7 @@
    "checks_total": 3,
    "checks_failed": 3,
    "diffs_by_probe": {
-    "tree": 26
+    "tree": 34
    },
    "raster_failures": []
   },
@@ -3355,9 +3370,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 3,
-   "checks_failed": 3,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 14
+    "tree": 16
    },
    "raster_failures": []
   },
@@ -3370,7 +3385,7 @@
    "checks_total": 3,
    "checks_failed": 3,
    "diffs_by_probe": {
-    "tree": 28
+    "tree": 36
    },
    "raster_failures": []
   },
@@ -3403,9 +3418,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 5,
-   "checks_failed": 5,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 25
+    "tree": 23
    },
    "raster_failures": []
   },
@@ -3416,9 +3431,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 10,
-   "checks_failed": 10,
+   "checks_failed": 8,
    "diffs_by_probe": {
-    "tree": 1710
+    "tree": 628
    },
    "raster_failures": []
   },
@@ -3429,10 +3444,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 302,
-   "checks_failed": 302,
+   "checks_failed": 283,
    "diffs_by_probe": {
-    "float": 300,
-    "tree": 2
+    "float": 282,
+    "tree": 126
    },
    "raster_failures": []
   },
@@ -3440,52 +3455,44 @@
    "name": "lean_animation_presence",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 2,
-   "diffs_by_probe": {
-    "tree": 126
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_box",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 147
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_collapsible_column",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 10
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_collapsible_row",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 7
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -3495,10 +3502,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 82,
-   "checks_failed": 82,
+   "checks_failed": 80,
    "diffs_by_probe": {
-    "float": 80,
-    "tree": 74
+    "float": 80
    },
    "raster_failures": []
   },
@@ -3509,10 +3515,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 264,
-   "checks_failed": 264,
+   "checks_failed": 232,
    "diffs_by_probe": {
-    "float": 262,
-    "tree": 2
+    "float": 232
    },
    "raster_failures": []
   },
@@ -3520,56 +3525,44 @@
    "name": "lean_density_1_5",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 17,
-   "checks_failed": 17,
-   "diffs_by_probe": {
-    "float": 16,
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_density_2_0",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 19,
-   "checks_failed": 19,
-   "diffs_by_probe": {
-    "float": 18,
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_density_2_5",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 29,
-   "checks_failed": 29,
-   "diffs_by_probe": {
-    "float": 28,
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_density_3_0",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 19,
-   "checks_failed": 19,
-   "diffs_by_probe": {
-    "float": 18,
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -3579,9 +3572,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 4,
-   "checks_failed": 4,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 905
+    "tree": 881
    },
    "raster_failures": []
   },
@@ -3592,9 +3585,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 4,
-   "checks_failed": 4,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 942
+    "tree": 918
    },
    "raster_failures": []
   },
@@ -3605,10 +3598,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 487,
-   "checks_failed": 487,
+   "checks_failed": 374,
    "diffs_by_probe": {
-    "float": 480,
-    "tree": 7
+    "float": 368,
+    "tree": 2764
    },
    "raster_failures": []
   },
@@ -3616,13 +3609,11 @@
    "name": "lean_draw_frames",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -3632,9 +3623,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 19,
-   "checks_failed": 19,
+   "checks_failed": 17,
    "diffs_by_probe": {
-    "tree": 2198
+    "tree": 940
    },
    "raster_failures": []
   },
@@ -3645,9 +3636,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 17,
-   "checks_failed": 17,
+   "checks_failed": 15,
    "diffs_by_probe": {
-    "tree": 1954
+    "tree": 816
    },
    "raster_failures": []
   },
@@ -3655,39 +3646,33 @@
    "name": "lean_fill_parent_max_child",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 68
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_fill_parent_max_self",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 73
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_fitbox",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 58
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -3697,9 +3682,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 4,
-   "checks_failed": 4,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 704
+    "tree": 495
    },
    "raster_failures": []
   },
@@ -3710,9 +3695,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 8,
-   "checks_failed": 8,
+   "checks_failed": 7,
    "diffs_by_probe": {
-    "tree": 4019
+    "tree": 4485
    },
    "raster_failures": []
   },
@@ -3720,26 +3705,22 @@
    "name": "lean_flow_0",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 96
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_flow_1",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 85
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -3749,9 +3730,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 200,
-   "checks_failed": 200,
+   "checks_failed": 23,
    "diffs_by_probe": {
-    "int": 200
+    "int": 23
    },
    "raster_failures": []
   },
@@ -3762,9 +3743,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 50,
-   "checks_failed": 31,
+   "checks_failed": 19,
    "diffs_by_probe": {
-    "int": 31
+    "int": 19
    },
    "raster_failures": []
   },
@@ -3772,106 +3753,88 @@
    "name": "lean_intrinsic_chains",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 61
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_intrinsic_queries",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 111
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_linear_column_0",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_linear_column_1",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_linear_row_0",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_linear_row_1",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_mod_chain_0",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 251,
-   "checks_failed": 251,
-   "diffs_by_probe": {
-    "float": 250,
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_mod_chain_1",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 251,
-   "checks_failed": 251,
-   "diffs_by_probe": {
-    "float": 250,
-    "tree": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -3881,9 +3844,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 4,
-   "checks_failed": 4,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 1013
+    "tree": 989
    },
    "raster_failures": []
   },
@@ -3894,9 +3857,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 4,
-   "checks_failed": 4,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "tree": 725
+    "tree": 701
    },
    "raster_failures": []
   },
@@ -3904,26 +3867,22 @@
    "name": "lean_nested_column_of_rows",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 100
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
    "name": "lean_nested_row_of_columns",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "tree": 104
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -3933,10 +3892,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 101,
-   "checks_failed": 79,
+   "checks_failed": 78,
    "diffs_by_probe": {
-    "float": 78,
-    "tree": 28
+    "float": 78
    },
    "raster_failures": []
   },
@@ -3947,10 +3905,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 602,
-   "checks_failed": 602,
+   "checks_failed": 371,
    "diffs_by_probe": {
-    "float": 600,
-    "tree": 2
+    "float": 370,
+    "tree": 261
    },
    "raster_failures": []
   },
@@ -3961,10 +3919,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 802,
-   "checks_failed": 802,
+   "checks_failed": 711,
    "diffs_by_probe": {
-    "float": 800,
-    "tree": 2
+    "float": 710,
+    "tree": 940
    },
    "raster_failures": []
   },
@@ -3975,10 +3933,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 82,
-   "checks_failed": 59,
+   "checks_failed": 39,
    "diffs_by_probe": {
-    "int": 57,
-    "tree": 791
+    "int": 38,
+    "tree": 156
    },
    "raster_failures": []
   },
@@ -3989,9 +3947,9 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 7,
-   "checks_failed": 7,
+   "checks_failed": 4,
    "diffs_by_probe": {
-    "tree": 474
+    "tree": 391
    },
    "raster_failures": []
   },
@@ -4002,10 +3960,10 @@
    "status": "FAIL",
    "suspicious": false,
    "checks_total": 34,
-   "checks_failed": 34,
+   "checks_failed": 23,
    "diffs_by_probe": {
     "float": 14,
-    "tree": 284
+    "tree": 144
    },
    "raster_failures": []
   },
