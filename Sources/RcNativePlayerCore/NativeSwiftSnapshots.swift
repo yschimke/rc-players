@@ -577,13 +577,24 @@ public struct NativeSwiftPressRegion: Sendable, Equatable {
       let maxY = height - (bottom - offsetY) * scale
       return x >= minX && x < maxX && y >= minY && y < maxY
     }
+
+    /// The part of the layout box both this box and `other` cover, whatever offsets moved each:
+    /// a box's edges are its insets moved by its offset, so the overlap's are the larger of each.
+    func intersection(_ other: Box) -> Box {
+      Box(
+        left: max(left + offsetX, other.left + other.offsetX),
+        top: max(top + offsetY, other.top + other.offsetY),
+        right: max(right - offsetX, other.right - other.offsetX),
+        bottom: max(bottom - offsetY, other.bottom - other.offsetY))
+    }
   }
 
   public let gesture: NativeSwiftGestureKind
   /// The box at the handler.
   public let box: Box
-  /// The box at the last clip written before the handler, if any: the handler answers only where
-  /// both contain the point.
+  /// What every clip written before the handler leaves, if any clip is: the intersection of the
+  /// boxes at each, as nested clips cut a canvas. The handler answers only where both contain the
+  /// point.
   public let clip: Box?
 
   public func contains(x: Float, y: Float, width: Float, height: Float, scale: Float) -> Bool {

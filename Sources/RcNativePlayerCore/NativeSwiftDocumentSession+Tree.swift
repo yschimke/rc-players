@@ -332,7 +332,7 @@ extension NativeSwiftDocumentSession {
         box.offsetX += finite(x)
         box.offsetY += finite(y)
       case .clip:
-        clip = box
+        clip = clip?.intersection(box) ?? box
       case .handler(let gesture):
         regions.append(NativeSwiftPressRegion(gesture: gesture, box: box, clip: clip))
       }

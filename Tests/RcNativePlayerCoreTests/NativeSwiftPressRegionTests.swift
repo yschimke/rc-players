@@ -97,6 +97,24 @@ import Testing
     #expect(!Self.answers(region, 120, 50))
   }
 
+  /// `clip -> offset(50, 0) -> clip -> onClick`: every clip cuts the handler, not only the last.
+  /// The first keeps it within the layout box and the second within the moved one, so it answers
+  /// only where the two overlap.
+  @Test func successiveClipsIntersect() throws {
+    let region = try #require(
+      try Self.regions {
+        $0.u8(Op.modifierClipRect)
+        Self.offset($0, 50, 0)
+        $0.u8(Op.modifierClipRect)
+        Self.click($0)
+      }.first)
+    #expect(!Self.answers(region, 20, 50))
+    #expect(Self.answers(region, 50, 50))
+    #expect(Self.answers(region, 99, 50))
+    #expect(!Self.answers(region, 120, 50))
+    #expect(!Self.answers(region, 100, 50))
+  }
+
   /// Each handler keeps the chain at its own position, and a component with none has no region.
   @Test func eachHandlerKeepsItsOwnPosition() throws {
     let regions = try Self.regions {
