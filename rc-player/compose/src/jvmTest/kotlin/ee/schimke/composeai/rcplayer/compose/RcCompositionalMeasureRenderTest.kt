@@ -1,7 +1,18 @@
 package ee.schimke.composeai.rcplayer.compose
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import ee.schimke.composeai.rcplayer.protocol.RcAlignByModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
@@ -139,6 +150,57 @@ class RcCompositionalMeasureRenderTest {
     val pixels = render(null, children)
     assertEquals(0, pixels.topOf(RED))
     assertEquals(0, pixels.topOf(GREEN))
+  }
+
+  @OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
+  @Test
+  fun fillParentMaxHeightFollowsAResizedViewport() {
+    // The child's own constraints do not change when the scroll viewport does (the scrolled axis
+    // is unbounded), so it has to observe the viewport rather than keep its first measurement.
+    val document =
+      RcDocument(
+        RcHeader(RcVersion(1, 0, 0), legacyWidth = SIZE, legacyHeight = SIZE, modern = false),
+        listOf(
+          RcRootLayout(1),
+          RcLayoutContent(2),
+          RcColumnLayout(5, 50, START, TOP, RcFloatWord.literal(0f)),
+          exactWidth(40f),
+          RcHeightModifier(RcDimensionType.FILL, RcFloatWord.literal(1f)),
+          RcScrollModifier(
+            RcScrollModifier.VERTICAL,
+            RcFloatWord.literal(0f),
+            RcFloatWord.literal(0f),
+            RcFloatWord.literal(0f),
+          ),
+          END_CONTAINER,
+          RcLayoutContent(51),
+          RcBoxLayout(6, 60, START, TOP),
+          exactWidth(20f),
+          RcHeightModifier(RcDimensionType.FILL_PARENT_MAX_HEIGHT, RcFloatWord.literal(0.5f)),
+          background(RED),
+          RcLayoutContent(61),
+          END_CONTAINER,
+          END_CONTAINER,
+          END_CONTAINER,
+          END_CONTAINER,
+          END_CONTAINER,
+          END_CONTAINER,
+        ),
+      )
+    runSkikoComposeUiTest(size = Size(SIZE.toFloat(), 80f), density = Density(1f)) {
+      setContent { RcComposePlayer(document, Modifier.fillMaxSize()) }
+      fun redHeight(): Int {
+        waitForIdle()
+        val pixels = onRoot().captureToImage().toPixelMap()
+        return (0 until pixels.height).count { y ->
+          (0 until pixels.width).any { x -> pixels[x, y].toArgb() == RED }
+        }
+      }
+      assertEquals(40, redHeight())
+      scene.size = IntSize(SIZE, SIZE)
+      mainClock.advanceTimeBy(2_000)
+      assertEquals(50, redHeight())
+    }
   }
 
   @Test

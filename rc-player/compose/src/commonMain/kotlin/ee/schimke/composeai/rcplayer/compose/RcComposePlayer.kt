@@ -5763,8 +5763,10 @@ private class RcContentInsetProbe(val modifiers: RcLayoutModifiers) {
  * scrolls is measured, so before anything inside it is. -1 on an axis no scroll above bounds.
  */
 private class RcViewport(val modifiers: RcLayoutModifiers, val parent: RcViewport?) {
-  var width: Int = -1
-  var height: Int = -1
+  // Snapshot state: a `fillParentMax*` below reads it in its measure, and its own constraints do
+  // not change when the viewport does (the scrolled axis stays unbounded), so it has to be told.
+  var width: Int by mutableIntStateOf(-1)
+  var height: Int by mutableIntStateOf(-1)
 }
 
 private val LocalRcViewport = compositionLocalOf<RcViewport?> { null }
