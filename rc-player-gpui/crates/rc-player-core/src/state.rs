@@ -454,8 +454,10 @@ pub struct RcLayoutTracker {
     /// Compositional hit-test tree; empty unless the document lays out with measure version 5.
     pub hit_nodes: Vec<RcHitNode>,
     hit_stack: Vec<usize>,
-    /// Unsnapped root-relative content origins of the open measure version 5 components.
-    exact_stack: Vec<(f32, f32)>,
+    /// Unsnapped root-relative content origins of the open measure version 5 components: the
+    /// presented (animated) chain `ComponentValue`s report, and the layout chain painted and
+    /// hit-tested.
+    exact_stack: Vec<[f32; 4]>,
 }
 
 impl RcLayoutTracker {
@@ -469,13 +471,28 @@ impl RcLayoutTracker {
     }
 
     /// The unsnapped root-relative content origin children of the innermost open measure
-    /// version 5 component are placed against (`getLocationInWindow`, without pixel snapping).
+    /// version 5 component are placed against (`getLocationInWindow`, without pixel snapping),
+    /// through the presented (animated) boxes.
     pub fn exact_origin(&self) -> (f32, f32) {
-        self.exact_stack.last().copied().unwrap_or((0.0, 0.0))
+        self.exact_stack
+            .last()
+            .map(|o| (o[0], o[1]))
+            .unwrap_or((0.0, 0.0))
     }
 
-    pub fn push_exact(&mut self, origin: (f32, f32)) {
-        self.exact_stack.push(origin);
+    /// As [`Self::exact_origin`], through the layout boxes the view paints.
+    pub fn layout_origin(&self) -> (f32, f32) {
+        self.exact_stack
+            .last()
+            .map(|o| (o[2], o[3]))
+            .unwrap_or((0.0, 0.0))
+    }
+
+    /// Opens a component's content origin: `presented` for `ComponentValue`s, `layout` for
+    /// painting and hit-testing.
+    pub fn push_exact(&mut self, presented: (f32, f32), layout: (f32, f32)) {
+        self.exact_stack
+            .push([presented.0, presented.1, layout.0, layout.1]);
     }
 
     pub fn pop_exact(&mut self) {

@@ -446,8 +446,19 @@ impl Element for RcTrackedComponent {
                     by - root_o.1 - self.meta.offset_y,
                 ),
             };
+            // The view paints the layout box (the presented box is published, not drawn), so
+            // hit-testing follows the layout chain to stay where the component is drawn.
+            let (hx, hy) = match v5 {
+                Some(_) if self.meta.is_root => (0.0, 0.0),
+                Some(g) => {
+                    let (ox, oy) = tracker.layout_origin();
+                    (ox + g.x, oy + g.y)
+                }
+                None => (rx, ry),
+            };
             if let Some(g) = v5 {
-                tracker.push_exact((rx + g.content_x + g.shift_x, ry + g.content_y + g.shift_y));
+                let (sx, sy) = (g.content_x + g.shift_x, g.content_y + g.shift_y);
+                tracker.push_exact((rx + sx, ry + sy), (hx + sx, hy + sy));
             }
 
             let mut scroll_x = self.meta.scroll_x;
@@ -503,8 +514,8 @@ impl Element for RcTrackedComponent {
             if let Some(hit) = &self.meta.v5_hit {
                 tracker.push_hit(RcHitNode {
                     parent: None,
-                    x: rx,
-                    y: ry,
+                    x: hx,
+                    y: hy,
                     w: bw,
                     h: bh,
                     visible: self.meta.visibility == RcVisibility::Visible,
@@ -513,8 +524,8 @@ impl Element for RcTrackedComponent {
                         .frames
                         .iter()
                         .map(|f| RcHitFrame {
-                            x: f.x + rx,
-                            y: f.y + ry,
+                            x: f.x + hx,
+                            y: f.y + hy,
                             ..f.clone()
                         })
                         .collect(),
