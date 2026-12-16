@@ -594,7 +594,8 @@ public final class NativeAppKitWindowController: NSObject, NSWindowDelegate {
     steps: [NativeMacInputStep] = [],
     conformanceFontName: String? = nil,
     particleSession: NativeSwiftDocumentSession? = nil,
-    firstPaintTime: TimeInterval? = nil
+    firstPaintTime: TimeInterval? = nil,
+    density: CGFloat = 1
   ) throws -> NativeMacRenderedFrame {
     try NativeMacPolicy.validateDocument(data, executionLimits: executionLimits)
     // A conformance capture has to answer the probes of documents with no RootLayout, data-only or
@@ -602,6 +603,10 @@ public final class NativeAppKitWindowController: NSObject, NSWindowDelegate {
     let session = try NativeSwiftDocumentSession.open(
       data: data, toleratingRootlessData: true)
     session.setRequestedTheme(theme)
+    // A capture at an Android density: the document's `ID_DENSITY` reads it, and a
+    // `DENSITY_BEHAVIOR_DP` document's dp-typed geometry is laid out with it (`layoutDensity`).
+    let layoutDensity = density.isFinite && density > 0 ? density : 1
+    session.setHostDensity(Float(layoutDensity))
     // Each frame opens a fresh session, which would take this frame as the first paint and hold a
     // marquee still; the batch names the instant its warm-up paints ran at instead.
     if let firstPaintTime { session.setFirstPaintTime(firstPaintTime) }
@@ -621,6 +626,7 @@ public final class NativeAppKitWindowController: NSObject, NSWindowDelegate {
       fonts: fonts,
       conformanceFontName: conformanceFontName,
       onEvent: { hostActionSummaries.append(nativeEventSummary($0)) }, onDiagnostics: { _ in }, onError: { _ in })
+    player.layoutDensity = layoutDensity
     let captureSize = viewport ?? CGSize(width: snapshot.width, height: snapshot.height)
     let initialSize = steps.first?.viewport ?? captureSize
     let frame = NSRect(origin: .zero, size: initialSize)
@@ -1668,6 +1674,27 @@ private final class NativeMacDocumentView: NSView, NativeMacInputOwner {
   /// core's resource budget counts it.
   private let offscreenTargets = NativeOffscreenTargets()
   private var component: NativeMacComponentView!
+  /// The Android density dp-typed geometry lays out at; 1 (points are dp) unless a host replaying
+  /// Android-authored content, such as the conformance capture, says otherwise.
+  var layoutDensity: CGFloat = 1 {
+    didSet {
+      guard layoutDensity != oldValue else { return }
+      component?.layoutContext = layoutContext
+    }
+  }
+
+  /// `NativeDensityPolicy`'s scales (a UIKit-only type) at `layoutDensity`: a `DENSITY_BEHAVIOR_DP`
+  /// document's dimensions, padding, spacing and offsets multiply by the density, a `widthIn` bound
+  /// does unless the document is PIXELS, and at the default density every document lays out as
+  /// before.
+  private var layoutContext: NativeLayoutContext {
+    let behavior = snapshot.densityBehavior
+    return NativeLayoutContext(
+      layoutDensityScale: layoutDensity,
+      layoutUnitScale: behavior == NativeSwiftDensityBehavior.dp ? layoutDensity : 1,
+      dimensionConstraintScale: behavior == NativeSwiftDensityBehavior.pixels ? 1 : layoutDensity,
+      honoursMeasureVersion: true)
+  }
   /// The outgoing StateLayout branch during a native transition. AppKit owns the interpolation here
   /// — this is intentionally a view transition, not a second implementation of Android's layout
   /// animator.
@@ -2014,6 +2041,7 @@ private final class NativeMacDocumentView: NSView, NativeMacInputOwner {
       [weak self] componentID, gesture, sample in
       self?.gesture(gesture, componentID: componentID, sample: sample)
     }
+    component.layoutContext = layoutContext
     // A StateLayout switching branch rebuilds the whole tree and cross-fades the old one out: the
     // outgoing view is kept frozen on the old branch, so it cannot also be updated in place.
     if let changedStateLayoutID = changedStateLayoutIDs.first, let outgoing {
@@ -2594,6 +2622,16 @@ private final class NativeMacComponentView: NSView, NSGestureRecognizerDelegate,
   /// Whether the marquee can sweep and its content overflows, so it moves and needs frames.
   private var marqueeMoves = false
   private(set) var componentChildren: [NativeMacComponentView]
+  /// The scales this component lays out with, handed down the tree by the document view: document
+  /// units, left to right, at the document view's `layoutDensity`.
+  var layoutContext = NativeLayoutContext(honoursMeasureVersion: true) {
+    didSet {
+      guard layoutContext != oldValue else { return }
+      componentChildren.forEach { $0.layoutContext = layoutContext }
+      layoutCache.removeAll()
+      needsLayout = true
+    }
+  }
   private var inputView: NativeMacInputView?
   private let canvas: NativeMacCanvasView?
   private let labels: [NSTextField]
@@ -2761,11 +2799,12 @@ private final class NativeMacComponentView: NSView, NSGestureRecognizerDelegate,
           continue
         }
       }
-      next.append(
-        NativeMacComponentView(
-          node: childNode, images: images, fontNames: fontNames,
-          conformanceFontName: conformanceFontName, offscreenTargets: offscreenTargets,
-          onGesture: onGesture))
+      let child = NativeMacComponentView(
+        node: childNode, images: images, fontNames: fontNames,
+        conformanceFontName: conformanceFontName, offscreenTargets: offscreenTargets,
+        onGesture: onGesture)
+      child.layoutContext = layoutContext
+      next.append(child)
     }
     componentChildren = next
     if next.count == previous.count, zip(next, previous).allSatisfy({ $0 === $1 }) { return }
@@ -3230,8 +3269,7 @@ private final class NativeMacComponentView: NSView, NSGestureRecognizerDelegate,
     let arrangement =
       isStructural
       ? nil
-      : NativeLayoutEngine(context: NativeLayoutContext(honoursMeasureVersion: true))
-        .arrange(self, in: bounds)
+      : NativeLayoutEngine(context: layoutContext).arrange(self, in: bounds)
     layoutContentFrame = arrangement?.contentFrame
     inputView?.frame = contentRect
     inputView?.refresh()

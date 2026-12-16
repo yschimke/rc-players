@@ -153,10 +153,13 @@ extension NativeLayoutEngine {
 
   // MARK: - Modifier units
 
+  /// `DimensionModifierOperation.resolveVariables`: `EXACT_DP` always multiplies by the density,
+  /// and a plain `EXACT` does too in a `DENSITY_BEHAVIOR_DP` document — the same unit padding and
+  /// spacing resolve in, which is what `layoutUnitScale` carries.
   private func scaledDimension(type: Int, value: Float) -> CGFloat {
     CGFloat(value)
       * (type == NativeSwiftDimensionType.exactDp
-        ? context.layoutDensityScale : context.documentScale)
+        ? context.layoutDensityScale : context.layoutUnitScale)
   }
 
   private func scaledConstraint(_ value: Float) -> CGFloat {
@@ -1332,8 +1335,8 @@ extension NativeLayoutEngine {
         .init(
           item: child,
           frame: frame.offsetBy(
-            dx: child.layoutNode.offset.x * context.documentScale,
-            dy: child.layoutNode.offset.y * context.documentScale)))
+            dx: child.layoutNode.offset.x * context.layoutUnitScale,
+            dy: child.layoutNode.offset.y * context.layoutUnitScale)))
     }
     if let scroll = measurement.scroll {
       result.scrollExtent = scroll.content
