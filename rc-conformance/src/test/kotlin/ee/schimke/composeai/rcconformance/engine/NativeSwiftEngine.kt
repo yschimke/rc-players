@@ -151,6 +151,10 @@ private class NativeSwiftSession(
   private val renderedFrames = mutableListOf<JsonElement>()
   private val renderedIds = mutableSetOf<String>()
 
+  private val retainsStateAcrossFrames: Boolean by lazy {
+    gold.checks.any { it.key == "particles" }
+  }
+
   /**
    * Each frame's laid-out tree, as the player reported it.
    *
@@ -460,6 +464,12 @@ private class NativeSwiftSession(
   private fun runBatch(): JsonObject {
     batch?.let {
       return it
+    }
+    // Particle state is the exception: the player carries one particle session across the frames
+    // of a batch, so a gold that probes it renders its whole timeline every run.
+    if (retainsStateAcrossFrames) {
+      renderedFrames.clear()
+      renderedIds.clear()
     }
     val pending = requested.filterNot { it.id in renderedIds }
     if (pending.isNotEmpty()) render(pending)
