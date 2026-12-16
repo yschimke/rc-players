@@ -292,16 +292,25 @@ extension NativeLayoutEngine {
       }
     }
 
+    // A container marquee lays its content out at its natural width and slides it through the
+    // box (remote-core reads that width as the content's intrinsic one), so its children are
+    // measured unbounded along x, as a horizontal scroll's are, and the box keeps its own bound.
+    let marqueeSlides =
+      item.layoutNode.marquee && item.layoutNode.scrollDirection == nil
+      && !item.layoutChildren.isEmpty
     // The content, once, under the final constraints.
     let inner = measureInner(
       item,
-      NativeLayoutConstraints(minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH),
+      NativeLayoutConstraints(
+        minWidth: minW, maxWidth: marqueeSlides ? Self.unbounded : maxW, minHeight: minH,
+        maxHeight: maxH),
       viewport: CGSize(width: viewportW, height: viewportH))
     let innerW = max(0, inner.size.width)
     let innerH = max(0, inner.size.height)
     let contentW = Self.clampAxis(minW, maxW, innerW)
     let contentH = Self.clampAxis(minH, maxH, innerH)
-    var originX = (contentW - innerW) * 0.5
+    // Overflowing content starts at the box's leading edge, where the marquee slides it from.
+    var originX = marqueeSlides && innerW > contentW ? 0 : (contentW - innerW) * 0.5
     var originY = (contentH - innerH) * 0.5
     var width = contentW
     var height = contentH
