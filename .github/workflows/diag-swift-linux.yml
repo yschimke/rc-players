@@ -9,31 +9,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [with-fix, test-only]
+        variant: [with-fix, without-fix]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: public.ecr.aws/docker/library/swift:6.4-noble
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+          path: diag
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           ref: agent/swift-macos-test-crash
           persist-credentials: false
           fetch-depth: 5
-      - name: Drop the fix, keep the test
-        if: matrix.variant == 'test-only'
+          path: src
+      - name: The Linux job's test command, unmodified branch
+        if: matrix.variant == 'with-fix'
+        working-directory: src
+        run: >-
+          timeout 900 swift test
+          --filter 'RcNativePlayerCoreTests|RcCreationTests|RcCreationAppleUITests|RcCreationHostTests|RcWireOperationsTests'
+          --skip NativeSwiftFuzzTests 2>&1 | grep -a "Test run with\|signal\|✘" | head -20
+      - name: Instrument
+        working-directory: src
         run: |
           git config --global --add safe.directory "$PWD"
-          git checkout HEAD~1 -- Sources/RcNativePlayerCore/NativeSwiftDocumentSession+Tree.swift
+          if [ "${{ matrix.variant }}" = without-fix ]; then
+            git checkout HEAD~2 -- Sources/RcNativePlayerCore/NativeSwiftDocumentSession+Tree.swift
+          fi
+          python3 ../diag/.github/diag/instrument.py
+          cp ../diag/.github/diag/DiagStackProbeTests.swift Tests/RcNativePlayerCoreTests/
           git status --short
-      - name: Lint the changed files
-        if: matrix.variant == 'with-fix'
-        run: |
-          swift format lint --configuration .swift-format \
-            Sources/RcNativePlayerCore/NativeSwiftDocumentSession+Tree.swift \
-            Tests/RcNativePlayerCoreTests/NativeSwiftDeepTreeSnapshotTests.swift \
-            Tests/RcNativePlayerUIKitTests/NativeAppKitScrollMetricsTests.swift 2>&1 | grep -v "^$" | head -60 || true
-      - name: The deep-tree test
-        run: swift test --filter NativeSwiftDeepTreeSnapshotTests
-      - name: The core tests
-        if: matrix.variant == 'with-fix'
-        run: swift test --filter RcNativePlayerCoreTests --skip NativeSwiftFuzzTests
+      - name: Probe stack use per depth
+        working-directory: src
+        run: timeout 600 swift test --filter DiagStackProbeTests 2>&1 | grep -a "DIAG\|signal\|Test run" | head -40
