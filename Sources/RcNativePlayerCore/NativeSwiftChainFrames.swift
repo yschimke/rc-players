@@ -10,7 +10,8 @@
 /// - a size or constraint (`width`, `widthIn`, `requiredWidth`, ...) reports its size coerced into
 ///   the constraints it received and centres what it holds in that, so a required size larger than
 ///   its parent allows overhangs it on both sides, and one smaller sits in its middle;
-/// - a scroll places it at its start.
+/// - a scroll places it at its start, and clips it: what lies inside a scroll is pressable only
+///   within the scroll's viewport, as its content is drawn only there.
 ///
 /// Lengths are in the layout's units, relative to the top left of the component's layout box,
 /// before any offset modifier moves it.
@@ -57,6 +58,9 @@ public struct NativeSwiftChainFrames: Sendable, Equatable {
 
   /// `frames[j]` is element `j`; the last is the content box. One more than the chain's modifiers.
   public let frames: [Rect]
+  /// The chain positions of its scroll modifiers. Element `j` is cut to the viewport, `frames[k]`,
+  /// of every scroll `k` before it.
+  public let scrollPositions: [Int]
 
   /// The frames of a chain whose content box measured `contentWidth` by `contentHeight`.
   public init(steps: [Step], contentWidth: Float, contentHeight: Float) {
@@ -98,6 +102,12 @@ public struct NativeSwiftChainFrames: Sendable, Equatable {
       }
     }
     self.frames = frames
+    scrollPositions = steps.indices.filter { steps[$0].link == .scroll }
+  }
+
+  /// The viewports of the scrolls that hold element `position`, outermost first.
+  public func viewports(at position: Int) -> [Rect] {
+    scrollPositions.filter { $0 < position }.compactMap { frame(at: $0) }
   }
 
   /// The element at `position` modifiers into the chain, if the chain has that many.

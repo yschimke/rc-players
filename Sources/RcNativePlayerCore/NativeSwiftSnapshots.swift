@@ -610,10 +610,13 @@ public struct NativeSwiftPressRegion: Sendable, Equatable {
       x: Float, y: Float, width: Float, height: Float, scale: Float,
       chain: NativeSwiftChainFrames? = nil
     ) -> Bool {
-      if let frame = chainPosition.flatMap({ chain?.frame(at: $0) }) {
-        let minX = frame.x + offsetX * scale
-        let minY = frame.y + offsetY * scale
-        return x >= minX && x < minX + frame.width && y >= minY && y < minY + frame.height
+      if let chain, let position = chainPosition, let frame = chain.frame(at: position) {
+        // A scroll before this position clips it to its viewport, as its content is drawn there.
+        return ([frame] + chain.viewports(at: position)).allSatisfy { frame in
+          let minX = frame.x + offsetX * scale
+          let minY = frame.y + offsetY * scale
+          return x >= minX && x < minX + frame.width && y >= minY && y < minY + frame.height
+        }
       }
       let minX = (left + offsetX) * scale
       let minY = (top + offsetY) * scale

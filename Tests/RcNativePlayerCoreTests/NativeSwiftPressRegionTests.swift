@@ -286,4 +286,43 @@ import Testing
     #expect(region.contains(x: 74, y: 10, width: 50, height: 50, scale: 1, chain: chain))
     #expect(!region.contains(x: 75, y: 10, width: 50, height: 50, scale: 1, chain: chain))
   }
+
+  /// `horizontalScroll -> onClick` in a 100-wide viewport over 500 of content, beside a sibling:
+  /// the handler answers only within the viewport, where the content is drawn, so a press past
+  /// it falls through to whatever is there rather than to invisible content.
+  @Test func aHandlerAfterAScrollKeepsToTheViewport() throws {
+    let scrollerID = 3
+    let siblingID = 5
+    let document = Writer()
+    document.header(width: 300, height: 100)
+    document.u8(Op.layoutRoot).int(1)
+    document.u8(Op.layoutRow).int(2).int(-1).int(1).int(1).float(0)
+    document.u8(Op.layoutBox).int(scrollerID).int(-1).int(1).int(1)
+    document.u8(Op.modifierWidth).int(NativeSwiftDimensionType.exact).float(100)
+    document.u8(Op.modifierScroll).int(NativeSwiftScrollDirection.horizontal.rawValue)
+      .float(0).float(0).float(0).u8(Op.containerEnd)
+    Self.click(document)
+    document.u8(Op.containerEnd)
+    document.u8(Op.layoutBox).int(siblingID).int(-1).int(1).int(1)
+    Self.click(document)
+    document.u8(Op.containerEnd)
+    document.u8(Op.containerEnd).u8(Op.containerEnd)
+    let root = try NativeSwiftDocumentSession.open(data: document.data).snapshot().root
+    let scroller = try #require(root.node(withComponentID: scrollerID))
+    let region = try #require(scroller.pressRegions.first)
+    #expect(region.box.chainPosition == 2)
+
+    // width(100) receives the row's 0..300, the scroll 100..100, and the content measures 500.
+    let chain = NativeSwiftChainFrames(
+      steps: [
+        .init(link: .dimension, minWidth: 0, maxWidth: 300, minHeight: 0, maxHeight: 100),
+        .init(link: .scroll, minWidth: 100, maxWidth: 100, minHeight: 0, maxHeight: 100),
+      ], contentWidth: 500, contentHeight: 100)
+    #expect(chain.frame(at: 2) == .init(x: 0, y: 0, width: 500, height: 100))
+    #expect(chain.viewports(at: 2) == [.init(x: 0, y: 0, width: 100, height: 100)])
+    #expect(region.contains(x: 50, y: 50, width: 100, height: 100, scale: 1, chain: chain))
+    // 150 is on the sibling, placed after the 100-wide scroller: the scroller does not take it.
+    #expect(!region.contains(x: 150, y: 50, width: 100, height: 100, scale: 1, chain: chain))
+    #expect(!region.contains(x: 100, y: 50, width: 100, height: 100, scale: 1, chain: chain))
+  }
 }
