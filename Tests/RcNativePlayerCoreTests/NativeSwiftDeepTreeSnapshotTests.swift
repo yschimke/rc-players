@@ -39,33 +39,47 @@ struct NativeSwiftDeepTreeSnapshotTests {
     1 + (node.children.map(depth(of:)).max() ?? 0)
   }
 
+  /// How long the resolving thread may take before the test fails rather than waits on.
+  private static let timeout: DispatchTimeInterval = .seconds(60)
+
   @Test func aDeepTreeResolvesOnASecondaryThreadsStack() throws {
     let data = Self.deeplyNestedDocument()
-    final class Outcome: @unchecked Sendable {
-      var depth: Int?
-      var error: (any Error)?
-      let done = DispatchSemaphore(value: 0)
-    }
-    let outcome = Outcome()
-    // An overflow is a crash of the test process, not a failure this test can record.
-    let thread = Thread {
-      do {
-        let snapshot = try NativeSwiftDocumentSession.open(data: data).snapshot()
-        outcome.depth = Self.depth(of: snapshot.root)
-      } catch {
-        outcome.error = error
+    #if canImport(Darwin)
+      // Apple platforms give a secondary thread, and Swift concurrency's threads, 512 KiB; resolve
+      // on exactly that. An overflow crashes the test process, which is the failure.
+      final class Outcome: @unchecked Sendable {
+        var depth: Int?
+        var error: (any Error)?
+        let done = DispatchSemaphore(value: 0)
       }
-      outcome.done.signal()
-    }
-    thread.stackSize = Self.secondaryThreadStackBytes
-    thread.start()
-    outcome.done.wait()
+      let outcome = Outcome()
+      let thread = Thread {
+        do {
+          let snapshot = try NativeSwiftDocumentSession.open(data: data).snapshot()
+          outcome.depth = Self.depth(of: snapshot.root)
+        } catch {
+          outcome.error = error
+        }
+        outcome.done.signal()
+      }
+      thread.stackSize = Self.secondaryThreadStackBytes
+      thread.start()
+      // Timed, so a thread that never finishes fails the test instead of hanging the run.
+      let finished = outcome.done.wait(timeout: .now() + Self.timeout) == .success
+      try #require(finished, "the snapshot did not finish within \(Self.timeout)")
+      #expect(outcome.error == nil, "\(String(describing: outcome.error))")
+      let depth = outcome.depth
+    #else
+      // Elsewhere the threads' stacks are larger and a sized Foundation thread is not a faithful
+      // stand-in, so this checks only that the tree resolves whole.
+      let depth: Int? = Self.depth(
+        of: try NativeSwiftDocumentSession.open(data: data).snapshot().root)
+    #endif
 
-    #expect(outcome.error == nil, "\(String(describing: outcome.error))")
     let innermost = try #require(
       try NativeSwiftDocumentSession.open(data: data).snapshot().root.node(
         withComponentID: 10 + Self.boxCount - 1))
     #expect(innermost.kind == .box)
-    #expect((outcome.depth ?? 0) >= 2 * Self.boxCount)
+    #expect((depth ?? 0) >= 2 * Self.boxCount)
   }
 }
