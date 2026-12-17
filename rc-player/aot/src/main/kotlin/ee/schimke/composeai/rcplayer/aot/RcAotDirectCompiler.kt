@@ -919,7 +919,7 @@ public object RcAotDirectCompiler {
           scope.lines += "}"
         }
         is RcLayoutNode.Box -> {
-          val modifier = modifiers(node, scope, "$incoming$weight", fillsByDefault = true)
+          val modifier = modifiers(node, scope, "$incoming$weight", fillsByDefault = false)
           val alignment =
             boxAlignment(node.operation.horizontalPositioning, node.operation.verticalPositioning)
           container(
@@ -974,7 +974,7 @@ public object RcAotDirectCompiler {
           )
         }
         is RcLayoutNode.Canvas -> {
-          val modifier = modifiers(node, scope, "$incoming$weight", fillsByDefault = false)
+          val modifier = modifiers(node, scope, "$incoming$weight", fillsByDefault = true)
           val content = node.content ?: unsupported("canvas without content")
           if (content.children.isNotEmpty()) unsupported("canvas with component children")
           val ids = listOf(node.componentId, content.componentId).associateWith { "size" }
@@ -1097,14 +1097,14 @@ public object RcAotDirectCompiler {
 
     /**
      * The modifier chain, in the document's order. A layout with no width (or height) is
-     * wrap-content in Compose already; a box fills nothing either, but [fillsByDefault] is kept for
-     * the cases the player sizes differently.
+     * wrap-content in Compose already; a canvas ([fillsByDefault]) fills each missing dimension
+     * first, as the player's `fillMissingDimensions` does.
      */
     private fun modifiers(
       node: RcLayoutNode,
       scope: Scope,
       incoming: String,
-      @Suppress("UNUSED_PARAMETER") fillsByDefault: Boolean,
+      fillsByDefault: Boolean,
     ): String {
       val chain = StringBuilder(incoming)
       val canvas =
@@ -1124,6 +1124,9 @@ public object RcAotDirectCompiler {
       val modifiers = node.modifiers
       if (modifiers.scrolls.isNotEmpty()) unsupported("scroll modifier")
       if (modifiers.touchActions.isNotEmpty()) unsupported("touch actions")
+      if (modifiers.layoutComputes.isNotEmpty()) unsupported("layout compute")
+      if (fillsByDefault && modifiers.width == null) chain.append(".fillMaxWidth()")
+      if (fillsByDefault && modifiers.height == null) chain.append(".fillMaxHeight()")
       if (node.componentId in measured)
         chain.append(".onSizeChanged { ${sizeState(node.componentId)}.value = it }")
       var drewCanvas = false
