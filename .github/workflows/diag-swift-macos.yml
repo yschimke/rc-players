@@ -17,6 +17,20 @@ jobs:
       - uses: ./.github/actions/select-xcode-26
       - name: Build tests
         run: swift build --build-tests
+      - name: Backtrace of the crashing test under lldb
+        if: always()
+        run: |
+          helper="$(xcrun --find swift-build | xargs dirname)/../libexec/swift/pm/swiftpm-testing-helper"
+          ls -la "$helper"
+          bundle="$PWD/.build/arm64-apple-macosx/debug/RcComposePlayerPackageTests.xctest/Contents/MacOS/RcComposePlayerPackageTests"
+          for t in disabledControlsTakeNoTaps; do
+            lldb --batch \
+              -o "command script import $PWD/.github/diag/frames.py" \
+              -o "settings set target.process.stop-on-exec false" \
+              -o run \
+              -k frames -k "thread list" -k "bt 15" -k "image lookup -a \$pc" -k quit \
+              -- "$helper" --test-bundle-path "$bundle" "$bundle" --testing-library swift-testing --filter "$t" 2>&1 | tail -n 200 || true
+          done
       - name: Each test target serially, on a pty
         if: always()
         run: |
