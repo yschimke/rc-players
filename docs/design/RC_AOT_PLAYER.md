@@ -154,7 +154,7 @@ Coverage over the 701-document catalog corpus: **518 compile (73.9%)**. The rest
 time, with a reason, and keep playing through the player: 58 graphics layer, 51 click actions other
 than an integer expression (43 float changes, 6 host events, 2 integer sets), 32 `Image` layout, 24
 animated floats, 7 bitmaps, 5 system variables, 2 paint, 2 `Text` layout, 1 background modifier, 1
-font axis. Scroll and touch-action blocks, a canvas stream inside padding, and any `CoreText`
+font axis. Scroll, touch-action and layout-compute blocks, a canvas stream inside padding, and any `CoreText`
 property direct mode does not implement are refused too. A named or `google:` font family is drawn
 in the default family, as the player draws it when no typeface loader knows the name; an embedded
 font is refused.
