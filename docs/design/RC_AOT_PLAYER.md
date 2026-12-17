@@ -159,8 +159,10 @@ property direct mode does not implement are refused too. A named or `google:` fo
 in the default family, as the player draws it when no typeface loader knows the name; an embedded
 font is refused.
 
-Fidelity against the player (`rcAotCompare -Prc.aot.all=true`, measured before the click and
-canvas-stream fixes): median 0.00% of pixels differ, p90 0.20%, 554/565 within 1%.
+Fidelity against the player (`rcAotCompare -Prc.aot.all=true`): every one of the 518 draws within
+1% of the player's pixels (median 0.00%, p90 0.19%, p99 0.38%, max 0.40%). A click on the sample
+checkbox changes the direct drawing and leaves it matching the player's
+(`RcAotDirectFidelityTest`).
 
 ## Trade-offs
 
