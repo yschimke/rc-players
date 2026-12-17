@@ -2,7 +2,10 @@ package ee.schimke.composeai.rcplayer.aot.sample
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import java.io.File
@@ -41,10 +44,42 @@ object RcAotCompare {
         Result(name, width, height, differing)
       }
 
-  private fun render(width: Int, height: Int, content: @Composable () -> Unit): Image {
+  /** The share of pixels differing before and after a click at the centre, and between the two. */
+  data class Click(val name: String, val directChanged: Double, val afterClick: Double)
+
+  /**
+   * Clicks the centre of [name] in the player and in its direct composable, as a press and a
+   * release.
+   */
+  fun click(corpus: File, name: String): Click {
+    val bytes = File(corpus, name).readBytes()
+    val header = RcDocumentCodec.decode(bytes).header
+    val width = header.width.coerceIn(1, 1024)
+    val height = header.height.coerceIn(1, 1024)
+    val direct = RcAotDirect.players.getValue(name)
+    val before = render(width, height) { direct(Modifier.fillMaxSize()) }
+    val playerAfter =
+      render(width, height, click = true) { RcComposePlayer(bytes, Modifier.fillMaxSize()) }
+    val directAfter = render(width, height, click = true) { direct(Modifier.fillMaxSize()) }
+    return Click(name, differing(before, directAfter), differing(playerAfter, directAfter))
+  }
+
+  @OptIn(ExperimentalComposeUiApi::class)
+  private fun render(
+    width: Int,
+    height: Int,
+    click: Boolean = false,
+    content: @Composable () -> Unit,
+  ): Image {
     val scene = RcAotBenchmarkMain.scene(width, height, content)
     try {
       scene.render(0)
+      if (click) {
+        val centre = Offset(width / 2f, height / 2f)
+        scene.sendPointerEvent(PointerEventType.Press, centre)
+        scene.sendPointerEvent(PointerEventType.Release, centre)
+        scene.render(8_000_000L)
+      }
       return scene.render(16_666_667L)
     } finally {
       scene.close()

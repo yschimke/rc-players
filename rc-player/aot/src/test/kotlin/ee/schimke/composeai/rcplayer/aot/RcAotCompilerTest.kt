@@ -70,6 +70,9 @@ class RcAotCompilerTest {
     val output = RcAotDirectCompiler.compile("button.rc", button, "p")
     assertTrue("primary: Color = Color(0xFFE9DDFF.toInt())" in output.source)
     assertTrue("mutableIntStateOf(0)" in output.source)
+    // The click blocks sit beside the ordered modifiers; the state they write has to be reached.
+    assertTrue(".clickable(" in output.source)
+    assertTrue(".intValue = " in output.source)
     assertTrue("RcComposePlayer" !in output.source)
     assertTrue("drawPath(" in output.source)
   }

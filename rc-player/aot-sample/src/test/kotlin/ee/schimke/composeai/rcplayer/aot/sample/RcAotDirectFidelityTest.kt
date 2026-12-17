@@ -20,4 +20,12 @@ class RcAotDirectFidelityTest {
     val drifted = results.filter { it.differing >= 1.0 }
     assertTrue(drifted.isEmpty(), "drawn differently from the player: $drifted")
   }
+
+  @Test
+  fun aClickChangesWhatTheDirectCheckboxDrawsAsThePlayerDoes() {
+    val name = names.first { it.startsWith("checkboxbutton") }
+    val click = RcAotCompare.click(corpus, name)
+    assertTrue(click.directChanged >= 1.0, "a click left the direct checkbox unchanged: $click")
+    assertTrue(click.afterClick < 1.0, "after a click the direct checkbox differs: $click")
+  }
 }

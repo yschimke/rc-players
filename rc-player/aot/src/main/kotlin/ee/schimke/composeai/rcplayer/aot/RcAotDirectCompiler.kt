@@ -2,7 +2,6 @@ package ee.schimke.composeai.rcplayer.aot
 
 import ee.schimke.composeai.rcplayer.edit.optimize
 import ee.schimke.composeai.rcplayer.protocol.RcAccessibilitySemantics
-import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
 import ee.schimke.composeai.rcplayer.protocol.RcClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcColorAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
@@ -971,10 +970,35 @@ public object RcAotDirectCompiler {
           is RcLayoutNode.Column -> node.content.componentId
           else -> null
         }
-      val clicks = node.modifiers.clicks.iterator()
+      val modifiers = node.modifiers
+      if (modifiers.scrolls.isNotEmpty()) unsupported("scroll modifier")
+      if (modifiers.touchActions.isNotEmpty()) unsupported("touch actions")
       if (node.componentId in measured)
         chain.append(".onSizeChanged { ${sizeState(node.componentId)}.value = it }")
-      for (operation in node.modifiers.ordered) {
+      var drewCanvas = false
+      fun drawCanvas(
+        operations: List<RcLinkedNode> =
+          canvas ?: unsupported("draw-content modifier without canvas operations"),
+      ) {
+        drewCanvas = true
+        val sizes = listOfNotNull(node.componentId, contentId).associateWith { "size" }
+        val draw = scope.child(sizes)
+        emitDrawing(operations, draw, drawContent = true)
+        chain.append(".drawWithCache {\n")
+        draw.lines.forEach { chain.append("  ").append(it).append('\n') }
+        chain.append("  onDrawWithContent {\n")
+        draw.draws.forEach { chain.append("    ").append(it).append('\n') }
+        chain.append("  }\n}")
+      }
+      // The click blocks are containers beside `ordered`, applied together where the first was
+      // written (`pressHandlerPosition`), as the player's `applyPressHandlers` does.
+      fun clicks() {
+        if (modifiers.clicks.isEmpty()) return
+        val body = modifiers.clicks.joinToString("; ") { actions(it) }
+        chain.append(".clickable(interactionSource = null, indication = null) { $body }")
+      }
+      modifiers.ordered.forEachIndexed { index, operation ->
+        if (modifiers.pressHandlerPosition == index) clicks()
         when (operation) {
           is RcWidthModifier ->
             when (operation.type) {
@@ -1019,40 +1043,45 @@ public object RcAotDirectCompiler {
                 "${dpTyped(operation.bottomEnd, scope)}, ${dpTyped(operation.bottomStart, scope)}))",
             )
           RcClipRectModifier -> chain.append(".clipToBounds()")
-          RcClickModifier -> {
-            val block =
-              if (clicks.hasNext()) clicks.next() else unsupported("click without actions")
-            chain.append(
-              ".clickable(interactionSource = null, indication = null) { ${actions(block)} }",
-            )
-          }
           is RcAccessibilitySemantics ->
             chain.append(semantics(operation, scope, hasClick = node.modifiers.clicks.isNotEmpty()))
           is RcNoArg ->
             when (operation.opcode) {
-              RcOpcodes.MODIFIER_DRAW_CONTENT -> {
-                val operations =
-                  canvas ?: unsupported("draw-content modifier without canvas operations")
-                val sizes = listOfNotNull(node.componentId, contentId).associateWith { "size" }
-                val draw = scope.child(sizes)
-                emitDrawing(operations, draw, drawContent = true)
-                chain.append(".drawWithCache {\n")
-                draw.lines.forEach { chain.append("  ").append(it).append('\n') }
-                chain.append("  onDrawWithContent {\n")
-                draw.draws.forEach { chain.append("    ").append(it).append('\n') }
-                chain.append("  }\n}")
-              }
+              RcOpcodes.MODIFIER_DRAW_CONTENT -> drawCanvas()
               else -> unsupported("modifier opcode ${operation.opcode}")
             }
           else -> unsupported("modifier ${operation::class.simpleName}")
         }
       }
+      // A canvas stream with no marker paints after every modifier, at the component's full bounds
+      // (`applyCanvasOperations`); the player undoes paddings for it, which this POC does not.
+      if (canvas != null && !drewCanvas) {
+        // Without a CANVAS_OPERATIONS block the runtime hands over every direct operation of the
+        // component, the modifiers already applied above included, and a closing DRAW_CONTENT.
+        val applied = (modifiers.ordered + modifiers.accessibility).toSet()
+        val drawing = canvas.filterNot { it is RcLinkedNode.Operation && it.operation in applied }
+        val paints = drawing.any {
+          !(it is RcLinkedNode.Operation && it.operation.opcode == RcOpcodes.DRAW_CONTENT)
+        }
+        if (paints) {
+          if (modifiers.ordered.any { it is RcPaddingModifier })
+            unsupported("canvas stream inside padding")
+          drawCanvas(drawing)
+        }
+      }
+      if (
+        modifiers.pressHandlerPosition == null ||
+          modifiers.pressHandlerPosition == modifiers.ordered.size
+      )
+        clicks()
       if (contentId != null && contentId in measured)
         chain.append(".onSizeChanged { ${sizeState(contentId)}.value = it }")
       return chain.toString()
     }
 
     private fun fraction(value: RcFloatWord, scope: Scope): String {
+      // The plain NaN means "not given": a full fill, as the player's `fillFraction` reads it.
+      if (value.bits == Float.NaN.toRawBits()) return ""
       if (!value.isNaNEncoded && value.value == 1f) return ""
       return float(value, scope)
     }
