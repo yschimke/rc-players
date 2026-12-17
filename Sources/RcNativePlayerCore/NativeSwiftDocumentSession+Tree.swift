@@ -19,10 +19,49 @@ extension NativeSwiftDocumentSession {
       }
   }
 
+  /// A component and its subtree, with the frame's values.
+  ///
+  /// This is the recursive step, one call per tree level, so its own stack frame stays small: the
+  /// node's values are resolved in `resolvedPrelude` before its children, as the snapshot's fields
+  /// are evaluated, and the snapshot is built in `resolvedSnapshot` after them. Neither is on the
+  /// stack while the children resolve. Built in one function, the debug-build frame of that
+  /// function (over 16 KB) times the tree depth overflowed a 512 KB secondary thread — the stack
+  /// size of Swift's cooperative pool and Swift Testing's workers on Darwin.
   func resolve(
     _ node: ParsedNode, values: [Int: Float], colors resolvedColors: [Int: UInt32],
     timeSeconds: TimeInterval, visibilityOverride: Int? = nil, stateBranchActive: Int? = nil
   ) throws -> NativeSwiftNodeSnapshot {
+    let prelude = try resolvedPrelude(
+      node, values: values, colors: resolvedColors, timeSeconds: timeSeconds,
+      visibilityOverride: visibilityOverride)
+    let children = try resolvedChildren(
+      of: node, values: values, colors: resolvedColors, timeSeconds: timeSeconds,
+      stateBranchActive: stateBranchActive)
+    return try resolvedSnapshot(
+      node, prelude: prelude, children: children, values: values, colors: resolvedColors)
+  }
+
+  /// What `resolve` evaluates for a component before its children, in that order: its text,
+  /// custom properties, visibility (with its transition, which may load function arguments) and
+  /// sizes.
+  private struct ResolvedPrelude {
+    let text: NativeSwiftTextSnapshot?
+    let custom: NativeSwiftCustomSnapshot?
+    let visibility: Int
+    let visibilityTransition: NativeSwiftVisibilityTransitionSnapshot?
+    let presentedVisibility: Int?
+    let maximumWidth: Float
+    let maximumHeight: Float
+    let cornerRadius: Float
+    let resolvedWidth: (type: Int, value: Float)
+    let resolvedHeight: (type: Int, value: Float)
+  }
+
+  @inline(never)
+  private func resolvedPrelude(
+    _ node: ParsedNode, values: [Int: Float], colors resolvedColors: [Int: UInt32],
+    timeSeconds: TimeInterval, visibilityOverride: Int?
+  ) throws -> ResolvedPrelude {
     let text: NativeSwiftTextSnapshot?
     if let source = node.text {
       // A size Android's paint ignores draws at its default size, in pixels; a zero size is
@@ -115,23 +154,34 @@ extension NativeSwiftDocumentSession {
       visibilityOverride ?? node.visibilityID.map { resolvedVisibility(of: $0) }
       ?? NativeSwiftVisibility.visible
     var visibilityTransition: NativeSwiftVisibilityTransitionSnapshot?
+    var presentedVisibility: Int?
     if visibilityOverride == nil, node.visibilityID != nil,
       let (timeline, state) = visibilityTracker.observe(
         id: node.componentID, visibility: visibility, spec: node.animationSpec,
         specID: node.animationSpecID, timeSeconds: timeSeconds)
     {
-      visibility = state.layoutVisibility
-      let functionID =
-        timeline.isEntering ? timeline.spec.enterFunctionID : timeline.spec.exitFunctionID
-      visibilityTransition = NativeSwiftVisibilityTransitionSnapshot(
-        from: timeline.from, to: timeline.to, phase: state.phase, progress: state.progress,
-        functionID: functionID,
-        function: document.functions[functionID].map {
-          NativeSwiftVisibilityFunction(
-            function: $0, values: values, integers: integers, colors: resolvedColors,
-            texts: texts, matrices: document.matrixExpressions, progress: state.progress,
-            componentID: node.componentID)
-        })
+      presentedVisibility = timeline.presentedVisibility(
+        state,
+        compositional: document.measureVersion >= NativeSwiftMeasureVersion.compositional)
+      if timeline.isCustom {
+        visibility = state.layoutVisibility
+        let functionID =
+          timeline.isEntering ? timeline.spec.enterFunctionID : timeline.spec.exitFunctionID
+        let function = document.functions[functionID]
+        if state.phase == .playing, let function {
+          loadVisibilityFunctionArguments(
+            function, progress: state.progress, componentID: node.componentID)
+        }
+        visibilityTransition = NativeSwiftVisibilityTransitionSnapshot(
+          from: timeline.from, to: timeline.to, phase: state.phase, progress: state.progress,
+          functionID: functionID,
+          function: function.map {
+            NativeSwiftVisibilityFunction(
+              function: $0, values: values, integers: integers, colors: resolvedColors,
+              texts: texts, matrices: document.matrixExpressions, progress: state.progress,
+              componentID: node.componentID)
+          })
+      }
     }
 
     let maximumWidth = try resolvedFloat(
@@ -151,14 +201,37 @@ extension NativeSwiftDocumentSession {
       NativeSwiftWireField.height,
       values: values)
 
+    return ResolvedPrelude(
+      text: text, custom: custom, visibility: visibility,
+      visibilityTransition: visibilityTransition, presentedVisibility: presentedVisibility,
+      maximumWidth: maximumWidth, maximumHeight: maximumHeight, cornerRadius: cornerRadius,
+      resolvedWidth: resolvedWidth, resolvedHeight: resolvedHeight)
+  }
+
+  /// A component's snapshot from its prelude and resolved children: everything `resolve`
+  /// evaluates after the children, in the snapshot's field order.
+  @inline(never)
+  private func resolvedSnapshot(
+    _ node: ParsedNode, prelude: ResolvedPrelude, children: [NativeSwiftNodeSnapshot],
+    values: [Int: Float], colors resolvedColors: [Int: UInt32]
+  ) throws -> NativeSwiftNodeSnapshot {
+    let text = prelude.text
+    let custom = prelude.custom
+    let visibility = prelude.visibility
+    let visibilityTransition = prelude.visibilityTransition
+    let presentedVisibility = prelude.presentedVisibility
+    let maximumWidth = prelude.maximumWidth
+    let maximumHeight = prelude.maximumHeight
+    let cornerRadius = prelude.cornerRadius
+    let resolvedWidth = prelude.resolvedWidth
+    let resolvedHeight = prelude.resolvedHeight
+
     var snapshot = NativeSwiftNodeSnapshot(
       kind: node.kind,
       componentKind: node.componentKind,
       isCanvasContent: node.isCanvasContent,
       componentID: node.componentID,
-      children: try resolvedChildren(
-        of: node, values: values, colors: resolvedColors, timeSeconds: timeSeconds,
-        stateBranchActive: stateBranchActive),
+      children: children,
       commands: try node.commands.compactMap { command -> NativeSwiftDrawCommandSnapshot? in
         guard impulseAllows(command.impulseGate) else { return nil }
         return try command.resolve(
@@ -292,6 +365,7 @@ extension NativeSwiftDocumentSession {
       layoutComputes: node.layoutComputes.map { resolvedLayoutCompute($0, values: values) },
       visibilityTransition: visibilityTransition)
     snapshot.measureVersion = document.measureVersion
+    snapshot.presentedVisibility = presentedVisibility ?? visibility
     snapshot.alignBy = node.alignByWord.flatMap { word -> Float? in
       guard node.kind == .text else { return 0 }
       if let id = NativeSwiftFloatExpression.referenceID(word),
@@ -713,6 +787,26 @@ extension NativeSwiftDocumentSession {
         return flattenedChildren(of: child, values: values)
       }
       return [child]
+    }
+  }
+}
+
+extension NativeSwiftDocumentSession {
+  /// Leaves a playing custom visibility animation's progress and component id in the arguments of
+  /// its function, as `ComponentAnimation.executeCustomAnimation` loads them before it runs the
+  /// function and leaves them there afterwards: a document — or a probe — reading those variables
+  /// sees the last call's values. The bounds arguments are the host's, which lays the component
+  /// out; they keep whatever they held.
+  func loadVisibilityFunctionArguments(
+    _ function: ParsedFunction, progress: Float, componentID: Int
+  ) {
+    let arguments = function.argumentIDs
+    if arguments.indices.contains(NativeSwiftVisibilityFunctionArgument.progress) {
+      storeFloat(arguments[NativeSwiftVisibilityFunctionArgument.progress], progress)
+    }
+    if arguments.indices.contains(NativeSwiftVisibilityFunctionArgument.componentID) {
+      // `loadInteger` then `loadFloat`: both views hold the id.
+      setInteger(arguments[NativeSwiftVisibilityFunctionArgument.componentID], componentID)
     }
   }
 }
