@@ -104,7 +104,7 @@ class RcAlternativeVisibilityTest {
       assertEquals(0, reportedVisibility(3), "the exit has played")
     }
 
-  /** AndroidX's `FitBoxLayout` is GONE, and so is every alternative, when none of them fits. */
+  /** remote-core's `FitBoxLayout` is GONE, and so is every alternative, when none of them fits. */
   @Test
   fun aFitBoxNoAlternativeOfWhichFitsDrawsNothing() {
     val document =

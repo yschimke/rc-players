@@ -2840,13 +2840,13 @@ private fun RenderLayoutNodeContent(
                 probes[index].maxIntrinsicWidth(maxHeight) <= maxWidth &&
                   probes[index].maxIntrinsicHeight(maxWidth) <= maxHeight
               }
-            // Nothing fits: the box is GONE, and so is every alternative (AndroidX
-            // `FitBoxLayout`, remote-core and the embedded player alike). The verdict is the
-            // measure pass's, so it goes through the same [RcCollapse] a collapsible that kept
-            // nothing uses: [goneWhenCollapsed], outside the whole modifier chain, then declines to
-            // place the box, so neither its background nor any alternative is drawn, and the tree
-            // reports it and its children GONE. Showing the smallest alternative clipped, as this
-            // used to, drew a component AndroidX hides.
+            // Nothing fits: the box is GONE, and so is every alternative, as remote-core's
+            // `FitBoxLayout` and the `fitbox_fit` gold have it. (AndroidX's embedded Compose player
+            // shows the smallest alternative clipped instead; this player no longer follows it
+            // there.) The verdict is the measure pass's, so it goes through the same [RcCollapse]
+            // a collapsible that kept nothing uses: [goneWhenCollapsed], outside the whole
+            // modifier chain, then declines to place the box, so neither its background nor any
+            // alternative is drawn, and the tree reports it and its children GONE.
             requireNotNull(collapse).collapse(this, fits == null)
             val chosen = fits
             // Loose, and the FitBox places the result itself: the switcher wraps the winner, and
