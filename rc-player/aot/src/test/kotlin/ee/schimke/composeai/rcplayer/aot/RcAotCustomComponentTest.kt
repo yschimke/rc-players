@@ -10,6 +10,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
@@ -65,6 +66,25 @@ class RcAotCustomComponentTest {
     assertTrue("RcAotCustomComponent(\"sample:card\", 3, setOf(1, 2, 3, 4)" in source, source)
     assertTrue("card(RcAotCustomComponent(" in source)
     assertTrue("\"Remote child\"" in source)
+  }
+
+  @Test
+  fun aNamedValueAndARendererNeverShareAParameterName() {
+    // The config `sample:card` and a named text `card` both normalise to `card`; the renderer is
+    // allocated first, so the named value has to step around it.
+    val document = document()
+    val named =
+      document.copy(
+        operations =
+          listOf(RcNamedVariable(TITLE_ID, RcNamedVariable.STRING_TYPE, "card")) +
+            document.operations,
+      )
+    val source = RcAotDirectCompiler.compile("n.rc", RcDocumentCodec.encode(named), "p").source
+    val declared =
+      Regex("^  (\\w+): ", RegexOption.MULTILINE).findAll(source).map { it.groupValues[1] }.toList()
+    assertEquals(declared.distinct(), declared, source)
+    assertTrue("card: @Composable (RcAotCustomComponent, Modifier)" in source)
+    assertTrue("card_: String" in source, source)
   }
 
   @Test

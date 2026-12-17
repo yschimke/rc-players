@@ -1123,16 +1123,22 @@ public object RcAotDirectCompiler {
       (definitions[id] as? RcTextData)?.takeIf { named[id] == null }?.text
         ?: unsupported("custom component config $id that is not a declared text")
 
+    /**
+     * Whether [name] is a parameter already, of either kind (named value or custom renderer), or a
+     * name the function body declares. Both allocators check it, whichever comes first.
+     */
+    private fun parameterNameTaken(name: String): Boolean =
+      parameters.values.any { it.name == name } ||
+        customs.values.any { it.name == name } ||
+        name == "modifier" ||
+        name == "density" ||
+        name == "rcTime"
+
     /** The renderer parameter for [config], declared on first use. */
     private fun custom(config: String): String {
       customs.getOrPut(config) {
         var name = rcAotParameterName(config)
-        while (
-          parameters.values.any { it.name == name } ||
-            customs.values.any { it.name == name } ||
-            name == "modifier" ||
-            name == "density"
-        ) name += "_"
+        while (parameterNameTaken(name)) name += "_"
         Parameter(
           name,
           "$name: @Composable (RcAotCustomComponent, Modifier) -> Unit = { _, _ -> }",
@@ -1212,9 +1218,7 @@ public object RcAotDirectCompiler {
     ): String {
       parameters.getOrPut(id) {
         var name = rcAotParameterName(variable.name)
-        while (
-          parameters.values.any { it.name == name } || name == "modifier" || name == "density"
-        ) name += "_"
+        while (parameterNameTaken(name)) name += "_"
         Parameter(name, "$name: $type = $default")
       }
       return parameters.getValue(id).name
