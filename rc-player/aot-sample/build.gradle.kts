@@ -93,8 +93,41 @@ val generateTasks = variants.map { (variant, flags) ->
   }
 }
 
+/**
+ * A document with custom components (`fixtures/custom-component.rc`, written by `:rc-player-aot`'s
+ * RcAotCustomComponentTest), compiled in both modes so a test can draw it with one host renderer
+ * through each.
+ */
+val customFixture = file("fixtures/custom-component.rc")
+
+val customTasks =
+  mapOf("player" to listOf("--mode=bytes", "--optimize=true"), "direct" to listOf("--mode=direct"))
+    .map { (mode, flags) ->
+      tasks.register<JavaExec>(
+        "generateRcAotCustom${mode.replaceFirstChar { it.uppercaseChar() }}",
+      ) {
+        description = "Compile the custom-component fixture ahead of time ($mode)."
+        group = "build"
+        classpath = aotCompiler
+        mainClass.set("ee.schimke.composeai.rcplayer.aot.RcAotMain")
+        val out = generatedRoot.map { it.dir("custom-$mode") }
+        inputs.file(customFixture)
+        inputs.files(aotCompiler)
+        outputs.dir(out)
+        args(
+          listOf(
+            "--package=ee.schimke.composeai.rcplayer.aot.sample.custom.$mode",
+            "--out=${out.get().asFile.absolutePath}",
+            "--strict=true",
+          ) + flags + customFixture.absolutePath,
+        )
+      }
+    }
+
 kotlin.sourceSets.named("main") {
-  generateTasks.forEach { task -> kotlin.srcDir(task.map { it.outputs.files.singleFile }) }
+  (generateTasks + customTasks).forEach { task ->
+    kotlin.srcDir(task.map { it.outputs.files.singleFile })
+  }
 }
 
 val benchmarkArgs = listOf(corpus.absolutePath) + documents.map { it.name }

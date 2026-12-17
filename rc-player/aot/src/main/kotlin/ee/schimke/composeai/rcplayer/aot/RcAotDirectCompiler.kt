@@ -7,6 +7,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcColorAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
 import ee.schimke.composeai.rcplayer.protocol.RcColorExpression
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
+import ee.schimke.composeai.rcplayer.protocol.RcCustomProperty
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
@@ -99,6 +100,7 @@ public object RcAotDirectCompiler {
       appendLine("public fun $base(")
       appendLine("  modifier: Modifier = Modifier,")
       for (parameter in context.parameters.values) appendLine("  ${parameter.declaration},")
+      for (parameter in context.customs.values) appendLine("  ${parameter.declaration},")
       appendLine(") {")
       appendLine("  val density = LocalDensity.current.density")
       for ((id, initial) in context.intStates.toSortedMap()) {
@@ -135,6 +137,8 @@ public object RcAotDirectCompiler {
     |
     |package $packageName
     |
+    |import androidx.compose.runtime.Composable
+    |import androidx.compose.runtime.key
     |import androidx.compose.ui.Modifier
     |import androidx.compose.ui.graphics.Color
     |import androidx.compose.ui.graphics.Path
@@ -149,6 +153,58 @@ public object RcAotDirectCompiler {
     |import kotlin.math.ceil
     |import kotlin.math.floor
     |import kotlin.math.pow
+    |
+    |/**
+    | * A custom component as a host renderer sees it: the compiled form of the player's
+    | * `RcCustomComponent`, with the same reads, so a renderer written against them serves either
+    | * mode through a thin adapter. Properties are resolved where the component is composed; each
+    | * remote child is Compose content the host places with [Child] or [Children].
+    | */
+    |public class RcAotCustomComponent(
+    |  public val config: String,
+    |  public val componentId: Int,
+    |  private val types: Set<Int>,
+    |  private val floats: Map<Int, Float>,
+    |  private val ints: Map<Int, Int>,
+    |  private val colors: Map<Int, Int>,
+    |  private val texts: Map<Int, String>,
+    |  private val children: List<@Composable (Modifier) -> Unit>,
+    |  private val customChildren: List<RcAotCustomComponent?>,
+    |) {
+    |  /** Number of remote children, in wire order. The host chooses their layout. */
+    |  public val childCount: Int
+    |    get() = children.size
+    |
+    |  /** Renders one remote child. */
+    |  @Composable
+    |  public fun Child(index: Int, modifier: Modifier = Modifier) {
+    |    require(index in children.indices) { "Custom child index ${'$'}index outside 0 until ${'$'}childCount" }
+    |    key(componentId, index) { children[index](modifier) }
+    |  }
+    |
+    |  /** Renders all children in wire order inside the host's current layout. */
+    |  @Composable
+    |  public fun Children() {
+    |    children.indices.forEach { Child(it) }
+    |  }
+    |
+    |  /** A custom child's config and properties, without rendering it. */
+    |  public fun customChild(index: Int): RcAotCustomComponent? = customChildren.getOrNull(index)
+    |
+    |  public fun hasProperty(type: Int): Boolean = type in types
+    |
+    |  /** A float property, literal or resolved from the document. */
+    |  public fun float(type: Int, default: Float = 0f): Float = floats[type] ?: default
+    |
+    |  /** An integer property, literal or resolved from the document. */
+    |  public fun integer(type: Int, default: Int = 0): Int = ints[type] ?: default
+    |
+    |  /** A colour property as packed ARGB, literal or resolved from the document. */
+    |  public fun color(type: Int, default: Int = 0): Int = colors[type] ?: default
+    |
+    |  /** A string property, resolved through the document's texts. */
+    |  public fun text(type: Int, default: String = ""): String = texts[type] ?: default
+    |}
     |
     |/** As the player's `rcFontWeight`: NaN is the normal 400, the rest clamped to 1..1000. */
     |internal fun rcFontWeight(resolved: Float): Int =
@@ -531,6 +587,12 @@ public object RcAotDirectCompiler {
     private val named = HashMap<Int, RcNamedVariable>()
     private val idLists = HashMap<Int, RcIdList>()
     val parameters = LinkedHashMap<Int, Parameter>()
+    /**
+     * Custom components by config name: each is a `@Composable (RcAotCustomComponent, Modifier)`
+     * parameter, the host's renderer, which draws nothing unless the host passes one — as the
+     * player draws nothing for a config its registry does not name.
+     */
+    val customs = LinkedHashMap<String, Parameter>()
     /**
      * Integer ids an action writes, with their initial values: each becomes `mutableIntStateOf`.
      */
@@ -949,6 +1011,92 @@ public object RcAotDirectCompiler {
       }
     }
 
+    /** A custom component's config: a text the document declares, which names its renderer. */
+    private fun configName(id: Int): String =
+      (definitions[id] as? RcTextData)?.takeIf { named[id] == null }?.text
+        ?: unsupported("custom component config $id that is not a declared text")
+
+    /** The renderer parameter for [config], declared on first use. */
+    private fun custom(config: String): String {
+      customs.getOrPut(config) {
+        var name = rcAotParameterName(config)
+        while (
+          parameters.values.any { it.name == name } ||
+            customs.values.any { it.name == name } ||
+            name == "modifier" ||
+            name == "density"
+        ) name += "_"
+        Parameter(
+          name,
+          "$name: @Composable (RcAotCustomComponent, Modifier) -> Unit = { _, _ -> }",
+        )
+      }
+      return customs.getValue(config).name
+    }
+
+    /**
+     * `RcAotCustomComponent(…)` for [node]: its properties read as the player's `RcCustomComponent`
+     * reads them — the first property of each type decides, and a reference resolves against the
+     * document — and each remote child as Compose content the host places.
+     *
+     * Return channels are refused: they write document state from the host, which only the player
+     * keeps.
+     */
+    private fun customComponent(node: RcLayoutNode.Custom, scope: Scope, depth: Int): String {
+      val floats = ArrayList<String>()
+      val ints = ArrayList<String>()
+      val colors = ArrayList<String>()
+      val texts = ArrayList<String>()
+      val properties = node.operation.properties.distinctBy { it.type }
+      for (property in properties) {
+        val type = property.type
+        when (property.dataType) {
+          RcCustomProperty.FLOAT_PROP -> floats += "$type to ${float(property.floatValue, scope)}"
+          RcCustomProperty.INT_PROP -> {
+            ints += "$type to ${property.intValue}"
+            colors += "$type to ${property.intValue}"
+          }
+          RcCustomProperty.INT_ID_PROP -> ints += "$type to ${int(property.intValue, scope)}"
+          RcCustomProperty.COLOR_PROP -> colors += "$type to ${property.intValue}"
+          RcCustomProperty.COLOR_ID_PROP ->
+            colors += "$type to ${color(property.intValue, scope)}.toArgbInt()"
+          RcCustomProperty.STRING_PROP -> texts += "$type to ${text(property.intValue, scope)}"
+          else -> unsupported("custom component property data type ${property.dataType}")
+        }
+      }
+      val content = "rcChild$depth"
+      val children =
+        node.children.map { child ->
+          val inner = scope.child()
+          emitNode(child, inner, content, ParentKind.BOX)
+          buildString {
+            append("{ $content: Modifier ->\n")
+            inner.lines.forEach { append("  $it\n") }
+            append("}")
+          }
+        }
+      val customChildren =
+        node.children.map { child ->
+          if (child is RcLayoutNode.Custom) {
+            customComponent(child, scope, depth + 1)
+          } else "null"
+        }
+      fun map(entries: List<String>) =
+        if (entries.isEmpty()) "emptyMap()" else entries.joinToString(", ", "mapOf(", ")")
+      fun list(type: String, entries: List<String>) =
+        if (entries.isEmpty()) "emptyList()"
+        else entries.joinToString(",\n", "listOf<$type>(\n", ",\n)")
+      return buildString {
+        append("RcAotCustomComponent(")
+        append(RcAotLiteralEmitter.stringLiteral(configName(node.operation.configId)))
+        append(", ${node.componentId}, ")
+        append("setOf(${properties.joinToString(", ") { "${it.type}" }}), ")
+        append("${map(floats)}, ${map(ints)}, ${map(colors)}, ${map(texts)}, ")
+        append("${list("@Composable (Modifier) -> Unit", children)}, ")
+        append("${list("RcAotCustomComponent?", customChildren)})")
+      }
+    }
+
     private fun parameter(
       id: Int,
       variable: RcNamedVariable,
@@ -1089,6 +1237,18 @@ public object RcAotDirectCompiler {
           scope.lines += "})"
         }
         is RcLayoutNode.CoreText -> emitText(node, scope, "$incoming$weight")
+        is RcLayoutNode.Custom -> {
+          // As the player: a Box with the component's modifiers, and the host's renderer inside it
+          // at the Box's full size.
+          val modifier = modifiers(node, scope, "$incoming$weight", fillsByDefault = false)
+          val renderer = custom(configName(node.operation.configId))
+          scope.lines += "Box($modifier) {"
+          val inner = scope.child()
+          val component = customComponent(node, inner, depth = 0)
+          inner.lines += "$renderer($component, Modifier.fillMaxSize())"
+          scope.lines += inner.lines.map { "  $it" }
+          scope.lines += "}"
+        }
         else -> unsupported("layout ${node::class.simpleName}")
       }
     }
