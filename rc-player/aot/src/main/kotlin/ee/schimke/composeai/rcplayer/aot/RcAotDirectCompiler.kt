@@ -256,6 +256,7 @@ public object RcAotDirectCompiler {
       "androidx.compose.ui.graphics.drawscope.Stroke",
       "androidx.compose.ui.platform.LocalDensity",
       "androidx.compose.ui.text.TextStyle",
+      "androidx.compose.ui.text.font.FontStyle",
       "androidx.compose.ui.text.font.FontWeight",
       "androidx.compose.ui.text.style.LineHeightStyle",
       "androidx.compose.ui.text.style.TextAlign",
@@ -1135,11 +1136,13 @@ public object RcAotDirectCompiler {
       scope.lines += "  onTextLayout = { $lines.result = it },"
       scope.lines += "  style = TextStyle("
       scope.lines += "    color = $color,"
-      scope.lines += "    fontSize = ($fontSp / density).sp,"
+      scope.lines += "    fontSize = with(LocalDensity.current) { ($fontSp).toSp() },"
       scope.lines += "    fontWeight = FontWeight(($weight).toInt().coerceIn(1, 1000)),"
+      if (intProperty(properties, 6) == 1) scope.lines += "    fontStyle = FontStyle.Italic,"
       scope.lines += "    letterSpacing = ($letterSpacing).em,"
       if (lineMultiplier != "1f" || lineAdd != "0f") {
-        scope.lines += "    lineHeight = (($fontSp * $lineMultiplier + $lineAdd) / density).sp,"
+        scope.lines +=
+          "    lineHeight = with(LocalDensity.current) { ($fontSp * $lineMultiplier + $lineAdd).toSp() },"
       }
       scope.lines += "    textAlign = $align,"
       if (features != null)
@@ -1203,6 +1206,7 @@ public object RcAotDirectCompiler {
       var strokeWidth: String = "0f",
       var cap: String = "StrokeCap.Butt",
       var join: String = "StrokeJoin.Miter",
+      var miter: String = "4f",
       var colorFilter: String = "null",
       var blendMode: String = "BlendMode.SrcOver",
     )
@@ -1326,7 +1330,8 @@ public object RcAotDirectCompiler {
       else "(if (($x).isNaN()) Offset.Zero else Offset($x, $y))"
 
     private fun style(paint: Paint): String =
-      if (paint.stroke) "Stroke(${paint.strokeWidth}, cap = ${paint.cap}, join = ${paint.join})"
+      if (paint.stroke)
+        "Stroke(${paint.strokeWidth}, miter = ${paint.miter}, cap = ${paint.cap}, join = ${paint.join})"
       else "Fill"
 
     private fun applyPaint(operation: RcPaintData, paint: Paint, scope: Scope) {
@@ -1338,7 +1343,7 @@ public object RcAotDirectCompiler {
           4 -> paint.color = colorLiteral(words[index++])
           19 -> paint.color = color(words[index++], scope)
           5 -> paint.strokeWidth = float(RcFloatWord(words[index++]), scope)
-          6 -> index++ // stroke miter: Compose's default miter is the same 4
+          6 -> paint.miter = float(RcFloatWord(words[index++]), scope)
           7 ->
             paint.cap =
               when (command ushr 16) {
