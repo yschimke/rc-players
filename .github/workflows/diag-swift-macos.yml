@@ -22,11 +22,14 @@ jobs:
         run: |
           helper="$(xcrun --find swift-build | xargs dirname)/../libexec/swift/pm/swiftpm-testing-helper"
           ls -la "$helper"
+          platform="$(xcrun --show-sdk-platform-path)"
+          ls "$platform/Developer/Library/Frameworks" "$platform/Developer/usr/lib" | head -40
           bundle="$PWD/.build/arm64-apple-macosx/debug/RcComposePlayerPackageTests.xctest/Contents/MacOS/RcComposePlayerPackageTests"
           for t in disabledControlsTakeNoTaps; do
             lldb --batch \
               -o "command script import $PWD/.github/diag/frames.py" \
               -o "settings set target.process.stop-on-exec false" \
+              -o "settings set target.env-vars DYLD_FRAMEWORK_PATH=$platform/Developer/Library/Frameworks DYLD_LIBRARY_PATH=$platform/Developer/usr/lib" \
               -o run \
               -k frames -k "thread list" -k "bt 15" -k "image lookup -a \$pc" -k quit \
               -- "$helper" --test-bundle-path "$bundle" "$bundle" --testing-library swift-testing --filter "$t" 2>&1 | tail -n 200 || true
