@@ -68,6 +68,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
@@ -148,12 +149,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.Placeable
@@ -2287,14 +2290,24 @@ private fun RenderLayoutNodeContent(
           ) {
             val children = node.content.children
             val target = selected.coerceIn(0, (children.size - 1).coerceAtLeast(0))
+            // The branches the switcher is composing right now: the target, and while a switch
+            // runs, the outgoing branch as it fades out. Each registers itself for as long as it is
+            // composed there.
+            val switcherBranches = remember { mutableStateMapOf<Int, Int>() }
             val renderChildren: @Composable () -> Unit = {
               // Every branch the switch is not showing still publishes its (zero) geometry: a
               // component-value expression reads those ids whether or not its branch is on screen,
-              // and
-              // that was true before the switch animated too.
+              // and that was true before the switch animated too.
+              //
+              // A branch the switcher is still drawing gets no placeholder. At the instant of a
+              // switch the outgoing branch is on screen at full opacity, laid out where it was, as
+              // AndroidX's outgoing pane stays VISIBLE at its box. A second, gone copy of the same
+              // components published zeros under the same ids, so a reader of either the tree or a
+              // component value saw the branch vanish on the frame it was still drawn.
               children.forEachIndexed { index, child ->
                 key(rcStableKey(child.componentId)) {
-                  if (index != target || contentVisibility == 0) {
+                  val drawnBySwitcher = contentVisibility != 0 && index in switcherBranches
+                  if ((index != target || contentVisibility == 0) && !drawnBySwitcher) {
                     RenderLayoutNode(
                       child,
                       forceGone = true,
@@ -2322,6 +2335,14 @@ private fun RenderLayoutNodeContent(
                       children.any { it.sharedElementComponents().isNotEmpty() }
                     },
                 ) { index ->
+                  DisposableEffect(index) {
+                    switcherBranches[index] = (switcherBranches[index] ?: 0) + 1
+                    onDispose {
+                      val remaining = (switcherBranches[index] ?: 1) - 1
+                      if (remaining <= 0) switcherBranches.remove(index)
+                      else switcherBranches[index] = remaining
+                    }
+                  }
                   val child = children[index]
                   key(rcStableKey(child.componentId)) {
                     RenderLayoutNode(
@@ -3150,18 +3171,63 @@ private fun RcCompositionalLinearLayout(
       }
     },
     modifier = modifier,
-  ) { measurables, constraints ->
-    rcCompositionalLinear(
-      measurables,
-      constraints,
-      horizontal,
-      mainPositioning,
-      crossPositioning,
-      spacing.roundHalfUpToInt(),
-      specs,
-      alignLine = { alignBy, placeable -> rcAlignByLine(alignBy, state) { placeable[it] } },
-    )
-  }
+    measurePolicy =
+      object : MeasurePolicy {
+        override fun MeasureScope.measure(
+          measurables: List<Measurable>,
+          constraints: Constraints,
+        ): MeasureResult =
+          rcCompositionalLinear(
+            measurables,
+            constraints,
+            horizontal,
+            mainPositioning,
+            crossPositioning,
+            spacing.roundHalfUpToInt(),
+            specs,
+            alignLine = { alignBy, placeable -> rcAlignByLine(alignBy, state) { placeable[it] } },
+          )
+
+        // Compose's default intrinsics measure every child at its own intrinsic size, which adds
+        // weighted children up rather than sizing them by their shares.
+        private fun intrinsic(
+          measurables: List<IntrinsicMeasurable>,
+          queryHorizontal: Boolean,
+          max: Boolean,
+          cross: Int,
+        ): Int =
+          rcCompositionalLinearIntrinsic(
+            measurables,
+            specs,
+            horizontal,
+            mainPositioning,
+            spacing.roundHalfUpToInt(),
+            queryHorizontal,
+            max,
+            cross,
+          )
+
+        override fun IntrinsicMeasureScope.minIntrinsicWidth(
+          measurables: List<IntrinsicMeasurable>,
+          height: Int,
+        ): Int = intrinsic(measurables, queryHorizontal = true, max = false, cross = height)
+
+        override fun IntrinsicMeasureScope.maxIntrinsicWidth(
+          measurables: List<IntrinsicMeasurable>,
+          height: Int,
+        ): Int = intrinsic(measurables, queryHorizontal = true, max = true, cross = height)
+
+        override fun IntrinsicMeasureScope.minIntrinsicHeight(
+          measurables: List<IntrinsicMeasurable>,
+          width: Int,
+        ): Int = intrinsic(measurables, queryHorizontal = false, max = false, cross = width)
+
+        override fun IntrinsicMeasureScope.maxIntrinsicHeight(
+          measurables: List<IntrinsicMeasurable>,
+          width: Int,
+        ): Int = intrinsic(measurables, queryHorizontal = false, max = true, cross = width)
+      },
+  )
 }
 
 /**
