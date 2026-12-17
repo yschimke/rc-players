@@ -140,9 +140,35 @@ public object RcAotDirectCompiler {
     |import androidx.compose.ui.graphics.Path
     |import androidx.compose.ui.layout.layout
     |import androidx.compose.ui.text.TextLayoutResult
+    |import androidx.compose.foundation.layout.padding
     |import androidx.compose.ui.unit.constrainWidth
+    |import androidx.compose.ui.unit.dp
     |import kotlin.math.ceil
+    |import kotlin.math.floor
     |import kotlin.math.pow
+    |
+    |/** A text size `Paint` ignores (negative or not finite) is its 12 px default. */
+    |internal fun rcTextSize(pixels: Float): Float = if (pixels >= 0f && pixels.isFinite()) pixels else 12f
+    |
+    |private fun rcPaddingEdge(pixels: Float): Float = if (pixels > 0f) pixels else 0f
+    |
+    |private fun rcRound(value: Float): Int = floor(value.toDouble() + 0.5).toInt()
+    |
+    |/** The leading edge of a padding run in whole pixels, rounded on its own. */
+    |internal fun rcPaddingStart(first: Float): Int = rcRound(rcPaddingEdge(first))
+    |
+    |/** The trailing edge: what the rounded combined inset leaves after the leading edge. */
+    |internal fun rcPaddingEnd(first: Float, second: Float): Int =
+    |  rcRound(rcPaddingEdge(first) + rcPaddingEdge(second)) - rcPaddingStart(first)
+    |
+    |/** A padding run in pixels, as the player's `rcPaddingPixels` lays it out. */
+    |internal fun Modifier.rcPadding(left: Float, top: Float, right: Float, bottom: Float, density: Float): Modifier =
+    |  padding(
+    |    (rcPaddingStart(left) / density).dp,
+    |    (rcPaddingStart(top) / density).dp,
+    |    (rcPaddingEnd(left, right) / density).dp,
+    |    (rcPaddingEnd(top, bottom) / density).dp,
+    |  )
     |
     |/** AndroidX's gamma-space colour interpolation. */
     |internal fun rcLerpColor(first: Color, second: Color, tween: Float): Color {
@@ -913,6 +939,13 @@ public object RcAotDirectCompiler {
       else "($value / density).dp"
     }
 
+    /** A dp-typed field in pixels: scaled by the density in a dp document only. */
+    fun pixelsTyped(word: RcFloatWord, scope: Scope): String {
+      val value = float(word, scope)
+      return if (header.densityBehavior == RcHeader.DENSITY_BEHAVIOR_DP) "($value * density)"
+      else value
+    }
+
     /** `widthIn` / `heightIn`: dp in legacy and dp documents, pixels in pixel ones. */
     fun constraintDp(word: RcFloatWord, scope: Scope): String {
       if (!word.isNaNEncoded && word.value >= Float.MAX_VALUE) return "Dp.Unspecified"
@@ -1153,25 +1186,53 @@ public object RcAotDirectCompiler {
       if (fillsByDefault && modifiers.height == null) chain.append(".fillMaxHeight()")
       if (node.componentId in measured)
         chain.append(".onSizeChanged { ${sizeState(node.componentId)}.value = it }")
+      // Consecutive paddings are one run, its edges summed in pixels and rounded together, as the
+      // player's padding run is; a press handler written between them ends the run.
+      val paddingRuns = LinkedHashMap<Int, List<String>>()
+      run {
+        var index = 0
+        while (index < modifiers.ordered.size) {
+          if (modifiers.ordered[index] !is RcPaddingModifier) {
+            index++
+            continue
+          }
+          val start = index
+          val edges = MutableList(4) { mutableListOf<String>() }
+          while (index < modifiers.ordered.size) {
+            if (index > start && modifiers.pressHandlerPosition == index) break
+            val padding = modifiers.ordered[index] as? RcPaddingModifier ?: break
+            listOf(padding.left, padding.top, padding.right, padding.bottom).forEachIndexed {
+              side,
+              word ->
+              edges[side] += pixelsTyped(word, scope)
+            }
+            index++
+          }
+          paddingRuns[start] = edges.map { it.joinToString(" + ") }
+        }
+      }
       /**
        * The canvas stream, last in the chain. Like the player's `applyCanvasOperations` it undoes
        * the paddings before it, each rounded to whole pixels as `padding` lays it out: the stream
        * draws at the component's full bounds, and the content it draws goes back inside them.
        */
       fun drawCanvas(operations: List<RcLinkedNode>) {
-        val paddings = modifiers.ordered.filterIsInstance<RcPaddingModifier>()
-        fun inset(side: (RcPaddingModifier) -> RcFloatWord) =
-          paddings.joinToString(" + ") { "${dpTyped(side(it), scope)}.roundToPx()" }
+        val paddings = paddingRuns.values
+        fun inset(edge: (List<String>) -> String) = paddings.joinToString(" + ") { edge(it) }
         val size = if (paddings.isEmpty()) "size" else "rcFull"
         val sizes = listOfNotNull(node.componentId, contentId).associateWith { size }
         val draw = scope.child(sizes)
         emitDrawing(operations, draw, drawContent = true)
         chain.append(".drawWithCache {\n")
         if (paddings.isNotEmpty()) {
-          chain.append("  val rcLeft = (${inset { it.left }}).toFloat()\n")
-          chain.append("  val rcTop = (${inset { it.top }}).toFloat()\n")
-          chain.append("  val rcRight = (${inset { it.right }}).toFloat()\n")
-          chain.append("  val rcBottom = (${inset { it.bottom }}).toFloat()\n")
+          chain.append("  val rcLeft = (${inset { "rcPaddingStart(${it[0]})" }}).toFloat()\n")
+          chain.append("  val rcTop = (${inset { "rcPaddingStart(${it[1]})" }}).toFloat()\n")
+          chain.append(
+            "  val rcRight = (${inset { "rcPaddingEnd(${it[0]}, ${it[2]})" }}).toFloat()\n",
+          )
+          chain.append(
+            "  val rcBottom = (${inset { "rcPaddingEnd(${it[1]}, ${it[3]})" }}).toFloat()\n",
+          )
           chain.append(
             "  val rcFull = Size(size.width + rcLeft + rcRight, size.height + rcTop + rcBottom)\n",
           )
@@ -1255,10 +1316,9 @@ public object RcAotDirectCompiler {
               ".heightIn(${constraintDp(operation.minimum, scope)}, ${constraintDp(operation.maximum, scope)})",
             )
           is RcPaddingModifier ->
-            chain.append(
-              ".padding(${dpTyped(operation.left, scope)}, ${dpTyped(operation.top, scope)}, " +
-                "${dpTyped(operation.right, scope)}, ${dpTyped(operation.bottom, scope)})",
-            )
+            paddingRuns[index]?.let { (left, top, right, bottom) ->
+              chain.append(".rcPadding($left, $top, $right, $bottom, density)")
+            }
           is RcRoundedClipRectModifier ->
             chain.append(
               ".clip(RoundedCornerShape(${dpTyped(operation.topStart, scope)}, ${dpTyped(operation.topEnd, scope)}, " +
@@ -1332,9 +1392,11 @@ public object RcAotDirectCompiler {
       val text = text(node.operation.textId, scope)
       val fontSize = floatProperty(properties, 5) ?: RcFloatWord.literal(36f)
       val fontPx =
-        if (fontSize.isNaNEncoded || header.densityBehavior != RcHeader.DENSITY_BEHAVIOR_DP)
-          float(fontSize, scope)
-        else "(${float(fontSize, scope)} * density)"
+        "rcTextSize(" +
+          (if (fontSize.isNaNEncoded || header.densityBehavior != RcHeader.DENSITY_BEHAVIOR_DP)
+            float(fontSize, scope)
+          else "${float(fontSize, scope)} * density") +
+          ")"
       val colorId = intProperty(properties, 4)
       val color =
         if (colorId == null || colorId == -1)
