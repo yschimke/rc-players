@@ -147,6 +147,8 @@ public object RcAotDirectCompiler {
     |import kotlin.math.floor
     |import kotlin.math.pow
     |
+    |internal fun rcFiniteOr(value: Float, default: Float): Float = if (value.isFinite()) value else default
+    |
     |/** A text size `Paint` ignores (negative or not finite) is its 12 px default. */
     |internal fun rcTextSize(pixels: Float): Float = if (pixels >= 0f && pixels.isFinite()) pixels else 12f
     |
@@ -1169,6 +1171,7 @@ public object RcAotDirectCompiler {
           is RcLayoutNode.Box -> node.canvasOperations
           is RcLayoutNode.Row -> node.canvasOperations
           is RcLayoutNode.Column -> node.canvasOperations
+          is RcLayoutNode.Canvas -> node.canvasOperations
           else -> null
         }
       val contentId =
@@ -1176,6 +1179,7 @@ public object RcAotDirectCompiler {
           is RcLayoutNode.Box -> node.content?.componentId
           is RcLayoutNode.Row -> node.content.componentId
           is RcLayoutNode.Column -> node.content.componentId
+          is RcLayoutNode.Canvas -> node.content?.componentId
           else -> null
         }
       val modifiers = node.modifiers
@@ -1403,9 +1407,14 @@ public object RcAotDirectCompiler {
           colorLiteral(intProperty(properties, 3) ?: 0xff000000.toInt())
         else color(colorId, scope)
       val weight = floatProperty(properties, 7)?.let { float(it, scope) } ?: "400f"
-      val letterSpacing = floatProperty(properties, 12)?.let { float(it, scope) } ?: "0f"
-      val lineMultiplier = floatProperty(properties, 14)?.let { float(it, scope) } ?: "1f"
-      val lineAdd = floatProperty(properties, 13)?.let { float(it, scope) } ?: "0f"
+      // A spacing or line height that does not resolve to a finite value is unset, as the player's
+      // `finiteOr` reads it.
+      fun finite(id: Int, default: String) =
+        floatProperty(properties, id)?.let { "rcFiniteOr(${float(it, scope)}, $default)" }
+          ?: default
+      val letterSpacing = finite(12, "0f")
+      val lineMultiplier = finite(14, "1f")
+      val lineAdd = finite(13, "0f")
       val overflow = intProperty(properties, 10) ?: RcTextLayout.OVERFLOW_CLIP
       val maxLines = intProperty(properties, 11) ?: Int.MAX_VALUE
       val overflowCode =
@@ -1534,7 +1543,8 @@ public object RcAotDirectCompiler {
     private class Paint(
       var color: String = "Color.Black",
       var stroke: Boolean = false,
-      var strokeWidth: String = "0f",
+      // `RcPaintState`'s width: one unit, which a transform scales, not a hairline.
+      var strokeWidth: String = "1f",
       var cap: String = "StrokeCap.Butt",
       var join: String = "StrokeJoin.Miter",
       var miter: String = "4f",
