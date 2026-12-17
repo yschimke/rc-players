@@ -1,0 +1,314 @@
+package ee.schimke.composeai.rcplayer.compose
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import ee.schimke.composeai.rcplayer.protocol.RcAnimationSpec
+import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
+import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
+import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
+import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDraw4
+import ee.schimke.composeai.rcplayer.protocol.RcFitBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
+import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcLayoutAnimation
+import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
+import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcPaintData
+import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
+import ee.schimke.composeai.rcplayer.protocol.RcValueFloatChangeAction
+import ee.schimke.composeai.rcplayer.protocol.RcValueIntegerChangeAction
+import ee.schimke.composeai.rcplayer.protocol.RcVersion
+import ee.schimke.composeai.rcplayer.protocol.RcVisibilityModifier
+import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import org.jetbrains.skia.Bitmap
+
+/**
+ * How a component that is leaving reports and draws, and how a `FitBox` hands over between its
+ * alternatives, as AndroidX's `ComponentAnimation` and `FitBoxLayout` do.
+ */
+class RcAlternativeVisibilityTest {
+  private val end = RcNoArg(RcOpcodes.CONTAINER_END)
+
+  /**
+   * AndroidX keeps a component VISIBLE, where it was, while it plays its exit, and reports it GONE
+   * only once the exit has played. The tree used to report it GONE from the frame it was hidden,
+   * while it was still being drawn fading out.
+   */
+  @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+  @Test
+  fun aComponentPlayingItsExitIsReportedVisibleUntilItHasPlayed() =
+    runSkikoComposeUiTest(size = Size(20f, 20f), density = Density(1f)) {
+      mainClock.autoAdvance = false
+      val document =
+        RcDocument(
+          RcHeader(RcVersion(1, 0, 0), legacyWidth = 20, legacyHeight = 20, modern = false),
+          listOf(
+            RcIntegerConstant(10, 1),
+            RcRootLayout(1),
+            RcLayoutContent(2),
+            RcCanvasLayout(3, 30),
+            RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(20f)),
+            RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(20f)),
+            fade(animationId = 1, visibilityMillis = 300f),
+            RcVisibilityModifier(10),
+            RcClickModifier,
+            RcValueIntegerChangeAction(10, 0),
+            end,
+          ) + square(20f, RED) + listOf(end, end, end),
+        )
+      setContent {
+        CompositionLocalProvider(LocalRcInspection provides true) {
+          RcComposePlayer(document, Modifier.fillMaxSize())
+        }
+      }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      mainClock.advanceTimeBy(350)
+      waitForIdle()
+
+      onNode(hasClickAction()).performTouchInput { click() }
+      mainClock.advanceTimeBy(150)
+      waitForIdle()
+      assertEquals(1, reportedVisibility(3), "hidden, but still playing its exit")
+      assertTrue(onRoot().captureToImage().toPixelMap()[10, 10].alpha > 0f, "and still drawn")
+
+      mainClock.advanceTimeBy(400)
+      waitForIdle()
+      assertEquals(0, reportedVisibility(3), "the exit has played")
+    }
+
+  /** AndroidX's `FitBoxLayout` is GONE, and so is every alternative, when none of them fits. */
+  @Test
+  fun aFitBoxNoAlternativeOfWhichFitsDrawsNothing() {
+    val document =
+      RcDocument(
+        RcHeader(RcVersion(1, 0, 0), legacyWidth = 120, legacyHeight = 120, modern = false),
+        listOf<RcOperation>(
+          RcRootLayout(1),
+          RcLayoutContent(2),
+          RcFitBoxLayout(3, 30, horizontalPositioning = 2, verticalPositioning = 2),
+          RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(100f)),
+          RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(100f)),
+          solidBackground(0f, 0f, 1f),
+          RcLayoutContent(4),
+        ) +
+          canvas(componentId = 5, width = 200f, color = RED) +
+          canvas(componentId = 6, width = 150f, color = GREEN) +
+          listOf(end, end, end, end),
+      )
+    val scene =
+      ImageComposeScene(width = 120, height = 120, density = Density(1f)) {
+        RcComposePlayer(document)
+      }
+    try {
+      val bitmap = Bitmap().apply { allocN32Pixels(120, 120) }
+      check(scene.render().readPixels(bitmap))
+
+      // The smallest alternative used to be drawn, clipped, over the box's own background.
+      assertEquals(0, bitmap.getColor(50, 50), "a FitBox nothing fits in drew something")
+      assertEquals(0, bitmap.getColor(5, 5), "a FitBox nothing fits in drew its background")
+    } finally {
+      scene.close()
+    }
+  }
+
+  /**
+   * A `FitBox` whose own spec does not animate hands over like AndroidX's: the alternative it gives
+   * up plays its own fade out, at the size and place it had, and the one it takes its own fade in.
+   * It used to swap the two at once.
+   */
+  @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+  @Test
+  fun aFitBoxAlternativeGivenUpPlaysItsOwnExit() =
+    runSkikoComposeUiTest(size = Size(120f, 60f), density = Density(1f)) {
+      mainClock.autoAdvance = false
+      val document = fitBoxSwap()
+      setContent { RcComposePlayer(document, Modifier.fillMaxSize()) }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      mainClock.advanceTimeBy(350)
+      waitForIdle()
+      val before = onRoot().captureToImage().toPixelMap()
+      assertEquals(RED_COLOR, before[60, 30], "the wide alternative fits at first")
+
+      onNode(hasClickAction()).performTouchInput { click() }
+      mainClock.advanceTimeBy(150)
+      waitForIdle()
+      val leaving = onRoot().captureToImage().toPixelMap()
+      // Past the narrow alternative's 50 px and inside the box's 70.
+      assertTrue(
+        leaving[60, 30].red == 1f && leaving[60, 30].alpha in 0.1f..0.9f,
+        "the wide alternative is fading out where it was, got ${leaving[60, 30]}",
+      )
+
+      mainClock.advanceTimeBy(400)
+      waitForIdle()
+      val after = onRoot().captureToImage().toPixelMap()
+      assertEquals(0f, after[60, 30].alpha, "the wide alternative has left")
+      assertEquals(GREEN_COLOR, after[20, 30], "the narrow one has arrived")
+    }
+
+  /**
+   * The `FitBox` takes the size of the alternative it chose from the first frame, as AndroidX's
+   * measures only that child: the one still fading out takes no space. It used to be as tall as the
+   * taller of the two until the exit had played.
+   */
+  @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+  @Test
+  fun aFitBoxIsTheSizeOfTheAlternativeItChoseWhileTheOtherLeaves() =
+    runSkikoComposeUiTest(size = Size(120f, 60f), density = Density(1f)) {
+      mainClock.autoAdvance = false
+      val document = fitBoxSwap(wideHeight = 60f, narrowHeight = 30f)
+      setContent {
+        CompositionLocalProvider(LocalRcInspection provides true) {
+          RcComposePlayer(document, Modifier.fillMaxSize())
+        }
+      }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      mainClock.advanceTimeBy(350)
+      waitForIdle()
+      assertEquals(60f, reportedBounds(5)?.height, "as tall as the wide alternative at first")
+
+      onNode(hasClickAction()).performTouchInput { click() }
+      mainClock.advanceTimeBy(150)
+      waitForIdle()
+      assertEquals(
+        30f,
+        reportedBounds(5)?.height,
+        "as tall as the narrow one while the wide leaves",
+      )
+      assertEquals(70f, reportedBounds(5)?.width, "and as wide as it is given")
+    }
+
+  @OptIn(ExperimentalTestApi::class)
+  private fun SkikoComposeUiTest.reportedBounds(componentId: Int) =
+    onAllNodes(SemanticsMatcher.expectValue(RcComponentIdKey, componentId), useUnmergedTree = true)
+      .fetchSemanticsNodes()
+      .firstOrNull { it.layoutInfo.isPlaced }
+      ?.size
+      ?.let { Size(it.width.toFloat(), it.height.toFloat()) }
+
+  @OptIn(ExperimentalTestApi::class)
+  private fun SkikoComposeUiTest.reportedVisibility(componentId: Int): Int? =
+    onAllNodes(SemanticsMatcher.expectValue(RcComponentIdKey, componentId), useUnmergedTree = true)
+      .fetchSemanticsNodes()
+      .firstOrNull { it.layoutInfo.isPlaced }
+      ?.visibility()
+
+  private fun SemanticsNode.visibility(): Int =
+    if (!layoutInfo.isPlaced) 0 else config.getOrElseNullable(RcComponentVisibilityKey) { 1 } ?: 1
+
+  /** A 120 px box; clicking it narrows the `FitBox` inside from 120 to 70 px. */
+  private fun fitBoxSwap(wideHeight: Float = 60f, narrowHeight: Float = 60f): RcDocument =
+    RcDocument(
+      RcHeader(RcVersion(1, 0, 0), legacyWidth = 120, legacyHeight = 60, modern = false),
+      listOf<RcOperation>(
+        RcFloatConstant(20, RcFloatWord.literal(120f)),
+        RcRootLayout(1),
+        RcLayoutContent(2),
+        RcBoxLayout(3, 0, 1, 4),
+        RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(120f)),
+        RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(60f)),
+        RcClickModifier,
+        RcValueFloatChangeAction(20, RcFloatWord.literal(70f)),
+        end,
+        RcLayoutContent(4),
+        RcFitBoxLayout(5, 0, horizontalPositioning = 1, verticalPositioning = 4),
+        // The FitBox's own spec does not animate: the alternatives' own specs do.
+        fade(animationId = 0, visibilityMillis = 0f),
+        RcWidthModifier(RcDimensionType.EXACT, RcFloatWord(0x7fc00014)),
+        RcHeightModifier(RcDimensionType.WRAP, RcFloatWord.literal(0f)),
+        RcLayoutContent(6),
+      ) +
+        canvas(7, width = 100f, color = RED, spec = fade(7, 300f), height = wideHeight) +
+        canvas(8, width = 50f, color = GREEN, spec = fade(8, 300f), height = narrowHeight) +
+        listOf(end, end, end, end, end, end),
+    )
+
+  private fun canvas(
+    componentId: Int,
+    width: Float,
+    color: Int,
+    spec: RcAnimationSpec? = null,
+    height: Float = 60f,
+  ): List<RcOperation> =
+    listOfNotNull(
+      RcCanvasLayout(componentId, componentId * 10),
+      RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(width)),
+      RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(height)),
+      spec,
+    ) + square(width, color) + listOf(end)
+
+  private fun square(size: Float, color: Int): List<RcOperation> =
+    listOf(
+      RcNoArg(RcOpcodes.CANVAS_OPERATIONS),
+      RcPaintData(listOf(4, color)),
+      RcDraw4(
+        RcOpcodes.DRAW_RECT,
+        RcFloatWord.literal(0f),
+        RcFloatWord.literal(0f),
+        RcFloatWord.literal(size),
+        RcFloatWord.literal(size),
+      ),
+      end,
+    )
+
+  private fun solidBackground(red: Float, green: Float, blue: Float) =
+    RcBackgroundModifier(
+      flags = 0,
+      colorId = 0,
+      reserved1 = 0,
+      reserved2 = 0,
+      red = RcFloatWord.literal(red),
+      green = RcFloatWord.literal(green),
+      blue = RcFloatWord.literal(blue),
+      alpha = RcFloatWord.literal(1f),
+      shapeType = RcBackgroundModifier.SHAPE_RECTANGLE,
+    )
+
+  private fun fade(animationId: Int, visibilityMillis: Float) =
+    RcAnimationSpec(
+      animationId = animationId,
+      motionDurationMillis = RcFloatWord.literal(visibilityMillis),
+      motionEasingType = 4,
+      visibilityDurationMillis = RcFloatWord.literal(visibilityMillis),
+      visibilityEasingType = 4,
+      enterAnimation = RcLayoutAnimation.FadeIn,
+      exitAnimation = RcLayoutAnimation.FadeOut,
+    )
+
+  private companion object {
+    const val RED = 0xffff0000.toInt()
+    const val GREEN = 0xff00ff00.toInt()
+    val RED_COLOR = androidx.compose.ui.graphics.Color(RED)
+    val GREEN_COLOR = androidx.compose.ui.graphics.Color(GREEN)
+  }
+}

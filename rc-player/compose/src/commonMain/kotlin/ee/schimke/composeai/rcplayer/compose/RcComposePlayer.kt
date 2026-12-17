@@ -1613,6 +1613,21 @@ private fun RenderLayoutNodeContent(
       node.modifiers.visibility?.let { androidXVisibility(state.integer(it.visibilityId) ?: 0) }
         ?: 1
     }
+  // What the component was last shown as, for what the tree reports while it plays its exit. The
+  // body is only composed with [visibility] 0 while [RcVisibilityTransition] still runs the exit,
+  // and AndroidX keeps a component's own visibility (`mVisibility`) VISIBLE, at its last bounds,
+  // until that exit has played; only then is it GONE. An INVISIBLE component that turns GONE has
+  // nothing to fade, nor has one whose spec has no visibility animation, and AndroidX reports
+  // either GONE at once.
+  val lastShown = remember { RcLastShownVisibility() }
+  if (visibility != 0) lastShown.value = visibility
+  val exitPlays =
+    visibility == 0 &&
+      lastShown.value == 1 &&
+      LocalRcLayoutAnimations.current &&
+      (node.modifiers.animationSpec ?: DefaultRcAnimationSpec).let {
+        it.isEnabled && it.rcVisibilityDurationMillis() > 0
+      }
   // Inside a `StateLayout` switcher a component that carries an animation id is a shared element:
   // its bounds are interpolated between the outgoing and incoming branch by the shared transition,
   // so it must not also drive `animateRcBounds` — two approach-layout animations chasing the same
@@ -1736,9 +1751,14 @@ private fun RenderLayoutNodeContent(
   }
   val bodyContent: @Composable (Modifier) -> Unit = { visibleModifier ->
     // A collapsible layout that keeps none of its children is GONE itself (AndroidX
-    // `computeVisibleChildren`), which only its measure pass can know.
+    // `computeVisibleChildren`), and so is a `FitBox` none of whose alternatives fits (AndroidX
+    // `FitBoxLayout`): only their measure pass can know.
     val collapse =
-      if (node is RcLayoutNode.CollapsibleRow || node is RcLayoutNode.CollapsibleColumn) {
+      if (
+        node is RcLayoutNode.CollapsibleRow ||
+          node is RcLayoutNode.CollapsibleColumn ||
+          node is RcLayoutNode.FitBox
+      ) {
         remember(node) { RcCollapse() }
       } else null
     val effectiveModifier =
@@ -1764,6 +1784,7 @@ private fun RenderLayoutNodeContent(
           node,
           when {
             collapse?.collapsed == true -> 0
+            exitPlays -> if (invisibleAncestor) 2 else 1
             invisibleAncestor && visibility == 1 -> 2
             else -> visibility
           },
@@ -2760,6 +2781,7 @@ private fun RenderLayoutNodeContent(
               sharedElements = { index -> children[index].sharedElementComponents() },
               sharesElements =
                 remember(children) { children.any { it.sharedElementComponents().isNotEmpty() } },
+              alternativeSpec = { index -> children[index].modifiers.animationSpec },
             ) { index ->
               val child = children[index]
               key(rcStableKey(child.componentId)) {
@@ -2818,17 +2840,15 @@ private fun RenderLayoutNodeContent(
                 probes[index].maxIntrinsicWidth(maxHeight) <= maxWidth &&
                   probes[index].maxIntrinsicHeight(maxWidth) <= maxHeight
               }
-            // Nothing fits: remote-core hides the box entirely, and showing the smallest
-            // alternative
-            // is
-            // upstream's answer — a clipped component says more than a blank one. `fitbox_fit`
-            // asserts
-            // the other behaviour (box and child both GONE, geometry retained), which is a separate
-            // change: the box's own gone state is a composition-time value while the fit decision
-            // is
-            // made here, and forcing only the child leaves the box drawing its background.
-            val chosen =
-              fits ?: probes.indices.minByOrNull { probes[it].maxIntrinsicWidth(maxHeight) }
+            // Nothing fits: the box is GONE, and so is every alternative (AndroidX
+            // `FitBoxLayout`, remote-core and the embedded player alike). The verdict is the
+            // measure pass's, so it goes through the same [RcCollapse] a collapsible that kept
+            // nothing uses: [goneWhenCollapsed], outside the whole modifier chain, then declines to
+            // place the box, so neither its background nor any alternative is drawn, and the tree
+            // reports it and its children GONE. Showing the smallest alternative clipped, as this
+            // used to, drew a component AndroidX hides.
+            requireNotNull(collapse).collapse(this, fits == null)
+            val chosen = fits
             // Loose, and the FitBox places the result itself: the switcher wraps the winner, and
             // the
             // box aligns that against its own size the way it always has. Letting the switcher fill
@@ -2914,6 +2934,12 @@ private fun RenderLayoutNodeContent(
     }
   }
 }
+
+/**
+ * The visibility a component was last composed with short of GONE. A plain holder, not state: it is
+ * written and read in the same composition.
+ */
+private class RcLastShownVisibility(var value: Int = 0)
 
 /** The two subcompositions [RcLayoutNode.FitBox] measures in: intrinsics probe, then the winner. */
 private enum class RcFitBoxSlot {
