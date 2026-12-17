@@ -147,6 +147,10 @@ public object RcAotDirectCompiler {
     |import kotlin.math.floor
     |import kotlin.math.pow
     |
+    |/** As the player's `rcFontWeight`: NaN is the normal 400, the rest clamped to 1..1000. */
+    |internal fun rcFontWeight(resolved: Float): Int =
+    |  if (resolved.isNaN()) 400 else resolved.toInt().coerceIn(1, 1000)
+    |
     |internal fun rcFiniteOr(value: Float, default: Float): Float = if (value.isFinite()) value else default
     |
     |/** A text size `Paint` ignores (negative or not finite) is its 12 px default. */
@@ -429,6 +433,7 @@ public object RcAotDirectCompiler {
       "androidx.compose.ui.layout.onSizeChanged",
       "androidx.compose.ui.unit.Dp",
       "androidx.compose.ui.unit.IntSize",
+      "androidx.compose.ui.unit.LayoutDirection",
       "androidx.compose.ui.unit.dp",
       "androidx.compose.ui.unit.em",
       "androidx.compose.ui.unit.sp",
@@ -1229,11 +1234,17 @@ public object RcAotDirectCompiler {
         emitDrawing(operations, draw, drawContent = true)
         chain.append(".drawWithCache {\n")
         if (paddings.isNotEmpty()) {
-          chain.append("  val rcLeft = (${inset { "rcPaddingStart(${it[0]})" }}).toFloat()\n")
-          chain.append("  val rcTop = (${inset { "rcPaddingStart(${it[1]})" }}).toFloat()\n")
+          // The run's first horizontal edge is the start: the physical right in a right-to-left
+          // layout, as `padding(start, ...)` places it and the player's `applyCanvasOperations`
+          // swaps it.
+          chain.append("  val rcStart = (${inset { "rcPaddingStart(${it[0]})" }}).toFloat()\n")
           chain.append(
-            "  val rcRight = (${inset { "rcPaddingEnd(${it[0]}, ${it[2]})" }}).toFloat()\n",
+            "  val rcEnd = (${inset { "rcPaddingEnd(${it[0]}, ${it[2]})" }}).toFloat()\n",
           )
+          chain.append("  val rcRtl = layoutDirection == LayoutDirection.Rtl\n")
+          chain.append("  val rcLeft = if (rcRtl) rcEnd else rcStart\n")
+          chain.append("  val rcRight = if (rcRtl) rcStart else rcEnd\n")
+          chain.append("  val rcTop = (${inset { "rcPaddingStart(${it[1]})" }}).toFloat()\n")
           chain.append(
             "  val rcBottom = (${inset { "rcPaddingEnd(${it[1]}, ${it[3]})" }}).toFloat()\n",
           )
@@ -1455,7 +1466,7 @@ public object RcAotDirectCompiler {
       scope.lines += "  style = TextStyle("
       scope.lines += "    color = $color,"
       scope.lines += "    fontSize = with(LocalDensity.current) { ($fontSp).toSp() },"
-      scope.lines += "    fontWeight = FontWeight(($weight).toInt().coerceIn(1, 1000)),"
+      scope.lines += "    fontWeight = FontWeight(rcFontWeight($weight)),"
       fontFamily(intProperty(properties, 8))?.let { scope.lines += "    fontFamily = $it," }
       if (intProperty(properties, 6) == 1) scope.lines += "    fontStyle = FontStyle.Italic,"
       scope.lines += "    letterSpacing = ($letterSpacing).em,"
