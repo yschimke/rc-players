@@ -18,8 +18,8 @@
       let kotlinReadout = try ScrollMetricsDocument.list.kotlinReadout
       #expect(published.offset == kotlinReadout.offset)
       #expect(published.contentLength == kotlinReadout.contentLength)
-      // Measure version 5 gives a scroll below a sibling what the sibling leaves of the column, as
-      // the Kotlin player does, so its viewport and travel match.
+      // Measure version 5 gives a scroll below a sibling what the sibling leaves, as the Kotlin
+      // player does, so the viewport and its travel match.
       #expect(published.maximumOffset == kotlinReadout.maximumOffset)
     }
 

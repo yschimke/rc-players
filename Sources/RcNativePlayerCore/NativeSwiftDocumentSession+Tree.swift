@@ -19,50 +19,49 @@ extension NativeSwiftDocumentSession {
       }
   }
 
-  /// The snapshot of `node` and everything under it.
+  /// A component and its subtree, with the frame's values.
   ///
-  /// This recurses once per level of the document's tree (through `resolvedChildren`), so its own
-  /// frame is kept small: the component's own fields are resolved in `resolvedOwnFields` before
-  /// its children, as they always were, and the snapshot is put together in `assembledSnapshot`
-  /// after them, so neither function's temporaries stay on the stack while the subtree resolves.
-  /// Built inline, the snapshot's initializer kept every one of its many argument temporaries
-  /// live across the recursion; in an unoptimized build that was large enough that a list of
-  /// Apple controls overflowed the 512 KB stack of a Swift concurrency thread on macOS.
+  /// This is the recursive step, one call per tree level, so its own stack frame stays small: the
+  /// node's values are resolved in `resolvedPrelude` before its children, as the snapshot's fields
+  /// are evaluated, and the snapshot is built in `resolvedSnapshot` after them. Neither is on the
+  /// stack while the children resolve. Built in one function, the debug-build frame of that
+  /// function (over 16 KB) times the tree depth overflowed a 512 KB secondary thread — the stack
+  /// size of Swift's cooperative pool and Swift Testing's workers on Darwin.
   func resolve(
     _ node: ParsedNode, values: [Int: Float], colors resolvedColors: [Int: UInt32],
     timeSeconds: TimeInterval, visibilityOverride: Int? = nil, stateBranchActive: Int? = nil
   ) throws -> NativeSwiftNodeSnapshot {
-    let own = try resolvedOwnFields(
+    let prelude = try resolvedPrelude(
       node, values: values, colors: resolvedColors, timeSeconds: timeSeconds,
       visibilityOverride: visibilityOverride)
     let children = try resolvedChildren(
       of: node, values: values, colors: resolvedColors, timeSeconds: timeSeconds,
       stateBranchActive: stateBranchActive)
-    return try assembledSnapshot(
-      node, own: own, children: children, values: values, colors: resolvedColors)
+    return try resolvedSnapshot(
+      node, prelude: prelude, children: children, values: values, colors: resolvedColors)
   }
 
-  /// What `resolve` works out for a component before its children: the fields whose resolution
-  /// has side effects (the visibility tracker) or can throw ahead of the subtree.
-  private struct ResolvedOwnFields {
-    var text: NativeSwiftTextSnapshot?
-    var custom: NativeSwiftCustomSnapshot?
-    var visibility: Int
-    /// The visibility a transition presents, when one is running.
-    var presentedVisibility: Int?
-    var visibilityTransition: NativeSwiftVisibilityTransitionSnapshot?
-    var maximumWidth: Float
-    var maximumHeight: Float
-    var cornerRadius: Float
-    var resolvedWidth: (type: Int, value: Float)
-    var resolvedHeight: (type: Int, value: Float)
+  /// What `resolve` evaluates for a component before its children, in that order: its text,
+  /// custom properties, visibility (with its transition, which may load function arguments) and
+  /// sizes.
+  private struct ResolvedPrelude {
+    let text: NativeSwiftTextSnapshot?
+    let custom: NativeSwiftCustomSnapshot?
+    let visibility: Int
+    let visibilityTransition: NativeSwiftVisibilityTransitionSnapshot?
+    let presentedVisibility: Int?
+    let maximumWidth: Float
+    let maximumHeight: Float
+    let cornerRadius: Float
+    let resolvedWidth: (type: Int, value: Float)
+    let resolvedHeight: (type: Int, value: Float)
   }
 
   @inline(never)
-  private func resolvedOwnFields(
+  private func resolvedPrelude(
     _ node: ParsedNode, values: [Int: Float], colors resolvedColors: [Int: UInt32],
     timeSeconds: TimeInterval, visibilityOverride: Int?
-  ) throws -> ResolvedOwnFields {
+  ) throws -> ResolvedPrelude {
     let text: NativeSwiftTextSnapshot?
     if let source = node.text {
       // A size Android's paint ignores draws at its default size, in pixels; a zero size is
@@ -201,24 +200,32 @@ extension NativeSwiftDocumentSession {
       node.heightWord, type: stateLayoutDimension(node, isWidth: false),
       NativeSwiftWireField.height,
       values: values)
-    return ResolvedOwnFields(
-      text: text, custom: custom, visibility: visibility, presentedVisibility: presentedVisibility,
-      visibilityTransition: visibilityTransition, maximumWidth: maximumWidth,
-      maximumHeight: maximumHeight, cornerRadius: cornerRadius, resolvedWidth: resolvedWidth,
-      resolvedHeight: resolvedHeight)
+
+    return ResolvedPrelude(
+      text: text, custom: custom, visibility: visibility,
+      visibilityTransition: visibilityTransition, presentedVisibility: presentedVisibility,
+      maximumWidth: maximumWidth, maximumHeight: maximumHeight, cornerRadius: cornerRadius,
+      resolvedWidth: resolvedWidth, resolvedHeight: resolvedHeight)
   }
 
-  /// `node`'s snapshot from its own fields and its resolved children: the rest of its fields are
-  /// resolved here, after the children, in the order they always were.
+  /// A component's snapshot from its prelude and resolved children: everything `resolve`
+  /// evaluates after the children, in the snapshot's field order.
   @inline(never)
-  private func assembledSnapshot(
-    _ node: ParsedNode, own: ResolvedOwnFields, children: [NativeSwiftNodeSnapshot],
+  private func resolvedSnapshot(
+    _ node: ParsedNode, prelude: ResolvedPrelude, children: [NativeSwiftNodeSnapshot],
     values: [Int: Float], colors resolvedColors: [Int: UInt32]
   ) throws -> NativeSwiftNodeSnapshot {
-    let maximumWidth = own.maximumWidth
-    let maximumHeight = own.maximumHeight
-    let resolvedWidth = own.resolvedWidth
-    let resolvedHeight = own.resolvedHeight
+    let text = prelude.text
+    let custom = prelude.custom
+    let visibility = prelude.visibility
+    let visibilityTransition = prelude.visibilityTransition
+    let presentedVisibility = prelude.presentedVisibility
+    let maximumWidth = prelude.maximumWidth
+    let maximumHeight = prelude.maximumHeight
+    let cornerRadius = prelude.cornerRadius
+    let resolvedWidth = prelude.resolvedWidth
+    let resolvedHeight = prelude.resolvedHeight
+
     var snapshot = NativeSwiftNodeSnapshot(
       kind: node.kind,
       componentKind: node.componentKind,
@@ -270,7 +277,7 @@ extension NativeSwiftDocumentSession {
       minimumHeight: try resolvedFloat(
         node.minimumHeightWord, NativeSwiftWireField.minimumHeight, values: values),
       maximumHeight: maximumHeight > 1_000_000 ? -1 : maximumHeight,
-      cornerRadius: own.cornerRadius,
+      cornerRadius: cornerRadius,
       clipsToBounds: node.clipsToBounds,
       graphicsLayer: node.graphicsLayer.isEmpty
         ? nil
@@ -302,7 +309,7 @@ extension NativeSwiftDocumentSession {
         $0 + NativeSwiftFloatExpression.resolve($1.y, values: values)
       },
       zIndex: node.zIndexWord.map { NativeSwiftFloatExpression.resolve($0, values: values) } ?? 0,
-      visibility: own.visibility,
+      visibility: visibility,
       backgroundARGB: node.backgroundColorID.flatMap { resolvedColors[$0] } ?? node.backgroundARGB,
       borderARGB: node.borderColorID.flatMap { resolvedColors[$0] } ?? node.borderARGB,
       borderWidth: try resolvedFloat(
@@ -353,12 +360,12 @@ extension NativeSwiftDocumentSession {
             node.marqueeSpacingWord, NativeSwiftWireField.marqueeSpacing, values: values),
           velocity: NativeSwiftFloatExpression.resolve($0, values: values))
       },
-      text: own.text,
-      custom: own.custom,
+      text: text,
+      custom: custom,
       layoutComputes: node.layoutComputes.map { resolvedLayoutCompute($0, values: values) },
-      visibilityTransition: own.visibilityTransition)
+      visibilityTransition: visibilityTransition)
     snapshot.measureVersion = document.measureVersion
-    snapshot.presentedVisibility = own.presentedVisibility ?? own.visibility
+    snapshot.presentedVisibility = presentedVisibility ?? visibility
     snapshot.alignBy = node.alignByWord.flatMap { word -> Float? in
       guard node.kind == .text else { return 0 }
       if let id = NativeSwiftFloatExpression.referenceID(word),
