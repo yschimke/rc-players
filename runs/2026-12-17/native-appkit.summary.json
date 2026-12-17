@@ -8,13 +8,13 @@
   "gold_count": 413
  },
  "summary": {
-  "passed": 365,
-  "failed": 48,
+  "passed": 366,
+  "failed": 47,
   "errored": 0,
   "skipped": 0,
   "suspicious": 0,
   "checks_total": 4849,
-  "checks_failed": 1459,
+  "checks_failed": 1449,
   "advisory_total": 587,
   "advisory_failed": 211
  },
@@ -3707,13 +3707,11 @@
    "name": "lean_hit_test_modifiers",
    "category": "lean_oracles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 200,
-   "checks_failed": 10,
-   "diffs_by_probe": {
-    "int": 10
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {

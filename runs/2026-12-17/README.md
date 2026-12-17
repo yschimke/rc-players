@@ -2,14 +2,14 @@
 
 Every player in this repository, scored against the AndroidX RemoteCompose conformance corpus. The corpus comes from an unmerged AOSP Gerrit change and is held on `vendor/androidx-rc-conformance`; it is deliberately not in the main line.
 
-Measured at `5b79d33c7bbb99982b1ac3170545ed82dda0f38f` on `main`.
+Measured at `75c7a7c1eedd71836c783f7831fe1f8312d7aeb6` on `main`.
 
 ## Lanes
 
 | lane | core golds | pass rate | extended | raster disagreements | errored |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cmp` | 338 / 403 | 83.9% | 10 / 10 | 148 | 2 |
-| `native-appkit` | 355 / 403 | 88.1% | 10 / 10 | 214 | 0 |
+| `cmp` | 346 / 403 | 85.9% | 10 / 10 | 148 | 2 |
+| `native-appkit` | 356 / 403 | 88.3% | 10 / 10 | 214 | 0 |
 | `gpui` | 395 / 403 | 98.0% | 10 / 10 | 226 | 0 |
 | `typescript` | 352 / 353 | 99.7% | 8 / 8 | 174 | 0 |
 
@@ -23,27 +23,26 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 
 | outcome | golds | what it means |
 | --- | ---: | --- |
-| both pass | 327 | Settled. Neither lane disagrees. |
-| only `typescript` passes | **33** | **The work list**, split below into the player's gaps and this runner's. |
+| both pass | 330 | Settled. Neither lane disagrees. |
+| only `typescript` passes | **30** | **The work list**, split below into the player's gaps and this runner's. |
 | only `cmp` passes | 0 | The subject is ahead here, or the reference cannot drive the timeline. |
 | both fail | 1 | An expectation that survives neither implementation, or a probe neither lane has. |
 
-**31 the player: the reference draws or reports it and this one does not.**
+**28 the player: the reference draws or reports it and this one does not.**
 
 - `animation_box_offset` — tree ×5, raster ×2
-- `animation_state_3_states` — tree ×64, raster ×3
-- `animation_state_row_to_column` — tree ×100, raster ×3
-- `animation_state_transition` — tree ×37, raster ×3
+- `animation_state_3_states` — tree ×40, raster ×3
+- `animation_state_row_to_column` — raster ×3, tree ×50
+- `animation_state_transition` — raster ×3, tree ×10
 - `canvas_draw_text_run_and_content` — ops:present ×1
 - `expr_integer_bitwise_ops` — int ×8
 - `fitbox_child_visibility` — tree ×12
 - `fitbox_fit` — tree ×8
-- `interaction_click_toggle_visibility` — tree ×2
+- `interaction_click_button` — raster ×3, tree ×2
 - `interaction_swipe_scroll_decay` — raster ×5, tree ×4
-- `interaction_touch_down_up_press` — tree ×2
 - `interactivity_touch_down_up_cancel` — ops:present ×3
 - `modifier_marquee_ticker` — raster ×8, tree ×5
-- `modifier_multi_click` — raster ×7, tree ×7
+- `modifier_multi_click` — raster ×7, tree ×11
 - `particle_attractor_radial_field` — ops:present ×1
 - `particle_boundary_bounce` — particles ×108, raster ×9
 - `particle_compare_conditional_respawn` — ops:present ×1
@@ -54,11 +53,9 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 - `particle_linear_drift` — particles ×72, raster ×6
 - `particle_radial_burst` — particles ×84, raster ×7
 - `particle_restart_threshold` — particles ×56, raster ×9
-- `state_layout_expandable_card` — tree ×13
-- `state_layout_nested_boxes_control` — tree ×16
-- `state_layout_row_to_column` — tree ×36
-- `state_layout_shared_element_across_states` — tree ×15
-- `state_layout_switch_visibility` — tree ×18
+- `state_layout_expandable_card` — tree ×2
+- `state_layout_shared_element_across_states` — tree ×6
+- `state_layout_state_switch` — raster ×7, tree ×6
 - `text_on_circle_stream_alignment` — records:glyph_runs ×1, ops:total_glyphs ×1
 - `wire_component_value_and_custom_layout` — ops:present ×3
 
@@ -79,8 +76,8 @@ The corpus was generated *by* AndroidX, from its own player. So a gold both lane
 
 | subsystem |  | passed | pass rate |
 | --- | --- | ---: | ---: |
-| lean_oracles | `███████·············` | 15 / 45 | 33.3% |
-| layout | `██████████████████··` | 165 / 183 | 90.2% |
+| lean_oracles | `█████████···········` | 20 / 45 | 44.4% |
+| layout | `██████████████████··` | 168 / 183 | 91.8% |
 | particles | `····················` | 0 / 10 | 0.0% |
 | canvas | `█████████████████···` | 11 / 13 | 84.6% |
 | expressions | `██████████████████··` | 14 / 16 | 87.5% |
@@ -105,12 +102,12 @@ Counted as **diffs**, not checks: one `particles` check compares a whole emitter
 
 | probe | diffs | of which the lane cannot observe |
 | --- | ---: | ---: |
-| `tree` | 7518 | — |
+| `tree` | 6860 | — |
 | `float` | 1405 | — |
 | `particles` | 780 | — |
 | `raster` | 148 | — |
-| `int` | 28 | — |
 | `ops:present` | 11 | — |
+| `int` | 8 | — |
 | `ops:total_glyphs` | 1 | — |
 | `records:glyph_runs` | 1 | — |
 

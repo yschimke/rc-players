@@ -6,7 +6,7 @@ Published by the scheduled `Conformance` workflow. This branch carries **only** 
 
 |  | `cmp` |
 | --- | ---: |
-| Core golds passed | **338 / 403** (83.9%) |
+| Core golds passed | **346 / 403** (85.9%) |
 | Raster disagreements | 148 |
 | …not shared with a reference lane | **32** |
 
@@ -16,7 +16,7 @@ Of 148 frames where `cmp` disagrees with the reference image, 116 are frames a r
 
 | run | `androidx-jvm` golds | `cmp` golds | `native-appkit` golds | `typescript` golds | `gpui` golds | commit |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| [`2026-12-17`](runs/2026-12-17/README.md) | — | 338 / 403 | 355 / 403 | 352 / 353 | 395 / 403 | `5b79d33` |
+| [`2026-12-17`](runs/2026-12-17/README.md) | — | 346 / 403 | 356 / 403 | 352 / 353 | 395 / 403 | `75c7a7c` |
 | [`2026-12-16`](runs/2026-12-16/README.md) | — | 338 / 403 | 352 / 403 | 352 / 353 | 395 / 403 | `c18f241` |
 | [`2026-12-15`](runs/2026-12-15/README.md) | — | 297 / 403 | 310 / 403 | 352 / 353 | — | `65c8459` |
 | [`2026-12-14`](runs/2026-12-14/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | — | `67b93a3` |
