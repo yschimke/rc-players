@@ -150,9 +150,9 @@ Cold, fresh JVM, all nine documents (median of 5, ms; documents + prepare + firs
 Size: the nine direct documents are 142,356 bytes of DEX (plus a 3 KB support file), and need
 **none** of the ~2.57 MB of player libraries.
 
-Coverage over the 701-document catalog corpus: **565 compile (80.6%)**. The rest are refused at build
+Coverage over the 701-document catalog corpus: **564 compile (80.5%)**. The rest are refused at build
 time, with a reason, and keep playing through the player: 58 graphics layer, 32 `Image` layout, 29
-animated floats, 7 bitmaps, 5 system variables, 2 paint, 2 `Text` layout, 1 background modifier.
+animated floats, 7 bitmaps, 5 system variables, 2 paint, 2 `Text` layout, 1 background modifier, 1 font axis. Any `CoreText` property direct mode does not implement is refused too; a named or `google:` font family is drawn in the default family, as the player draws it when no typeface loader knows the name, and an embedded font is refused.
 Fidelity against the player (`rcAotCompare -Prc.aot.all=true`): median 0.00% of pixels differ,
 p90 0.20%, 554/565 within 1%.
 
@@ -163,7 +163,7 @@ p90 0.20%, 554/565 within 1%.
 | Performance | baseline player, ~18% faster frames from optimize | same as bytes | ~25% faster first frames, ~35–45% faster cold start, frames on par |
 | Code size | ≈ the `.rc` file + ~6 KB per document wrapper; player libraries ~2.6 MB | 2× bytes | ~15 KB per document; no player libraries |
 | Maintenance | none: the generated code is a string and a call | breaks when protocol constructors change (reflective, so only regenerating) | a second implementation of document semantics: every operation it supports has to match the player, guarded by the fidelity test |
-| Coverage | everything the player plays | everything | ~80%, falls back to the player |
+| Coverage | everything the player plays | everything | ~80%, falls back to the player; named fonts drawn in the default family |
 
 ## Decision
 

@@ -17,6 +17,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDraw6
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeightInModifier
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
@@ -256,6 +257,7 @@ public object RcAotDirectCompiler {
       "androidx.compose.ui.graphics.drawscope.Stroke",
       "androidx.compose.ui.platform.LocalDensity",
       "androidx.compose.ui.text.TextStyle",
+      "androidx.compose.ui.text.font.FontFamily",
       "androidx.compose.ui.text.font.FontStyle",
       "androidx.compose.ui.text.font.FontWeight",
       "androidx.compose.ui.text.style.LineHeightStyle",
@@ -1082,6 +1084,14 @@ public object RcAotDirectCompiler {
     private fun emitText(node: RcLayoutNode.CoreText, scope: Scope, incoming: String) {
       val modifier = modifiers(node, scope, incoming, fillsByDefault = false)
       val properties = node.resolvedStyle
+      // Only the properties this emitter implements: any other one the player reads (font family,
+      // autosize, ...) would be dropped silently, so the document falls back to the player instead.
+      // A boolean left false is its default and changes nothing.
+      properties
+        .firstOrNull {
+          it.id !in TEXT_PROPERTIES && !(it is RcTextStyleProperty.BooleanValue && !it.value)
+        }
+        ?.let { unsupported("text property ${it.id}") }
       val text = text(node.operation.textId, scope)
       val fontSize = floatProperty(properties, 5) ?: RcFloatWord.literal(36f)
       val fontPx =
@@ -1138,6 +1148,7 @@ public object RcAotDirectCompiler {
       scope.lines += "    color = $color,"
       scope.lines += "    fontSize = with(LocalDensity.current) { ($fontSp).toSp() },"
       scope.lines += "    fontWeight = FontWeight(($weight).toInt().coerceIn(1, 1000)),"
+      fontFamily(intProperty(properties, 8))?.let { scope.lines += "    fontFamily = $it," }
       if (intProperty(properties, 6) == 1) scope.lines += "    fontStyle = FontStyle.Italic,"
       scope.lines += "    letterSpacing = ($letterSpacing).em,"
       if (lineMultiplier != "1f" || lineAdd != "0f") {
@@ -1161,6 +1172,27 @@ public object RcAotDirectCompiler {
      * `fontFeatureSettings`. A variation axis other than the weight, which is applied as the
      * weight, is refused: the default font family has no variable instance to apply it to.
      */
+    /**
+     * Property 8 as `rcResolveTypeface` draws it when no host typeface loader knows the name: the
+     * generic families map to Compose's, and any other name (`google:…`, a host font) to the
+     * default family. A font the document embeds is refused, since only the player loads it.
+     */
+    private fun fontFamily(id: Int?): String? {
+      if (id == null || id == -1) return null
+      val name =
+        (definitions[id] as? RcTextData)?.text?.lowercase() ?: unsupported("font family id $id")
+      return when (name) {
+        "default" -> null
+        "sans-serif" -> "FontFamily.SansSerif"
+        "serif" -> "FontFamily.Serif"
+        "monospace" -> "FontFamily.Monospace"
+        else ->
+          if (document.operations.any { it is RcFontData && it.fontId == id })
+            unsupported("embedded font $name")
+          else null
+      }
+    }
+
     private fun fontFeatures(properties: List<RcTextStyleProperty>, scope: Scope): String? {
       val tags =
         properties.firstNotNullOfOrNull {
@@ -1470,6 +1502,13 @@ public object RcAotDirectCompiler {
       RcAccessibilitySemantics.ROLE_PICKER to "ValuePicker",
       RcAccessibilitySemantics.ROLE_CAROUSEL to "Carousel",
     )
+
+  /**
+   * CoreText style properties [emitText] implements: 1 style id, 3/4 colour, 5 size, 6 style, 7
+   * weight, 8 generic family, 9 alignment, 10 overflow, 11 max lines, 12 letter spacing, 13/14 line
+   * height, 17 justify, 20/21 font axes, 24 parent style.
+   */
+  private val TEXT_PROPERTIES = setOf(1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 20, 21, 24)
 
   private val BLEND_MODES =
     listOf(
