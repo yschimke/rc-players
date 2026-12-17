@@ -241,6 +241,112 @@ class RcAlternativeVisibilityTest {
       assertEquals(GREEN_COLOR, sliding[20, 30], "the narrow one is in at once")
     }
 
+  /**
+   * Under every alignment, the alternative given up fades where it was, at its whole size, while
+   * the box shrinks on both axes; the one taken arrives aligned in the box's new size.
+   * remote-core's `AnimateMeasure` keeps a component going GONE at its original bounds. One
+   * `AnimatedContent` used to re-align the outgoing alternative to the switcher's new offset, so a
+   * centred or end-aligned one jumped before it faded.
+   */
+  @Test
+  fun aFitBoxAlternativeGivenUpFadesAtItsOwnBoundsUnderEveryAlignment() {
+    val failures = mutableListOf<String>()
+    for (horizontal in listOf(1, 2, 3)) {
+      for (vertical in listOf(4, 2, 5)) {
+        failures += alignedSwapFailures(horizontal, vertical)
+      }
+    }
+    assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+  }
+
+  /** Where `start`/`centre`/`end` puts [size] in [space], by the FitBox positioning code. */
+  private fun aligned(code: Int, size: Int, space: Int): Int =
+    when (code) {
+      2 -> (space - size) / 2
+      3,
+      5 -> space - size
+      else -> 0
+    }
+
+  @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+  private fun alignedSwapFailures(horizontal: Int, vertical: Int): List<String> {
+    val failures = mutableListOf<String>()
+    val name = "h=$horizontal v=$vertical"
+    runSkikoComposeUiTest(size = Size(120f, 120f), density = Density(1f)) {
+      mainClock.autoAdvance = false
+      setContent { RcComposePlayer(alignedSwap(horizontal, vertical), Modifier.fillMaxSize()) }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      mainClock.advanceTimeBy(350)
+      waitForIdle()
+      // The wide alternative's bounds in the 120 px box: 100 px, aligned.
+      val x = aligned(horizontal, 100, 120)
+      val y = aligned(vertical, 100, 120)
+      val before = onRoot().captureToImage().toPixelMap()
+      if (before[x + 95, y + 95] != RED_COLOR) failures += "$name: red not at ($x, $y) at first"
+
+      onNode(hasClickAction()).performTouchInput { click() }
+      mainClock.advanceTimeBy(150)
+      waitForIdle()
+      val leaving = onRoot().captureToImage().toPixelMap()
+      // Its far corner, clear of the narrow alternative's 50 px wherever that is aligned in 70.
+      val corner = leaving[x + 95, y + 95]
+      if (corner.red != 1f || corner.alpha !in 0.1f..0.9f) {
+        failures += "$name: red not fading at its far corner, got $corner"
+      }
+      // Nothing of it past its old bounds.
+      if (x + 100 < 120 && leaving[x + 100, y + 95].red > 0.5f) {
+        failures += "$name: red past its old right edge"
+      }
+      if (y + 100 < 120 && leaving[x + 95, y + 100].red > 0.5f) {
+        failures += "$name: red past its old bottom edge"
+      }
+      if (x > 0 && leaving[x - 1, y + 95].red > 0.5f) failures += "$name: red past its old left"
+      if (y > 0 && leaving[x + 95, y - 1].red > 0.5f) failures += "$name: red past its old top"
+
+      mainClock.advanceTimeBy(400)
+      waitForIdle()
+      val after = onRoot().captureToImage().toPixelMap()
+      // The narrow one, aligned in the box's new 70 px.
+      val gx = aligned(horizontal, 50, 70)
+      val gy = aligned(vertical, 50, 70)
+      if (after[gx + 25, gy + 25] != GREEN_COLOR) {
+        failures += "$name: green not at ($gx, $gy) after, got ${after[gx + 25, gy + 25]}"
+      }
+      if (after[x + 95, y + 95].alpha != 0f) failures += "$name: red still drawn after"
+    }
+    return failures
+  }
+
+  /**
+   * A 120 px box; clicking it shrinks the `FitBox` inside from 120 to 70 px both ways, from a red
+   * 100 px alternative to a green 50 px one, each with its own fade.
+   */
+  private fun alignedSwap(horizontal: Int, vertical: Int): RcDocument =
+    RcDocument(
+      RcHeader(RcVersion(1, 0, 0), legacyWidth = 120, legacyHeight = 120, modern = false),
+      listOf<RcOperation>(
+        RcFloatConstant(20, RcFloatWord.literal(120f)),
+        RcRootLayout(1),
+        RcLayoutContent(2),
+        RcBoxLayout(3, 0, 1, 4),
+        RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(120f)),
+        RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(120f)),
+        RcClickModifier,
+        RcValueFloatChangeAction(20, RcFloatWord.literal(70f)),
+        end,
+        RcLayoutContent(4),
+        RcFitBoxLayout(5, 0, horizontalPositioning = horizontal, verticalPositioning = vertical),
+        fade(animationId = 0, visibilityMillis = 0f),
+        RcWidthModifier(RcDimensionType.EXACT, RcFloatWord(0x7fc00014)),
+        RcHeightModifier(RcDimensionType.EXACT, RcFloatWord(0x7fc00014)),
+        RcLayoutContent(6),
+      ) +
+        canvas(7, width = 100f, color = RED, spec = fade(7, 300f), height = 100f) +
+        canvas(8, width = 50f, color = GREEN, spec = fade(8, 300f), height = 50f) +
+        listOf(end, end, end, end, end, end),
+    )
+
   @OptIn(ExperimentalTestApi::class)
   private fun SkikoComposeUiTest.reportedBounds(componentId: Int) =
     onAllNodes(SemanticsMatcher.expectValue(RcComponentIdKey, componentId), useUnmergedTree = true)

@@ -1,6 +1,7 @@
 package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.EnterExitState
@@ -12,6 +13,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.SharedTransitionScope.ResizeMode
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -21,13 +23,21 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.Constraints
@@ -35,6 +45,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.round
 import ee.schimke.composeai.rcplayer.protocol.RcAnimationSpec
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutAnimation
 import ee.schimke.composeai.rcplayer.runtime.RcLayoutNode
@@ -196,10 +207,16 @@ internal fun RcAnimatedAlternatives(
  * up plays its own visibility exit and the one taken its own enter, each by its own spec, and the
  * switcher takes the new alternative's size at once.
  *
- * That is AndroidX's `FitBoxLayout`: choosing an alternative is a visibility change on each child,
- * which its `ComponentAnimation` animates like any other, so the alternative leaving stays VISIBLE,
- * at its own size where it was, until its exit has played. An alternative with no visibility
+ * That is remote-core's `FitBoxLayout`: choosing an alternative is a visibility change on each
+ * child, which its `ComponentAnimation` animates like any other. Its `AnimateMeasure` keeps a
+ * component going GONE at its original bounds — position, size, and the fade's layer — until the
+ * exit has played, and brings the one arriving in at its target bounds, aligned in the box's new
+ * size. Only the child chosen is measured for the box's size. An alternative with no visibility
  * animation leaves and arrives at once.
+ *
+ * So each alternative still present is its own `AnimatedVisibility`, and [RcAlternativesLayout]
+ * places them: one `AnimatedContent` would put every alternative, and its fade layer, by one
+ * alignment within one shared size.
  */
 @Composable
 private fun RcAlternativesOwnVisibility(
@@ -210,91 +227,93 @@ private fun RcAlternativesOwnVisibility(
   alternativeSpec: (Int) -> RcAnimationSpec?,
   content: @Composable (Int) -> Unit,
 ) {
-  val shown = remember(alignment) { RcShownAlternativeSize(alignment) }
-  AnimatedContent(
-    targetState = target,
-    modifier = shown.modifier,
-    contentAlignment = alignment,
-    label = label,
-    transitionSpec = {
-      // No size animation: the alternative leaving takes no space, so the switcher is its
-      // successor's size from the first frame.
-      (rcAlternativeEnter(alternativeSpec(targetState)) togetherWith
-          rcAlternativeExit(alternativeSpec(initialState)))
-        .using(null)
-    },
-  ) { index ->
-    val transition = this@AnimatedContent.transition
-    RegisterLayoutAnimation(transition) { transition.isRunning }
-    val held = remember(shown) { RcHeldAlternative(shown) }
-    CompositionLocalProvider(
-      LocalRcAnimatedVisibilityScope provides this@AnimatedContent,
-      LocalRcVersionScope provides null,
-      LocalRcSharedElementComponents provides sharedElements(index),
-    ) {
-      Box(held.modifier { transition.targetState == EnterExitState.PostExit }) { content(index) }
-    }
-  }
-}
-
-/**
- * Keeps an alternative that is leaving laid out as it was: measured under the constraints it last
- * had while shown, at its whole size, and placed where it was, rather than re-measured to the space
- * its successor now gives it. AndroidX does not lay out a component it has marked GONE again; it
- * paints it at its last bounds for the length of its exit. Its whole size matters: the exit's fade
- * is an offscreen layer of this size, and a smaller one would cut the alternative off while it
- * fades. [RcShownAlternativeSize] keeps it out of the size the switcher reports.
- */
-private class RcHeldAlternative(private val switcher: RcShownAlternativeSize) {
-  private var shown: Constraints? = null
-
-  fun modifier(leaving: () -> Boolean): Modifier = Modifier.layout { measurable, constraints ->
-    if (leaving()) {
-      val placeable = measurable.measure(shown ?: switcher.constraints ?: constraints)
-      layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-    } else {
-      // The switcher's own constraints: [RcShownAlternativeSize] lifts the maximum for the
-      // alternatives leaving, not for the one shown.
-      val given = switcher.constraints ?: constraints
-      shown = given
-      val placeable = measurable.measure(given)
-      switcher.size = IntSize(placeable.width, placeable.height)
-      layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-    }
-  }
-}
-
-/**
- * Sizes the switcher to the alternative shown, not to the largest of it and those still playing
- * their exits: AndroidX's `FitBoxLayout` measures only the child it chose, the GONE ones taking no
- * space. The alternatives are measured with no maximum, so one leaving keeps the size it had
- * (Compose would otherwise coerce it, and its fade layer, to the switcher's new size); the one
- * shown is held to [constraints] by its [RcHeldAlternative]. The alternative shown stays where
- * alignment puts it; one leaving paints where it falls.
- */
-private class RcShownAlternativeSize(private val alignment: Alignment) {
-  /** The size the alternative shown measured to in the current pass. */
-  var size: IntSize? = null
-
-  /** The constraints the switcher itself was given in the current pass. */
-  var constraints: Constraints? = null
-
-  val modifier: Modifier = Modifier.layout { measurable, constraints ->
-    size = null
-    this@RcShownAlternativeSize.constraints = constraints
-    val placeable =
-      measurable.measure(
-        constraints.copy(maxWidth = Constraints.Infinity, maxHeight = Constraints.Infinity),
-      )
-    val all = IntSize(placeable.width, placeable.height)
-    val reported =
-      (size ?: all).let {
-        IntSize(constraints.constrainWidth(it.width), constraints.constrainHeight(it.height))
+  val first = remember { target }
+  val present = remember { mutableStateListOf(target) }
+  if (target !in present) present += target
+  val currentTarget by rememberUpdatedState(target)
+  val placement = remember(alignment) { RcAlternativesLayout(alignment) }
+  placement.target = target
+  Layout(
+    content = {
+      // Drawn in declaration order, as remote-core paints a FitBox's children.
+      present.sorted().forEach { index ->
+        key(index) {
+          val visible = remember { MutableTransitionState(index == first) }
+          visible.targetState = index == target
+          RegisterLayoutAnimation(visible) { !visible.isIdle }
+          if (visible.isIdle && !visible.currentState) {
+            LaunchedEffect(Unit) { if (index != currentTarget) present -= index }
+          }
+          AnimatedVisibility(
+            visibleState = visible,
+            modifier = Modifier.layoutId(index),
+            enter = rcAlternativeEnter(alternativeSpec(index)),
+            exit = rcAlternativeExit(alternativeSpec(index)),
+            label = label,
+          ) {
+            CompositionLocalProvider(
+              LocalRcAnimatedVisibilityScope provides this,
+              LocalRcVersionScope provides null,
+              LocalRcSharedElementComponents provides sharedElements(index),
+            ) {
+              content(index)
+            }
+          }
+        }
       }
-    // Where the switcher put the alternative shown within all its alternatives' space.
-    val at = size?.let { alignment.align(it, all, layoutDirection) } ?: IntOffset.Zero
-    val to = size?.let { alignment.align(it, reported, layoutDirection) } ?: IntOffset.Zero
-    layout(reported.width, reported.height) { placeable.place(to - at) }
+    },
+    measurePolicy = placement.policy,
+  )
+}
+
+/**
+ * Lays out a FitBox's alternatives as remote-core's `AnimateMeasure` bounds them. The alternative
+ * shown is measured under the switcher's constraints, sizes the switcher, and is aligned in it. One
+ * leaving keeps what it last had while shown: its constraints, so its size, and its place in the
+ * switcher's parent, so a box that changes size or alignment offset under it does not move it, and
+ * its fade's layer has its whole bounds.
+ */
+private class RcAlternativesLayout(private val alignment: Alignment) {
+  var target: Int = -1
+
+  /** What each alternative last had while shown. */
+  private val held = HashMap<Int, Held>()
+
+  private class Held(var constraints: Constraints, var inParent: IntOffset = IntOffset.Zero)
+
+  val policy = MeasurePolicy { measurables, constraints ->
+    val lookingAhead = isLookingAhead
+    val shownIndex = target
+    val placeables = measurables.map { measurable ->
+      val index = measurable.layoutId as Int
+      val given = if (index == shownIndex) constraints else held[index]?.constraints ?: constraints
+      if (index == shownIndex && !lookingAhead) {
+        held.getOrPut(index) { Held(constraints) }.constraints = constraints
+      }
+      index to measurable.measure(given)
+    }
+    held.keys.retainAll(placeables.map { it.first }.toSet())
+    val shown = placeables.firstOrNull { it.first == shownIndex }?.second
+    val width = constraints.constrainWidth(shown?.width ?: 0)
+    val height = constraints.constrainHeight(shown?.height ?: 0)
+    layout(width, height) {
+      // Where the switcher is in its parent this pass, so one leaving stays where it was there.
+      val self = coordinates?.positionInParent()?.round() ?: IntOffset.Zero
+      placeables.forEach { (index, placeable) ->
+        if (index == shownIndex) {
+          val at =
+            alignment.align(
+              IntSize(placeable.width, placeable.height),
+              IntSize(width, height),
+              layoutDirection,
+            )
+          if (!lookingAhead) held[index]?.inParent = self + at
+          placeable.place(at)
+        } else {
+          placeable.place(held[index]?.inParent?.minus(self) ?: IntOffset.Zero)
+        }
+      }
+    }
   }
 }
 
