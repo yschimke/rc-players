@@ -39,6 +39,19 @@ struct NativeSwiftDeepTreeSnapshotTests {
     1 + (node.children.map(depth(of:)).max() ?? 0)
   }
 
+  /// The node with `componentID`, visiting each node once. (`node(withComponentID:)` evaluates
+  /// its lazy search twice a level, which is exponential in a tree this deep.)
+  private static func node(
+    withComponentID componentID: Int, in root: NativeSwiftNodeSnapshot
+  ) -> NativeSwiftNodeSnapshot? {
+    var pending = [root]
+    while let node = pending.popLast() {
+      if node.componentID == componentID { return node }
+      pending.append(contentsOf: node.children)
+    }
+    return nil
+  }
+
   /// How long the resolving thread may take before the test fails rather than waits on.
   private static let timeout: DispatchTimeInterval = .seconds(60)
 
@@ -77,8 +90,9 @@ struct NativeSwiftDeepTreeSnapshotTests {
     #endif
 
     let innermost = try #require(
-      try NativeSwiftDocumentSession.open(data: data).snapshot().root.node(
-        withComponentID: 10 + Self.boxCount - 1))
+      Self.node(
+        withComponentID: 10 + Self.boxCount - 1,
+        in: try NativeSwiftDocumentSession.open(data: data).snapshot().root))
     #expect(innermost.kind == .box)
     #expect((depth ?? 0) >= 2 * Self.boxCount)
   }
