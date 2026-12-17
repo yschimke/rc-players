@@ -8,28 +8,34 @@ jobs:
   diag:
     runs-on: macos-26
     timeout-minutes: 60
+    env:
+      RC_COMPOSE_PLAYER_NATIVE_ONLY: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/select-xcode-26
       - name: Build tests
-        env:
-          RC_COMPOSE_PLAYER_NATIVE_ONLY: 1
         run: swift build --build-tests
-      - name: UIKit tests serially
-        env:
-          RC_COMPOSE_PLAYER_NATIVE_ONLY: 1
-          SWIFT_BACKTRACE: enable=yes,interactive=no,limit=200,top=40
-        run: swift test --skip-build --no-parallel --filter RcNativePlayerUIKitTests 2>&1 | tail -n 400
-      - name: Whole suite serially
-        if: always()
-        env:
-          RC_COMPOSE_PLAYER_NATIVE_ONLY: 1
-          SWIFT_BACKTRACE: enable=yes,interactive=no,limit=200,top=40
-        run: swift test --skip-build --no-parallel --skip NativeSwiftFuzzTests 2>&1 | tail -n 400
-      - name: Crash reports
+      - name: Each test target serially, on a pty
         if: always()
         run: |
-          ls -la ~/Library/Logs/DiagnosticReports/ || true
-          for f in ~/Library/Logs/DiagnosticReports/*swiftpm* ~/Library/Logs/DiagnosticReports/*xctest* ; do [ -f "$f" ] && head -c 60000 "$f"; done || true
+          for t in RcNativePlayerUIKitTests RcComposePlayerSwiftUITests RcCreationAppleUITests RcNativePlayerCoreTests RcCreationTests RcCreationHostTests RcPlayerAppleFontsTests RcWireOperationsTests; do
+            echo "::group::$t"
+            set +e
+            script -q /tmp/$t.log swift test --skip-build --no-parallel --filter "$t" --skip NativeSwiftFuzzTests > /dev/null 2>&1
+            code=$?
+            set -e
+            echo "::endgroup::"
+            echo "=== $t exit $code"
+            grep -a "✘\|signal\|recorded an issue\|error:" /tmp/$t.log | grep -av "known issue" | head -20
+            echo "--- last lines"; tail -n 8 /tmp/$t.log
+          done
+      - name: Whole suite in parallel, on a pty
+        if: always()
+        run: |
+          set +e
+          script -q /tmp/all.log swift test --skip-build --skip NativeSwiftFuzzTests > /dev/null 2>&1
+          echo "exit $?"
+          grep -a "✘\|signal\|recorded an issue" /tmp/all.log | grep -av "known issue" | head -20
+          echo "--- last lines"; tail -n 60 /tmp/all.log
