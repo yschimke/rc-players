@@ -1,0 +1,84 @@
+package ee.schimke.composeai.rcplayer.aot
+
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class RcAotCompilerTest {
+  private val corpus = File("../../scripts/rc-catalog-corpus/corpus")
+  private val button = File(corpus, "button-filled__ideal__default__compact.rc").readBytes()
+
+  @Test
+  fun namesAreKotlinIdentifiers() {
+    assertEquals(
+      "AppcardIdealDefaultCompactRc",
+      rcAotIdentifier("appcard__ideal__default__compact.rc"),
+    )
+    assertEquals("Rc3dCubeRc", rcAotIdentifier("3d-cube.rc"))
+    assertEquals("USER_WEAR_M3_ON_PRIMARY", rcAotConstantName("USER:WearM3.onPrimary"))
+    assertEquals("onPrimary", rcAotParameterName("USER:WearM3.onPrimary"))
+  }
+
+  @Test
+  fun literalsRoundTrip() {
+    assertEquals("\"a\\\"b\\\\c\\\$d\\n\"", RcAotLiteralEmitter.stringLiteral("a\"b\\c\$d\n"))
+    assertEquals("Float.fromBits(2143289344)", RcAotLiteralEmitter.floatLiteral(Float.NaN))
+    assertEquals("Int.MIN_VALUE", RcAotLiteralEmitter.intLiteral(Int.MIN_VALUE))
+    // Control characters are escaped; the rest of Latin-1 is written as itself.
+    assertEquals("\"\\u0000\u00ffA\"", RcAotLiteralEmitter.latin1Literal(byteArrayOf(0, -1, 65)))
+  }
+
+  @Test
+  fun longStringsAreSplitBelowTheClassFileConstantLimit() {
+    val literal = RcAotLiteralEmitter.stringLiteral("x".repeat(70_000))
+    assertTrue(literal.startsWith("(\""))
+    assertEquals(3, Regex("\"x+\"").findAll(literal).count())
+  }
+
+  @Test
+  fun documentModeWritesConstructorCallsInChunks() {
+    val output =
+      RcAotCompiler.compile(
+        "button.rc",
+        button,
+        RcAotOptions("p", RcAotMode.DOCUMENT, optimize = false, chunkChars = 500),
+      )
+    assertEquals("ButtonRc", output.functionName)
+    assertEquals(RcDocumentCodec.decode(button).operations.size, output.operations)
+    assertTrue("operations.add(RcRootLayout(" in output.source)
+    assertTrue(Regex("private fun part\\d+").findAll(output.source).count() > 1)
+    assertTrue("const val USER_WEAR_M3_PRIMARY: String = \"USER:WearM3.primary\"" in output.source)
+  }
+
+  @Test
+  fun bytesModeEmbedsTheEncodedDocument() {
+    val output =
+      RcAotCompiler.compile(
+        "button.rc",
+        button,
+        RcAotOptions("p", RcAotMode.BYTES, optimize = false),
+      )
+    assertTrue("RcDocumentCodec.decode(bytes)" in output.source)
+    assertTrue("operations.add(" !in output.source)
+  }
+
+  @Test
+  fun directModeWritesComposeWithTypedNamedValues() {
+    val output = RcAotDirectCompiler.compile("button.rc", button, "p")
+    assertTrue("primary: Color = Color(0xFFE9DDFF.toInt())" in output.source)
+    assertTrue("mutableIntStateOf(0)" in output.source)
+    assertTrue("RcComposePlayer" !in output.source)
+    assertTrue("drawPath(" in output.source)
+  }
+
+  @Test
+  fun directModeRefusesWhatItCannotCompile() {
+    val appcard = File(corpus, "appcard__ideal__default__compact.rc").readBytes()
+    val refusal =
+      assertFailsWith<RcAotUnsupportedValue> { RcAotDirectCompiler.compile("a.rc", appcard, "p") }
+    assertEquals("layout Image", refusal.message)
+  }
+}
