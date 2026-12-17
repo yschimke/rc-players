@@ -167,6 +167,11 @@ class RcAlternativeVisibilityTest {
         leaving[60, 30].red == 1f && leaving[60, 30].alpha in 0.1f..0.9f,
         "the wide alternative is fading out where it was, got ${leaving[60, 30]}",
       )
+      // Past the box's new 70 px too: the alternative fades at its own 100 px, not cut to the box.
+      assertTrue(
+        leaving[90, 30].red == 1f && leaving[90, 30].alpha in 0.1f..0.9f,
+        "the wide alternative fades whole, got ${leaving[90, 30]}",
+      )
 
       mainClock.advanceTimeBy(400)
       waitForIdle()

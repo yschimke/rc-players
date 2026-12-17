@@ -226,7 +226,7 @@ private fun RcAlternativesOwnVisibility(
   ) { index ->
     val transition = this@AnimatedContent.transition
     RegisterLayoutAnimation(transition) { transition.isRunning }
-    val held = remember(alignment) { RcHeldAlternative(alignment, shown) }
+    val held = remember(shown) { RcHeldAlternative(shown) }
     CompositionLocalProvider(
       LocalRcAnimatedVisibilityScope provides this@AnimatedContent,
       LocalRcVersionScope provides null,
@@ -239,37 +239,25 @@ private fun RcAlternativesOwnVisibility(
 
 /**
  * Keeps an alternative that is leaving laid out as it was: measured under the constraints it last
- * had while shown, and placed where it was, rather than re-measured to the space its successor now
- * gives it. AndroidX does not lay out a component it has marked GONE again; it paints it at its
- * last bounds for the length of its exit.
+ * had while shown, at its whole size, and placed where it was, rather than re-measured to the space
+ * its successor now gives it. AndroidX does not lay out a component it has marked GONE again; it
+ * paints it at its last bounds for the length of its exit. Its whole size matters: the exit's fade
+ * is an offscreen layer of this size, and a smaller one would cut the alternative off while it
+ * fades. [RcShownAlternativeSize] keeps it out of the size the switcher reports.
  */
-private class RcHeldAlternative(
-  private val alignment: Alignment,
-  private val switcher: RcShownAlternativeSize,
-) {
+private class RcHeldAlternative(private val switcher: RcShownAlternativeSize) {
   private var shown: Constraints? = null
 
   fun modifier(leaving: () -> Boolean): Modifier = Modifier.layout { measurable, constraints ->
     if (leaving()) {
-      // No more space than its successor's switcher gives it: AndroidX's GONE alternative takes
-      // none, and one reported larger than the switcher's constraints would have Compose centre
-      // the whole switcher on it. Not none at all either: the fade's layer is this size, and a
-      // layer with nothing in it draws nothing. Aligned in that space as any alternative is.
-      val placeable = measurable.measure(shown ?: constraints)
-      val width = constraints.constrainWidth(placeable.width)
-      val height = constraints.constrainHeight(placeable.height)
-      layout(width, height) {
-        placeable.place(
-          alignment.align(
-            IntSize(placeable.width, placeable.height),
-            IntSize(width, height),
-            layoutDirection,
-          ),
-        )
-      }
+      val placeable = measurable.measure(shown ?: switcher.constraints ?: constraints)
+      layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     } else {
-      shown = constraints
-      val placeable = measurable.measure(constraints)
+      // The switcher's own constraints: [RcShownAlternativeSize] lifts the maximum for the
+      // alternatives leaving, not for the one shown.
+      val given = switcher.constraints ?: constraints
+      shown = given
+      val placeable = measurable.measure(given)
       switcher.size = IntSize(placeable.width, placeable.height)
       layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
@@ -279,20 +267,30 @@ private class RcHeldAlternative(
 /**
  * Sizes the switcher to the alternative shown, not to the largest of it and those still playing
  * their exits: AndroidX's `FitBoxLayout` measures only the child it chose, the GONE ones taking no
- * space. The alternative shown stays where alignment puts it; one leaving paints where it falls.
+ * space. The alternatives are measured with no maximum, so one leaving keeps the size it had
+ * (Compose would otherwise coerce it, and its fade layer, to the switcher's new size); the one
+ * shown is held to [constraints] by its [RcHeldAlternative]. The alternative shown stays where
+ * alignment puts it; one leaving paints where it falls.
  */
 private class RcShownAlternativeSize(private val alignment: Alignment) {
   /** The size the alternative shown measured to in the current pass. */
   var size: IntSize? = null
 
+  /** The constraints the switcher itself was given in the current pass. */
+  var constraints: Constraints? = null
+
   val modifier: Modifier = Modifier.layout { measurable, constraints ->
     size = null
-    val placeable = measurable.measure(constraints)
+    this@RcShownAlternativeSize.constraints = constraints
+    val placeable =
+      measurable.measure(
+        constraints.copy(maxWidth = Constraints.Infinity, maxHeight = Constraints.Infinity),
+      )
     val all = IntSize(placeable.width, placeable.height)
     val reported =
-      size?.let {
+      (size ?: all).let {
         IntSize(constraints.constrainWidth(it.width), constraints.constrainHeight(it.height))
-      } ?: all
+      }
     // Where the switcher put the alternative shown within all its alternatives' space.
     val at = size?.let { alignment.align(it, all, layoutDirection) } ?: IntOffset.Zero
     val to = size?.let { alignment.align(it, reported, layoutDirection) } ?: IntOffset.Zero
