@@ -151,16 +151,18 @@ Size: the nine direct documents are 142,356 bytes of DEX (plus a 3 KB support fi
 **none** of the ~2.57 MB of player libraries.
 
 Coverage over the 701-document catalog corpus: **518 compile (73.9%)**. The rest are refused at build
-time, with a reason, and keep playing through the player: 58 graphics layer, 51 click actions other
-than an integer expression (43 float changes, 6 host events, 2 integer sets), 32 `Image` layout, 24
-animated floats, 7 bitmaps, 5 system variables, 2 paint, 2 `Text` layout, 1 background modifier, 1
-font axis. Scroll, touch-action and layout-compute blocks, a canvas stream inside padding, and any `CoreText`
-property direct mode does not implement are refused too. A named or `google:` font family is drawn
-in the default family, as the player draws it when no typeface loader knows the name; an embedded
-font is refused.
+time, with a reason, and keep playing through the player: 70 click actions other than an integer
+expression (62 float changes, 6 host events, 2 integer sets), 58 graphics layer, 32 `Image` layout,
+7 bitmaps, 5 system variables, 5 animated floats, 2 paint, 2 `Text` layout, 1 background modifier,
+1 font axis (each document counted under the first reason met). Scroll, touch-action and
+layout-compute blocks, and any `CoreText` property direct mode does not implement, are refused too.
+A canvas stream is drawn after every modifier, inside the clips and with the paddings undone, as
+the player draws it. A named integer becomes an `Int` parameter like the other named values. A
+named or `google:` font family is drawn in the default family, as the player draws it when no
+typeface loader knows the name; an embedded font is refused.
 
 Fidelity against the player (`rcAotCompare -Prc.aot.all=true`): every one of the 518 draws within
-1% of the player's pixels (median 0.00%, p90 0.19%, p99 0.38%, max 0.40%). A click on the sample
+1% of the player's pixels (median 0.00%, p90 0.04%, p99 0.21%, max 0.38%). A click on the sample
 checkbox changes the direct drawing and leaves it matching the player's
 (`RcAotDirectFidelityTest`).
 

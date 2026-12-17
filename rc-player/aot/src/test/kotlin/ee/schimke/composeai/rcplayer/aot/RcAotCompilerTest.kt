@@ -1,6 +1,8 @@
 package ee.schimke.composeai.rcplayer.aot
 
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
+import ee.schimke.composeai.rcplayer.protocol.RcValueIntegerExpressionChangeAction
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -75,6 +77,26 @@ class RcAotCompilerTest {
     assertTrue(".intValue = " in output.source)
     assertTrue("RcComposePlayer" !in output.source)
     assertTrue("drawPath(" in output.source)
+  }
+
+  @Test
+  fun directModeExposesANamedIntegerAsAParameter() {
+    val document = RcDocumentCodec.decode(button)
+    val target =
+      document.operations
+        .filterIsInstance<RcValueIntegerExpressionChangeAction>()
+        .first()
+        .targetValueId
+        .toInt()
+    val named =
+      document.copy(
+        operations =
+          listOf(RcNamedVariable(target, RcNamedVariable.INT_TYPE, "selected")) +
+            document.operations,
+      )
+    val output = RcAotDirectCompiler.compile("b.rc", RcDocumentCodec.encode(named), "p")
+    assertTrue("selected: Int = 0" in output.source)
+    assertTrue("remember(selected) { mutableIntStateOf(selected) }" in output.source)
   }
 
   @Test
