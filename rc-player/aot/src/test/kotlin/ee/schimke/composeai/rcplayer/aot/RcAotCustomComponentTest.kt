@@ -88,6 +88,34 @@ class RcAotCustomComponentTest {
   }
 
   @Test
+  fun nestedCustomComponentsAreBuiltOncePerNode() {
+    // A chain of nested custom components: each child is built once and shared by its content
+    // lambda and its customChild, so the source grows with the chain, not with 2^depth.
+    val depth = 15
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val chain =
+      RcDocument(
+        RcHeader(RcVersion(1, 0, 0), legacyWidth = 200, legacyHeight = 80, modern = false),
+        listOf(RcTextData(CARD_ID, "sample:card"), RcRootLayout(1)) +
+          (0 until depth).map {
+            RcCustomLayout(
+              componentId = 100 + it,
+              animationId = 0,
+              configId = CARD_ID,
+              properties = emptyList(),
+            )
+          } +
+          List(depth + 1) { end },
+      )
+    val source = RcAotDirectCompiler.compile("c.rc", RcDocumentCodec.encode(chain), "p").source
+    assertEquals(
+      depth,
+      Regex("RcAotCustomComponent\\(\"sample:card\"").findAll(source).count(),
+      source,
+    )
+  }
+
+  @Test
   fun directModeRefusesReturnChannels() {
     val document = document()
     val withReturn =

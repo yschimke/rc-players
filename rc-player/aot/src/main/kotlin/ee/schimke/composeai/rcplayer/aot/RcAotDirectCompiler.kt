@@ -648,6 +648,12 @@ public object RcAotDirectCompiler {
      */
     val customs = LinkedHashMap<String, Parameter>()
     /**
+     * The local each nested custom component was built into, so its content lambda and its
+     * `customChild` share one construction rather than generating the subtree twice per level.
+     */
+    private val builtCustoms = java.util.IdentityHashMap<RcLayoutNode.Custom, String>()
+    private var builtCustomCount = 0
+    /**
      * Integer ids an action writes, with their initial values: each becomes `mutableIntStateOf`.
      */
     val intStates = HashMap<Int, Int>()
@@ -1177,6 +1183,17 @@ public object RcAotDirectCompiler {
           else -> unsupported("custom component property data type ${property.dataType}")
         }
       }
+      // Each custom child first, into a local both its content lambda and its customChild read.
+      val customChildren =
+        node.children.map { child ->
+          if (child is RcLayoutNode.Custom) {
+            val built = customComponent(child, scope, depth + 1)
+            val name = "rcCustom${builtCustomCount++}"
+            scope.lines += "val $name: RcAotCustomComponent = $built"
+            builtCustoms[child] = name
+            name
+          } else "null"
+        }
       val content = "rcChild$depth"
       val children =
         node.children.map { child ->
@@ -1187,12 +1204,6 @@ public object RcAotDirectCompiler {
             inner.lines.forEach { append("  $it\n") }
             append("}")
           }
-        }
-      val customChildren =
-        node.children.map { child ->
-          if (child is RcLayoutNode.Custom) {
-            customComponent(child, scope, depth + 1)
-          } else "null"
         }
       fun map(entries: List<String>) =
         if (entries.isEmpty()) "emptyMap()" else entries.joinToString(", ", "mapOf(", ")")
@@ -1355,7 +1366,7 @@ public object RcAotDirectCompiler {
           val renderer = custom(configName(node.operation.configId))
           scope.lines += "Box($modifier) {"
           val inner = scope.child()
-          val component = customComponent(node, inner, depth = 0)
+          val component = builtCustoms[node] ?: customComponent(node, inner, depth = 0)
           inner.lines += "$renderer($component, Modifier.fillMaxSize())"
           scope.lines += inner.lines.map { "  $it" }
           scope.lines += "}"
