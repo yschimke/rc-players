@@ -208,6 +208,34 @@ class RcAlternativeVisibilityTest {
       assertEquals(70f, reportedBounds(5)?.width, "and as wide as it is given")
     }
 
+  /**
+   * An alternative whose own spec slides it out travels its own width once: the switcher plays only
+   * its fade, and the alternative's root its slide, as a state layout's branches do. Both used to
+   * apply the slide, so it travelled twice as far.
+   */
+  @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+  @Test
+  fun aFitBoxAlternativeSlidesOutOnce() =
+    runSkikoComposeUiTest(size = Size(120f, 60f), density = Density(1f)) {
+      mainClock.autoAdvance = false
+      val slide = fade(7, 300f).copy(exitAnimation = RcLayoutAnimation.SlideRight)
+      val document = fitBoxSwap(wideSpec = slide, narrowSpec = null)
+      setContent { RcComposePlayer(document, Modifier.fillMaxSize()) }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      mainClock.advanceTimeBy(350)
+      waitForIdle()
+
+      onNode(hasClickAction()).performTouchInput { click() }
+      mainClock.advanceTimeBy(150)
+      waitForIdle()
+      val sliding = onRoot().captureToImage().toPixelMap()
+      // About half way, so the 100 px alternative spans roughly 50 to 150: past the narrow one's
+      // 50 px it still covers 60. Twice the distance it would start past 90.
+      assertEquals(RED_COLOR, sliding[60, 30], "the wide alternative has slid half its width")
+      assertEquals(GREEN_COLOR, sliding[20, 30], "the narrow one is in at once")
+    }
+
   @OptIn(ExperimentalTestApi::class)
   private fun SkikoComposeUiTest.reportedBounds(componentId: Int) =
     onAllNodes(SemanticsMatcher.expectValue(RcComponentIdKey, componentId), useUnmergedTree = true)
@@ -227,7 +255,12 @@ class RcAlternativeVisibilityTest {
     if (!layoutInfo.isPlaced) 0 else config.getOrElseNullable(RcComponentVisibilityKey) { 1 } ?: 1
 
   /** A 120 px box; clicking it narrows the `FitBox` inside from 120 to 70 px. */
-  private fun fitBoxSwap(wideHeight: Float = 60f, narrowHeight: Float = 60f): RcDocument =
+  private fun fitBoxSwap(
+    wideHeight: Float = 60f,
+    narrowHeight: Float = 60f,
+    wideSpec: RcAnimationSpec? = fade(7, 300f),
+    narrowSpec: RcAnimationSpec? = fade(8, 300f),
+  ): RcDocument =
     RcDocument(
       RcHeader(RcVersion(1, 0, 0), legacyWidth = 120, legacyHeight = 60, modern = false),
       listOf<RcOperation>(
@@ -248,8 +281,8 @@ class RcAlternativeVisibilityTest {
         RcHeightModifier(RcDimensionType.WRAP, RcFloatWord.literal(0f)),
         RcLayoutContent(6),
       ) +
-        canvas(7, width = 100f, color = RED, spec = fade(7, 300f), height = wideHeight) +
-        canvas(8, width = 50f, color = GREEN, spec = fade(8, 300f), height = narrowHeight) +
+        canvas(7, width = 100f, color = RED, spec = wideSpec, height = wideHeight) +
+        canvas(8, width = 50f, color = GREEN, spec = narrowSpec, height = narrowHeight) +
         listOf(end, end, end, end, end, end),
     )
 

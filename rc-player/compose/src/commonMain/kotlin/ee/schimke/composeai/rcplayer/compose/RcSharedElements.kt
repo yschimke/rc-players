@@ -300,10 +300,21 @@ private class RcShownAlternativeSize(private val alignment: Alignment) {
   }
 }
 
-/** An alternative's own enter, from its spec, or none when the spec does not animate visibility. */
+/*
+ * An alternative's enter and exit have one owner each, split as a state layout's branches split
+ * them: the switcher plays a plain `FADE_IN` / `FADE_OUT`, and [rcBranchEnterExitModifier] on the
+ * alternative's root plays every other animation (slides, `ROTATE`'s fade, scale and turn, a
+ * `PARTICLE` or custom exit), as it skips the plain fades. Playing the whole spec here as well
+ * applied a slide twice, so it travelled twice its width.
+ */
+
+/** An alternative's own fade in, or none when its spec does not fade it in. */
 private fun rcAlternativeEnter(spec: RcAnimationSpec?): EnterTransition {
   val duration = spec?.takeIf { it.isEnabled }?.rcVisibilityDurationMillis() ?: 0
   if (spec == null || duration <= 0) return EnterTransition.None
+  if (spec.enterAnimation.androidXValue != RcLayoutAnimation.FadeIn.wireValue) {
+    return EnterTransition.None
+  }
   return spec.rcEnterTransition(
     duration,
     spec.rcVisibilityEasing(),
@@ -311,10 +322,13 @@ private fun rcAlternativeEnter(spec: RcAnimationSpec?): EnterTransition {
   )
 }
 
-/** An alternative's own exit, from its spec, or none when the spec does not animate visibility. */
+/** An alternative's own fade out, or none when its spec does not fade it out. */
 private fun rcAlternativeExit(spec: RcAnimationSpec?): ExitTransition {
   val duration = spec?.takeIf { it.isEnabled }?.rcVisibilityDurationMillis() ?: 0
   if (spec == null || duration <= 0) return ExitTransition.None
+  if (spec.exitAnimation.androidXValue != RcLayoutAnimation.FadeOut.wireValue) {
+    return ExitTransition.None
+  }
   return spec.rcExitTransition(
     duration,
     spec.rcVisibilityEasing(),
