@@ -1130,21 +1130,30 @@ public object RcAotDirectCompiler {
         ?: unsupported("custom component config $id that is not a declared text")
 
     /**
+     * The names generated code declares, which a parameter must never take: it would shadow them or
+     * be shadowed by them.
+     * - `rc` then a capital or a digit: `rcTime`, the `rcChild0` lambda argument, the `rcCustom0`
+     *   locals, the padding locals and the support helpers.
+     * - a short prefix and an id: the expression locals `f`/`n`/`c`/`t`, the integer states `i`,
+     *   the paths `p`, the font sizes `fs`, the text lines and the size states (`M` for a negative
+     *   id).
+     * - the fixed locals and receivers: `modifier`, `density`, `size`, `layoutDirection`.
+     *
+     * A clashing name steps around with a trailing `_`, which none of these patterns match.
+     */
+    private val generatedName =
+      Regex(
+        "rc[A-Z0-9][A-Za-z0-9]*|(f|n|c|t|i|p|fs|lines|size)M?[0-9]+|" +
+          "modifier|density|size|layoutDirection",
+      )
+
+    /**
      * Whether [name] is a parameter already, of either kind (named value or custom renderer), or a
      * name the function body declares. Both allocators check it, whichever comes first.
      */
-    /**
-     * `rc` then a capital or a digit is the generated code's own namespace (`rcTime`, the
-     * `rcChild0` lambda argument, the `rcCustom0` locals, the support helpers), so a document's
-     * name there would shadow or be shadowed by one of them.
-     */
-    private val generatedName = Regex("rc[A-Z0-9][A-Za-z0-9]*")
-
     private fun parameterNameTaken(name: String): Boolean =
       parameters.values.any { it.name == name } ||
         customs.values.any { it.name == name } ||
-        name == "modifier" ||
-        name == "density" ||
         generatedName.matches(name)
 
     /** The renderer parameter for [config], declared on first use. */

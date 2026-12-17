@@ -104,6 +104,22 @@ class RcAotCustomComponentTest {
   }
 
   @Test
+  fun aRendererNeverTakesAnExpressionLocalName() {
+    // `sample:f45` normalises to `f45`, the name the body gives float expression 45's local.
+    val document = document()
+    val renamed =
+      document.copy(
+        operations =
+          document.operations.map {
+            if (it is RcTextData && it.id == CARD_ID) RcTextData(CARD_ID, "sample:f45") else it
+          },
+      )
+    val source = RcAotDirectCompiler.compile("f.rc", RcDocumentCodec.encode(renamed), "p").source
+    assertTrue("f45_: @Composable (RcAotCustomComponent, Modifier)" in source, source)
+    assertTrue("f45_(RcAotCustomComponent(" in source, source)
+  }
+
+  @Test
   fun nestedCustomComponentsAreBuiltOncePerNode() {
     // A chain of nested custom components: each child is built once and shared by its content
     // lambda and its customChild, so the source grows with the chain, not with 2^depth.
