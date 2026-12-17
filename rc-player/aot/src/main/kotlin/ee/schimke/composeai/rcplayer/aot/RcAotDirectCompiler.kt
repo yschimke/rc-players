@@ -1017,6 +1017,15 @@ public object RcAotDirectCompiler {
         }
         is RcLayoutNode.Row -> {
           val modifier = modifiers(node, scope, "$incoming$weight", fillsByDefault = false)
+          // The player's legacy row measures weighted children with no spacing and adds it when it
+          // places them, which `spacedBy` does not: refuse rather than size the children apart.
+          val spacing = node.operation.spacedBy
+          if (
+            !header.compositionalMeasure &&
+              !(!spacing.isNaNEncoded && spacing.value == 0f) &&
+              node.content.children.any { it.modifiers.width?.type == RcDimensionType.WEIGHT }
+          )
+            unsupported("weighted row with spacing")
           val arrangement =
             arrangement(
               node.operation.horizontalPositioning,
@@ -1165,9 +1174,13 @@ public object RcAotDirectCompiler {
           5 -> "Arrangement.$end"
           // The player adds spacedBy on top of the distributed gap (`arrangeLinear`), which no
           // stock Arrangement does: refuse the combination rather than place children elsewhere.
-          // A single child is centred, as the player's `arrangeLinear` places it.
+          // A single child is centred by the player's legacy `arrangeLinear` and starts in its
+          // compositional layout, as the stock arrangement places it.
           6 ->
-            if (gap == null) return "RcSpaceBetween" else unsupported("spacing with SPACE_BETWEEN")
+            if (gap == null)
+              return if (header.compositionalMeasure) "Arrangement.SpaceBetween"
+              else "RcSpaceBetween"
+            else unsupported("spacing with SPACE_BETWEEN")
           7 ->
             if (gap == null) return "Arrangement.SpaceEvenly"
             else unsupported("spacing with SPACE_EVENLY")
