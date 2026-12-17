@@ -207,6 +207,16 @@ public object RcAotDirectCompiler {
   private val IMPORTS =
     listOf(
       "androidx.compose.foundation.clickable",
+      "androidx.compose.ui.semantics.Role",
+      "androidx.compose.ui.semantics.clearAndSetSemantics",
+      "androidx.compose.ui.semantics.contentDescription",
+      "androidx.compose.ui.semantics.disabled",
+      "androidx.compose.ui.semantics.onClick",
+      "androidx.compose.ui.semantics.role",
+      "androidx.compose.ui.semantics.semantics",
+      "androidx.compose.ui.semantics.stateDescription",
+      "androidx.compose.ui.semantics.text",
+      "androidx.compose.ui.text.AnnotatedString",
       "androidx.compose.foundation.interaction.MutableInteractionSource",
       "androidx.compose.foundation.layout.Arrangement",
       "androidx.compose.foundation.layout.Box",
@@ -664,6 +674,31 @@ public object RcAotDirectCompiler {
       }
     }
 
+    /** The player's `applyAccessibilitySemantics`, as a modifier call. */
+    private fun semantics(
+      operation: RcAccessibilitySemantics,
+      scope: Scope,
+      hasClick: Boolean,
+    ): String {
+      val properties = buildList {
+        if (operation.contentDescriptionId != 0)
+          add("contentDescription = ${text(operation.contentDescriptionId, scope)}")
+        if (operation.textId != 0) add("text = AnnotatedString(${text(operation.textId, scope)})")
+        if (operation.stateDescriptionId != 0)
+          add("stateDescription = ${text(operation.stateDescriptionId, scope)}")
+        ROLES[operation.role]?.let { add("role = Role.$it") }
+        if (!operation.enabled) add("disabled()")
+        if (operation.clickable && !hasClick) add("onClick { false }")
+      }
+      val body = properties.joinToString("; ")
+      return when (operation.mode) {
+        RcAccessibilitySemantics.MODE_SET -> ".semantics { $body }"
+        RcAccessibilitySemantics.MODE_CLEAR_AND_SET -> ".clearAndSetSemantics { $body }"
+        RcAccessibilitySemantics.MODE_MERGE -> ".semantics(mergeDescendants = true) { $body }"
+        else -> ""
+      }
+    }
+
     fun text(id: Int, scope: Scope): String =
       when (val definition = definitions[id]) {
         is RcTextData -> RcAotLiteralEmitter.stringLiteral(definition.text)
@@ -883,9 +918,17 @@ public object RcAotDirectCompiler {
           2 -> "Arrangement.Center"
           3,
           5 -> "Arrangement.$end"
-          6 -> return "Arrangement.SpaceBetween"
-          7 -> return "Arrangement.SpaceEvenly"
-          8 -> return "Arrangement.SpaceAround"
+          // The player adds spacedBy on top of the distributed gap (`arrangeLinear`), which no
+          // stock Arrangement does: refuse the combination rather than place children elsewhere.
+          6 ->
+            if (gap == null) return "Arrangement.SpaceBetween"
+            else unsupported("spacing with SPACE_BETWEEN")
+          7 ->
+            if (gap == null) return "Arrangement.SpaceEvenly"
+            else unsupported("spacing with SPACE_EVENLY")
+          8 ->
+            if (gap == null) return "Arrangement.SpaceAround"
+            else unsupported("spacing with SPACE_AROUND")
           else -> "Arrangement.$start"
         }
       if (gap == null) return base
@@ -980,7 +1023,8 @@ public object RcAotDirectCompiler {
               ".clickable(interactionSource = null, indication = null) { ${actions(block)} }",
             )
           }
-          is RcAccessibilitySemantics -> Unit
+          is RcAccessibilitySemantics ->
+            chain.append(semantics(operation, scope, hasClick = node.modifiers.clicks.isNotEmpty()))
           is RcNoArg ->
             when (operation.opcode) {
               RcOpcodes.MODIFIER_DRAW_CONTENT -> {
@@ -1225,13 +1269,13 @@ public object RcAotDirectCompiler {
             when (operation.opcode) {
               RcOpcodes.DRAW_RECT ->
                 scope.draws +=
-                  "drawRect(${paint.color}, Offset($a, $b), Size($c - $a, $d - $b), style = ${style(paint)}, blendMode = ${paint.blendMode})"
+                  "drawRect(${paint.color}, Offset($a, $b), Size($c - $a, $d - $b), style = ${style(paint)}, colorFilter = ${paint.colorFilter}, blendMode = ${paint.blendMode})"
               RcOpcodes.MATRIX_SCALE ->
                 scope.draws +=
                   "drawContext.transform.scale($a, $b, ${pivot(operation.third, c, d)})"
               RcOpcodes.DRAW_LINE ->
                 scope.draws +=
-                  "drawLine(${paint.color}, Offset($a, $b), Offset($c, $d), ${paint.strokeWidth}, ${paint.cap}, blendMode = ${paint.blendMode})"
+                  "drawLine(${paint.color}, Offset($a, $b), Offset($c, $d), ${paint.strokeWidth}, ${paint.cap}, colorFilter = ${paint.colorFilter}, blendMode = ${paint.blendMode})"
               else -> unsupported("draw4 opcode ${operation.opcode}")
             }
           }
@@ -1252,7 +1296,7 @@ public object RcAotDirectCompiler {
             if (operation.opcode != RcOpcodes.DRAW_CIRCLE)
               unsupported("draw3 opcode ${operation.opcode}")
             scope.draws +=
-              "drawCircle(${paint.color}, ${float(operation.third, scope)}, Offset(${float(operation.first, scope)}, ${float(operation.second, scope)}), style = ${style(paint)}, blendMode = ${paint.blendMode})"
+              "drawCircle(${paint.color}, ${float(operation.third, scope)}, Offset(${float(operation.first, scope)}, ${float(operation.second, scope)}), style = ${style(paint)}, colorFilter = ${paint.colorFilter}, blendMode = ${paint.blendMode})"
           }
           is RcDraw6 -> {
             val a = float(operation.first, scope)
@@ -1261,13 +1305,13 @@ public object RcAotDirectCompiler {
             val d = float(operation.fourth, scope)
             if (operation.opcode == RcOpcodes.DRAW_ARC) {
               scope.draws +=
-                "drawArc(${paint.color}, ${float(operation.fifth, scope)}, ${float(operation.sixth, scope)}, false, Offset($a, $b), Size($c - $a, $d - $b), style = ${style(paint)}, blendMode = ${paint.blendMode})"
+                "drawArc(${paint.color}, ${float(operation.fifth, scope)}, ${float(operation.sixth, scope)}, false, Offset($a, $b), Size($c - $a, $d - $b), style = ${style(paint)}, colorFilter = ${paint.colorFilter}, blendMode = ${paint.blendMode})"
               continue
             }
             if (operation.opcode != RcOpcodes.DRAW_ROUND_RECT)
               unsupported("draw6 opcode ${operation.opcode}")
             scope.draws +=
-              "drawRoundRect(${paint.color}, Offset($a, $b), Size($c - $a, $d - $b), CornerRadius(${float(operation.fifth, scope)}, ${float(operation.sixth, scope)}), style = ${style(paint)}, blendMode = ${paint.blendMode})"
+              "drawRoundRect(${paint.color}, Offset($a, $b), Size($c - $a, $d - $b), CornerRadius(${float(operation.fifth, scope)}, ${float(operation.sixth, scope)}), style = ${style(paint)}, colorFilter = ${paint.colorFilter}, blendMode = ${paint.blendMode})"
           }
           else -> unsupported("drawing ${operation::class.simpleName}")
         }
@@ -1407,6 +1451,20 @@ public object RcAotDirectCompiler {
   private const val FLOAT_OP_OFFSET = 0x310000
 
   private val REGISTERED_AXES = setOf("wght", "wdth", "ital", "slnt", "opsz")
+
+  /** `androidXSemanticsRole`: the protocol's role codes as Compose `Role` names. */
+  private val ROLES =
+    mapOf(
+      RcAccessibilitySemantics.ROLE_BUTTON to "Button",
+      RcAccessibilitySemantics.ROLE_CHECKBOX to "Checkbox",
+      RcAccessibilitySemantics.ROLE_SWITCH to "Switch",
+      RcAccessibilitySemantics.ROLE_RADIO_BUTTON to "RadioButton",
+      RcAccessibilitySemantics.ROLE_TAB to "Tab",
+      RcAccessibilitySemantics.ROLE_IMAGE to "Image",
+      RcAccessibilitySemantics.ROLE_DROPDOWN_LIST to "DropdownList",
+      RcAccessibilitySemantics.ROLE_PICKER to "ValuePicker",
+      RcAccessibilitySemantics.ROLE_CAROUSEL to "Carousel",
+    )
 
   private val BLEND_MODES =
     listOf(
