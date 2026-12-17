@@ -80,6 +80,13 @@ internal val LocalRcSharedTransitionScope = compositionLocalOf<SharedTransitionS
 internal val LocalRcAnimatedVisibilityScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
 
 /**
+ * Whether [rcBranchEnterExitModifier] honours its spec's `AFTER` sequencing: true under a FitBox's
+ * alternatives, each a visibility change of its own, and false under a state layout's switcher,
+ * whose branches start together.
+ */
+internal val LocalRcBranchSequenced = compositionLocalOf { false }
+
+/**
  * The component selected for each shared-element animation id in the branch being composed.
  *
  * AndroidX's `findAnimatedComponents` stores components by animation id while walking a state, so a
@@ -161,6 +168,7 @@ internal fun RcAnimatedAlternatives(
       RegisterLayoutAnimation(transition) { transition.isRunning }
       CompositionLocalProvider(
         LocalRcAnimatedVisibilityScope provides this@AnimatedContent,
+        LocalRcBranchSequenced provides false,
         // What is inside an alternative is this switcher's to animate, not a version's.
         LocalRcVersionScope provides null,
         LocalRcSharedElementComponents provides sharedElements(index),
@@ -192,6 +200,7 @@ internal fun RcAnimatedAlternatives(
       CompositionLocalProvider(
         LocalRcSharedTransitionScope provides this@SharedTransitionLayout,
         LocalRcAnimatedVisibilityScope provides this@AnimatedContent,
+        LocalRcBranchSequenced provides false,
         // What is inside an alternative is this switcher's to animate, not a version's.
         LocalRcVersionScope provides null,
         LocalRcSharedElementComponents provides sharedElements(index),
@@ -256,6 +265,7 @@ private fun RcAlternativesOwnVisibility(
           ) {
             CompositionLocalProvider(
               LocalRcAnimatedVisibilityScope provides this,
+              LocalRcBranchSequenced provides true,
               LocalRcVersionScope provides null,
               LocalRcSharedElementComponents provides sharedElements(index),
             ) {
@@ -493,16 +503,35 @@ internal fun rcBranchEnterExitModifier(
   if (!enters && !exits) return null
   val durationMillis = spec.rcVisibilityDurationMillis().takeIf { it > 0 } ?: return null
   val easing = remember(spec) { spec.rcVisibilityEasing() }
-  val enter = if (enters) spec.rcEnterTransition(durationMillis, easing) else EnterTransition.None
-  val exit = if (exits) spec.rcExitTransition(durationMillis, easing) else ExitTransition.None
+  // A FitBox's alternative is a visibility change of its own, so its `AFTER` sides wait the motion
+  // duration as any visibility animation does (see [RcVisibilityTransition]); the fade the switcher
+  // plays waits the same. A state layout's branches start together.
+  val sequenced = LocalRcBranchSequenced.current
+  val enterDelay = if (sequenced) spec.rcVisibilityDelayMillis(entering = true) else 0
+  val exitDelay = if (sequenced) spec.rcVisibilityDelayMillis(entering = false) else 0
+  val enter =
+    if (enters) spec.rcEnterTransition(durationMillis, easing, enterDelay) else EnterTransition.None
+  val exit =
+    if (exits) spec.rcExitTransition(durationMillis, easing, exitDelay) else ExitTransition.None
   return with(animatedVisibilityScope) {
     // `ROTATE`'s turn rides the branch's own transition, as it rides the visibility one there.
     val rotation =
       if (spec.enterAnimation.androidXValue == RcLayoutAnimation.Rotate.wireValue) {
-        rcEnterRotation(durationMillis, easing)
+        rcEnterRotation(durationMillis, easing, enterDelay)
       } else Modifier
     val placed = remember { RcPlacement() }
-    val custom = rcVisibilityDraw(spec, durationMillis, easing, 0, 0, componentId, placed::position)
+    // With a delay, this also holds an `AFTER` enter unpainted until its delay is over, as
+    // remote-core's `AnimateMeasure` paints nothing of it before then.
+    val custom =
+      rcVisibilityDraw(
+        spec,
+        durationMillis,
+        easing,
+        enterDelay,
+        exitDelay,
+        componentId,
+        placed::position,
+      )
     val placement =
       if (custom === Modifier) Modifier
       else Modifier.onPlaced { placed.position = it.positionInParent() }

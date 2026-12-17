@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
+import ee.schimke.composeai.rcplayer.protocol.RcAnimationSequence
 import ee.schimke.composeai.rcplayer.protocol.RcAnimationSpec
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
@@ -349,6 +350,69 @@ class RcAlternativeVisibilityTest {
         canvas(8, width = 50f, color = GREEN, spec = fade(8, 300f), height = 50f) +
         listOf(end, end, end, end, end, end),
     )
+
+  /**
+   * An alternative whose slide out is sequenced `AFTER` waits the motion duration before it moves,
+   * as a plain fade does and as remote-core's `AnimateMeasure` does, painting where it was
+   * meanwhile. The slide is its root's, and that used to run it at once.
+   */
+  @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+  @Test
+  fun anAfterSequencedSlideOutWaitsBeforeItMoves() =
+    runSkikoComposeUiTest(size = Size(120f, 60f), density = Density(1f)) {
+      mainClock.autoAdvance = false
+      val after =
+        fade(7, 300f)
+          .copy(exitAnimation = RcLayoutAnimation.SlideLeft.sequenced(RcAnimationSequence.After))
+      setContent {
+        RcComposePlayer(fitBoxSwap(wideSpec = after, narrowSpec = null), Modifier.fillMaxSize())
+      }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      mainClock.advanceTimeBy(350)
+      waitForIdle()
+
+      onNode(hasClickAction()).performTouchInput { click() }
+      mainClock.advanceTimeBy(150)
+      waitForIdle()
+      // Still where it was, past the narrow one's 50 px. Sliding at once it would be at about -50,
+      // clear of 60.
+      assertEquals(RED_COLOR, onRoot().captureToImage().toPixelMap()[60, 30], "red waits in place")
+
+      mainClock.advanceTimeBy(800)
+      waitForIdle()
+      assertEquals(0f, onRoot().captureToImage().toPixelMap()[60, 30].alpha, "then it has gone")
+    }
+
+  /**
+   * An alternative whose slide in is sequenced `AFTER` is not painted until the motion duration is
+   * over, then slides in, as remote-core's `AnimateMeasure` paints nothing of an `AFTER` enter
+   * before then. It used to slide in at once.
+   */
+  @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+  @Test
+  fun anAfterSequencedSlideInWaitsUnpainted() =
+    runSkikoComposeUiTest(size = Size(120f, 60f), density = Density(1f)) {
+      mainClock.autoAdvance = false
+      val after =
+        fade(8, 300f)
+          .copy(enterAnimation = RcLayoutAnimation.SlideLeft.sequenced(RcAnimationSequence.After))
+      setContent { RcComposePlayer(fitBoxSwap(narrowSpec = after), Modifier.fillMaxSize()) }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      mainClock.advanceTimeBy(350)
+      waitForIdle()
+
+      onNode(hasClickAction()).performTouchInput { click() }
+      mainClock.advanceTimeBy(150)
+      waitForIdle()
+      val waiting = onRoot().captureToImage().toPixelMap()[30, 30]
+      assertTrue(waiting.green < 0.5f, "green not painted while it waits, got $waiting")
+
+      mainClock.advanceTimeBy(800)
+      waitForIdle()
+      assertEquals(GREEN_COLOR, onRoot().captureToImage().toPixelMap()[20, 30], "green is in")
+    }
 
   /**
    * The alternative a FitBox started with plays its own enter when it is chosen again after it has
