@@ -16,6 +16,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcDraw6
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
+import ee.schimke.composeai.rcplayer.protocol.RcFloatList
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
@@ -103,6 +104,7 @@ public object RcAotDirectCompiler {
       for (parameter in context.customs.values) appendLine("  ${parameter.declaration},")
       appendLine(") {")
       appendLine("  val density = LocalDensity.current.density")
+      if (context.readsAnimationTime) appendLine("  val rcTime = rcAnimationTime()")
       for ((id, initial) in context.intStates.toSortedMap()) {
         val start = intStateInitials.getValue(id)
         if (start == "$initial") appendLine("  val i$id = remember { mutableIntStateOf($initial) }")
@@ -115,6 +117,10 @@ public object RcAotDirectCompiler {
       }
       body.lines.forEach { appendLine("  $it") }
       appendLine("}")
+      for ((_, declaration) in context.arrays.values) {
+        appendLine()
+        appendLine(declaration)
+      }
     }
     return RcAotOutput(
       fileName = "${base}Direct.kt",
@@ -137,8 +143,15 @@ public object RcAotDirectCompiler {
     |
     |package $packageName
     |
+    |import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
     |import androidx.compose.runtime.Composable
+    |import androidx.compose.runtime.LaunchedEffect
+    |import androidx.compose.runtime.ProvidableCompositionLocal
+    |import androidx.compose.runtime.State
     |import androidx.compose.runtime.key
+    |import androidx.compose.runtime.mutableFloatStateOf
+    |import androidx.compose.runtime.remember
+    |import androidx.compose.runtime.staticCompositionLocalOf
     |import androidx.compose.ui.Modifier
     |import androidx.compose.ui.graphics.Color
     |import androidx.compose.ui.graphics.Path
@@ -205,6 +218,47 @@ public object RcAotDirectCompiler {
     |  /** A string property, resolved through the document's texts. */
     |  public fun text(type: Int, default: String = ""): String = texts[type] ?: default
     |}
+    |
+    |/**
+    | * The animation time the documents in this package read, in seconds, when a host wants to set
+    | * it — a preview or a screenshot at a fixed time — as the player's `LocalRcAnimationClock`.
+    | * Null, the default, counts it from the document's first frame.
+    | */
+    |public val LocalRcAotAnimationClock: ProvidableCompositionLocal<(() -> Float)?> =
+    |  staticCompositionLocalOf { null }
+    |
+    |/**
+    | * A document's `ANIMATION_TIME`: seconds since its first frame, or [LocalRcAotAnimationClock]'s.
+    | * Asks for a frame every frame, as an infinite animation, for as long as the document is shown.
+    | */
+    |@Composable
+    |internal fun rcAnimationTime(): State<Float> {
+    |  val clock = LocalRcAotAnimationClock.current
+    |  val time = remember(clock) { mutableFloatStateOf(clock?.invoke() ?: 0f) }
+    |  LaunchedEffect(clock) {
+    |    var origin = Long.MIN_VALUE
+    |    while (true) {
+    |      withInfiniteAnimationFrameNanos { nanos ->
+    |        if (origin == Long.MIN_VALUE) origin = nanos
+    |        time.floatValue = clock?.invoke() ?: ((nanos - origin) / 1_000_000_000f)
+    |      }
+    |    }
+    |  }
+    |  return time
+    |}
+    |
+    |/**
+    | * `A_DEREF`: an element of a float list. Past either end it is 0, where the player's evaluator
+    | * gives the whole expression 0.
+    | */
+    |internal fun rcDeref(values: FloatArray, index: Float): Float = values.getOrElse(index.toInt()) { 0f }
+    |
+    |internal fun rcArrayMax(values: FloatArray): Float = values.maxOrNull() ?: 0f
+    |
+    |internal fun rcArrayMin(values: FloatArray): Float = values.minOrNull() ?: 0f
+    |
+    |internal fun rcArrayAverage(values: FloatArray): Float =
+    |  if (values.isEmpty()) 0f else values.sum() / values.size
     |
     |/** As the player's `rcFontWeight`: NaN is the normal 400, the rest clamped to 1..1000. */
     |internal fun rcFontWeight(resolved: Float): Int =
@@ -598,6 +652,32 @@ public object RcAotDirectCompiler {
      */
     val intStates = HashMap<Int, Int>()
 
+    /** Whether the document reads `ANIMATION_TIME`: the function then keeps an `rcTime` clock. */
+    var readsAnimationTime = false
+
+    /** Float lists the document declares, by their array id. */
+    private val floatLists = HashMap<Int, RcFloatList>()
+
+    /**
+     * The float lists an expression read, by array id: each a private `FloatArray` in the generated
+     * file, as `name to declaration`.
+     */
+    val arrays = LinkedHashMap<Int, Pair<String, String>>()
+
+    private fun array(id: Int): String {
+      arrays.getOrPut(id) {
+        val list = floatLists[id] ?: unsupported("float array $id that is not a declared list")
+        val values =
+          list.values.joinToString(", ") {
+            if (it.isNaNEncoded) unsupported("float array $id holding a reference")
+            floatLiteral(it.value)
+          }
+        val name = "rcArray${id and 0xfffff}"
+        name to "private val $name: FloatArray = floatArrayOf($values)"
+      }
+      return arrays.getValue(id).first
+    }
+
     init {
       for (operation in document.operations) {
         when (operation) {
@@ -614,6 +694,7 @@ public object RcAotDirectCompiler {
           is RcTextLookupInt -> definitions[operation.outId] = operation
           is RcComponentValue -> definitions[operation.valueId] = operation
           is RcIdList -> idLists[operation.id] = operation
+          is RcFloatList -> floatLists[operation.id] = operation
           is RcNamedVariable -> named[operation.id] = operation
           else -> Unit
         }
@@ -693,6 +774,10 @@ public object RcAotDirectCompiler {
         null ->
           when (id) {
             RcSystemVariables.DENSITY -> "density"
+            RcSystemVariables.ANIMATION_TIME -> {
+              readsAnimationTime = true
+              "rcTime.value"
+            }
             else -> unsupported("float id $id (a system variable or undefined)")
           }
         else -> unsupported("float id $id is a ${definition::class.simpleName}")
@@ -702,7 +787,16 @@ public object RcAotDirectCompiler {
     /** AndroidX's reverse-Polish float expression as one Kotlin expression. */
     private fun compileFloat(expression: List<RcFloatWord>, scope: Scope): String {
       val stack = ArrayDeque<String>()
-      fun pop() = stack.removeLastOrNull() ?: unsupported("float expression underflow")
+      fun pop() =
+        (stack.removeLastOrNull() ?: unsupported("float expression underflow")).also {
+          if (it.startsWith(ARRAY_MARKER)) unsupported("float array used as a number")
+        }
+      // An array operand: the marker a float list's word pushed, as the generated array's name.
+      fun popArray(): String {
+        val top = stack.removeLastOrNull() ?: unsupported("float expression underflow")
+        if (!top.startsWith(ARRAY_MARKER)) unsupported("float array operator on a number")
+        return array(top.removePrefix(ARRAY_MARKER).toInt())
+      }
       for (word in expression) {
         val payload = word.bits and 0x7fffff
         if (!word.isNaNEncoded) {
@@ -788,15 +882,28 @@ public object RcAotDirectCompiler {
               val a = pop()
               stack.addLast("($a + ($b - $a) * $t)")
             }
+            // A_DEREF, A_MAX, A_MIN, A_SUM, A_AVG, A_LEN.
+            32 -> {
+              val index = pop()
+              stack.addLast("rcDeref(${popArray()}, $index)")
+            }
+            33 -> stack.addLast("rcArrayMax(${popArray()})")
+            34 -> stack.addLast("rcArrayMin(${popArray()})")
+            35 -> stack.addLast("${popArray()}.sum()")
+            36 -> stack.addLast("rcArrayAverage(${popArray()})")
+            37 -> stack.addLast("${popArray()}.size.toFloat()")
             else -> unsupported("float operator $op")
           }
           continue
         }
-        if (payload and 0x700000 == 0x200000) unsupported("float array in expression")
+        if (payload and 0x700000 == 0x200000) {
+          stack.addLast("$ARRAY_MARKER$payload")
+          continue
+        }
         stack.addLast(float(word, scope))
       }
       if (stack.size != 1) unsupported("float expression leaves ${stack.size} values")
-      return stack.single()
+      return pop()
     }
 
     /** A named integer's parameter, or null when [id] is not one. */
@@ -1894,6 +2001,8 @@ public object RcAotDirectCompiler {
             scope.draws +=
               "drawRoundRect(${paint.color}, Offset($a, $b), Size($c - $a, $d - $b), CornerRadius(${float(operation.fifth, scope)}, ${float(operation.sixth, scope)}), style = ${style(paint)}, colorFilter = ${paint.colorFilter}, blendMode = ${paint.blendMode})"
           }
+          // Declared up front (see `arrays`); drawing it does nothing.
+          is RcFloatList -> Unit
           else -> unsupported("drawing ${operation::class.simpleName}")
         }
       }
@@ -2031,6 +2140,9 @@ public object RcAotDirectCompiler {
   }
 
   private const val FLOAT_OP_OFFSET = 0x310000
+
+  /** What a float list's word pushes while an expression compiles, before its array id. */
+  private const val ARRAY_MARKER = "\u0000array:"
 
   private val REGISTERED_AXES = setOf("wght", "wdth", "ital", "slnt", "opsz")
 
