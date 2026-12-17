@@ -227,7 +227,10 @@ private fun RcAlternativesOwnVisibility(
   alternativeSpec: (Int) -> RcAnimationSpec?,
   content: @Composable (Int) -> Unit,
 ) {
-  val first = remember { target }
+  // Only the alternative the switcher is first composed with is shown at once. Once it has
+  // switched, every alternative composed, the first one again included, plays its own enter.
+  val start = remember { RcAlternativeStart(target) }
+  if (target != start.initial) start.initial = null
   val present = remember { mutableStateListOf(target) }
   if (target !in present) present += target
   val currentTarget by rememberUpdatedState(target)
@@ -238,7 +241,7 @@ private fun RcAlternativesOwnVisibility(
       // Drawn in declaration order, as remote-core paints a FitBox's children.
       present.sorted().forEach { index ->
         key(index) {
-          val visible = remember { MutableTransitionState(index == first) }
+          val visible = remember { MutableTransitionState(index == start.initial) }
           visible.targetState = index == target
           RegisterLayoutAnimation(visible) { !visible.isIdle }
           if (visible.isIdle && !visible.currentState) {
@@ -265,6 +268,12 @@ private fun RcAlternativesOwnVisibility(
     measurePolicy = placement.policy,
   )
 }
+
+/**
+ * The alternative a switcher was first composed with, until it first switches; null after. A plain
+ * holder, not state: it is written and read in the same composition.
+ */
+private class RcAlternativeStart(var initial: Int?)
 
 /**
  * Lays out a FitBox's alternatives as remote-core's `AnimateMeasure` bounds them. The alternative

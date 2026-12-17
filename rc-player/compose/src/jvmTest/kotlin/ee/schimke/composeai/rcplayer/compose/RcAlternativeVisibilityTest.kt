@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsNode
@@ -23,6 +24,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
+import ee.schimke.composeai.rcplayer.protocol.RcColumnLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
@@ -39,6 +41,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
+import ee.schimke.composeai.rcplayer.protocol.RcRowLayout
 import ee.schimke.composeai.rcplayer.protocol.RcValueFloatChangeAction
 import ee.schimke.composeai.rcplayer.protocol.RcValueIntegerChangeAction
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
@@ -346,6 +349,119 @@ class RcAlternativeVisibilityTest {
         canvas(8, width = 50f, color = GREEN, spec = fade(8, 300f), height = 50f) +
         listOf(end, end, end, end, end, end),
     )
+
+  /**
+   * The alternative a FitBox started with plays its own enter when it is chosen again after it has
+   * left, as any other does: only the FitBox's first composition shows an alternative at once. It
+   * used to come back at full alpha, with no fade.
+   */
+  @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+  @Test
+  fun theFirstAlternativeChosenAgainPlaysItsEnter() =
+    runSkikoComposeUiTest(size = Size(120f, 80f), density = Density(1f)) {
+      mainClock.autoAdvance = false
+      setContent { RcComposePlayer(fitBoxBackAndForth(), Modifier.fillMaxSize()) }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      mainClock.advanceTimeBy(350)
+      waitForIdle()
+      assertEquals(RED_COLOR, onRoot().captureToImage().toPixelMap()[60, 30], "red at first")
+
+      onRoot().performTouchInput { click(Offset(30f, 70f)) }
+      mainClock.advanceTimeBy(600)
+      waitForIdle()
+      assertEquals(0f, onRoot().captureToImage().toPixelMap()[60, 30].alpha, "red has left")
+
+      onRoot().performTouchInput { click(Offset(90f, 70f)) }
+      mainClock.advanceTimeBy(150)
+      waitForIdle()
+      val entering = onRoot().captureToImage().toPixelMap()[60, 30]
+      assertTrue(
+        entering.red == 1f && entering.alpha in 0.1f..0.9f,
+        "red fades back in, got $entering",
+      )
+      mainClock.advanceTimeBy(400)
+      waitForIdle()
+      assertEquals(RED_COLOR, onRoot().captureToImage().toPixelMap()[60, 30], "red is back")
+    }
+
+  /**
+   * An alternative chosen again while it is still leaving turns round from where its fade had got
+   * to: it neither jumps back to full alpha nor starts its enter from nothing.
+   */
+  @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+  @Test
+  fun anAlternativeChosenAgainMidExitTurnsRound() =
+    runSkikoComposeUiTest(size = Size(120f, 80f), density = Density(1f)) {
+      mainClock.autoAdvance = false
+      setContent { RcComposePlayer(fitBoxBackAndForth(), Modifier.fillMaxSize()) }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      mainClock.advanceTimeBy(350)
+      waitForIdle()
+
+      onRoot().performTouchInput { click(Offset(30f, 70f)) }
+      mainClock.advanceTimeBy(150)
+      waitForIdle()
+      val leaving = onRoot().captureToImage().toPixelMap()[60, 30].alpha
+      assertTrue(leaving in 0.1f..0.9f, "red is half way out, got $leaving")
+
+      onRoot().performTouchInput { click(Offset(90f, 70f)) }
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+      val turned = onRoot().captureToImage().toPixelMap()[60, 30].alpha
+      assertTrue(turned in 0.1f..0.9f, "red turns round from part way, got $turned")
+      mainClock.advanceTimeBy(75)
+      waitForIdle()
+      val returning = onRoot().captureToImage().toPixelMap()[60, 30].alpha
+      assertTrue(returning > turned, "red comes back in, $turned then $returning")
+      mainClock.advanceTimeBy(500)
+      waitForIdle()
+      assertEquals(RED_COLOR, onRoot().captureToImage().toPixelMap()[60, 30], "red is back")
+    }
+
+  /**
+   * [fitBoxSwap]'s box above two buttons: the left one narrows the `FitBox` to 70 px, the right one
+   * widens it back to 120.
+   */
+  private fun fitBoxBackAndForth(): RcDocument =
+    RcDocument(
+      RcHeader(RcVersion(1, 0, 0), legacyWidth = 120, legacyHeight = 80, modern = false),
+      listOf<RcOperation>(
+        RcFloatConstant(20, RcFloatWord.literal(120f)),
+        RcRootLayout(1),
+        RcLayoutContent(2),
+        RcColumnLayout(9, -1, 1, 4, RcFloatWord.literal(0f)),
+        RcLayoutContent(10),
+        RcBoxLayout(3, 0, 1, 4),
+        RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(120f)),
+        RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(60f)),
+        RcLayoutContent(4),
+        RcFitBoxLayout(5, 0, horizontalPositioning = 1, verticalPositioning = 4),
+        fade(animationId = 0, visibilityMillis = 0f),
+        RcWidthModifier(RcDimensionType.EXACT, RcFloatWord(0x7fc00014)),
+        RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(60f)),
+        RcLayoutContent(6),
+      ) +
+        canvas(7, width = 100f, color = RED, spec = fade(7, 300f)) +
+        canvas(8, width = 50f, color = GREEN, spec = fade(8, 300f)) +
+        listOf(end, end, end, end) +
+        listOf(RcRowLayout(11, -1, 1, 4, RcFloatWord.literal(0f)), RcLayoutContent(12)) +
+        button(13, 70f) +
+        button(14, 120f) +
+        listOf(end, end, end, end, end, end),
+    )
+
+  /** A 60×20 canvas whose click sets the `FitBox` width to [width]. */
+  private fun button(componentId: Int, width: Float): List<RcOperation> =
+    listOf(
+      RcCanvasLayout(componentId, componentId * 10),
+      RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(60f)),
+      RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(20f)),
+      RcClickModifier,
+      RcValueFloatChangeAction(20, RcFloatWord.literal(width)),
+      end,
+    ) + square(20f, 0xff0000ff.toInt()) + listOf(end)
 
   @OptIn(ExperimentalTestApi::class)
   private fun SkikoComposeUiTest.reportedBounds(componentId: Int) =
