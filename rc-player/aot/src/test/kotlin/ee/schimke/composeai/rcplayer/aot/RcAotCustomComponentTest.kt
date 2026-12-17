@@ -88,6 +88,22 @@ class RcAotCustomComponentTest {
   }
 
   @Test
+  fun aNamedValueNeverTakesAGeneratedName() {
+    // The remote child's lambda argument is `rcChild0`; a named text of that name read by that
+    // child would otherwise be shadowed by a Modifier.
+    val document = document()
+    val named =
+      document.copy(
+        operations =
+          listOf(RcNamedVariable(CHILD_ID, RcNamedVariable.STRING_TYPE, "rcChild0")) +
+            document.operations,
+      )
+    val source = RcAotDirectCompiler.compile("g.rc", RcDocumentCodec.encode(named), "p").source
+    assertTrue("rcChild0_: String = \"Remote child\"" in source, source)
+    assertTrue("text = rcChild0_" in source, source)
+  }
+
+  @Test
   fun nestedCustomComponentsAreBuiltOncePerNode() {
     // A chain of nested custom components: each child is built once and shared by its content
     // lambda and its customChild, so the source grows with the chain, not with 2^depth.

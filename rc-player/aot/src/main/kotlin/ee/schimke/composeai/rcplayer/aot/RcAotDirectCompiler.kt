@@ -1133,12 +1133,19 @@ public object RcAotDirectCompiler {
      * Whether [name] is a parameter already, of either kind (named value or custom renderer), or a
      * name the function body declares. Both allocators check it, whichever comes first.
      */
+    /**
+     * `rc` then a capital or a digit is the generated code's own namespace (`rcTime`, the
+     * `rcChild0` lambda argument, the `rcCustom0` locals, the support helpers), so a document's
+     * name there would shadow or be shadowed by one of them.
+     */
+    private val generatedName = Regex("rc[A-Z0-9][A-Za-z0-9]*")
+
     private fun parameterNameTaken(name: String): Boolean =
       parameters.values.any { it.name == name } ||
         customs.values.any { it.name == name } ||
         name == "modifier" ||
         name == "density" ||
-        name == "rcTime"
+        generatedName.matches(name)
 
     /** The renderer parameter for [config], declared on first use. */
     private fun custom(config: String): String {
