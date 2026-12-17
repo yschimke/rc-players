@@ -44,6 +44,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcValueIntegerExpressionChangeActi
 import ee.schimke.composeai.rcplayer.protocol.RcWidthInModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.runtime.RcClickActionBlock
+import ee.schimke.composeai.rcplayer.runtime.RcClickActionType
 import ee.schimke.composeai.rcplayer.runtime.RcDocumentLinker
 import ee.schimke.composeai.rcplayer.runtime.RcLayoutNode
 import ee.schimke.composeai.rcplayer.runtime.RcLayoutTree
@@ -701,8 +702,14 @@ public object RcAotDirectCompiler {
       }
     }
 
-    fun text(id: Int, scope: Scope): String =
-      when (val definition = definitions[id]) {
+    fun text(id: Int, scope: Scope): String {
+      named[id]?.let { variable ->
+        if (variable.type == RcNamedVariable.STRING_TYPE) {
+          val initial = (definitions[id] as? RcTextData)?.text ?: ""
+          return parameter(id, variable, "String", RcAotLiteralEmitter.stringLiteral(initial))
+        }
+      }
+      return when (val definition = definitions[id]) {
         is RcTextData -> RcAotLiteralEmitter.stringLiteral(definition.text)
         is RcTextMerge ->
           scope.local("t$id", "String") {
@@ -729,6 +736,7 @@ public object RcAotDirectCompiler {
         }
         else -> unsupported("text id $id is ${definition?.let { it::class.simpleName }}")
       }
+    }
 
     private fun parameter(
       id: Int,
@@ -770,7 +778,10 @@ public object RcAotDirectCompiler {
       when (node) {
         is RcLayoutNode.Root -> {
           if (node.canvasOperations != null) unsupported("root canvas operations")
-          scope.lines += "Box($incoming.fillMaxSize()) {"
+          // The player's root wraps its content within the host's constraints and fills only what
+          // the host pins (min == max), which a Box does by itself; filling here would take every
+          // pixel a Column, a Row or a list offers.
+          scope.lines += "Box(${modifiers(node, scope, incoming, fillsByDefault = false)}) {"
           val inner = scope.child()
           node.children.forEach { emitNode(it, inner, "Modifier", ParentKind.BOX) }
           scope.lines += inner.lines.map { "  $it" }
@@ -994,6 +1005,11 @@ public object RcAotDirectCompiler {
       // written (`pressHandlerPosition`), as the player's `applyPressHandlers` does.
       fun clicks() {
         if (modifiers.clicks.isEmpty()) return
+        // Long presses and double taps go through the player's multi-click dispatch; a single tap
+        // is a click once there is no double tap to tell it from.
+        modifiers.clicks
+          .firstOrNull { it.type == RcClickActionType.LONG || it.type == RcClickActionType.DOUBLE }
+          ?.let { unsupported("click type ${it.type}") }
         val body = modifiers.clicks.joinToString("; ") { actions(it) }
         chain.append(".clickable(interactionSource = null, indication = null) { $body }")
       }
