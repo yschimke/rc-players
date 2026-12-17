@@ -119,10 +119,13 @@ val functionalTestTask =
     testClassesDirs = functionalTest.output.classesDirs
     classpath = functionalTest.runtimeClasspath
     useJUnit()
+    // The Android publications build the stack's AARs, which needs the SDK the Android case is
+    // skipped without; on a host with none the JVM cases still run.
+    val hasAndroidSdk = androidSdk.orElse("").get().isNotEmpty()
     publishedForFunctionalTest.forEach { path ->
       dependsOn("$path:publishKotlinMultiplatformPublicationToLocalBuildRepository")
       dependsOn("$path:publishJvmPublicationToLocalBuildRepository")
-      dependsOn("$path:publishAndroidPublicationToLocalBuildRepository")
+      if (hasAndroidSdk) dependsOn("$path:publishAndroidPublicationToLocalBuildRepository")
     }
     dependsOn(":rc-player-aot:publishMavenPublicationToLocalBuildRepository")
     dependsOn("publishAllPublicationsToLocalBuildRepository")
