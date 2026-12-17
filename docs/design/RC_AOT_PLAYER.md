@@ -45,7 +45,7 @@ baseline-profile journey walks.
 
 ```kotlin
 plugins {
-  kotlin("multiplatform") // or kotlin("jvm"), kotlin("android")
+  kotlin("multiplatform") // or kotlin("jvm"), or com.android.library / application
   id("org.jetbrains.kotlin.plugin.compose")
   id("ee.schimke.composeai.rc-player-aot") version "<version>"
 }
@@ -67,8 +67,10 @@ rcAot {
 
 Each set gets a `generate<Name>RcAot` task. Its output is a source directory of the project's
 Kotlin main source set — `commonMain` under Kotlin Multiplatform (the generated code uses no JVM
-API), `main` under Kotlin JVM or Android — so the players compile, ship and publish with the rest of
-the project. Every generated declaration states its visibility and type, so a library under
+API), `main` under Kotlin JVM — so the players compile, ship and publish with the rest of the
+project. An Android library or app without KMP compiles Kotlin with AGP 9's built-in Kotlin and no
+Kotlin plugin, so there the plugin uses AGP's variant API instead: `generate<Name><Variant>RcAot`
+per variant, added to that variant's Kotlin sources, and `rc-player-compose` goes on `api`. Every generated declaration states its visibility and type, so a library under
 `explicitApi()` takes them as they are.
 
 - **`player` sets** add `ee.schimke.composeai:rc-player-compose` to the source set's `api`
@@ -93,7 +95,9 @@ Kotlin they compile with. `RcAotPluginFunctionalTest` is the round trip: it publ
 stack, the compiler and the plugin to the root build's `build/local-build-repo`, applies the plugin
 by id and version to a library under `explicitApi()` with one set in each mode, publishes the
 library, and renders both components from a consumer build that knows nothing of the plugin. It
-also checks that a document `compose` refuses fails the build by name, and that `internal` sets
+does the same for an Android library under AGP 9 (its release AAR carries both sets, and an Android
+consumer compiles against the published coordinates; skipped without an Android SDK). It also
+checks that a document `compose` refuses fails the build by name, and that `internal` sets
 publish nothing.
 
 In the baseline-profile generator, compose every entry of a set's index once:
