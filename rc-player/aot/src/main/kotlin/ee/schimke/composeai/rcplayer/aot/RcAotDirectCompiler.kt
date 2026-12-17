@@ -168,6 +168,135 @@ public object RcAotDirectCompiler {
     |
     |internal fun rcRoundHalfUp(value: Float): Float = kotlin.math.floor(value + 0.5f)
     |
+    |/**
+    | * `RcTextFormatter.format` for the modern flags (no legacy or full-format bit), copied from
+    | * rc-player-runtime so the direct player keeps the formatting a counter is drawn with.
+    | */
+    |internal fun rcFormat(input: Float, before: Int, after: Int, flags: Int): String {
+    |  val post =
+    |    when (flags and 3) {
+    |      1 -> null
+    |      3 -> '0'
+    |      else -> ' '
+    |    }
+    |  val pre =
+    |    when (flags and (3 shl 2)) {
+    |      4 -> null
+    |      12 -> '0'
+    |      else -> ' '
+    |    }
+    |  return rcModernFormat(
+    |    input,
+    |    before,
+    |    after,
+    |    pre,
+    |    post,
+    |    separator = (flags ushr 6) and 3,
+    |    grouping = (flags ushr 4) and 3,
+    |    options = (flags ushr 8) and 3,
+    |  )
+    |}
+    |
+    |internal fun rcModernFormat(
+    |  input: Float,
+    |  before: Int,
+    |  requestedAfter: Int,
+    |  pre: Char?,
+    |  post: Char?,
+    |  separator: Int,
+    |  grouping: Int,
+    |  options: Int,
+    |): String {
+    |  val (groupSeparator, decimalSeparator) =
+    |    when (separator) {
+    |      1 -> '.' to ','
+    |      2 -> ' ' to ','
+    |      3 -> '_' to '.'
+    |      else -> ',' to '.'
+    |    }
+    |  var value = input
+    |  val negative = value < 0
+    |  if (negative) value = -value
+    |  val rounded = options and 2 != 0
+    |  val raw = rcToChars(value, before, requestedAfter, rounded)
+    |  var integer = raw.substringBefore('.')
+    |  integer = rcGroup(integer, grouping, groupSeparator)
+    |  val integerLength = integer.length
+    |  integer =
+    |    when {
+    |      integerLength < before && pre != null ->
+    |        pre.toString().repeat(before - integerLength) + integer
+    |      integerLength > before -> integer.takeLast(before)
+    |      else -> integer
+    |    }
+    |  val trimAfter =
+    |    if (integerLength + requestedAfter > 9) maxOf(1, 9 - integerLength) else requestedAfter
+    |  val after = if (post == null) trimAfter else requestedAfter
+    |  val parentheses = options and 1 != 0
+    |  if (after == 0) return rcSign(integer, negative, parentheses)
+    |  var fraction = value % 1f
+    |  repeat(trimAfter) { fraction *= 10f }
+    |  fraction = fraction.let { kotlin.math.floor(it.toDouble() + 0.5).toInt() }.toFloat()
+    |  repeat(trimAfter) { fraction *= .1f }
+    |  var text = fraction.toString()
+    |  text = text.substring(2, kotlin.math.min(text.length, after + 2))
+    |  while (text.length > 1 && text.last() == '0') text = text.dropLast(1)
+    |  if (post != null && text.length < after) text += post.toString().repeat(after - text.length)
+    |  return rcSign(integer + decimalSeparator + text, negative, parentheses)
+    |}
+    |
+    |internal fun rcGroup(value: String, grouping: Int, separator: Char): String {
+    |  if (grouping == 0) return value
+    |  var result = value
+    |  val step = if (grouping == 2) 4 else if (grouping == 3) 2 else 3
+    |  var index = value.length - if (grouping == 2) 4 else 3
+    |  while (index > 0) {
+    |    result = result.substring(0, index) + separator + result.substring(index)
+    |    index -= step
+    |  }
+    |  return result
+    |}
+    |
+    |internal fun rcSign(value: String, negative: Boolean, parentheses: Boolean): String =
+    |  when {
+    |    !negative -> value
+    |    parentheses -> "(${'$'}value)"
+    |    else -> "-${'$'}value"
+    |  }
+    |
+    |internal fun rcToChars(value: Float, before: Int, after: Int, rounding: Boolean): String {
+    |  var adjusted = value
+    |  var power = 1L
+    |  repeat(after) { power *= 10 }
+    |  if (rounding) {
+    |    var factor = .5f
+    |    repeat(after) { factor /= 10f }
+    |    adjusted += factor
+    |  }
+    |  val integer = adjusted.toLong()
+    |  val integerText = integer.toString().takeLast(kotlin.math.min(before, integer.toString().length))
+    |  var fractional = ((adjusted - integer) * power).toLong()
+    |  var fractionLength = 0
+    |  if (after > 0) {
+    |    if (fractional == 0L) fractionLength = 1
+    |    else {
+    |      var trimmed = fractional
+    |      while (trimmed > 0 && trimmed % 10L == 0L) trimmed /= 10L
+    |      while (trimmed > 0) {
+    |        trimmed /= 10L
+    |        fractionLength++
+    |      }
+    |    }
+    |  }
+    |  val actualAfter = kotlin.math.min(after, fractionLength)
+    |  val chars = CharArray(actualAfter)
+    |  for (index in actualAfter - 1 downTo 0) {
+    |    chars[index] = ('0'.code + (fractional % 10L).toInt()).toChar()
+    |    fractional /= 10L
+    |  }
+    |  return integerText + "." + chars.concatToString()
+    |}
+    |
     |/** The last layout of a text, which [rcFitToLines] reads. */
     |internal class RcTextLines {
     |  var result: TextLayoutResult? = null
@@ -716,12 +845,14 @@ public object RcAotDirectCompiler {
             "${text(definition.leftId, scope)} + ${text(definition.rightId, scope)}"
           }
         is RcTextFromFloat -> {
-          // The integer form only: digits before the point, none after, no padding — what a
-          // counter writes. Other formats are AndroidX's StringUtils, which this POC does not
-          // carry.
-          if (definition.digitsAfter != 0 || definition.flags and 0xf != 5)
+          // `rcFormat` is the player's `RcTextFormatter` modern format, copied into the support
+          // file; the legacy and full-format modes are refused.
+          if (definition.flags and ((1 shl 10) or (1 shl 12)) != 0)
             unsupported("text format flags ${definition.flags}")
-          scope.local("t$id", "String") { "(${float(definition.value, scope)}).toInt().toString()" }
+          scope.local("t$id", "String") {
+            "rcFormat(${float(definition.value, scope)}, ${definition.digitsBefore}, " +
+              "${definition.digitsAfter}, ${definition.flags})"
+          }
         }
         is RcTextLookupInt -> {
           val list = idLists[definition.listId] ?: unsupported("text list ${definition.listId}")
@@ -896,7 +1027,16 @@ public object RcAotDirectCompiler {
           is RcHeightModifier -> dimension.value
           else -> return ""
         }
-      return ".weight(${float(value, scope)})"
+      // The player's `rcChildWeight`: NaN leaves the child unweighted, and Compose throws on a
+      // weight that is not positive, so it becomes the smallest positive one.
+      if (!value.isNaNEncoded)
+        return when {
+          value.value.isNaN() -> ""
+          value.value <= 0f -> ".weight(Float.MIN_VALUE)"
+          else -> ".weight(${float(value, scope)})"
+        }
+      val weight = float(value, scope)
+      return ".then(($weight).let { w -> if (w.isNaN()) Modifier else Modifier.weight(w.coerceAtLeast(Float.MIN_VALUE)) })"
     }
 
     private fun boxAlignment(horizontal: Int, vertical: Int): String {
@@ -1063,7 +1203,12 @@ public object RcAotDirectCompiler {
             chain.append(semantics(operation, scope, hasClick = node.modifiers.clicks.isNotEmpty()))
           is RcNoArg ->
             when (operation.opcode) {
-              RcOpcodes.MODIFIER_DRAW_CONTENT -> drawCanvas()
+              RcOpcodes.MODIFIER_DRAW_CONTENT -> {
+                // The player draws the stream at the full bounds, undoing the paddings before it.
+                if (modifiers.ordered.take(index).any { it is RcPaddingModifier })
+                  unsupported("canvas stream inside padding")
+                drawCanvas()
+              }
               else -> unsupported("modifier opcode ${operation.opcode}")
             }
           else -> unsupported("modifier ${operation::class.simpleName}")
