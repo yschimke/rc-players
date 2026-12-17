@@ -1,0 +1,39 @@
+name: Diag Swift Linux deep tree
+on:
+  push:
+    branches: [agent/swift-macos-test-crash-diag]
+permissions:
+  contents: read
+jobs:
+  deep-tree:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [with-fix, test-only]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: public.ecr.aws/docker/library/swift:6.4-noble
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: agent/swift-macos-test-crash
+          persist-credentials: false
+          fetch-depth: 5
+      - name: Drop the fix, keep the test
+        if: matrix.variant == 'test-only'
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git checkout HEAD~1 -- Sources/RcNativePlayerCore/NativeSwiftDocumentSession+Tree.swift
+          git status --short
+      - name: Lint the changed files
+        if: matrix.variant == 'with-fix'
+        run: |
+          swift format lint --configuration .swift-format \
+            Sources/RcNativePlayerCore/NativeSwiftDocumentSession+Tree.swift \
+            Tests/RcNativePlayerCoreTests/NativeSwiftDeepTreeSnapshotTests.swift \
+            Tests/RcNativePlayerUIKitTests/NativeAppKitScrollMetricsTests.swift 2>&1 | grep -v "^$" | head -60 || true
+      - name: The deep-tree test
+        run: swift test --filter NativeSwiftDeepTreeSnapshotTests
+      - name: The core tests
+        if: matrix.variant == 'with-fix'
+        run: swift test --filter RcNativePlayerCoreTests --skip NativeSwiftFuzzTests
