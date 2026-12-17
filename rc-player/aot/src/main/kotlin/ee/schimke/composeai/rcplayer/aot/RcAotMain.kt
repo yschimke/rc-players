@@ -60,8 +60,8 @@ public object RcAotMain {
     val outputs = LinkedHashMap<String, RcAotOutput>()
     for (input in inputs.sortedBy { it.name }) {
       val output = RcAotCompiler.compile(input.name, input.readBytes(), options)
+      check(written.add(output.fileName)) { collision(input, output) }
       File(out, output.fileName).writeText(withVisibility(output.source, visibility))
-      written += output.fileName
       outputs[input.name] = output
     }
     File(out, INDEX_FILE)
@@ -84,6 +84,14 @@ public object RcAotMain {
         "mode = \"player\".",
     )
   }
+
+  /**
+   * Two documents that would generate the same file: the second would replace the first in the
+   * output and the index, and the build would publish one component fewer than it was given.
+   */
+  private fun collision(input: File, output: RcAotOutput): String =
+    "rc-player-aot: ${input.path} generates ${output.fileName}, as an earlier document does. " +
+      "Rename one: the file name is the player's name."
 
   /**
    * Makes every top-level declaration [visibility]. The compilers write `public` at the start of
@@ -113,6 +121,9 @@ public object RcAotMain {
     for (input in inputs.sortedBy { it.name }) {
       try {
         val output = RcAotDirectCompiler.compile(input.name, input.readBytes(), packageName)
+        check(compiled.values.none { it.fileName == output.fileName } && input.name !in compiled) {
+          collision(input, output)
+        }
         File(out, output.fileName).writeText(withVisibility(output.source, visibility))
         compiled[input.name] = output
       } catch (e: RcAotUnsupportedValue) {

@@ -58,6 +58,17 @@ class RcAotPluginFunctionalTest {
   }
 
   @Test
+  fun twoDocumentsWithOneNameFailTheBuild() {
+    val library = temporaryFolder.newFolder("library")
+    writeLibrary(library, temporaryFolder.newFolder("repository"), compose = BUTTON)
+    copyDocument(APPCARD, library.resolve("src/rc/cards/dark"))
+
+    val failed = gradle(library, "compileKotlin").buildAndFail()
+    assertContains(failed.output, "documents in one set need different file names")
+    assertContains(failed.output, "dark/$APPCARD")
+  }
+
+  @Test
   fun theGeneratedPlayersCanBeInternal() {
     val library = temporaryFolder.newFolder("library")
     writeLibrary(library, temporaryFolder.newFolder("repository"), compose = BUTTON)

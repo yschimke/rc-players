@@ -49,6 +49,18 @@ public abstract class RcAotGenerateTask : DefaultTask() {
 
   @TaskAction
   public fun generate() {
+    // The compiler names each player after its file, so `light/card.rc` and `dark/card.rc` would
+    // write one file and the second would silently replace the first.
+    val duplicates = documents.files.groupBy { it.name }.filterValues { it.size > 1 }
+    if (duplicates.isNotEmpty()) {
+      throw GradleException(
+        "$path: documents in one set need different file names, since the file name is the " +
+          "player's name. " +
+          duplicates.values.joinToString("; ") { files ->
+            files.map { it.path }.sorted().joinToString(" and ")
+          },
+      )
+    }
     val out = outputDirectory.get().asFile
     out.deleteRecursively()
     out.mkdirs()
