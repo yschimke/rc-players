@@ -1164,7 +1164,16 @@ public object RcAotDirectCompiler {
       val positioning =
         if (horizontal) positioning.takeIf { it in 1..3 || it in 6..8 } ?: 1
         else positioning.takeIf { it == 2 || it in 4..8 } ?: 4
-      val gap = if (!spacing.isNaNEncoded && spacing.value == 0f) null else dpTyped(spacing, scope)
+      val gap =
+        when {
+          !spacing.isNaNEncoded && spacing.value == 0f -> null
+          // The compositional layout measures with no gap for a spacing that is negative or not
+          // finite (`effectiveSpacing`).
+          header.compositionalMeasure && !spacing.isNaNEncoded && !(spacing.value > 0f) -> null
+          header.compositionalMeasure ->
+            "(${dpTyped(spacing, scope)}).let { if (it.value > 0f && it.value.isFinite()) it else 0.dp }"
+          else -> dpTyped(spacing, scope)
+        }
       val start = if (horizontal) "Start" else "Top"
       val end = if (horizontal) "End" else "Bottom"
       val base =
