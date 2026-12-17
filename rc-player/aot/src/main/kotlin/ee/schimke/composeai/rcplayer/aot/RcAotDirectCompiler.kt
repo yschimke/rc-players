@@ -140,7 +140,10 @@ public object RcAotDirectCompiler {
     |import androidx.compose.ui.graphics.Path
     |import androidx.compose.ui.layout.layout
     |import androidx.compose.ui.text.TextLayoutResult
+    |import androidx.compose.foundation.layout.Arrangement
     |import androidx.compose.foundation.layout.padding
+    |import androidx.compose.ui.unit.Density
+    |import androidx.compose.ui.unit.LayoutDirection
     |import androidx.compose.ui.unit.constrainWidth
     |import androidx.compose.ui.unit.dp
     |import kotlin.math.ceil
@@ -150,6 +153,25 @@ public object RcAotDirectCompiler {
     |/** As the player's `rcFontWeight`: NaN is the normal 400, the rest clamped to 1..1000. */
     |internal fun rcFontWeight(resolved: Float): Int =
     |  if (resolved.isNaN()) 400 else resolved.toInt().coerceIn(1, 1000)
+    |
+    |/** `SpaceBetween`, a single child centred, as the player's `arrangeLinear` places it. */
+    |internal val RcSpaceBetween: Arrangement.HorizontalOrVertical =
+    |  object : Arrangement.HorizontalOrVertical {
+    |    override fun Density.arrange(
+    |      totalSize: Int,
+    |      sizes: IntArray,
+    |      layoutDirection: LayoutDirection,
+    |      outPositions: IntArray,
+    |    ) {
+    |      val delegate = if (sizes.size == 1) Arrangement.Center else Arrangement.SpaceBetween
+    |      with(delegate) { arrange(totalSize, sizes, layoutDirection, outPositions) }
+    |    }
+    |
+    |    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+    |      val delegate = if (sizes.size == 1) Arrangement.Center else Arrangement.SpaceBetween
+    |      with(delegate) { arrange(totalSize, sizes, outPositions) }
+    |    }
+    |  }
     |
     |internal fun rcFiniteOr(value: Float, default: Float): Float = if (value.isFinite()) value else default
     |
@@ -1127,6 +1149,12 @@ public object RcAotDirectCompiler {
       scope: Scope,
       horizontal: Boolean,
     ): String {
+      // The main-axis values each layout handles, as the player's `androidXRowMainPosition` and
+      // `androidXColumnMainPosition` normalise them: a row has no BOTTOM (5) and a column no END
+      // (3), and anything a layout does not handle is its origin.
+      val positioning =
+        if (horizontal) positioning.takeIf { it in 1..3 || it in 6..8 } ?: 1
+        else positioning.takeIf { it == 2 || it in 4..8 } ?: 4
       val gap = if (!spacing.isNaNEncoded && spacing.value == 0f) null else dpTyped(spacing, scope)
       val start = if (horizontal) "Start" else "Top"
       val end = if (horizontal) "End" else "Bottom"
@@ -1137,9 +1165,9 @@ public object RcAotDirectCompiler {
           5 -> "Arrangement.$end"
           // The player adds spacedBy on top of the distributed gap (`arrangeLinear`), which no
           // stock Arrangement does: refuse the combination rather than place children elsewhere.
+          // A single child is centred, as the player's `arrangeLinear` places it.
           6 ->
-            if (gap == null) return "Arrangement.SpaceBetween"
-            else unsupported("spacing with SPACE_BETWEEN")
+            if (gap == null) return "RcSpaceBetween" else unsupported("spacing with SPACE_BETWEEN")
           7 ->
             if (gap == null) return "Arrangement.SpaceEvenly"
             else unsupported("spacing with SPACE_EVENLY")
