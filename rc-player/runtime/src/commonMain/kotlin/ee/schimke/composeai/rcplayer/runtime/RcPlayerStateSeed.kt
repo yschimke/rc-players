@@ -271,6 +271,57 @@ internal fun rcPropertyBundleIndexOf(document: RcDocument): RcPropertyBundleInde
   val contentParentComponentIds = mutableMapOf<Int, Int>()
   val selfLookupTargets = mutableMapOf<RcPropertyBundleLookup, Int>()
   var hasLookups = false
+
+  val linked = runCatching { RcDocumentLinker.link(document) }.getOrNull()
+  if (linked != null) {
+    fun visit(nodes: List<RcLinkedNode>, enclosingComponentId: Int?) {
+      for (node in nodes) {
+        when (node) {
+          is RcLinkedNode.Operation ->
+            when (val op = node.operation) {
+              is RcPropertyBundleModifier -> {
+                if (enclosingComponentId != null) {
+                  bundles[enclosingComponentId] = op.properties
+                }
+              }
+              is RcPropertyBundleLookup -> {
+                hasLookups = true
+                if (
+                  op.componentId == RcPropertyBundleLookup.SELF_COMPONENT_ID &&
+                    enclosingComponentId != null
+                ) {
+                  selfLookupTargets[op] = enclosingComponentId
+                }
+              }
+              else -> Unit
+            }
+          is RcLinkedNode.Container -> {
+            val op = node.operation
+            val nextEnclosing =
+              when (op) {
+                is RcLayoutContent -> {
+                  if (enclosingComponentId != null) {
+                    contentParentComponentIds[op.componentId] = enclosingComponentId
+                  }
+                  enclosingComponentId
+                }
+                is RcCanvasContent -> {
+                  if (enclosingComponentId != null) {
+                    contentParentComponentIds[op.componentId] = enclosingComponentId
+                  }
+                  enclosingComponentId
+                }
+                else -> op.layoutComponentIdOrNull() ?: enclosingComponentId
+              }
+            visit(node.children, nextEnclosing)
+          }
+        }
+      }
+    }
+    visit(linked.operations, enclosingComponentId = null)
+    return RcPropertyBundleIndex(bundles, contentParentComponentIds, selfLookupTargets, hasLookups)
+  }
+
   val componentStack = ArrayDeque<Int?>()
 
   fun enclosingComponentId(): Int? {

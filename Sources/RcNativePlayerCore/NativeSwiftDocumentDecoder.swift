@@ -996,6 +996,39 @@ enum NativeSwiftDocumentDecoder {
           }
         case NativeSwiftWireOpcode.canvasOperations:
           break
+        case NativeSwiftWireOpcode.modifierPropertyBundle:
+          let version = try reader.int("macro property bundle version")
+          guard version == NativeSwiftPropertyKey.wireVersion else {
+            throw input.malformed(
+              "Unsupported PropertyBundleModifierOperation version: \(version)")
+          }
+          _ = try reader.int("macro property bundle id")
+          _ = try reader.int("macro property bundle parent id")
+          let count = try reader.int("macro property bundle count")
+          guard count >= 0, count <= NativeSwiftPropertyKey.maxEntries else {
+            throw input.malformed("Invalid PropertyBundle entry count: \(count)")
+          }
+          for _ in 0..<count {
+            _ = try reader.int("macro property bundle key")
+            _ = try reader.int("macro property bundle value")
+          }
+        case NativeSwiftWireOpcode.propertyBundleLookup:
+          let version = try reader.int("macro property bundle lookup version")
+          guard version == NativeSwiftPropertyKey.wireVersion else {
+            throw input.malformed(
+              "Unsupported PropertyBundleLookupOperation version: \(version)")
+          }
+          let outputOffset = reader.offset
+          try declaredID(at: outputOffset, name: "macro property bundle lookup output id")
+          let componentOffset = reader.offset
+          let componentID = try reader.int("macro property bundle lookup component id")
+          if componentID != NativeSwiftPropertyKey.selfComponentID,
+            let replacement = mappings[componentID]
+          {
+            replaceID(at: componentOffset, with: replacement)
+          }
+          _ = try reader.int("macro property bundle lookup property id")
+          _ = try reader.int("macro property bundle lookup default value")
         case NativeSwiftWireOpcode.containerEnd:
           // Container ends carry no IDs. Component containers inside a macro body retain their
           // own terminator after capture, so the expanded stream must preserve it verbatim.
