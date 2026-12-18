@@ -4,19 +4,19 @@ Published by the scheduled `Conformance` workflow. This branch carries **only** 
 
 **Latest run: [`2026-12-18`](runs/2026-12-18/README.md)**
 
-|  | `native-appkit` |
+|  | `cmp` |
 | --- | ---: |
-| Core golds passed | **356 / 403** (88.3%) |
-| Raster disagreements | 214 |
-| …not shared with a reference lane | **87** |
+| Core golds passed | **351 / 403** (87.1%) |
+| Raster disagreements | 151 |
+| …not shared with a reference lane | **35** |
 
-Of 214 frames where `native-appkit` disagrees with the reference image, 127 are frames a reference lane fails too. 87 are the subject lane's alone — and that is the number worth acting on.
+Of 151 frames where `cmp` disagrees with the reference image, 116 are frames a reference lane fails too. 35 are the subject lane's alone — and that is the number worth acting on.
 
 ## Trend
 
 | run | `androidx-jvm` golds | `cmp` golds | `native-appkit` golds | `typescript` golds | `gpui` golds | commit |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| [`2026-12-18`](runs/2026-12-18/README.md) | — | — | 356 / 403 | 352 / 353 | 394 / 403 | `f1516a8` |
+| [`2026-12-18`](runs/2026-12-18/README.md) | — | 351 / 403 | 356 / 403 | 352 / 353 | 394 / 403 | `f1516a8` |
 | [`2026-12-17`](runs/2026-12-17/README.md) | — | 346 / 403 | 356 / 403 | 352 / 353 | 395 / 403 | `75c7a7c` |
 | [`2026-12-16`](runs/2026-12-16/README.md) | — | 338 / 403 | 352 / 403 | 352 / 353 | 395 / 403 | `c18f241` |
 | [`2026-12-15`](runs/2026-12-15/README.md) | — | 297 / 403 | 310 / 403 | 352 / 353 | — | `65c8459` |
