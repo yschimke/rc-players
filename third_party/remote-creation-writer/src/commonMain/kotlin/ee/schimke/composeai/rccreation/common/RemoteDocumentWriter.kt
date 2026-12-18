@@ -303,6 +303,14 @@ private constructor(
    */
   private val bodyScopes = mutableListOf<MutableSet<Int>>()
 
+  /**
+   * LOCAL PATCH (rc-players): what each open impulse pass ([impulse], [impulseProcess]) has
+   * declared in place, innermost last. A pass runs only on some frames (the first of the window, or
+   * the rest of it), so what it declares is retired when it ends: a later pass or anything after
+   * the impulse declares it again where it is evaluated every time it is read.
+   */
+  private val impulsePasses = mutableListOf<MutableSet<Int>>()
+
   /** The ids of every body that has ended: nothing declared from here on may read one. */
   private val retiredIds = RcJournaledSet<Int>(RcRenderJournal.WRITER_RETIRED_IDS, ::recording)
 
@@ -1102,16 +1110,38 @@ private constructor(
     wire.writeFloat(duration)
     wire.writeFloat(start)
     paintResetPending = true
+    impulsePasses += mutableSetOf<Int>()
   }
 
   override fun impulseProcess() {
+    // The initial pass ends here; the process is a container of its own, which [impulseEnd]
+    // closes before the impulse's.
+    impulsePasses.lastOrNull()?.let { retireImpulsePass(it) }
     operation(ImpulseProcess)
     paintResetPending = true
+    impulsePasses += mutableSetOf<Int>()
   }
 
   override fun impulseEnd() {
+    endImpulsePass()
     containerEnd()
     paintResetPending = true
+  }
+
+  /**
+   * Retires what the impulse pass that ends declared, as a body's end does: the initial pass runs
+   * on the window's first frame only and the process on the frames of the window, so a value either
+   * declared is stale on the frames it does not run.
+   */
+  private fun endImpulsePass() {
+    check(impulsePasses.isNotEmpty()) { "No impulse or impulse process is open" }
+    retireImpulsePass(impulsePasses.removeAt(impulsePasses.lastIndex))
+  }
+
+  private fun retireImpulsePass(declared: MutableSet<Int>) {
+    retiredIds += declared
+    dedupCaches().forEach { cache -> cache.values.removeAll { it in declared } }
+    declared.clear()
   }
 
   override fun createParticles(
@@ -2673,6 +2703,8 @@ private constructor(
         else -> target()
       }
     if (wire === globalBuffer || !rootOpen) documentIds += id
+    // LOCAL PATCH (rc-players): an impulse pass's; see [impulsePasses].
+    if (wire !== globalBuffer) impulsePasses.forEach { it += id }
     readsComponentId = false
     wire.writeByte(opcode)
   }

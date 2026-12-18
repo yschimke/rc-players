@@ -171,6 +171,40 @@ class RcParticlesPlaybackTest {
   }
 
   /**
+   * An expression an impulse's initial values and its process share is worked out again in the
+   * process: each frame's update sees that frame's time, not the time the particles were seeded.
+   */
+  @Test
+  fun aTimeExpressionSharedByAnImpulsesPassesIsCurrentInItsProcess() = run {
+    val document =
+      RcDocumentCodec.decode(
+        captureCanvas(100, 20) {
+          impulse(duration = 100f.rf, start = 0f.rf) {
+            val x = RemoteTimeVariables.animationTime * 20f + 10f
+            val system = createParticles(1) { listOf(x) }
+            process {
+              particlesLoop(system, update = listOf(x)) {
+                drawRect(red, RemoteOffset(system[0], 8f.rf), RemoteSize(4f.rf, 4f.rf))
+              }
+            }
+          }
+        },
+      )
+    mainClock.autoAdvance = false
+    setContent { RcComposePlayer(document, Modifier.fillMaxSize()) }
+    repeat(3) {
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+    }
+    val first = leftmost(onRoot().captureToImage().toPixelMap())
+    mainClock.advanceTimeBy(1_000)
+    waitForIdle()
+    val later = leftmost(onRoot().captureToImage().toPixelMap())
+    // 20 px a second.
+    assertTrue(later - first in 15..25, "$first -> $later")
+  }
+
+  /**
    * The confetti burst: a press stores the animation time; from it, sixty pieces fly up within 70°
    * of vertical, fall back under gravity and spin, in six colours, for 1.6 s.
    */

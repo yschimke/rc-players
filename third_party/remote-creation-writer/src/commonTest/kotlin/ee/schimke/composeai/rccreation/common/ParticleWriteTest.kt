@@ -169,6 +169,33 @@ class ParticleWriteTest {
   }
 
   /**
+   * An impulse's initial pass runs on the window's first frame and its process on the rest: what
+   * either declares is retired when it ends, so a later reader declares it again, but the particle
+   * system and its variables stay.
+   */
+  @Test
+  fun whatAnImpulsePassDeclaresIsRetiredWhenItEnds() {
+    val writer = RemoteDocumentWriter(100, 100)
+    val variables = FloatArray(1)
+    var system = 0f
+    var initial = 0f
+    var process = 0f
+    writer.impulse(1f, 0f) {
+      system = writer.createParticles(variables, arrayOf(floatArrayOf(0f)), 2)
+      initial = writer.floatExpression(Utils.asNan(1), 2f, AnimatedFloatExpression.MUL)
+      assertTrue(!writer.isRetired(Utils.idFromNan(initial)))
+      writer.impulseProcess {
+        assertTrue(writer.isRetired(Utils.idFromNan(initial)))
+        process = writer.floatExpression(Utils.asNan(1), 3f, AnimatedFloatExpression.MUL)
+        writer.particlesLoop(system, null, arrayOf(floatArrayOf(variables[0]))) {}
+      }
+      assertTrue(writer.isRetired(Utils.idFromNan(process)))
+    }
+    assertTrue(!writer.isRetired(Utils.idFromNan(system)))
+    assertTrue(!writer.isRetired(Utils.idFromNan(variables[0])))
+  }
+
+  /**
    * What a loop's body declares from the particle's variables is the body's, and is declared again
    * in the next loop over the system; the variables themselves are bound by each loop in turn.
    */
