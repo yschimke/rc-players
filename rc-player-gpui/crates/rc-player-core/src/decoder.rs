@@ -4347,6 +4347,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 if let Some(parent) = parent_layout {
                     parent.children.push(node);
@@ -4374,6 +4375,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4393,6 +4395,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4420,6 +4423,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4447,6 +4451,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4476,6 +4481,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4501,6 +4507,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4520,6 +4527,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4533,6 +4541,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4554,6 +4563,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4567,6 +4577,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4581,6 +4592,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4606,6 +4618,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4624,6 +4637,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -4637,6 +4651,7 @@ impl DocBuilder {
                     cond_prefix,
                     cond_sibling,
                     parent_cond_uid,
+                    eval_out,
                 );
                 self.attach_layout_node(node, parent_layout);
             }
@@ -5043,6 +5058,7 @@ impl DocBuilder {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn populate_layout_node(
         &mut self,
         node: &mut RcNode,
@@ -5051,6 +5067,7 @@ impl DocBuilder {
         cond_prefix: &str,
         cond_sibling: &mut usize,
         parent_cond_uid: Option<usize>,
+        eval_out: &mut Vec<RcEvalOp>,
     ) {
         if let Some(id) = self.pending_layout_animation_id.take() {
             node.layout_animation_id = id;
@@ -5089,12 +5106,18 @@ impl DocBuilder {
         self.enclosing_component_id = prev_enclosing;
         node.eval_ops.extend(local_eval.clone());
         // Hoist pure state operations from root/content scopes into document-level eval_ops
-        // (matching RcPlayerState.applyLayoutContentStateOperations!).
+        // (matching RcPlayerState.applyLayoutContentStateOperations!). When inside a conditional,
+        // route into the caller's `eval_out` so the enclosing conditional guards execution.
+        let hoist_target = if parent_cond_uid.is_some() {
+            eval_out
+        } else {
+            &mut self.eval_ops
+        };
         if matches!(
             node.kind,
             RcNodeKind::Root | RcNodeKind::Content | RcNodeKind::Canvas | RcNodeKind::CanvasContent
         ) {
-            self.eval_ops.extend(local_eval);
+            hoist_target.extend(local_eval);
         } else {
             let mut cur_theme = inherited_theme;
             let mut emitted_theme_guard = false;
@@ -5103,19 +5126,31 @@ impl DocBuilder {
                     RcEvalOp::Theme(t) => cur_theme = t,
                     RcEvalOp::PropertyBundleLookup { .. } => {
                         if cur_theme != -1 {
-                            self.eval_ops.push(RcEvalOp::Theme(cur_theme));
+                            hoist_target.push(RcEvalOp::Theme(cur_theme));
                             emitted_theme_guard = true;
                         } else if emitted_theme_guard {
-                            self.eval_ops.push(RcEvalOp::Theme(-1));
+                            hoist_target.push(RcEvalOp::Theme(-1));
                             emitted_theme_guard = false;
                         }
-                        self.eval_ops.push(ev);
+                        hoist_target.push(ev);
+                    }
+                    RcEvalOp::Conditional { ref body, .. }
+                        if eval_ops_contain_property_lookup(body) =>
+                    {
+                        if cur_theme != -1 {
+                            hoist_target.push(RcEvalOp::Theme(cur_theme));
+                            emitted_theme_guard = true;
+                        } else if emitted_theme_guard {
+                            hoist_target.push(RcEvalOp::Theme(-1));
+                            emitted_theme_guard = false;
+                        }
+                        hoist_target.push(ev);
                     }
                     _ => {}
                 }
             }
             if emitted_theme_guard {
-                self.eval_ops.push(RcEvalOp::Theme(-1));
+                hoist_target.push(RcEvalOp::Theme(-1));
             }
         }
         node.draw_commands.extend(local_draws);
@@ -5307,6 +5342,14 @@ impl DocBuilder {
             three_d_mesh_count: self.three_d_mesh_count,
         }
     }
+}
+
+fn eval_ops_contain_property_lookup(ops: &[RcEvalOp]) -> bool {
+    ops.iter().any(|op| match op {
+        RcEvalOp::PropertyBundleLookup { .. } => true,
+        RcEvalOp::Conditional { body, .. } => eval_ops_contain_property_lookup(body),
+        _ => false,
+    })
 }
 
 // ---------------------------------------------------------------------------

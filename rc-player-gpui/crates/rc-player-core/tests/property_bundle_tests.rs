@@ -209,3 +209,53 @@ fn property_bundle_themed_lookups_preserve_theme_guards() {
     dark_store.refresh_frame(&doc, dark_params);
     assert_eq!(dark_store.integers.get(&50).copied(), Some(2));
 }
+
+#[test]
+fn property_bundle_lookup_inside_false_conditional_box_is_skipped() {
+    let mut buf = Vec::new();
+    write_header(&mut buf);
+
+    buf.push(opcode::LAYOUT_ROOT);
+    push_i32(&mut buf, 1);
+
+    // IntegerConstant(50) = 99 (baseline value that must not be overwritten by inactive branch)
+    buf.push(opcode::DATA_INT);
+    push_i32(&mut buf, 50);
+    push_i32(&mut buf, 99);
+
+    // False conditional (EQUAL: 0.0 == 1.0 -> false) containing a Box with a PropertyBundleLookup
+    buf.push(opcode::CONDITIONAL_OPERATIONS);
+    buf.push(0); // TYPE_EQ
+    buf.extend_from_slice(&0.0f32.to_be_bytes());
+    buf.extend_from_slice(&1.0f32.to_be_bytes());
+
+    buf.push(opcode::LAYOUT_BOX);
+    push_i32(&mut buf, 10);
+    push_i32(&mut buf, -1);
+    push_i32(&mut buf, 0);
+    push_i32(&mut buf, 0);
+
+    buf.push(opcode::MODIFIER_PROPERTY_BUNDLE);
+    push_i32(&mut buf, 0);
+    push_i32(&mut buf, 1);
+    push_i32(&mut buf, -1);
+    push_i32(&mut buf, 1);
+    push_i32(&mut buf, property_key::FOCUSED);
+    push_i32(&mut buf, 1);
+
+    buf.push(opcode::PROPERTY_BUNDLE_LOOKUP);
+    push_i32(&mut buf, 0);
+    push_i32(&mut buf, 50);
+    push_i32(&mut buf, property_key::SELF_COMPONENT_ID);
+    push_i32(&mut buf, property_key::FOCUSED);
+    push_i32(&mut buf, -1);
+
+    buf.push(opcode::CONTAINER_END); // end Box
+    buf.push(opcode::CONTAINER_END); // end Conditional
+    buf.push(opcode::CONTAINER_END); // end Root
+
+    let doc = decode_document(&buf).expect("conditional property bundle doc should decode");
+    let mut store = RcRuntimeStore::from_doc(&doc, 0);
+    store.refresh_frame(&doc, frame_params());
+    assert_eq!(store.integers.get(&50).copied(), Some(99));
+}
