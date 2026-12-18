@@ -5124,33 +5124,10 @@ impl DocBuilder {
                 self.eval_ops.extend(local_eval);
             }
         } else {
-            let mut cur_theme = inherited_theme;
-            let mut emitted_theme = inherited_theme;
-            for ev in local_eval {
-                match ev {
-                    RcEvalOp::Theme(t) => cur_theme = t,
-                    RcEvalOp::PropertyBundleLookup { .. } => {
-                        if cur_theme != emitted_theme {
-                            eval_out.push(RcEvalOp::Theme(cur_theme));
-                            emitted_theme = cur_theme;
-                        }
-                        eval_out.push(ev);
-                    }
-                    RcEvalOp::Conditional { ref body, .. }
-                        if eval_ops_contain_property_lookup(body) =>
-                    {
-                        if cur_theme != emitted_theme {
-                            eval_out.push(RcEvalOp::Theme(cur_theme));
-                            emitted_theme = cur_theme;
-                        }
-                        eval_out.push(ev);
-                    }
-                    _ => {}
-                }
-            }
-            if emitted_theme != inherited_theme {
-                eval_out.push(RcEvalOp::Theme(inherited_theme));
-            }
+            eval_out.extend(filter_property_lookup_eval_ops(
+                &local_eval,
+                inherited_theme,
+            ));
         }
         node.draw_commands.extend(local_draws);
     }
@@ -5343,12 +5320,49 @@ impl DocBuilder {
     }
 }
 
-fn eval_ops_contain_property_lookup(ops: &[RcEvalOp]) -> bool {
-    ops.iter().any(|op| match op {
-        RcEvalOp::PropertyBundleLookup { .. } => true,
-        RcEvalOp::Conditional { body, .. } => eval_ops_contain_property_lookup(body),
-        _ => false,
-    })
+fn filter_property_lookup_eval_ops(ops: &[RcEvalOp], inherited_theme: i32) -> Vec<RcEvalOp> {
+    let mut out = Vec::new();
+    let mut cur_theme = inherited_theme;
+    let mut emitted_theme = inherited_theme;
+    for op in ops {
+        match op {
+            RcEvalOp::Theme(t) => cur_theme = *t,
+            RcEvalOp::PropertyBundleLookup { .. } => {
+                if cur_theme != emitted_theme {
+                    out.push(RcEvalOp::Theme(cur_theme));
+                    emitted_theme = cur_theme;
+                }
+                out.push(op.clone());
+            }
+            RcEvalOp::Conditional {
+                uid,
+                cond_type,
+                left,
+                right,
+                body,
+            } => {
+                let filtered = filter_property_lookup_eval_ops(body, cur_theme);
+                if !filtered.is_empty() {
+                    if cur_theme != emitted_theme {
+                        out.push(RcEvalOp::Theme(cur_theme));
+                        emitted_theme = cur_theme;
+                    }
+                    out.push(RcEvalOp::Conditional {
+                        uid: *uid,
+                        cond_type: *cond_type,
+                        left: *left,
+                        right: *right,
+                        body: filtered,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    if emitted_theme != inherited_theme {
+        out.push(RcEvalOp::Theme(inherited_theme));
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
