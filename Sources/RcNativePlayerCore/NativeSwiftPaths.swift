@@ -964,6 +964,26 @@ struct NativeSwiftPathMeasure {
     return result
   }
 
+  /// `SkPathMeasure::getPosTan`: the point at `distance` along the contour and the unit tangent
+  /// there, the distance clamped to the contour. Nil when the contour has no length or the
+  /// distance is not a number, where the reference's call fails.
+  func positionAndTangent(atDistance distance: Float)
+    -> (x: Float, y: Float, cosine: Float, sine: Float)?
+  {
+    guard !segments.isEmpty, total > 0, !distance.isNaN else { return nil }
+    let located = locate(min(max(Double(distance), 0), total))
+    let segment = segments[located.segment]
+    let point = Self.position(segment, located.t)
+    let direction = Self.tangent(segment, located.t)
+    let magnitude = hypot(direction.x, direction.y)
+    let cosine = magnitude > 0 ? direction.x / magnitude : 1
+    let sine = magnitude > 0 ? direction.y / magnitude : 0
+    let result = (x: Float(point.x), y: Float(point.y), cosine: Float(cosine), sine: Float(sine))
+    guard result.x.isFinite, result.y.isFinite, result.cosine.isFinite, result.sine.isFinite
+    else { return nil }
+    return result
+  }
+
   /// `AndroidPaintContext.matrixFromPath`: the matrix `PathMeasure.getMatrix` gives at
   /// `(length * fraction) % length`, in `NativeSwiftDrawKind.matrixFromPath`'s value order. It
   /// rotates onto the tangent for `NativeSwiftMatrixFromPathFlag.tangent`, then translates to the
