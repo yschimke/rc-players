@@ -105,3 +105,12 @@ import Testing
     }
   #endif
 }
+
+extension NativeSwiftNodeSnapshot {
+  /// This node or the first descendant, depth first, with `componentID`. The core tests' copy
+  /// lives in their own target, which this one does not link.
+  fileprivate func node(withComponentID componentID: Int) -> NativeSwiftNodeSnapshot? {
+    if self.componentID == componentID { return self }
+    return children.lazy.compactMap { $0.node(withComponentID: componentID) }.first
+  }
+}
