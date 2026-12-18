@@ -53,6 +53,26 @@ import Testing
     #expect(image.scaleType == NativeSwiftImageScaleType.fillBounds)
   }
 
+  /// `DrawBitmapInt` reads its bitmap id through `PaintOperation.getId`: with the dereference bit
+  /// set it names an integer variable, and the bitmap drawn follows that variable each frame.
+  @Test func anIntegerBitmapDrawFollowsItsSelectorVariable() throws {
+    let document = Writer()
+    document.header(width: 100, height: 100)
+    for id in [7, 8] {
+      document.u8(Op.dataBitmap).int(id).int(8).int(4).int(4)
+      for byte in [0x89, 0x50, 0x4e, 0x47] { document.u8(byte) }
+    }
+    document.u8(Op.dataInt).int(50).int(7)
+    document.namedVariable(id: 50, type: NativeSwiftNamedVariableType.int, name: "picked")
+    document.u8(Op.drawBitmapInt).int(NativeSwiftPaintOperationID.pointerDereference | 50)
+    for word in [0, 0, 4, 2, 10, 20, 30, 40, 0] { document.int(word) }
+    let session = try NativeSwiftDocumentSession.open(
+      data: document.data, toleratingRootlessData: true)
+    #expect(try session.snapshot().root.commands.first?.image?.imageID == 7)
+    #expect(session.setInteger(8, for: "picked"))
+    #expect(try session.snapshot().root.commands.first?.image?.imageID == 8)
+  }
+
   /// `RunActionOperation` is a paint operation and runs on every paint: a host painting one
   /// instant twice runs an accumulating action twice, as the reference harness's two frames do.
   @Test func aRepaintRunsTheRunActionsAgain() throws {

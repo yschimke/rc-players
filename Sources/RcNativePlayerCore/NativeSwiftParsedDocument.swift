@@ -538,7 +538,7 @@ struct ParsedDrawCommand {
       blendMode: paint.blendMode,
       path: isPathMatrix ? [] : resolvedPath,
       pathWinding: path?.winding(integers: integers) ?? NativeSwiftPathWinding.nonZero,
-      image: image?.resolve(values: values, texts: texts),
+      image: image?.resolve(values: values, integers: integers, texts: texts),
       textureImageID: paint.textureImageID,
       textureTileModeX: paint.textureTileModeX,
       textureTileModeY: paint.textureTileModeY,
@@ -630,12 +630,19 @@ struct ParsedImageDraw {
   /// Set for a `DrawBitmap` of a component offscreen buffer: the source is the whole buffer at the
   /// size it was last drawn at, not the placeholder size it was declared with.
   var sourceIsWholeBitmap = false
+  /// Set when the bitmap id word carried `NativeSwiftPaintOperationID.pointerDereference`: the
+  /// integer variable whose value names the bitmap each time the operation paints, as AndroidX
+  /// `PaintOperation.getId` reads it. `imageID` is then unused.
+  var imageIDVariable: Int? = nil
 
-  func resolve(values: [Int: Float], texts: [Int: String]) -> NativeSwiftImageDrawSnapshot {
+  func resolve(
+    values: [Int: Float], integers: [Int: Int], texts: [Int: String]
+  ) -> NativeSwiftImageDrawSnapshot {
     let source = source.map { NativeSwiftFloatExpression.resolve($0, values: values) }
     let destination = destination.map { NativeSwiftFloatExpression.resolve($0, values: values) }
     return NativeSwiftImageDrawSnapshot(
-      imageID: imageID,
+      // An unset variable reads 0, as the reference's integer state does: no bitmap.
+      imageID: imageIDVariable.map { integers[$0] ?? 0 } ?? imageID,
       sourceLeft: source[0], sourceTop: source[1], sourceRight: source[2],
       sourceBottom: source[3], destinationLeft: destination[0], destinationTop: destination[1],
       destinationRight: destination[2], destinationBottom: destination[3], scaleType: scaleType,

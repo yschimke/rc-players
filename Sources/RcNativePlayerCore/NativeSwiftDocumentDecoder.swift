@@ -1455,17 +1455,28 @@ enum NativeSwiftDocumentDecoder {
       case NativeSwiftWireOpcode.drawBitmapInt:
         // AndroidX `DrawBitmapInt`: an integer source rectangle of the bitmap drawn into an integer
         // destination rectangle (`PaintContext.drawBitmap(int, int...)`), stretched to fill it.
-        let imageID = try input.int("int bitmap image id")
-        guard let bitmap = images[imageID] else {
-          throw input.malformed("Missing bitmap \(imageID)")
-        }
+        // The id word is read as `PaintOperation.getId` reads it when the operation paints: with
+        // the dereference bit set, its low sixteen bits are an integer variable naming the bitmap,
+        // followed each frame; otherwise a literal id, looked up whole first as a path id is.
+        let imageWord = try input.int("int bitmap image id")
         let source = try (0..<4).map { _ in Float(try input.int("int bitmap source")).bitPattern }
         let destination = try (0..<4).map { _ in
           Float(try input.int("int bitmap destination")).bitPattern
         }
         let descriptionID = try input.int("int bitmap content description id")
-        guard bitmap.width > 0, bitmap.height > 0 else {
-          throw input.malformed("Invalid bitmap dimensions")
+        var imageID = 0
+        var imageIDVariable: Int?
+        if imageWord & NativeSwiftPaintOperationID.pointerDereference != 0 {
+          imageIDVariable = imageWord & NativeSwiftPaintOperationID.valueMask
+        } else {
+          imageID =
+            images[imageWord] != nil ? imageWord : imageWord & NativeSwiftPaintOperationID.valueMask
+          guard let bitmap = images[imageID] else {
+            throw input.malformed("Missing bitmap \(imageID)")
+          }
+          guard bitmap.width > 0, bitmap.height > 0 else {
+            throw input.malformed("Invalid bitmap dimensions")
+          }
         }
         try drawingNode().commands.append(
           ParsedDrawCommand(
@@ -1473,7 +1484,7 @@ enum NativeSwiftDocumentDecoder {
             image: ParsedImageDraw(
               imageID: imageID, source: source, destination: destination,
               scaleType: NativeSwiftImageScaleType.fillBounds, scaleFactor: Float(1).bitPattern,
-              contentDescriptionID: descriptionID)))
+              contentDescriptionID: descriptionID, imageIDVariable: imageIDVariable)))
       case NativeSwiftWireOpcode.drawToBitmap:
         // AndroidX `DrawToBitmap(bitmapId, mode, color)`: later drawing goes to the declared
         // bitmap, or back to the canvas for id 0. The id word is read as `PaintOperation.getId`
