@@ -4358,12 +4358,15 @@ impl DocBuilder {
                 }
             }
             RawOp::LayoutContent { id } => {
-                if let Some(parent) = parent_layout.as_ref() {
-                    let resolved_parent = self
-                        .content_parent_ids
-                        .get(&parent.component_id)
-                        .copied()
-                        .unwrap_or(parent.component_id);
+                let resolved_parent = self.enclosing_component_id.or_else(|| {
+                    parent_layout.as_ref().map(|parent| {
+                        self.content_parent_ids
+                            .get(&parent.component_id)
+                            .copied()
+                            .unwrap_or(parent.component_id)
+                    })
+                });
+                if let Some(resolved_parent) = resolved_parent {
                     self.content_parent_ids.insert(*id, resolved_parent);
                 }
                 let mut node = RcNode::new(*id, RcNodeKind::Content);
@@ -4546,12 +4549,15 @@ impl DocBuilder {
                 self.attach_layout_node(node, parent_layout);
             }
             RawOp::LayoutCanvasContent { id } => {
-                if let Some(parent) = parent_layout.as_ref() {
-                    let resolved_parent = self
-                        .content_parent_ids
-                        .get(&parent.component_id)
-                        .copied()
-                        .unwrap_or(parent.component_id);
+                let resolved_parent = self.enclosing_component_id.or_else(|| {
+                    parent_layout.as_ref().map(|parent| {
+                        self.content_parent_ids
+                            .get(&parent.component_id)
+                            .copied()
+                            .unwrap_or(parent.component_id)
+                    })
+                });
+                if let Some(resolved_parent) = resolved_parent {
                     self.content_parent_ids.insert(*id, resolved_parent);
                 }
                 let mut node = RcNode::new(*id, RcNodeKind::CanvasContent);
