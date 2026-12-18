@@ -167,7 +167,14 @@ public class AnimatedFloatExpression {
             stack[sp] = kotlin.math.ln(stack[sp])
           } // LN
           17 -> {
-            stack[sp] = kotlin.math.floor(stack[sp] + 0.5f)
+            val v = stack[sp]
+            stack[sp] =
+              when {
+                v.isNaN() -> 0f
+                v >= Int.MAX_VALUE.toFloat() -> Int.MAX_VALUE.toFloat()
+                v <= Int.MIN_VALUE.toFloat() -> Int.MIN_VALUE.toFloat()
+                else -> kotlin.math.floor(v.toDouble() + 0.5).toFloat()
+              }
           } // ROUND (Java Math.round)
           18 -> {
             stack[sp] = kotlin.math.sin(stack[sp])
@@ -205,8 +212,8 @@ public class AnimatedFloatExpression {
             sp -= 2
           } // CLAMP
           28 -> {
-            stack[sp] = kotlin.math.cbrt(stack[sp].toDouble()).toFloat()
-          } // CBRT
+            stack[sp] = stack[sp].toDouble().pow(1.0 / 3.0).toFloat()
+          } // CBRT (matches AndroidX AnimatedFloatExpression)
           29 -> {
             stack[sp] = (stack[sp] * (180.0 / kotlin.math.PI)).toFloat()
           } // DEG
@@ -385,11 +392,13 @@ public class IntegerExpressionEvaluator {
             sp--
           }
           I_DIV -> {
-            stack[sp - 1] = stack[sp - 1] / stack[sp]
+            val d = stack[sp]
+            stack[sp - 1] = if (d != 0) stack[sp - 1] / d else 0
             sp--
           }
           I_MOD -> {
-            stack[sp - 1] = stack[sp - 1] % stack[sp]
+            val d = stack[sp]
+            stack[sp - 1] = if (d != 0) stack[sp - 1] % d else 0
             sp--
           }
           I_SHL -> {
@@ -417,8 +426,8 @@ public class IntegerExpressionEvaluator {
             sp--
           }
           I_COPY_SIGN -> {
-            val mag = kotlin.math.abs(stack[sp - 1])
-            stack[sp - 1] = if (stack[sp] < 0) -mag else mag
+            val sign = stack[sp] shr 31
+            stack[sp - 1] = (stack[sp - 1] xor sign) - sign
             sp--
           }
           I_MIN -> {
