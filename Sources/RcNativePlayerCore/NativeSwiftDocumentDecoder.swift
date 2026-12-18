@@ -1235,10 +1235,17 @@ enum NativeSwiftDocumentDecoder {
         let parameterCount = try input.count("macro parameter count", maximum: maximumProperties)
         let parameterIDs = try (0..<parameterCount).map { _ in try input.int("macro parameter id") }
         let bodySize = try input.count("macro body size", maximum: maximumStringBytes)
-        let body =
-          bodySize == 0
-          ? try captureMacroBody()
-          : try input.rawData("macro body", length: bodySize)
+        let body: Data
+        if bodySize == 0 {
+          body = try captureMacroBody()
+        } else {
+          body = try input.rawData("macro body", length: bodySize)
+          // `PatternDefine` is a container: AndroidX's `endPatternDefine` writes the body's length
+          // into the header and then a ContainerEnd after the body, which the length leaves out.
+          if input.consumeByte(ifEqualTo: NativeSwiftWireOpcode.containerEnd) {
+            census(NativeSwiftWireOpcode.containerEnd)
+          }
+        }
         guard macroDefinitions[macroID] == nil else {
           throw input.malformed("Duplicate macro definition \(macroID)")
         }
@@ -1396,6 +1403,28 @@ enum NativeSwiftDocumentDecoder {
             image: ParsedImageDraw(
               imageID: imageID, source: source, destination: destination, scaleType: scaleType,
               scaleFactor: scaleFactor, contentDescriptionID: descriptionID)))
+      case NativeSwiftWireOpcode.drawBitmapInt:
+        // AndroidX `DrawBitmapInt`: an integer source rectangle of the bitmap drawn into an integer
+        // destination rectangle (`PaintContext.drawBitmap(int, int...)`), stretched to fill it.
+        let imageID = try input.int("int bitmap image id")
+        guard let bitmap = images[imageID] else {
+          throw input.malformed("Missing bitmap \(imageID)")
+        }
+        let source = try (0..<4).map { _ in Float(try input.int("int bitmap source")).bitPattern }
+        let destination = try (0..<4).map { _ in
+          Float(try input.int("int bitmap destination")).bitPattern
+        }
+        let descriptionID = try input.int("int bitmap content description id")
+        guard bitmap.width > 0, bitmap.height > 0 else {
+          throw input.malformed("Invalid bitmap dimensions")
+        }
+        try drawingNode().commands.append(
+          ParsedDrawCommand(
+            kind: NativeSwiftDrawKind.bitmap, words: [], paint: paint,
+            image: ParsedImageDraw(
+              imageID: imageID, source: source, destination: destination,
+              scaleType: NativeSwiftImageScaleType.fillBounds, scaleFactor: Float(1).bitPattern,
+              contentDescriptionID: descriptionID)))
       case NativeSwiftWireOpcode.drawToBitmap:
         // AndroidX `DrawToBitmap(bitmapId, mode, color)`: later drawing goes to the declared
         // bitmap, or back to the canvas for id 0. The id word is read as `PaintOperation.getId`

@@ -595,7 +595,8 @@ public final class NativeAppKitWindowController: NSObject, NSWindowDelegate {
     conformanceFontName: String? = nil,
     particleSession: NativeSwiftDocumentSession? = nil,
     firstPaintTime: TimeInterval? = nil,
-    density: CGFloat = 1
+    density: CGFloat = 1,
+    paints: Int = 1
   ) throws -> NativeMacRenderedFrame {
     try NativeMacPolicy.validateDocument(data, executionLimits: executionLimits)
     // A conformance capture has to answer the probes of documents with no RootLayout, data-only or
@@ -654,6 +655,13 @@ public final class NativeAppKitWindowController: NSObject, NSWindowDelegate {
       player.layoutSubtreeIfNeeded()
     }
     replay.finish(at: timeSeconds, session: session)
+    // The reference harness paints a `paint` step's frames at one instant, and AndroidX's
+    // `RunActionOperation` runs its actions on each of those paints; the frame above was the first.
+    if paints > 1 {
+      for _ in 1..<paints { try session.repaint(timeSeconds: timeSeconds) }
+      try player.refresh(timeSeconds: timeSeconds, wallClock: wallClock)
+      player.layoutSubtreeIfNeeded()
+    }
     if player.frame.size != captureSize {
       window.setContentSize(captureSize)
       player.frame = NSRect(origin: .zero, size: captureSize)
