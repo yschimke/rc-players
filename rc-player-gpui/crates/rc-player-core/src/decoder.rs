@@ -3214,6 +3214,7 @@ struct DocBuilder {
     id_maps: HashMap<i32, RcIdMap>,
     property_bundles: HashMap<i32, HashMap<i32, i32>>,
     content_parent_ids: HashMap<i32, i32>,
+    enclosing_component_id: Option<i32>,
     float_lists: HashMap<i32, Vec<FloatWord>>,
     dynamic_float_list_ids: Vec<i32>,
     bitmaps: HashMap<i32, RcBitmap>,
@@ -3288,6 +3289,7 @@ impl DocBuilder {
             id_maps: HashMap::new(),
             property_bundles: HashMap::new(),
             content_parent_ids: HashMap::new(),
+            enclosing_component_id: None,
             float_lists: HashMap::new(),
             dynamic_float_list_ids: Vec::new(),
             bitmaps: HashMap::new(),
@@ -3631,12 +3633,15 @@ impl DocBuilder {
                 });
             }
             RawOp::ModifierPropertyBundle { properties, .. } => {
-                if let Some(parent) = parent_layout.as_ref() {
-                    let target_id = self
-                        .content_parent_ids
-                        .get(&parent.component_id)
-                        .copied()
-                        .unwrap_or(parent.component_id);
+                let target_id = self.enclosing_component_id.or_else(|| {
+                    parent_layout.as_ref().map(|p| {
+                        self.content_parent_ids
+                            .get(&p.component_id)
+                            .copied()
+                            .unwrap_or(p.component_id)
+                    })
+                });
+                if let Some(target_id) = target_id {
                     let map: HashMap<i32, i32> = properties.iter().copied().collect();
                     self.property_bundles.insert(target_id, map);
                 }
@@ -3648,9 +3653,8 @@ impl DocBuilder {
                 default_value,
             } => {
                 let raw_target = if *component_id == crate::wire::property_key::SELF_COMPONENT_ID {
-                    parent_layout
-                        .as_ref()
-                        .map(|n| n.component_id)
+                    self.enclosing_component_id
+                        .or_else(|| parent_layout.as_ref().map(|n| n.component_id))
                         .unwrap_or(crate::wire::property_key::SELF_COMPONENT_ID)
                 } else {
                     *component_id
@@ -5054,6 +5058,10 @@ impl DocBuilder {
         let mut local_theme = inherited_theme;
         let mut local_eval = Vec::new();
         let mut local_draws = Vec::new();
+        let prev_enclosing = self.enclosing_component_id;
+        if !matches!(node.kind, RcNodeKind::Content | RcNodeKind::CanvasContent) {
+            self.enclosing_component_id = Some(node.component_id);
+        }
         for c in children {
             let prev_eval = local_eval.len();
             self.lower_node_into(
@@ -5078,6 +5086,7 @@ impl DocBuilder {
                 }
             }
         }
+        self.enclosing_component_id = prev_enclosing;
         node.eval_ops.extend(local_eval.clone());
         // Hoist pure state operations from root/content scopes into document-level eval_ops
         // (matching RcPlayerState.applyLayoutContentStateOperations!).

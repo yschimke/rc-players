@@ -1039,12 +1039,29 @@ private constructor(
     return true
   }
 
-  private fun resolvePropertyBundleComponentId(operation: RcPropertyBundleLookup): Int? =
+  private fun resolvePropertyBundleComponentId(
+    operation: RcPropertyBundleLookup,
+    enclosingComponentId: Int? = null,
+  ): Int? =
     if (operation.componentId == RcPropertyBundleLookup.SELF_COMPONENT_ID) {
-      propertyBundleIndex.selfLookupTargets[operation]
+      enclosingComponentId ?: propertyBundleIndex.selfLookupTargets[operation]
     } else {
       propertyBundleIndex.contentParentComponentIds[operation.componentId] ?: operation.componentId
     }
+
+  private fun applyPropertyBundleLookup(
+    operation: RcPropertyBundleLookup,
+    enclosingComponentId: Int?,
+  ) {
+    val targetId = resolvePropertyBundleComponentId(operation, enclosingComponentId)
+    val value =
+      if (targetId != null) {
+        propertyBundles[targetId]?.get(operation.propertyId) ?: operation.defaultValue
+      } else {
+        operation.defaultValue
+      }
+    setInteger(operation.valueId, value)
+  }
 
   public fun setPath(id: Int, path: RcPathData) {
     paths[id] = path
@@ -1470,16 +1487,7 @@ private constructor(
           else -> error("Unknown AndroidX data-map type ${entry.type}")
         }
       }
-      is RcPropertyBundleLookup -> {
-        val targetId = resolvePropertyBundleComponentId(operation)
-        val value =
-          if (targetId != null) {
-            propertyBundles[targetId]?.get(operation.propertyId) ?: operation.defaultValue
-          } else {
-            operation.defaultValue
-          }
-        setInteger(operation.valueId, value)
-      }
+      is RcPropertyBundleLookup -> applyPropertyBundleLookup(operation, enclosingComponentId = null)
       is RcDynamicFloatList -> {
         val length = resolve(operation.length).toInt()
         require(length in 0..RcFloatList.MAX_VALUES) {
@@ -1709,14 +1717,17 @@ private constructor(
       inheritedTheme: Int,
       applyDirect: Boolean,
       allowPropertyBundleLookup: Boolean,
+      enclosingComponentId: Int?,
     ) {
       var currentTheme = inheritedTheme
       nodes.forEach { node ->
         when (node) {
           is RcLinkedNode.Operation ->
-            if (
-              applyDirect || (allowPropertyBundleLookup && node.operation is RcPropertyBundleLookup)
-            ) {
+            if (node.operation is RcPropertyBundleLookup) {
+              if (applyDirect || allowPropertyBundleLookup) {
+                applyPropertyBundleLookup(node.operation, enclosingComponentId)
+              }
+            } else if (applyDirect) {
               currentTheme =
                 applyContentStateOperation(node.operation, currentTheme, requestedTheme)
             }
@@ -1744,6 +1755,7 @@ private constructor(
                     theme,
                     applyDirect = true,
                     allowPropertyBundleLookup = true,
+                    enclosingComponentId = enclosingComponentId,
                   )
                 }
               }
@@ -1765,14 +1777,19 @@ private constructor(
               node.operation is RcRootLayout ||
                 node.operation is RcLayoutContent ||
                 node.operation.opcode == RcOpcodes.CANVAS_OPERATIONS
+            val layoutId = node.operation.layoutComponentIdOrNull()
             // Only layout/content scopes eagerly replay property-bundle lookups; conditional,
             // loop, function and action containers must NOT bypass their predicates.
             val isPropertyLookupScope =
               allowPropertyBundleLookup &&
-                (isContentScope ||
-                  node.operation is RcCanvasContent ||
-                  node.operation.layoutComponentIdOrNull() != null)
-            applyScope(node.children, currentTheme, isContentScope, isPropertyLookupScope)
+                (isContentScope || node.operation is RcCanvasContent || layoutId != null)
+            applyScope(
+              node.children,
+              currentTheme,
+              isContentScope,
+              isPropertyLookupScope,
+              layoutId ?: enclosingComponentId,
+            )
           }
         }
       }
@@ -1790,6 +1807,7 @@ private constructor(
         RcTheme.UNSPECIFIED,
         applyDirect = true,
         allowPropertyBundleLookup = true,
+        enclosingComponentId = null,
       )
     }
   }

@@ -107,7 +107,13 @@ public class RcPlayerStateSeed(public val document: RcDocument) {
     if (next === this) return true
     if (document.header != next.document.header) return false
     if (claimedSystemIds != next.claimedSystemIds) return false
-    if (propertyBundleIndex != next.propertyBundleIndex) return false
+    if (
+      (propertyBundleIndex.hasPropertyBundlesOrLookups ||
+        next.propertyBundleIndex.hasPropertyBundlesOrLookups) &&
+        propertyBundleIndex != next.propertyBundleIndex
+    ) {
+      return false
+    }
     if (structure != next.structure) return false
     val named = values.variableNames.values.mapTo(HashSet()) { it.id }
     fun ownId(id: Int): Boolean =
@@ -250,7 +256,11 @@ internal data class RcPropertyBundleIndex(
   val bundles: Map<Int, Map<Int, Int>>,
   val contentParentComponentIds: Map<Int, Int>,
   val selfLookupTargets: Map<RcPropertyBundleLookup, Int>,
-)
+  val hasLookups: Boolean = selfLookupTargets.isNotEmpty(),
+) {
+  val hasPropertyBundlesOrLookups: Boolean
+    get() = bundles.isNotEmpty() || hasLookups
+}
 
 /**
  * Indexes component-attached [RcPropertyBundleModifier] declarations and resolves enclosing
@@ -260,6 +270,7 @@ internal fun rcPropertyBundleIndexOf(document: RcDocument): RcPropertyBundleInde
   val bundles = mutableMapOf<Int, Map<Int, Int>>()
   val contentParentComponentIds = mutableMapOf<Int, Int>()
   val selfLookupTargets = mutableMapOf<RcPropertyBundleLookup, Int>()
+  var hasLookups = false
   val componentStack = ArrayDeque<Int?>()
 
   fun enclosingComponentId(): Int? {
@@ -293,6 +304,7 @@ internal fun rcPropertyBundleIndexOf(document: RcDocument): RcPropertyBundleInde
         }
       }
       is RcPropertyBundleLookup -> {
+        hasLookups = true
         if (operation.componentId == RcPropertyBundleLookup.SELF_COMPONENT_ID) {
           val targetId = enclosingComponentId()
           if (targetId != null) {
@@ -313,7 +325,7 @@ internal fun rcPropertyBundleIndexOf(document: RcDocument): RcPropertyBundleInde
       }
     }
   }
-  return RcPropertyBundleIndex(bundles, contentParentComponentIds, selfLookupTargets)
+  return RcPropertyBundleIndex(bundles, contentParentComponentIds, selfLookupTargets, hasLookups)
 }
 
 internal fun RcOperation.layoutComponentIdOrNull(): Int? =
