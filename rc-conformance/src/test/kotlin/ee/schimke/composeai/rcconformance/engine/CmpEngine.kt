@@ -646,7 +646,10 @@ private class CmpSession(
     // later click, came out a frame or two early for each click it lived through
     // (`lean_vis_invisible_roundtrip`'s `vi8_ep` at 2300). Painted at the same time, the change is
     // composed and what it starts is handed its first frame at the gesture's own time.
-    if (step.bool("repaint", true)) paintAtSameTime(GESTURE_PAINT_FRAMES)
+    if (step.bool("repaint", true)) {
+      paintAtSameTime(GESTURE_PAINT_FRAMES)
+      referenceFrames.paintedAtSameTime()
+    }
     // A gesture that moved the clock — a long press held past its timeout, a drag given time to
     // fling — starts the count again, from the time it was painted at.
     if (advance > 0 || step.kind !in SAME_TIME_GESTURES) {

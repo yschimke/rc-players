@@ -52,4 +52,22 @@ class ReferenceFramesTest {
     frames.anchor(painted = true) // a long press, painted at the time it reached
     assertEquals(6, frames.advance(100L))
   }
+
+  @Test
+  fun aGestureRepaintedBeforeTheFirstAdvanceRunsTheStartFrame() {
+    val frames = ReferenceFrames()
+    frames.anchor() // a paint: the frame after it is still owed
+    frames.paintedAtSameTime() // a click repainted at that time hands it over
+    assertEquals(6, frames.advance(100L))
+  }
+
+  @Test
+  fun aGestureLaterInARunKeepsTheRoundingCarriedSoFar() {
+    val frames = ReferenceFrames()
+    frames.anchor(painted = true)
+    assertEquals(1, frames.advance(10L))
+    frames.paintedAtSameTime()
+    // 30 ms is 1.8 frames: the second still runs.
+    assertEquals(1, frames.advance(20L))
+  }
 }

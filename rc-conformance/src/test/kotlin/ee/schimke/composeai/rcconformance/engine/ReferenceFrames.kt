@@ -25,7 +25,8 @@ import kotlin.math.roundToLong
  * that sees the change. Such a step's frame composes the change, and a Compose transition takes its
  * start time from the frame after that, the first its animation is handed. That frame is the
  * reference's "now": unless the step has already painted it ([anchor]'s `painted`), the count
- * starts one frame early, so the first advance runs it as well as the reference's time since.
+ * starts one frame early, so the first advance runs it as well as the reference's time since. A
+ * gesture repainted before that advance runs the frame itself ([paintedAtSameTime]).
  */
 internal class ReferenceFrames {
   private var referenceMillis = 0L
@@ -38,6 +39,16 @@ internal class ReferenceFrames {
   fun anchor(painted: Boolean = false) {
     referenceMillis = 0L
     framesRun = if (painted) 0L else -1L
+  }
+
+  /**
+   * A gesture painted at the reference's "now" without moving the clock. Its frame hands what is
+   * waiting for its first frame — what the anchoring step composed as well as what the gesture
+   * starts — that frame at the current time, so a start frame still owed from the [anchor] is
+   * consumed. Later in a run, the rounding carried from earlier advances is kept.
+   */
+  fun paintedAtSameTime() {
+    if (framesRun < 0L) framesRun = 0L
   }
 
   /**
