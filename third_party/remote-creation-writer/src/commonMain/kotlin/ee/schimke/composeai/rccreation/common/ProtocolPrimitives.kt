@@ -230,7 +230,7 @@ public class AnimatedFloatExpression {
             sp--
           } // SQUARE_SUM
           44 -> {
-            stack[sp - 1] = if (stack[sp - 1] >= stack[sp]) 1f else 0f
+            stack[sp - 1] = if (stack[sp - 1] > stack[sp]) 1f else 0f
             sp--
           } // STEP
           45 -> {
@@ -257,11 +257,15 @@ public class AnimatedFloatExpression {
             sp -= 2
           } // LERP
           50 -> {
-            val e0 = stack[sp - 2]
-            val e1 = stack[sp - 1]
-            val x = stack[sp]
-            val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
-            stack[sp - 2] = t * t * (3f - 2f * t)
+            val value = stack[sp - 2]
+            val maximum = stack[sp - 1]
+            val minimum = stack[sp]
+            stack[sp - 2] =
+              when {
+                value < minimum -> 0f
+                value > maximum -> 1f
+                else -> ((value - minimum) / (maximum - minimum)).let { it * it * (3f - 2f * it) }
+              }
             sp -= 2
           } // SMOOTH_STEP
           51 -> {
@@ -271,13 +275,12 @@ public class AnimatedFloatExpression {
             stack[sp] = 1f / stack[sp]
           } // INV
           53 -> {
-            stack[sp] = stack[sp] - kotlin.math.floor(stack[sp])
+            stack[sp] -= stack[sp].toInt()
           } // FRACT
           54 -> {
-            val lenVal = stack[sp - 1]
-            val x = stack[sp]
-            val mod = ((x % (2f * lenVal)) + (2f * lenVal)) % (2f * lenVal)
-            stack[sp - 1] = lenVal - kotlin.math.abs(mod - lenVal)
+            val doubled = stack[sp] * 2f
+            val value = stack[sp - 1] % doubled
+            stack[sp - 1] = if (value < stack[sp]) value else doubled - value
             sp--
           } // PINGPONG
           55 -> Unit // NOP
