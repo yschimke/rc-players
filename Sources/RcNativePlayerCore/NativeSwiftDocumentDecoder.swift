@@ -827,6 +827,9 @@ enum NativeSwiftDocumentDecoder {
     func captureMacroCallBlocks() throws -> [Int: Data] {
       var blocks: [Int: Data] = [:]
       while true {
+        // A call the document never closes: AndroidX's `nestContainers` leaves a container still
+        // open at the end of the stream as it is, so the call expands with the blocks it has.
+        if input.isAtEnd, suspendedInputs.isEmpty, !rewalkingCapturedBody { return blocks }
         let opcodeOffset = input.offset
         let opcode = try input.u8("macro call operation")
         census(opcode)
@@ -2693,7 +2696,13 @@ enum NativeSwiftDocumentDecoder {
         guard let container = actionContainer() else {
           throw input.malformed("Integer action is outside a click modifier")
         }
-        guard integerExpressions[expressionID] != nil || integers[expressionID] != nil else {
+        // An id the document has not defined (yet) stays an action: AndroidX's
+        // `CoreDocument.evaluateIntExpression` looks it up when the action runs and changes
+        // nothing when there is none. Only a float constant's id is refused, as the Kotlin parity
+        // this core follows refuses it: its integer view is not an integer the action may copy.
+        if integerExpressions[expressionID] == nil, integers[expressionID] == nil,
+          floats[expressionID] != nil
+        {
           throw input.malformed("Missing integer action expression \(expressionID)")
         }
         appendAction(
@@ -2707,9 +2716,8 @@ enum NativeSwiftDocumentDecoder {
         guard let container = actionContainer() else {
           throw input.malformed("Float action is outside a click modifier")
         }
-        guard floatExpressions[expressionID] != nil else {
-          throw input.malformed("Missing float action expression \(expressionID)")
-        }
+        // AndroidX's `CoreDocument.evaluateFloatExpression` overrides the target only when the
+        // document defines the expression; the session skips an action naming one it never did.
         appendAction(
           .floatExpression(targetID: targetID, expressionID: expressionID), to: container)
       case NativeSwiftWireOpcode.valueIntegerChangeAction:  // Integer value change action

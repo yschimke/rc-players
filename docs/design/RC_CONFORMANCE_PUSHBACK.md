@@ -41,10 +41,23 @@ not valid by AndroidX's wire format:
 
 | gold | defect | evidence |
 | --- | --- | --- |
-| `path_expression_wave_oscillator`, `path_expression_polar_parametric` | `PathExpression.count` is written as the raw int `0x00000010`. AndroidX writes that field as a float word (it can be a variable reference), so it decodes as 2.2e-44, truncates to 0, and the path is empty. | Bytes after opcode `0xc1`: `id=16, flags=1, min=0.0, max=1.0, count=00 00 00 10` |
+| `path_expression_wave_oscillator`, `path_expression_polar_parametric` | `PathExpression.count` is written as the raw int `0x00000010`. AndroidX writes that field as a float word (it can be a variable reference), so it decodes as 2.2e-44 and truncates to 0. AndroidX 1.0.0-alpha26's `PathExpression.apply` then throws `path length must be > 1` during the document's data pass, so the document does not load. | Bytes after opcode `0xc1`: `id=16, flags=1, min=0.0, max=1.0, count=00 00 00 10` |
 | `expr_rpn_comprehensive_float_operators` | A `FloatExpression` of 43 words. AndroidX's reader caps an expression at 32. | AndroidX's JVM player errors with `Float expression too long`, the same message as the CMP decoder |
 | `interactivity_value_string_and_int_actions` | A `ValueStringChangeAction` whose value is text 63, which the document never defines. | Document defines only text 62 (`InitialText`) |
 | `data_id_lookup_indirection` | An `IdLookup` whose collection is id 54, which is a `TextData` rather than a list. | Bytes: `DATA_TEXT 54 "TargetString"`, then `ID_LOOKUP 55 ← 54[0]` |
+
+The native Swift player follows AndroidX 1.0.0-alpha26 on these documents rather than the
+TypeScript answers. It plays `interactivity_value_string_and_int_actions` and
+`loom_macro_parameter_remapping`, because AndroidX loads both: `CoreDocument.evaluateIntExpression`
+and `evaluateFloatExpression` change nothing for an expression the document never defined, and
+`nestContainers` leaves the last `MacroCall`, which the document never closes, open at the end of the
+stream. It refuses `path_expression_wave_oscillator` and `path_expression_polar_parametric` for the
+reason in the table above. It also refuses `canvas_draw_bitmap_and_offscreen`, whose `DrawToBitmap`,
+`DrawBitmap` and `DrawBitmapInt` all name bitmap 1, which the document never defines.
+`AndroidPaintContext.drawToBitmap` in alpha26's `remote-player-core` calls `Objects.requireNonNull` on
+that bitmap, so AndroidX's player fails at the first paint. The CMP player plays these three
+documents leniently instead (an empty path, and a redirect that keeps drawing on the canvas already in
+use), and it and the GPUI player pass the golds. They stay failing on the native lane on purpose.
 
 **Ask:** regenerate these through AndroidX's generator (`ConformanceGoldGeneratorTest`), as with the
 rest of the corpus, or mark them as TypeScript-sourced so that runners can score them separately.
