@@ -5114,16 +5114,15 @@ impl DocBuilder {
         // Hoist pure state operations from root/content scopes into document-level eval_ops
         // (matching RcPlayerState.applyLayoutContentStateOperations!). When inside a conditional,
         // route into the caller's `eval_out` so the enclosing conditional guards execution.
-        let hoist_target = if parent_cond_uid.is_some() {
-            eval_out
-        } else {
-            &mut self.eval_ops
-        };
         if matches!(
             node.kind,
             RcNodeKind::Root | RcNodeKind::Content | RcNodeKind::Canvas | RcNodeKind::CanvasContent
         ) {
-            hoist_target.extend(local_eval);
+            if parent_cond_uid.is_some() {
+                eval_out.extend(local_eval);
+            } else {
+                self.eval_ops.extend(local_eval);
+            }
         } else {
             let mut cur_theme = inherited_theme;
             let mut emitted_theme_guard = false;
@@ -5132,31 +5131,31 @@ impl DocBuilder {
                     RcEvalOp::Theme(t) => cur_theme = t,
                     RcEvalOp::PropertyBundleLookup { .. } => {
                         if cur_theme != -1 {
-                            hoist_target.push(RcEvalOp::Theme(cur_theme));
+                            eval_out.push(RcEvalOp::Theme(cur_theme));
                             emitted_theme_guard = true;
                         } else if emitted_theme_guard {
-                            hoist_target.push(RcEvalOp::Theme(-1));
+                            eval_out.push(RcEvalOp::Theme(-1));
                             emitted_theme_guard = false;
                         }
-                        hoist_target.push(ev);
+                        eval_out.push(ev);
                     }
                     RcEvalOp::Conditional { ref body, .. }
                         if eval_ops_contain_property_lookup(body) =>
                     {
                         if cur_theme != -1 {
-                            hoist_target.push(RcEvalOp::Theme(cur_theme));
+                            eval_out.push(RcEvalOp::Theme(cur_theme));
                             emitted_theme_guard = true;
                         } else if emitted_theme_guard {
-                            hoist_target.push(RcEvalOp::Theme(-1));
+                            eval_out.push(RcEvalOp::Theme(-1));
                             emitted_theme_guard = false;
                         }
-                        hoist_target.push(ev);
+                        eval_out.push(ev);
                     }
                     _ => {}
                 }
             }
             if emitted_theme_guard {
-                hoist_target.push(RcEvalOp::Theme(-1));
+                eval_out.push(RcEvalOp::Theme(-1));
             }
         }
         node.draw_commands.extend(local_draws);
