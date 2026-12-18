@@ -8,13 +8,13 @@
     "width": 300,
     "height": 300
   },
-  "document_base64": "AASMAAEAAAABAAAAAAAAAAIABQAEAAABLAAGAAQAAAEslgAAAAAAAAABAAAAoO4AAAAAAAAAoQDWXQAAAB4AAAAAAAAAAQAAAAEAAQABQUgAAK7l8wFBIAAAQ0gAANZQAAAAoEMWAAA=",
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAQABQAEAAABLAAGAAQAAAEsDAkAKgAAACZ3aXJlX2NvbXBvbmVudF92YWx1ZV9hbmRfY3VzdG9tX2xheW91dAAOAAQAAAIByP////7K/////f////8AAAABAAAABBAAAAAAQ0gAAEMAAAAAQvAAAOXzAUEgAABDSAAAru4AAAAAACAAKgDFACAAKkDAAADGACAAKkAAAABDFgAA1sn////8lgAAAAD////8AAAAKtbW1lAAAAArQxYAAA==",
   "timeline": [
     {
       "id": "initial",
       "kind": "paint",
       "frames": 2,
-      "measure": false
+      "measure": true
     }
   ],
   "checks": [
@@ -26,18 +26,25 @@
       "expect": [
         "ComponentValue",
         "LayoutComputeOperation",
-        "Custom",
-        "DrawContentModifier",
-        "RippleModifier",
-        "DimensionConstraintsModifier"
+        "DrawContentOperation",
+        "RippleModifierOperation",
+        "DimensionConstraintsModifierOperation"
       ]
     },
     {
       "id": "val_check",
       "at": "initial",
       "probe": "float",
-      "target": 160,
+      "target": 43,
       "expect": 150
+    },
+    {
+      "id": "component_width",
+      "at": "initial",
+      "probe": "float",
+      "target": 42,
+      "expect": 200,
+      "tolerance": 0.5
     }
   ]
 }

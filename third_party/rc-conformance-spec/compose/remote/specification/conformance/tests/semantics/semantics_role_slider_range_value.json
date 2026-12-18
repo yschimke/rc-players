@@ -9,6 +9,6 @@
   "operations": [
     "RootContentDescription",
     "RootContentBehavior",
-    "AccessibilitySemantics"
+    "CoreSemantics"
   ]
 }

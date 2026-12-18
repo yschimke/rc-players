@@ -8,13 +8,13 @@
     "width": 300,
     "height": 300
   },
-  "document_base64": "AASMAAEAAAABAAAAAAAAAAIABQAEAAABLAAGAAQAAAEsZgAAAD4AAAALSW5pdGlhbFRleHTs1QAAAD4AAAA/2gAAAAAAAABAAAAAAAAAAEHW",
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAQABQAEAAABLAAGAAQAAAEsDAkALgAAACppbnRlcmFjdGl2aXR5X3ZhbHVlX3N0cmluZ19hbmRfaW50X2FjdGlvbnMADgAEAAACAWYAAAAqAAAAC0luaXRpYWxUZXh0ZgAAACsAAAALVXBkYXRlZFRleHSJAAAALAAAAAQAAAAIaW50X2Rlc3SMAAAALAAAAAGQAAAALQAAAAUAAAADAAAALAAAACkAAQAByP////7K/////f////8AAAABAAAABBAAAAAAQ0gAAEMAAAAAQ0gAADvVAAAAKgAAACvaAAAAAQAAACwAAAABAAAALdbJ/////NbW1uzVAAAAKgAAACvaAAAAAQAAACwAAAABAAAALdY=",
   "timeline": [
     {
       "id": "initial",
       "kind": "paint",
       "frames": 2,
-      "measure": false
+      "measure": true
     }
   ],
   "checks": [
@@ -25,16 +25,23 @@
       "channel": "present",
       "expect": [
         "RunActionOperation",
-        "ValueStringChangeAction",
-        "ValueIntegerExpressionChangeAction"
+        "ValueStringChangeActionOperation",
+        "ValueIntegerExpressionChangeActionOperation"
       ]
     },
     {
       "id": "txt_check",
       "at": "initial",
       "probe": "text",
-      "target": 62,
-      "expect": "InitialText"
+      "target": 42,
+      "expect": "UpdatedText"
+    },
+    {
+      "id": "int_check",
+      "at": "initial",
+      "probe": "int",
+      "target": 44,
+      "expect": 83
     }
   ]
 }

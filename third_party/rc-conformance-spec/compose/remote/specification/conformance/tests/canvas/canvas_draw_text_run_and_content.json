@@ -9,6 +9,6 @@
   "operations": [
     "DrawText",
     "DrawContent",
-    "CanvasOperationsOp"
+    "CanvasOperations"
   ]
 }

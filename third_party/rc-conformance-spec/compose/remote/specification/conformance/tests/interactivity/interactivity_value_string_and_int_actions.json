@@ -8,7 +8,7 @@
   },
   "operations": [
     "RunActionOperation",
-    "ValueStringChangeAction",
-    "ValueIntegerExpressionChangeAction"
+    "ValueStringChangeActionOperation",
+    "ValueIntegerExpressionChangeActionOperation"
   ]
 }

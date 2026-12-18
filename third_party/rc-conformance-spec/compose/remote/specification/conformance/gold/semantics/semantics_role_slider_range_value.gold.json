@@ -26,7 +26,7 @@
       "expect": [
         "RootContentDescription",
         "RootContentBehavior",
-        "AccessibilitySemantics"
+        "CoreSemantics"
       ]
     },
     {

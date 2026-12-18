@@ -8,13 +8,13 @@
     "width": 300,
     "height": 300
   },
-  "document_base64": "AASMAAEAAAABAAAAAAAAAAIABQAEAAABLAAGAAQAAAEsUAAAAD1BIAAA294AAAA9QcgAANbc1uHW",
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAQABQAEAAABLAAGAAQAAAEsDAkAJgAAACJpbnRlcmFjdGl2aXR5X3RvdWNoX2Rvd25fdXBfY2FuY2VsAA4ABAAAAgGJAAAAKgAAAAEAAAALdG91Y2hfdmFsdWVQAAAAKkEgAADI/////sr////9/////wAAAAEAAAAEEAAAAABDSAAAQwAAAABDSAAA294AAAAqQcgAANbc3gAAACpCSAAA1uHeAAAAKkKWAADWyf////zW1tY=",
   "timeline": [
     {
       "id": "initial",
       "kind": "paint",
       "frames": 2,
-      "measure": false
+      "measure": true
     }
   ],
   "checks": [
@@ -24,17 +24,17 @@
       "probe": "ops",
       "channel": "present",
       "expect": [
-        "TouchDownModifier",
-        "TouchUpModifier",
-        "TouchCancelModifier",
-        "ValueFloatChangeAction"
+        "TouchDownModifierOperation",
+        "TouchUpModifierOperation",
+        "TouchCancelModifierOperation",
+        "ValueFloatChangeActionOperation"
       ]
     },
     {
       "id": "val_check",
       "at": "initial",
       "probe": "float",
-      "target": 61,
+      "target": 42,
       "expect": 10
     }
   ]

@@ -8,13 +8,13 @@
     "width": 300,
     "height": 300
   },
-  "document_base64": "AASMAAEAAAABAAAAAAAAAAIABQAEAAABLAAGAAQAAAEsZgAAAAEAAAANU3R5bGVkSGVhZGluZ/IAEgEAAAAKAgAAAAAD/////wQAAAAABUGQAAAGAAAAAAdELwAACAAAAAAJAAAAAQoAAAAACwAAAAIMPwAAAA1AAAAADj+ZmZoPAAAAABAAAAAAEgETANAAAAAUAAAAAAAAAAH/////QZAAAAAAAAAAAAK8AAAAAAAAAAEAAAAAAAAAAtZQAAAAj0GQAAA=",
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAQABQAEAAABLAAGAAQAAAEsDAkAHgAAABp0ZXh0X3N0eWxlX2FuZF9sYXlvdXRfdGV4dAAOAAQAAAIBZgAAACoAAAANU3R5bGVkSGVhZGluZ/IAEAEAAAArA/////8FQZAAAAYAAAAAB0QvAAAJAAAAAQoAAAAACwAAAAIMPwAAAA1AAAAADj+ZmZoPAAAAABAAAAAAEgETABj/////yP////7Q/////f////8AAAAq/////0GQAAAAAAAARC8AAP////8AAAABAAAAAAAAAALJ/////NbW1lAAAAAsQZAAAA==",
   "timeline": [
     {
       "id": "initial",
       "kind": "paint",
       "frames": 2,
-      "measure": false
+      "measure": true
     }
   ],
   "checks": [
@@ -32,7 +32,7 @@
       "id": "val_check",
       "at": "initial",
       "probe": "float",
-      "target": 143,
+      "target": 44,
       "expect": 18
     }
   ]

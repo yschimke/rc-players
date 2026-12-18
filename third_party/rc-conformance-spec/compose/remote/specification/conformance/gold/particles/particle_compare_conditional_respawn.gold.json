@@ -8,7 +8,7 @@
     "width": 300,
     "height": 300
   },
-  "document_base64": "AASMAAEAAAABAAAAAAAAAAIABQAEAAABLAAGAAQAAAEswgAAAAEAAAAAAABCyAAAAAAAAT+AAAAAAAABAAAAAUAAAAAAAAABAAAAAUBAAADWUAAAAFpDQgAA",
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAQABQAEAAABLAAGAAQAAAEsDAkAKAAAACRwYXJ0aWNsZV9jb21wYXJlX2NvbmRpdGlvbmFsX3Jlc3Bhd24ADgAEAAACAaEAAAAqAAAAZAAAAAEAAAArAAAAAT+AAADCAAAAKgAAAAAAAELIAAAAAAABP4AAAAAAAAEAAAABQAAAAAAAAAEAAAABQEAAANZQAAAALENCAAA=",
   "timeline": [
     {
       "id": "initial",
@@ -24,14 +24,15 @@
       "probe": "ops",
       "channel": "present",
       "expect": [
-        "ParticlesCompareOp"
+        "ParticlesCreate",
+        "ParticlesCompare"
       ]
     },
     {
       "id": "val_check",
       "at": "initial",
       "probe": "float",
-      "target": 90,
+      "target": 44,
       "expect": 194
     }
   ]

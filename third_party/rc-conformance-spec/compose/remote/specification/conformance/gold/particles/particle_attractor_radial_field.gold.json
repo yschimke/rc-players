@@ -8,7 +8,7 @@
     "width": 300,
     "height": 300
   },
-  "document_base64": "AASMAAEAAAABAAAAAAAAAAIABQAEAAABLAAGAAQAAAEsUAAAAFtBHPXDwgAAAAIAAcJIAABCSAAAAAAAAQAAAAAAAAAAAAAAANY=",
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAQABQAEAAABLAAGAAQAAAEsDAkAIwAAAB9wYXJ0aWNsZV9hdHRyYWN0b3JfcmFkaWFsX2ZpZWxkAA4ABAAAAgFQAAAAKkEc9cOhAAAAKwAAADIAAAABAAAALAAAAAEAAAAAwgAAACsAAcJIAABCSAAAAAAAAQAAAAAAAAABAAAAAf+AACoAAAAA1g==",
   "timeline": [
     {
       "id": "initial",
@@ -24,14 +24,15 @@
       "probe": "ops",
       "channel": "present",
       "expect": [
-        "ParticlesCompareOp"
+        "ParticlesCreate",
+        "ParticlesCompare"
       ]
     },
     {
       "id": "val_check",
       "at": "initial",
       "probe": "float",
-      "target": 91,
+      "target": 42,
       "expect": 9.81,
       "tolerance": 0.01
     }

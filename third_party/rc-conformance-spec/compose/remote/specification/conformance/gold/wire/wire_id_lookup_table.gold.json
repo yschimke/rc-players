@@ -8,7 +8,7 @@
     "width": 300,
     "height": 300
   },
-  "document_base64": "AASMAAEAAAABAAAAAAAAAAIABQAEAAABLAAGAAQAAAEsZgAAAAoAAAAOVGFibGVFbnRyeVplcm/AAAAACwAAAAoAAAAAUAAAAJxDQAAA",
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAQABQAEAAABLAAGAAQAAAEsDAkAGAAAABR3aXJlX2lkX2xvb2t1cF90YWJsZQAOAAQAAAIBZgAAACoAAAAOVGFibGVFbnRyeVplcm+SACAAKgAAAAEAAAAqwAAAACsAIAAqAAAAAFAAAAAsQ0AAAA==",
   "timeline": [
     {
       "id": "initial",
@@ -28,10 +28,17 @@
       ]
     },
     {
+      "id": "txt_check",
+      "at": "initial",
+      "probe": "text",
+      "target": 42,
+      "expect": "TableEntryZero"
+    },
+    {
       "id": "val_check",
       "at": "initial",
       "probe": "float",
-      "target": 156,
+      "target": 44,
       "expect": 192
     }
   ]

@@ -8,7 +8,7 @@
     "width": 300,
     "height": 300
   },
-  "document_base64": "AASMAAEAAAABAAAAAAAAAAIABQAEAAABLAAGAAQAAAEsZgAAADYAAAAMVGFyZ2V0U3RyaW5nwAAAADcAAAA2AAAAAA==",
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAQABQAEAAABLAAGAAQAAAEsDAkAHgAAABpkYXRhX2lkX2xvb2t1cF9pbmRpcmVjdGlvbgAOAAQAAAIBZgAAACoAAAAMVGFyZ2V0U3RyaW5nkgAgACoAAAABAAAAKsAAAAArACAAKgAAAAA=",
   "timeline": [
     {
       "id": "initial",
@@ -31,7 +31,7 @@
       "id": "txt_check",
       "at": "initial",
       "probe": "text",
-      "target": 54,
+      "target": 42,
       "expect": "TargetString"
     }
   ]

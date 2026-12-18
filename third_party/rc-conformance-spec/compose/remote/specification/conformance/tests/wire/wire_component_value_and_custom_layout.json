@@ -9,9 +9,8 @@
   "operations": [
     "ComponentValue",
     "LayoutComputeOperation",
-    "Custom",
-    "DrawContentModifier",
-    "RippleModifier",
-    "DimensionConstraintsModifier"
+    "DrawContentOperation",
+    "RippleModifierOperation",
+    "DimensionConstraintsModifierOperation"
   ]
 }

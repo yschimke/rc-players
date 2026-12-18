@@ -8,7 +8,7 @@
     "width": 300,
     "height": 300
   },
-  "document_base64": "AASMAAEAAAABAAAAAAAAAAIABQAEAAABLAAGAAQAAAEsUAAAAEdCsAAA9gAAAAEAAAABAAAARwAAAAAqAAAAAAAAAABCSAAAQkgAANb3AAAAAQAAAAEAAABH",
+  "document_base64": "AASMAAEAAAABAAAAAAAAAAQABQAEAAABLAAGAAQAAAEsDAkAIgAAAB5sb29tX21hY3JvX3BhcmFtZXRlcl9yZW1hcHBpbmcADgAEAAACAVAAAAAqQrAAAGYAAAAsAAAABHJlY3T2AAAALAAAAAEAAAArAAAAESoAAAAAAAAAAP+AACv/gAAr1vcAAAAsAAAAAQAAACrW",
   "timeline": [
     {
       "id": "initial",
@@ -22,7 +22,7 @@
       "id": "val_check",
       "at": "initial",
       "probe": "float",
-      "target": 71,
+      "target": 42,
       "expect": 88
     }
   ]

@@ -7,9 +7,9 @@
     "height": 300
   },
   "operations": [
-    "TouchDownModifier",
-    "TouchUpModifier",
-    "TouchCancelModifier",
-    "ValueFloatChangeAction"
+    "TouchDownModifierOperation",
+    "TouchUpModifierOperation",
+    "TouchCancelModifierOperation",
+    "ValueFloatChangeActionOperation"
   ]
 }
