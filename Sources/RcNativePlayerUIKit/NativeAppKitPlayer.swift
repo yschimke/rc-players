@@ -3437,7 +3437,13 @@ private final class NativeMacComponentView: NSView, NSGestureRecognizerDelegate,
         let lineHeight = label.font.map { $0.ascender - $0.descender + $0.leading } ?? 0
         let keepsEveryLine =
           node.text?.autosize != nil && lineHeight > 0 && measured > lineHeight * 1.5
-        let height = keepsEveryLine ? measured : min(measured, content.height)
+        // The field grows only by TextKit's rounding of the lines that fit the box, never to lines
+        // past them: a block clipped to `maxLines` would otherwise paint its overflow below the box.
+        let fittingLines = keepsEveryLine ? max(floor(content.height / lineHeight + 0.001), 1) : 0
+        let height =
+          keepsEveryLine
+          ? min(measured, max(content.height, fittingLines * ceil(lineHeight)))
+          : min(measured, content.height)
         if let marquee = node.marquee {
           // A marquee measures its content unbounded along x and slides it under the component's
           // clip, by the distance the content and its spacing overrun the box
