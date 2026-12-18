@@ -69,6 +69,52 @@ enum NativeSwiftDocumentDecoder {
   static func decode(
     _ data: Data, spans: inout [NativeSwiftOperationSpan], toleratingRootlessData: Bool = false
   ) throws -> ParsedDocument {
+    // A `MacroDefine` whose body is written as a length and bytes comes in two forms. AndroidX's
+    // writer closes it with a ContainerEnd the length leaves out (`endPatternDefine`); a document
+    // built in memory and encoded op by op (`MacroDefineCodec`) does not, so the end after it may
+    // be the enclosing container's. As the Kotlin linker's `dropMacroBodyTerminators` does, the
+    // ends are taken as the definitions' own only when that leaves the document balanced.
+    var definitionEnds = MacroDefinitionEnds(consumes: true)
+    var firstSpans: [NativeSwiftOperationSpan] = []
+    let first: Result<ParsedDocument, Error>
+    do {
+      first = .success(
+        try decodePass(
+          data, spans: &firstSpans, toleratingRootlessData: toleratingRootlessData,
+          definitionEnds: &definitionEnds))
+    } catch {
+      first = .failure(error)
+    }
+    if definitionEnds.consumed == 0 || (definitionEnds.balanced && (try? first.get()) != nil) {
+      spans = firstSpans
+      return try first.get()
+    }
+    var asEncoded = MacroDefinitionEnds(consumes: false)
+    var encodedSpans: [NativeSwiftOperationSpan] = []
+    if let document = try? decodePass(
+      data, spans: &encodedSpans, toleratingRootlessData: toleratingRootlessData,
+      definitionEnds: &asEncoded)
+    {
+      spans = encodedSpans
+      return document
+    }
+    spans = firstSpans
+    return try first.get()
+  }
+
+  /// Whether a decoding pass takes the ContainerEnd after a length-prefixed `MacroDefine` as the
+  /// definition's own, how many it took, and whether the document balanced with them taken.
+  private struct MacroDefinitionEnds {
+    let consumes: Bool
+    var consumed = 0
+    /// Every container closed by its own end, with no end left over.
+    var balanced = true
+  }
+
+  private static func decodePass(
+    _ data: Data, spans: inout [NativeSwiftOperationSpan], toleratingRootlessData: Bool,
+    definitionEnds: inout MacroDefinitionEnds
+  ) throws -> ParsedDocument {
     var input = WireReader(data)
     guard try input.u8("header opcode") == NativeSwiftWireOpcode.header else {
       throw input.malformed("Document must begin with a header")
@@ -1242,7 +1288,10 @@ enum NativeSwiftDocumentDecoder {
           body = try input.rawData("macro body", length: bodySize)
           // `PatternDefine` is a container: AndroidX's `endPatternDefine` writes the body's length
           // into the header and then a ContainerEnd after the body, which the length leaves out.
-          if input.consumeByte(ifEqualTo: NativeSwiftWireOpcode.containerEnd) {
+          if definitionEnds.consumes,
+            input.consumeByte(ifEqualTo: NativeSwiftWireOpcode.containerEnd)
+          {
+            definitionEnds.consumed += 1
             census(NativeSwiftWireOpcode.containerEnd)
           }
         }
@@ -2769,7 +2818,10 @@ enum NativeSwiftDocumentDecoder {
           modifierContainers.removeLast()
         } else {
           // Modern AndroidX documents carry a final document-level terminator after the root.
-          if stack.isEmpty, input.isAtEnd { break }
+          if stack.isEmpty, input.isAtEnd {
+            definitionEnds.balanced = false
+            break
+          }
           guard !stack.isEmpty else { throw input.malformed("Unmatched container end") }
           stack.removeLast()
         }
@@ -3192,6 +3244,7 @@ enum NativeSwiftDocumentDecoder {
     guard impulseScopes.isEmpty else { throw input.malformed("Unclosed impulse") }
     guard functionScope == nil else { throw input.malformed("Unclosed FloatFunctionDefine") }
     guard stack.isEmpty else { throw input.malformed("Unclosed layout container") }
+    if !modifierContainers.isEmpty { definitionEnds.balanced = false }
     // A *data-only* document declares expressions, colours and text with nothing to draw, so it
     // carries no root component at all. A renderer handed one has been given something it cannot
     // paint and refusing it is right — but a conformance run still has to answer the scalar probes

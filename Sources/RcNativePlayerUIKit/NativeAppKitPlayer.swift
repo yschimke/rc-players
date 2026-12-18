@@ -655,13 +655,6 @@ public final class NativeAppKitWindowController: NSObject, NSWindowDelegate {
       player.layoutSubtreeIfNeeded()
     }
     replay.finish(at: timeSeconds, session: session)
-    // The reference harness paints a `paint` step's frames at one instant, and AndroidX's
-    // `RunActionOperation` runs its actions on each of those paints; the frame above was the first.
-    if paints > 1 {
-      for _ in 1..<paints { try session.repaint(timeSeconds: timeSeconds) }
-      try player.refresh(timeSeconds: timeSeconds, wallClock: wallClock)
-      player.layoutSubtreeIfNeeded()
-    }
     if player.frame.size != captureSize {
       window.setContentSize(captureSize)
       player.frame = NSRect(origin: .zero, size: captureSize)
@@ -669,6 +662,15 @@ public final class NativeAppKitWindowController: NSObject, NSWindowDelegate {
     if !steps.isEmpty {
       // Re-resolve after the gestures and lay out again: a gesture changes the document's state, and
       // the frame a check is bound to has to show the result rather than the state it started in.
+      try player.refresh(timeSeconds: timeSeconds, wallClock: wallClock)
+      player.layoutSubtreeIfNeeded()
+    }
+    // The reference harness paints a `paint` step's frames at one instant, and AndroidX's
+    // `RunActionOperation` runs its actions on each of those paints. The view has painted the
+    // instant once by here: at the first snapshot when nothing was driven, else at the refresh
+    // after the gestures. Each further paint runs them again.
+    if paints > 1 {
+      for _ in 1..<paints { try session.repaint(timeSeconds: timeSeconds) }
       try player.refresh(timeSeconds: timeSeconds, wallClock: wallClock)
       player.layoutSubtreeIfNeeded()
     }

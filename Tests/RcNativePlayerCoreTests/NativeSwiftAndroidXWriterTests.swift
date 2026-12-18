@@ -79,3 +79,65 @@ import Testing
     #expect(try session.probeValues(timeSeconds: 0).integers[44] == 83)
   }
 }
+
+/// A length-prefixed definition written op by op (`MacroDefineCodec`) has no end of its own, so
+/// the end after it can be its container's; the decoder takes the ends as the definitions' only
+/// when that balances the document, as the Kotlin linker's `dropMacroBodyTerminators` does
+/// (`RcDocumentLinkerTest.aDefinitionWrittenWithItsBodyLengthIsClosedByItsOwnEnd`).
+@Suite struct NativeSwiftMacroDefinitionEndTests {
+  private typealias Op = NativeSwiftWireOpcode
+
+  private enum Part {
+    case root
+    case canvas(Int)
+    case define(end: Bool)
+    case call(Int)
+    case end
+  }
+
+  private static func document(_ parts: [Part]) -> Data {
+    let document = Writer()
+    document.header(width: 100, height: 100)
+    document.u8(Op.dataFloat).int(200).float(10)
+    document.u8(Op.dataFloat).int(201).float(20)
+    let size = Writer.nanReference(100)
+    for part in parts {
+      switch part {
+      case .root: document.u8(Op.layoutRoot).int(1)
+      case .canvas(let id): document.u8(Op.layoutCanvas).int(id).int(-1)
+      case .define(let end):
+        document.u8(Op.macroDefine).int(9).int(1).int(100).int(17)
+        document.u8(Op.drawRect).float(0).float(0).int(size).int(size)
+        if end { document.u8(Op.containerEnd) }
+      case .call(let argument):
+        document.u8(Op.macroCall).int(9).int(1).int(argument).u8(Op.containerEnd)
+      case .end: document.u8(Op.containerEnd)
+      }
+    }
+    return document.data
+  }
+
+  /// Each canvas's rectangle sizes, in document order.
+  private static func rects(_ parts: [Part]) throws -> [[Float]] {
+    let snapshot = try NativeSwiftDocumentSession.open(data: document(parts)).snapshot()
+    return snapshot.root.children.map { canvas in
+      canvas.commands.filter { $0.kind == NativeSwiftDrawKind.rect }.map { $0.values[2] }
+    }
+  }
+
+  @Test func bothWireFormsOfADefinitionExpandAlike() throws {
+    let calls: [Part] = [.call(200), .call(201)]
+    let asWritten = try Self.rects([.root, .canvas(2), .define(end: true)] + calls + [.end, .end])
+    let inMemory = try Self.rects([.root, .canvas(2), .define(end: false)] + calls + [.end, .end])
+    #expect(asWritten == [[10, 20]])
+    #expect(inMemory == asWritten)
+  }
+
+  /// A definition that is the last thing in its container is not mistaken for one with an end.
+  @Test func aDefinitionLastInItsContainerLeavesTheContainersEnd() throws {
+    let parts: [Part] = [
+      .root, .canvas(2), .define(end: false), .end, .canvas(3), .call(200), .end, .end,
+    ]
+    #expect(try Self.rects(parts) == [[], [10]])
+  }
+}
