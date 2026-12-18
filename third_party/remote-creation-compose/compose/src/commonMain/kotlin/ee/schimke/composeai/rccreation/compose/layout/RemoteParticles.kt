@@ -30,6 +30,8 @@ import ee.schimke.composeai.rccreation.compose.capture.writer
 import ee.schimke.composeai.rccreation.compose.state.MeshExpressionLowering
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.RemoteFloat
+import ee.schimke.composeai.rccreation.compose.state.RemoteStateCacheKey
+import ee.schimke.composeai.rccreation.compose.state.cacheKey
 import ee.schimke.composeai.rccreation.compose.state.rand
 
 /**
@@ -169,6 +171,7 @@ public fun RemoteCanvas.particlesLoop(
         "${update.size} updates for ${system.variableHandles.size} particle variables"
     }
     val childSpan = buffer.recordInChildSpan(body)
+    childSpan.boundKeys = system.boundKeys()
     val state = creationState
     buffer.recordRenderingOp(
         CanvasOp.Draw { _ ->
@@ -208,6 +211,7 @@ public fun RemoteCanvas.particlesComparison(
         "${then.size} results for ${system.variableHandles.size} particle variables"
     }
     val childSpan = buffer.recordInChildSpan(body)
+    childSpan.boundKeys = system.boundKeys()
     val state = creationState
     buffer.recordRenderingOp(
         CanvasOp.Draw { _ ->
@@ -311,6 +315,13 @@ public fun RemoteDrawScope.impulse(
 ) {
     remoteCanvas.impulse(duration, start, content)
 }
+
+/**
+ * The variables' cache keys: what a body binds to each particle, so the capture keeps expressions
+ * that read them in the body (`CanvasOperationBuffer.Span.boundKeys`).
+ */
+private fun RemoteParticleSystem.boundKeys(): Set<RemoteStateCacheKey> =
+    variableHandles.mapTo(HashSet()) { it.cacheKey }
 
 private fun RemoteParticleSystem.variableIds(state: RemoteComposeCaptureState): Set<Int> =
     variableHandles.mapTo(mutableSetOf()) { state.getId(it) }

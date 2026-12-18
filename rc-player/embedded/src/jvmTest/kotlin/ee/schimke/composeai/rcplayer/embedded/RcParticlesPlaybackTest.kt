@@ -24,6 +24,7 @@ import ee.schimke.composeai.rccreation.compose.layout.RemoteOffset
 import ee.schimke.composeai.rccreation.compose.layout.RemoteSize
 import ee.schimke.composeai.rccreation.compose.layout.createParticles
 import ee.schimke.composeai.rccreation.compose.layout.impulse
+import ee.schimke.composeai.rccreation.compose.layout.particlesComparison
 import ee.schimke.composeai.rccreation.compose.layout.particlesLoop
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
 import ee.schimke.composeai.rccreation.compose.modifier.fillMaxSize
@@ -86,6 +87,35 @@ class RcParticlesPlaybackTest {
     for (i in 0 until 4) assertColor(Color.Red, pixels[10 + 20 * i, 10], "particle $i")
     for (i in 0 until 4) assertColor(Color.Transparent, pixels[20 + 20 * i, 10], "gap $i")
     assertColor(Color.Transparent, pixels[90, 10], "no fifth particle")
+  }
+
+  /**
+   * An expression two particle bodies share reads the particle each draws: it is worked out in each
+   * body, not hoisted ahead of them where no particle is bound.
+   */
+  @Test
+  fun anExpressionTwoParticleBodiesShareIsWorkedOutInEach() = run {
+    val bytes =
+      captureCanvas(100, 60) {
+        val dots = createParticles(4) { listOf(index * 10f) }
+        val x = dots[0] * 2f + 10f
+        particlesLoop(dots) { drawCircle(red, 4f.rf, RemoteOffset(x, 10f.rf)) }
+        particlesLoop(dots) { drawCircle(red, 4f.rf, RemoteOffset(x, 30f.rf)) }
+        particlesComparison(dots, condition = 1f.rf, then = dots.variables) {
+          drawCircle(red, 4f.rf, RemoteOffset(x, 50f.rf))
+        }
+      }
+    mainClock.autoAdvance = false
+    setContent { RcComposePlayer(RcDocumentCodec.decode(bytes), Modifier.fillMaxSize()) }
+    repeat(3) {
+      mainClock.advanceTimeByFrame()
+      waitForIdle()
+    }
+    val pixels = onRoot().captureToImage().toPixelMap()
+    for (y in listOf(10, 30, 50)) {
+      for (i in 0 until 4) assertColor(Color.Red, pixels[10 + 20 * i, y], "particle $i at $y")
+      for (i in 0 until 4) assertColor(Color.Transparent, pixels[20 + 20 * i, y], "gap $i at $y")
+    }
   }
 
   /**
