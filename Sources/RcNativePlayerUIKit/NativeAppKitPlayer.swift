@@ -3430,8 +3430,11 @@ private final class NativeMacComponentView: NSView, NSGestureRecognizerDelegate,
           node.text.map { Self.measuredText(label, text: $0, maxWidth: content.width).height }
           ?? label.intrinsicContentSize.height
         // An autosized block is sized with unrounded line heights (`autosizeBlockSize`) and TextKit
-        // rounds each line up, so clamping the field to the box would drop its last line.
-        let height = node.text?.autosize != nil ? measured : min(measured, content.height)
+        // rounds each line up, so clamping a block of several lines to the box would drop its last
+        // line. One line is never dropped, and growing its field would move it down.
+        let lineHeight = label.font.map { ceil($0.ascender - $0.descender + $0.leading) } ?? 0
+        let keepsEveryLine = node.text?.autosize != nil && lineHeight > 0 && measured > lineHeight
+        let height = keepsEveryLine ? measured : min(measured, content.height)
         if let marquee = node.marquee {
           // A marquee measures its content unbounded along x and slides it under the component's
           // clip, by the distance the content and its spacing overrun the box
