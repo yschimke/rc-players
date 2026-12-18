@@ -1034,8 +1034,9 @@ public struct NativeSwiftPathGlyph: Sendable, Equatable {
 ///
 /// AndroidX `DrawTextOnPath.paint` calls `Canvas.drawTextOnPath(text, path, hOffset, vOffset)`.
 /// Android's renderer (`SkiaCanvas::drawLayoutOnPath`) measures the path's first contour and moves
-/// each glyph rigidly: its origin to the point `hOffset` plus the glyph's own x along the contour,
-/// rotated onto the tangent there, then `vOffset` along the normal. Hosts typeset and draw; the
+/// each glyph rigidly: it samples the contour at the glyph's centre, `hOffset` plus the glyph's x
+/// plus half its advance, turns the glyph onto the tangent there, and sets its origin half an
+/// advance back along that tangent and `vOffset` along the normal. Hosts typeset and draw; the
 /// places are decided here.
 public struct NativeSwiftTextOnPath: Sendable {
   private let measure: NativeSwiftPathMeasure
@@ -1059,21 +1060,27 @@ public struct NativeSwiftTextOnPath: Sendable {
     self.verticalOffset = verticalOffset
   }
 
-  /// Places glyphs whose origins sit at `lineOffsets` along their typeset line. A glyph past
-  /// either end of the path stays at that end, as `SkPathMeasure::getPosTan` clamps the distance;
-  /// a path with no length places nothing, and the reference draws nothing on it.
+  /// Places glyphs whose origins sit at `lineOffsets` along their typeset line and which are
+  /// `advances` wide, as `SkiaCanvas::drawLayoutOnPath` places them: sampled at the glyph's centre
+  /// (`SkPathMeasure::getPosTan` clamps that distance to the contour), with the origin half an
+  /// advance back along the tangent. Where the path cannot be sampled at all (it has no length),
+  /// the reference keeps the glyph unrotated at the distance, and so does this.
   ///
-  /// - Parameter lineOffsets: Each glyph's x on its line, in visual order.
-  public func glyphs(lineOffsets: [Float]) -> [NativeSwiftPathGlyph] {
-    guard measure.length > 0 else { return [] }
-    return lineOffsets.compactMap { offset in
-      guard
-        let place = measure.positionAndTangent(atDistance: horizontalOffset + offset)
-      else { return nil }
-      // The tangent's normal, a quarter turn clockwise in y-down coordinates, carries vOffset.
+  /// - Parameters:
+  ///   - lineOffsets: Each glyph's x on its line, in visual order.
+  ///   - advances: Each glyph's advance, in the same order.
+  public func glyphs(lineOffsets: [Float], advances: [Float]) -> [NativeSwiftPathGlyph] {
+    zip(lineOffsets, advances).map { offset, advance in
+      let halfWidth = advance / 2
+      let distance = horizontalOffset + offset + halfWidth
+      // `getPosTan` failing leaves pos (distance, vOffset) and tangent (1, 0), which the
+      // reference then transforms like any other sample.
+      let place =
+        measure.positionAndTangent(atDistance: distance)
+        ?? (x: distance, y: verticalOffset, cosine: 1, sine: 0)
       return NativeSwiftPathGlyph(
-        x: place.x - place.sine * verticalOffset,
-        y: place.y + place.cosine * verticalOffset,
+        x: place.x - verticalOffset * place.sine - halfWidth * place.cosine,
+        y: place.y + verticalOffset * place.cosine - halfWidth * place.sine,
         rotationRadians: atan2(place.sine, place.cosine))
     }
   }

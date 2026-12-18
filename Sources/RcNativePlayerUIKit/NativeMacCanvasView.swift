@@ -361,7 +361,8 @@ final class NativeMacCanvasView: NSView {
       let string = textString(command, outlinesStroke: true)
     else { return }
     let typeset = typesetCircleStrings.typeset(string)
-    let placements = layout.glyphs(lineOffsets: typeset.glyphs.map { Float($0.lineX) })
+    let placements = layout.glyphs(
+      lineOffsets: typeset.glyphs.map { Float($0.lineX) }, advances: typeset.advances)
     for (glyph, placement) in zip(typeset.glyphs, placements) {
       context.saveGState()
       context.translateBy(x: CGFloat(placement.x), y: CGFloat(placement.y))
