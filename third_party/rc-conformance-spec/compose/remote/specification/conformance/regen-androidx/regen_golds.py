@@ -49,7 +49,6 @@ CHECK_IDS = {
     "expr_rpn_comprehensive_float_operators": ["expr_partial", "expr_val"],
     "interactivity_value_string_and_int_actions": ["txt_check", "int_check"],
     "wire_id_lookup_table": ["txt_check", "val_check"],
-    "wire_component_value_and_custom_layout": ["val_check", "component_width"],
 }
 
 section1 = json.load(open(s1_path))

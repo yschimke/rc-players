@@ -601,8 +601,7 @@ public final class RegenSection1 {
                             "DrawContentOperation",
                             "RippleModifierOperation",
                             "DimensionConstraintsModifierOperation")
-                    .value("float", sentinel, null)
-                    .value("float", id(width[0]), 0.5);
+                    .value("float", sentinel, null);
             s.note("LAYOUT_CUSTOM (Custom) dropped: AndroidX plays a Custom layout only through a"
                     + " PaintContext that implements CustomContext, and the generator's headless"
                     + " harness does not ('PaintContext must implement CustomContext to support"
@@ -610,6 +609,10 @@ public final class RegenSection1 {
             s.note("the modifiers now hang off a Box (ripple, dimension constraints, drawContent,"
                     + " layout compute setting width 150) and ComponentValue reads that Box's"
                     + " width; TS wrote ComponentValue for component 1, which never existed");
+            s.note("the Box's width is not asserted: LayoutComputeOperation reads its bounds"
+                    + " list through CollectionsAccess, which the generator's HeadlessRemoteContext"
+                    + " never populates (addCollection is a no-op), so remote-core skips the"
+                    + " compute block there and reports 200, a harness artefact");
             s.measure = true;
             out.add(s);
         }

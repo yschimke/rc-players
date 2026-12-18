@@ -35,6 +35,10 @@ overwrite these files; that is intended, since this is a proposal for upstream, 
   modifier lists, child components and the `CanvasOperations` a `LayoutComponent` lifts out of its
   modifiers (`RegenHarness.census`). That is the vocabulary §2 asks the format to state:
   `androidJavaClass` in `operations-registry.json`.
+* **Harness limits.** The generator's `HeadlessRemoteContext.addCollection` is a no-op, so
+  anything remote-core resolves through `CollectionsAccess` (an `IdLookup`'s output, a
+  `LayoutComputeOperation`'s bounds) reads as missing there. No check depends on such a value;
+  where one would have, it is left out and the row below says so.
 * **Rasters:** none of the twenty golds had a `raster` check, and none was added. The raster
   path of the generator (`AndroidGoldGeneratorTest`, Robolectric + `RemoteComposeView`) was not
   run.
@@ -92,7 +96,7 @@ Common to all twenty:
 | `path_expression_polar_parametric` | **fails on init**: `path length must be > 1` | `count` written as AndroidX writes it, a float word (8.0). TS wrote the int 8, which decodes as 1.1e-44, i.e. zero points. Expressions, range and flags unchanged; the path is drawn. | ops `PathExpression`; float 43 = 193 (was 105) |
 | `path_expression_wave_oscillator` | **fails on init**: same | Same (16.0). | ops `PathExpression`; float 43 = 16 (was 106) |
 | `text_style_and_layout_text` | plays | `addTextStyle` with TS's property values (the writer sets the id, animation id, colour id and font-family tags itself); `TextLayout` via `startTextComponent` inside a root, since it needs a layout parent. `measure: true`. | ops `TextStyle`, `TextLayout`; float 44 = 18 (was 143) |
-| `wire_component_value_and_custom_layout` | **fails on paint**: `PaintContext must implement CustomContext to support native Custom components!` | **`LAYOUT_CUSTOM` (`Custom`) dropped**: remote-core plays it only through a host `CustomContext`, which the generator's headless harness does not provide, so no reference can be recorded. The other modifiers hang off a Box (ripple, dimension constraints, drawContent, a layout-compute block) and `ComponentValue` reads that Box's width; TS read component 1, which never existed. `measure: true`. | ops `ComponentValue`, `LayoutComputeOperation`, `DrawContentOperation`, `RippleModifierOperation`, `DimensionConstraintsModifierOperation`; float 43 = 150 (was 160), float 42 = 200 (component width, new) |
+| `wire_component_value_and_custom_layout` | **fails on paint**: `PaintContext must implement CustomContext to support native Custom components!` | **`LAYOUT_CUSTOM` (`Custom`) dropped**: remote-core plays it only through a host `CustomContext`, which the generator's headless harness does not provide, so no reference can be recorded. The other modifiers hang off a Box (ripple, dimension constraints, drawContent, a layout-compute block setting width 150) and `ComponentValue` reads that Box's width; TS read component 1, which never existed. The width is not asserted: `LayoutComputeOperation` reads its bounds list through `CollectionsAccess`, which the generator's harness never fills, so remote-core skips the block there (it reports 200). `measure: true`. | ops `ComponentValue`, `LayoutComputeOperation`, `DrawContentOperation`, `RippleModifierOperation`, `DimensionConstraintsModifierOperation`; float 43 = 150 (was 160) |
 
 ## `ops:*` names outside the twenty (pushback §2)
 

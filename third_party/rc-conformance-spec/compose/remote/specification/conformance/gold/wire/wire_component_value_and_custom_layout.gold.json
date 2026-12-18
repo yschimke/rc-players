@@ -37,14 +37,6 @@
       "probe": "float",
       "target": 43,
       "expect": 150
-    },
-    {
-      "id": "component_width",
-      "at": "initial",
-      "probe": "float",
-      "target": 42,
-      "expect": 200,
-      "tolerance": 0.5
     }
   ]
 }
