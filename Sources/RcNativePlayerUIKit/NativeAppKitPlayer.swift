@@ -1452,7 +1452,9 @@ public final class NativeAppKitWindowController: NSObject, NSWindowDelegate {
     }
     var resolvedImages: [Int: Data] = [:]
     var resourceBytes = 0
-    for image in snapshot.images {
+    // A blank bitmap (`ENCODING_EMPTY`) has nothing to resolve: the canvas creates it when a
+    // `DrawToBitmap` first draws into it.
+    for image in snapshot.images where image.encoding != NativeSwiftBitmapEncoding.empty {
       try Task.checkCancellation()
       let bytes: Data
       if image.encoding == NativeSwiftBitmapEncoding.inline {
@@ -1842,7 +1844,9 @@ private final class NativeMacDocumentView: NSView, NativeMacInputOwner {
     self.fonts = fonts
     self.conformanceFontName = conformanceFontName
     images = try Dictionary(
-      uniqueKeysWithValues: snapshot.images.map { resource in
+      uniqueKeysWithValues: snapshot.images.filter {
+        $0.encoding != NativeSwiftBitmapEncoding.empty
+      }.map { resource in
         let bytes = resolvedImages[resource.id]
           ?? (resource.encoding == NativeSwiftBitmapEncoding.inline ? resource.data : nil)
         guard let bytes, let image = NSImage(data: bytes)
