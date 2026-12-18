@@ -8942,12 +8942,13 @@ private fun DrawScope.drawTextAnchored(
   val top = (boxes.minOfOrNull { it.top } ?: 0f) - layout.firstBaseline
   val bottom =
     (boxes.maxOfOrNull { it.bottom } ?: layout.size.height.toFloat()) - layout.firstBaseline
+  val panY = if (operation.panY.referencedId == 0) Float.NaN else state.resolve(operation.panY)
   val position =
     computeAnchoredTextPosition(
       state.resolve(operation.x),
       state.resolve(operation.y),
       state.resolve(operation.panX),
-      state.resolve(operation.panY),
+      panY,
       left,
       top,
       right,
