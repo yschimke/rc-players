@@ -5125,37 +5125,31 @@ impl DocBuilder {
             }
         } else {
             let mut cur_theme = inherited_theme;
-            let mut emitted_theme_guard = false;
+            let mut emitted_theme = inherited_theme;
             for ev in local_eval {
                 match ev {
                     RcEvalOp::Theme(t) => cur_theme = t,
                     RcEvalOp::PropertyBundleLookup { .. } => {
-                        if cur_theme != -1 {
+                        if cur_theme != emitted_theme {
                             eval_out.push(RcEvalOp::Theme(cur_theme));
-                            emitted_theme_guard = true;
-                        } else if emitted_theme_guard {
-                            eval_out.push(RcEvalOp::Theme(-1));
-                            emitted_theme_guard = false;
+                            emitted_theme = cur_theme;
                         }
                         eval_out.push(ev);
                     }
                     RcEvalOp::Conditional { ref body, .. }
                         if eval_ops_contain_property_lookup(body) =>
                     {
-                        if cur_theme != -1 {
+                        if cur_theme != emitted_theme {
                             eval_out.push(RcEvalOp::Theme(cur_theme));
-                            emitted_theme_guard = true;
-                        } else if emitted_theme_guard {
-                            eval_out.push(RcEvalOp::Theme(-1));
-                            emitted_theme_guard = false;
+                            emitted_theme = cur_theme;
                         }
                         eval_out.push(ev);
                     }
                     _ => {}
                 }
             }
-            if emitted_theme_guard {
-                eval_out.push(RcEvalOp::Theme(-1));
+            if emitted_theme != inherited_theme {
+                eval_out.push(RcEvalOp::Theme(inherited_theme));
             }
         }
         node.draw_commands.extend(local_draws);
