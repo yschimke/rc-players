@@ -618,6 +618,8 @@ import Testing
 
   // MARK: - FitBox
 
+  /// Measure version 4 (this engine's default context): the box overrides an alternative's own
+  /// visibility. Version 5 does not — `NativeCompositionalLayoutTests` covers that.
   @Test func fitBoxShowsTheFirstAlternativeThatFits() {
     let root = item(
       .box, id: 1,
