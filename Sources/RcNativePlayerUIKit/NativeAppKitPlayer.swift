@@ -3426,10 +3426,12 @@ private final class NativeMacComponentView: NSView, NSGestureRecognizerDelegate,
         // The field draws its text inset by its cell's padding, so it is widened by that much
         // either side and the glyphs start where the measured box does.
         let inset = Self.labelInset
-        let height = min(
+        let measured =
           node.text.map { Self.measuredText(label, text: $0, maxWidth: content.width).height }
-            ?? label.intrinsicContentSize.height,
-          content.height)
+          ?? label.intrinsicContentSize.height
+        // An autosized block is sized with unrounded line heights (`autosizeBlockSize`) and TextKit
+        // rounds each line up, so clamping the field to the box would drop its last line.
+        let height = node.text?.autosize != nil ? measured : min(measured, content.height)
         if let marquee = node.marquee {
           // A marquee measures its content unbounded along x and slides it under the component's
           // clip, by the distance the content and its spacing overrun the box
