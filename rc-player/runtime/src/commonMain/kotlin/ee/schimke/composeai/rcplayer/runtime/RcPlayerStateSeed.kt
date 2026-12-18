@@ -107,6 +107,7 @@ public class RcPlayerStateSeed(public val document: RcDocument) {
     if (next === this) return true
     if (document.header != next.document.header) return false
     if (claimedSystemIds != next.claimedSystemIds) return false
+    if (propertyBundleIndex != next.propertyBundleIndex) return false
     if (structure != next.structure) return false
     val named = values.variableNames.values.mapTo(HashSet()) { it.id }
     fun ownId(id: Int): Boolean =
@@ -245,7 +246,7 @@ internal fun rcIndexedByState(operation: RcOperation): Boolean =
     else -> false
   }
 
-internal class RcPropertyBundleIndex(
+internal data class RcPropertyBundleIndex(
   val bundles: Map<Int, Map<Int, Int>>,
   val contentParentComponentIds: Map<Int, Int>,
   val selfLookupTargets: Map<RcPropertyBundleLookup, Int>,
@@ -315,7 +316,7 @@ internal fun rcPropertyBundleIndexOf(document: RcDocument): RcPropertyBundleInde
   return RcPropertyBundleIndex(bundles, contentParentComponentIds, selfLookupTargets)
 }
 
-private fun RcOperation.layoutComponentIdOrNull(): Int? =
+internal fun RcOperation.layoutComponentIdOrNull(): Int? =
   when (this) {
     is RcRootLayout -> componentId
     is RcBoxLayout -> componentId

@@ -310,6 +310,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcPathData
 import ee.schimke.composeai.rcplayer.protocol.RcPathExpression
 import ee.schimke.composeai.rcplayer.protocol.RcPathTween
 import ee.schimke.composeai.rcplayer.protocol.RcPlaySound
+import ee.schimke.composeai.rcplayer.protocol.RcPropertyBundleLookup
 import ee.schimke.composeai.rcplayer.protocol.RcRippleModifier
 import ee.schimke.composeai.rcplayer.protocol.RcRootContentBehavior
 import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
@@ -8297,6 +8298,7 @@ private fun DrawScope.drawOperationsRouted(
       is RcTextLookupInt -> state.applyTextOperation(operation)
       is RcDataMapLookup -> state.applyDataOperation(operation)
       is RcIdLookup -> state.applyDataOperation(operation)
+      is RcPropertyBundleLookup -> state.applyDataOperation(operation)
       is RcDynamicFloatList -> state.applyDataOperation(operation)
       is RcUpdateDynamicFloatList -> state.applyDataOperation(operation)
       is RcFloatFunctionCall -> {

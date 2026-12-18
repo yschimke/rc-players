@@ -4533,6 +4533,14 @@ impl DocBuilder {
                 self.attach_layout_node(node, parent_layout);
             }
             RawOp::LayoutCanvasContent { id } => {
+                if let Some(parent) = parent_layout.as_ref() {
+                    let resolved_parent = self
+                        .content_parent_ids
+                        .get(&parent.component_id)
+                        .copied()
+                        .unwrap_or(parent.component_id);
+                    self.content_parent_ids.insert(*id, resolved_parent);
+                }
                 let mut node = RcNode::new(*id, RcNodeKind::CanvasContent);
                 node.theme_filter = *theme_filter;
                 self.populate_layout_node(

@@ -4,6 +4,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcAddMesh2D
 import ee.schimke.composeai.rcplayer.protocol.RcAndroidSystemColors
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBooleanConstant
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasContent
 import ee.schimke.composeai.rcplayer.protocol.RcClickArea
 import ee.schimke.composeai.rcplayer.protocol.RcColorAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
@@ -1703,12 +1704,19 @@ private constructor(
     children: List<RcLinkedNode>,
     requestedTheme: Int = RcTheme.UNSPECIFIED,
   ) {
-    fun applyScope(nodes: List<RcLinkedNode>, inheritedTheme: Int, applyDirect: Boolean) {
+    fun applyScope(
+      nodes: List<RcLinkedNode>,
+      inheritedTheme: Int,
+      applyDirect: Boolean,
+      allowPropertyBundleLookup: Boolean,
+    ) {
       var currentTheme = inheritedTheme
       nodes.forEach { node ->
         when (node) {
           is RcLinkedNode.Operation ->
-            if (applyDirect || node.operation is RcPropertyBundleLookup) {
+            if (
+              applyDirect || (allowPropertyBundleLookup && node.operation is RcPropertyBundleLookup)
+            ) {
               currentTheme =
                 applyContentStateOperation(node.operation, currentTheme, requestedTheme)
             }
@@ -1730,7 +1738,14 @@ private constructor(
                 theme == requestedTheme
             if (visible) {
               runCatching {
-                forEachLoopValue(loop) { applyScope(node.children, theme, applyDirect = true) }
+                forEachLoopValue(loop) {
+                  applyScope(
+                    node.children,
+                    theme,
+                    applyDirect = true,
+                    allowPropertyBundleLookup = true,
+                  )
+                }
               }
             }
           }
@@ -1750,7 +1765,14 @@ private constructor(
               node.operation is RcRootLayout ||
                 node.operation is RcLayoutContent ||
                 node.operation.opcode == RcOpcodes.CANVAS_OPERATIONS
-            applyScope(node.children, currentTheme, isContentScope)
+            // Only layout/content scopes eagerly replay property-bundle lookups; conditional,
+            // loop, function and action containers must NOT bypass their predicates.
+            val isPropertyLookupScope =
+              allowPropertyBundleLookup &&
+                (isContentScope ||
+                  node.operation is RcCanvasContent ||
+                  node.operation.layoutComponentIdOrNull() != null)
+            applyScope(node.children, currentTheme, isContentScope, isPropertyLookupScope)
           }
         }
       }
@@ -1762,7 +1784,14 @@ private constructor(
     // those out ids unset, so `color(outId)` answered 0 and a `CoreText` reading one rendered fully
     // transparent — while `composeSupportReport` counted the id as declared and passed the document
     // as renderable. Same shape as the canvas-scope bug the comment above records, one level up.
-    evaluating { applyScope(children, RcTheme.UNSPECIFIED, applyDirect = true) }
+    evaluating {
+      applyScope(
+        children,
+        RcTheme.UNSPECIFIED,
+        applyDirect = true,
+        allowPropertyBundleLookup = true,
+      )
+    }
   }
 
   /**
