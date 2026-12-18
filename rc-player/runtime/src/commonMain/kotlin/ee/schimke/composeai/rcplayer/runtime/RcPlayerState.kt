@@ -1034,7 +1034,7 @@ private constructor(
     }
     val previous = bundle.put(propertyId, value)
     if (previous != value) {
-      beginFrame()
+      effectSink(RcPlayerEffect.NextFrame)
     }
     return true
   }

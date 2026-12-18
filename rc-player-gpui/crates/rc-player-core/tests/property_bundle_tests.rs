@@ -147,3 +147,65 @@ fn property_bundle_rejects_bad_version_and_enforces_entry_cap() {
     assert!(store.set_component_property(&doc, 10, 0, 123));
     assert_eq!(store.component_property(&doc, 10, 0, -1), 123);
 }
+
+#[test]
+fn property_bundle_themed_lookups_preserve_theme_guards() {
+    let mut buf = Vec::new();
+    write_header(&mut buf);
+
+    buf.push(opcode::LAYOUT_ROOT);
+    push_i32(&mut buf, 1);
+
+    buf.push(opcode::LAYOUT_BOX);
+    push_i32(&mut buf, 10);
+    push_i32(&mut buf, -1);
+    push_i32(&mut buf, 0);
+    push_i32(&mut buf, 0);
+
+    buf.push(opcode::MODIFIER_PROPERTY_BUNDLE);
+    push_i32(&mut buf, 0);
+    push_i32(&mut buf, 1);
+    push_i32(&mut buf, -1);
+    push_i32(&mut buf, 2);
+    push_i32(&mut buf, property_key::FOCUSED);
+    push_i32(&mut buf, 1);
+    push_i32(&mut buf, property_key::CAN_FOCUS);
+    push_i32(&mut buf, 2);
+
+    // LIGHT theme (-3) lookup -> 1
+    buf.push(opcode::THEME);
+    push_i32(&mut buf, -3);
+    buf.push(opcode::PROPERTY_BUNDLE_LOOKUP);
+    push_i32(&mut buf, 0);
+    push_i32(&mut buf, 50);
+    push_i32(&mut buf, property_key::SELF_COMPONENT_ID);
+    push_i32(&mut buf, property_key::FOCUSED);
+    push_i32(&mut buf, -1);
+
+    // DARK theme (-2) lookup -> 2
+    buf.push(opcode::THEME);
+    push_i32(&mut buf, -2);
+    buf.push(opcode::PROPERTY_BUNDLE_LOOKUP);
+    push_i32(&mut buf, 0);
+    push_i32(&mut buf, 50);
+    push_i32(&mut buf, property_key::SELF_COMPONENT_ID);
+    push_i32(&mut buf, property_key::CAN_FOCUS);
+    push_i32(&mut buf, -1);
+
+    buf.push(opcode::CONTAINER_END); // end Box
+    buf.push(opcode::CONTAINER_END); // end Root
+
+    let doc = decode_document(&buf).expect("themed property bundle doc should decode");
+
+    let mut light_store = RcRuntimeStore::from_doc(&doc, 0);
+    let mut light_params = frame_params();
+    light_params.theme = RcThemeMode::Light;
+    light_store.refresh_frame(&doc, light_params);
+    assert_eq!(light_store.integers.get(&50).copied(), Some(1));
+
+    let mut dark_store = RcRuntimeStore::from_doc(&doc, 0);
+    let mut dark_params = frame_params();
+    dark_params.theme = RcThemeMode::Dark;
+    dark_store.refresh_frame(&doc, dark_params);
+    assert_eq!(dark_store.integers.get(&50).copied(), Some(2));
+}

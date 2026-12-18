@@ -186,4 +186,25 @@ class RcPropertyBundleRuntimeTest {
     )
     assertEquals(2, darkState.integer(50))
   }
+
+  @Test
+  fun setComponentPropertyPreservesFrameClock() {
+    val document =
+      RcDocument(
+        header = RcHeader(RcVersion(1, 1, 0), legacyWidth = 100, legacyHeight = 100),
+        operations = listOf(RcBoxLayout(10, -1, 0, 0), RcNoArg(RcOpcodes.CONTAINER_END)),
+      )
+    val state = RcPlayerState(document)
+    state.beginFrame(timeSeconds = 3.5f)
+    assertEquals(
+      3.5f,
+      state.float(ee.schimke.composeai.rcplayer.protocol.RcSystemVariables.ANIMATION_TIME),
+    )
+
+    assertTrue(state.setComponentProperty(10, RcPropertyKeys.PROPERTY_PRESSED, 1))
+    assertEquals(
+      3.5f,
+      state.float(ee.schimke.composeai.rcplayer.protocol.RcSystemVariables.ANIMATION_TIME),
+    )
+  }
 }

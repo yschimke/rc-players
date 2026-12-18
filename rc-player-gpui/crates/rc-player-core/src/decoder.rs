@@ -5096,11 +5096,27 @@ impl DocBuilder {
         ) {
             self.eval_ops.extend(local_eval);
         } else {
-            self.eval_ops.extend(
-                local_eval
-                    .into_iter()
-                    .filter(|ev| matches!(ev, RcEvalOp::PropertyBundleLookup { .. })),
-            );
+            let mut cur_theme = inherited_theme;
+            let mut emitted_theme_guard = false;
+            for ev in local_eval {
+                match ev {
+                    RcEvalOp::Theme(t) => cur_theme = t,
+                    RcEvalOp::PropertyBundleLookup { .. } => {
+                        if cur_theme != -1 {
+                            self.eval_ops.push(RcEvalOp::Theme(cur_theme));
+                            emitted_theme_guard = true;
+                        } else if emitted_theme_guard {
+                            self.eval_ops.push(RcEvalOp::Theme(-1));
+                            emitted_theme_guard = false;
+                        }
+                        self.eval_ops.push(ev);
+                    }
+                    _ => {}
+                }
+            }
+            if emitted_theme_guard {
+                self.eval_ops.push(RcEvalOp::Theme(-1));
+            }
         }
         node.draw_commands.extend(local_draws);
     }
