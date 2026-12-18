@@ -135,4 +135,55 @@ class RcPropertyBundleRuntimeTest {
     unknownType.setTarget(100f)
     assertEquals(expected, unknownType.value(0.5f), 0.001f)
   }
+
+  @Test
+  fun themedPropertyBundleLookupRespectsRequestedTheme() {
+    val document =
+      RcDocument(
+        header = RcHeader(RcVersion(1, 1, 0), legacyWidth = 100, legacyHeight = 100),
+        operations =
+          listOf(
+            RcBoxLayout(10, -1, 0, 0),
+            RcPropertyBundleModifier(
+              bundleId = 1,
+              parentBundleId = -1,
+              properties = linkedMapOf(RcPropertyKeys.FOCUSED to 1, RcPropertyKeys.CAN_FOCUS to 2),
+            ),
+            ee.schimke.composeai.rcplayer.protocol.RcTheme(
+              ee.schimke.composeai.rcplayer.protocol.RcTheme.LIGHT,
+            ),
+            RcPropertyBundleLookup(
+              valueId = 50,
+              componentId = RcPropertyBundleLookup.SELF_COMPONENT_ID,
+              propertyId = RcPropertyKeys.FOCUSED,
+              defaultValue = -1,
+            ),
+            ee.schimke.composeai.rcplayer.protocol.RcTheme(
+              ee.schimke.composeai.rcplayer.protocol.RcTheme.DARK,
+            ),
+            RcPropertyBundleLookup(
+              valueId = 50,
+              componentId = RcPropertyBundleLookup.SELF_COMPONENT_ID,
+              propertyId = RcPropertyKeys.CAN_FOCUS,
+              defaultValue = -1,
+            ),
+            RcNoArg(RcOpcodes.CONTAINER_END),
+          ),
+      )
+
+    val linked = RcDocumentLinker.link(document).operations
+    val lightState = RcPlayerState(document)
+    lightState.applyLayoutContentStateOperations(
+      linked,
+      ee.schimke.composeai.rcplayer.protocol.RcTheme.LIGHT,
+    )
+    assertEquals(1, lightState.integer(50))
+
+    val darkState = RcPlayerState(document)
+    darkState.applyLayoutContentStateOperations(
+      linked,
+      ee.schimke.composeai.rcplayer.protocol.RcTheme.DARK,
+    )
+    assertEquals(2, darkState.integer(50))
+  }
 }

@@ -291,7 +291,7 @@ public final class NativeSwiftDocumentSession: @unchecked Sendable {
     bundle[propertyID] = value
     propertyBundles[resolvedID] = bundle
     if previous != value {
-      staticSnapshotCache = nil
+      invalidateResolution()
     }
     return true
   }

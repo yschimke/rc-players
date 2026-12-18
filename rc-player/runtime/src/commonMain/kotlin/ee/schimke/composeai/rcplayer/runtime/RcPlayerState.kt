@@ -1723,13 +1723,18 @@ private constructor(
       nodes.forEach { node ->
         when (node) {
           is RcLinkedNode.Operation ->
-            if (node.operation is RcPropertyBundleLookup) {
-              if (applyDirect || allowPropertyBundleLookup) {
-                applyPropertyBundleLookup(node.operation, enclosingComponentId)
-              }
-            } else if (applyDirect) {
+            if (
+              applyDirect ||
+                (allowPropertyBundleLookup &&
+                  (node.operation is RcPropertyBundleLookup || node.operation is RcTheme))
+            ) {
               currentTheme =
-                applyContentStateOperation(node.operation, currentTheme, requestedTheme)
+                applyContentStateOperation(
+                  node.operation,
+                  currentTheme,
+                  requestedTheme,
+                  enclosingComponentId,
+                )
             }
           is RcLinkedNode.Container if applyDirect && node.isThemedColorLoop() -> {
             val loop = node.operation as RcLoopOperation
@@ -1836,6 +1841,7 @@ private constructor(
     operation: RcOperation?,
     currentTheme: Int,
     requestedTheme: Int,
+    enclosingComponentId: Int? = null,
   ): Int {
     if (operation is RcTheme) return operation.theme
     val visible =
@@ -1858,8 +1864,8 @@ private constructor(
       // rectangle of no size. A bitmap that is not in the document is left alone, as before.
       is RcImageAttribute -> if (operation.imageId in bitmaps) applyImageAttribute(operation)
       is RcIdLookup,
-      is RcDataMapLookup,
-      is RcPropertyBundleLookup -> applyDataOperation(operation)
+      is RcDataMapLookup -> applyDataOperation(operation)
+      is RcPropertyBundleLookup -> applyPropertyBundleLookup(operation, enclosingComponentId)
       is RcTextMerge,
       is RcTextLength,
       is RcTextSubtext,
