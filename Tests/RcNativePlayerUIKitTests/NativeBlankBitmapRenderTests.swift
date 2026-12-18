@@ -1,8 +1,6 @@
 #if canImport(AppKit) && !targetEnvironment(macCatalyst)
   import AppKit
-  import CoreGraphics
   import Foundation
-  import ImageIO
   import RcNativePlayerTestDocuments
   import Testing
 
@@ -43,24 +41,16 @@
     @Test func aBlankBitmapIsDrawnIntoAndShown() throws {
       let png = try NativeAppKitWindowController.renderPNG(
         data: Self.document(), pixelWidth: Self.size, pixelHeight: Self.size, density: 1)
-      let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
-      let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-      var pixels = [UInt8](repeating: 0, count: Self.size * Self.size * 4)
-      let context = try #require(
-        CGContext(
-          data: &pixels, width: Self.size, height: Self.size, bitsPerComponent: 8,
-          bytesPerRow: Self.size * 4, space: CGColorSpaceCreateDeviceRGB(),
-          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-      context.draw(image, in: CGRect(x: 0, y: 0, width: Self.size, height: Self.size))
-      // Rows run top-down in memory; (16, 16) is inside the 32-point destination.
-      func pixel(_ x: Int, _ y: Int) -> [UInt8] {
-        let offset = (y * Self.size + x) * 4
-        return Array(pixels[offset..<offset + 4])
+      let image = try #require(NSBitmapImageRep(data: png))
+      func pixel(_ x: Int, _ y: Int) throws -> [CGFloat] {
+        let color = try #require(image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+        return [color.redComponent, color.greenComponent, color.blueComponent]
       }
-      let inside = pixel(16, 16)
-      #expect(inside[0] < 32 && inside[1] > 223 && inside[2] < 32)
-      let outside = pixel(48, 48)
-      #expect(!(outside[0] < 32 && outside[1] > 223 && outside[2] < 32))
+      // (16, 16) is inside the 32-point destination, (48, 48) outside it.
+      let inside = try pixel(16, 16)
+      #expect(inside[0] < 0.125 && inside[1] > 0.875 && inside[2] < 0.125)
+      let outside = try pixel(48, 48)
+      #expect(!(outside[0] < 0.125 && outside[1] > 0.875 && outside[2] < 0.125))
     }
   }
 #endif
