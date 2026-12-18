@@ -735,6 +735,27 @@ enum NativeSwiftDocumentDecoder {
         _ = try input.int(NativeSwiftWireField.macroDrawToBitmapID)
         _ = try input.int(NativeSwiftWireField.macroDrawToBitmapMode)
         _ = try input.int(NativeSwiftWireField.macroDrawToBitmapColor)
+      case NativeSwiftWireOpcode.modifierPropertyBundle:
+        let version = try input.int("property bundle version")
+        guard version == NativeSwiftPropertyKey.wireVersion else {
+          throw input.malformed("Unsupported PropertyBundleModifierOperation version: \(version)")
+        }
+        _ = try input.int("property bundle id")
+        _ = try input.int("property bundle parent id")
+        let count = try input.int("property bundle count")
+        guard count >= 0, count <= NativeSwiftPropertyKey.maxEntries else {
+          throw input.malformed("Invalid PropertyBundle entry count: \(count)")
+        }
+        for _ in 0..<count {
+          _ = try input.int("property bundle key")
+          _ = try input.int("property bundle value")
+        }
+      case NativeSwiftWireOpcode.propertyBundleLookup:
+        let version = try input.int("property bundle lookup version")
+        guard version == NativeSwiftPropertyKey.wireVersion else {
+          throw input.malformed("Unsupported PropertyBundleLookupOperation version: \(version)")
+        }
+        for _ in 0..<4 { _ = try input.int("property bundle lookup field") }
       case NativeSwiftWireOpcode.conditionalOperations:
         _ = try input.u8(NativeSwiftWireField.conditionalType)
         _ = try input.word(NativeSwiftWireField.conditionalLeft)
