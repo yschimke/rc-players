@@ -1375,8 +1375,15 @@ extension NativeLayoutEngine {
       result.visibilityChanges.append(
         .init(item: child, isHidden: hidden, resetsAlpha: false, isFitBoxAlternative: false))
       guard !hidden, let origin = state.origin else { continue }
+      // Right to left (the UIKit host under an RTL interface; AppKit always lays out left to
+      // right) mirrors each placement within the content box, as the version 4 arrangement's
+      // positions do, before the offset modifier moves it. A horizontal scroll's content box is
+      // its whole scrolled extent, so it mirrors across that.
+      let x =
+        context.layoutDirection == .rightToLeft
+        ? content.width - origin.x - state.size.width : origin.x
       let frame = CGRect(
-        x: content.minX + origin.x, y: content.minY + origin.y, width: state.size.width,
+        x: content.minX + x, y: content.minY + origin.y, width: state.size.width,
         height: state.size.height)
       result.placements.append(
         .init(

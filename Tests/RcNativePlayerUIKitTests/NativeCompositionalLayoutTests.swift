@@ -104,6 +104,40 @@ import Testing
     expectFrame(tree, 4, CGRect(x: 140, y: 0, width: 260, height: 20))
   }
 
+  /// The UIKit host lays out right to left under an RTL interface. Version 5 mirrors each
+  /// placement within its container's content box, as version 4's positions do, and leaves the
+  /// offset modifier unmirrored.
+  @Test func rightToLeftMirrorsPlacementsWithinTheContentBox() {
+    func tree(_ direction: NativeLayoutDirection) -> NativeLayoutFrameTree {
+      let root = item(
+        .root, id: 1,
+        children: [
+          item(.row, id: 2) {
+            $0.spacing = 10
+            $0.layoutModifiers = [
+              .padding(left: 5, top: 0, right: 15, bottom: 0),
+              .dimension(horizontal: true, type: NativeSwiftDimensionType.exact, value: 400),
+              .dimension(horizontal: false, type: NativeSwiftDimensionType.exact, value: 20),
+            ]
+          }
+        ])
+      let offset = weighted(4, 2)
+      offset.layoutNode.offset = CGPoint(x: 3, y: 0)
+      root.layoutChildren[0].layoutChildren = [weighted(3, 1), offset]
+      let engine = NativeLayoutEngine(
+        context: NativeLayoutContext(layoutDirection: direction, honoursMeasureVersion: true))
+      return engine.frameTree(root: root, size: CGSize(width: 500, height: 100))
+    }
+    let leftToRight = tree(.leftToRight)
+    expectFrame(leftToRight, 3, CGRect(x: 5, y: 0, width: 130, height: 20))
+    expectFrame(leftToRight, 4, CGRect(x: 148, y: 0, width: 260, height: 20))
+    // The content box is x 5..405: the first child takes its right end, the second its left end,
+    // and the offset still moves it 3 points right.
+    let rightToLeft = tree(.rightToLeft)
+    expectFrame(rightToLeft, 3, CGRect(x: 275, y: 0, width: 130, height: 20))
+    expectFrame(rightToLeft, 4, CGRect(x: 8, y: 0, width: 260, height: 20))
+  }
+
   @Test func aCoercedSizeIsCentredInTheBoxItWasGiven() {
     // `requiredWidthIn(min = 300)` under a 200-point parent measures at 300 and reports 200,
     // centring the overflow: the content box starts 50 points to the left.
