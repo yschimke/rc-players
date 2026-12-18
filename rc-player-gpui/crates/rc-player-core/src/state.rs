@@ -1905,8 +1905,7 @@ impl RcRuntimeStore {
                 property_id,
                 default_value,
             } => {
-                let val =
-                    self.component_property(doc, *component_id, *property_id, *default_value);
+                let val = self.component_property(doc, *component_id, *property_id, *default_value);
                 self.set_int_var(*value_id, val);
             }
             RcEvalOp::DataMapLookup {
