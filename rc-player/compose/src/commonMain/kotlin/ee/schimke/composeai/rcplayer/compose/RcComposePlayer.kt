@@ -794,7 +794,7 @@ internal fun RcComposePlayerResolved(
   val applyHostValues: (Map<String, RcNamedValue>) -> Unit =
     remember(state) {
       { current ->
-        scheduleTrace.namedValueArrived()
+        scheduleTrace.namedValueApplied()
         state.applyHostValueChanges(applied = appliedNamedValues, current = current)
         appliedNamedValues.clear()
         appliedNamedValues.putAll(current)
@@ -808,6 +808,7 @@ internal fun RcComposePlayerResolved(
       snapshotFlow { namedValues.toMap() }
         .collect { current ->
           if (current == appliedNamedValues) return@collect
+          scheduleTrace.namedValueObserved()
           if (!lookahead && animatesBounds) {
             // Lay the tree out under the lookahead pass at the old values first, so the change has
             // bounds to animate from.
@@ -843,6 +844,7 @@ internal fun RcComposePlayerResolved(
     val current = namedValues.toMap()
     if (current != appliedNamedValues) {
       if (!lookahead && animatesBounds) {
+        scheduleTrace.namedValueObserved()
         if (pendingDeferredNamedValues != current) pendingDeferredNamedValues = current
       } else {
         applyHostValues(current)
@@ -1068,26 +1070,30 @@ internal fun RcComposePlayerResolved(
       withContext(infiniteAnimationContext) {
         state.forgetRecentClockReads()
         var quietTicks = 0
-        while (true) {
-          val now = latestTimeSource.currentTimeMillis()
-          val untilNextSecond = MILLIS_PER_SECOND - now.mod(MILLIS_PER_SECOND)
-          scheduleTrace.nextWake(now + untilNextSecond)
-          delay(untilNextSecond)
-          // Before the early exit below: a tick that stops the loop still woke the CPU.
-          scheduleTrace.wake(RcFrameReason.SECOND_TICK)
-          // What the last tick drew: a clock nothing shown reads any more needs no more ticks.
-          if (state.readClockRecently) {
-            quietTicks = 0
-            state.forgetRecentClockReads()
-          } else if (++quietTicks >= QUIET_TICKS_BEFORE_IDLE) {
-            clockReads = CLOCK_READS_NONE
-            scheduleTrace.nextWake(Long.MAX_VALUE)
-            break
+        try {
+          while (true) {
+            val now = latestTimeSource.currentTimeMillis()
+            val untilNextSecond = MILLIS_PER_SECOND - now.mod(MILLIS_PER_SECOND)
+            scheduleTrace.nextWake(RcFrameScheduleTrace.SECOND_TICK, now + untilNextSecond)
+            delay(untilNextSecond)
+            // Before the early exit below: a tick that stops the loop still woke the CPU.
+            scheduleTrace.wake(RcFrameReason.SECOND_TICK)
+            // What the last tick drew: a clock nothing shown reads any more needs no more ticks.
+            if (state.readClockRecently) {
+              quietTicks = 0
+              state.forgetRecentClockReads()
+            } else if (++quietTicks >= QUIET_TICKS_BEFORE_IDLE) {
+              clockReads = CLOCK_READS_NONE
+              break
+            }
+            // A tick a second, forever: infinite too.
+            withInfiniteFrameNanos(recordFrame)
+            invalidationVersion += 1
+            scheduleTrace.cause(RcFrameReason.SECOND_TICK)
           }
-          // A tick a second, forever: infinite too.
-          withInfiniteFrameNanos(recordFrame)
-          invalidationVersion += 1
-          scheduleTrace.cause(RcFrameReason.SECOND_TICK)
+        } finally {
+          // Stopped or cancelled: this loop no longer means to wake.
+          scheduleTrace.nextWake(RcFrameScheduleTrace.SECOND_TICK, Long.MAX_VALUE)
         }
       }
     }
@@ -1108,8 +1114,15 @@ internal fun RcComposePlayerResolved(
       if (!seconds.isFinite()) Int.MAX_VALUE.toLong()
       else (seconds * 1_000f).toLong().coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong())
     if (delayMillis > 0L) {
-      scheduleTrace.nextWake(latestTimeSource.currentTimeMillis() + delayMillis)
-      delay(delayMillis)
+      scheduleTrace.nextWake(
+        RcFrameScheduleTrace.WAKE_INTERVAL,
+        latestTimeSource.currentTimeMillis() + delayMillis,
+      )
+      try {
+        delay(delayMillis)
+      } finally {
+        scheduleTrace.nextWake(RcFrameScheduleTrace.WAKE_INTERVAL, Long.MAX_VALUE)
+      }
     }
     scheduleTrace.wake(RcFrameReason.WAKE_INTERVAL)
     withFrameNanos(recordFrame)

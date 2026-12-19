@@ -27,6 +27,10 @@ internal class RcFrameScheduleTrace {
   private var frameId: Long = 0L
   private var lastClockReads: Long = -1L
   private var lastNextWake: Long = Long.MIN_VALUE
+  // Each scheduling loop's outstanding deadline, [Long.MAX_VALUE] when it has none: the trace
+  // publishes the earliest, since that is when the player next wakes.
+  private val deadlines = LongArray(WAKE_SOURCES) { Long.MAX_VALUE }
+  private var namedValueObserved = false
 
   fun wake(reason: String) {
     if (!RcTrace.isEnabled(RcTraceCategory.FRAME)) return
@@ -39,10 +43,25 @@ internal class RcFrameScheduleTrace {
     pendingReason = reason
   }
 
-  /** A host value arrived: the event a settle time is measured from, and a wake. */
-  fun namedValueArrived() {
+  /**
+   * A host value change was first seen: the event a settle time is measured from. A player that
+   * lays its tree out under the lookahead pass before applying the change sees it frames before
+   * [namedValueApplied], and those frames belong to the settle.
+   */
+  fun namedValueObserved() {
     if (!RcTrace.isEnabled(RcTraceCategory.FRAME)) return
+    if (namedValueObserved) return
+    namedValueObserved = true
     RcTrace.instant(RcTraceCategory.FRAME, NAMED_VALUE_EVENT)
+  }
+
+  /**
+   * A host value change was applied: a wake, after the event unless [namedValueObserved] gave it.
+   */
+  fun namedValueApplied() {
+    if (!RcTrace.isEnabled(RcTraceCategory.FRAME)) return
+    if (!namedValueObserved) RcTrace.instant(RcTraceCategory.FRAME, NAMED_VALUE_EVENT)
+    namedValueObserved = false
     wake(RcFrameReason.NAMED_VALUE)
   }
 
@@ -61,17 +80,28 @@ internal class RcFrameScheduleTrace {
     RcTrace.counter(RcTraceCategory.FRAME, CLOCK_READS, value.toLong())
   }
 
-  /** When the player next means to wake; [Long.MAX_VALUE] when only an external event will. */
-  fun nextWake(epochMillis: Long) {
+  /**
+   * When [source] (one of [SECOND_TICK], [WAKE_INTERVAL]) next means to wake; [Long.MAX_VALUE] once
+   * it has no deadline. The counter carries the earliest across sources: two loops can be waiting
+   * at once, and the player wakes for whichever comes first.
+   */
+  fun nextWake(source: Int, epochMillis: Long) {
     if (!RcTrace.isEnabled(RcTraceCategory.FRAME)) return
-    if (epochMillis == lastNextWake) return
-    lastNextWake = epochMillis
-    RcTrace.counter(RcTraceCategory.FRAME, NEXT_WAKE, epochMillis)
+    deadlines[source] = epochMillis
+    val earliest = deadlines.min()
+    if (earliest == lastNextWake) return
+    lastNextWake = earliest
+    RcTrace.counter(RcTraceCategory.FRAME, NEXT_WAKE, earliest)
   }
 
   companion object {
     const val NAMED_VALUE_EVENT: String = "rc:event/namedValue"
     const val CLOCK_READS: String = "rc:clockReads"
     const val NEXT_WAKE: String = "rc:nextWakeEpochMillis"
+
+    /** [nextWake]'s sources: the second tick and a document's `WakeIn`. */
+    const val SECOND_TICK: Int = 0
+    const val WAKE_INTERVAL: Int = 1
+    private const val WAKE_SOURCES = 2
   }
 }

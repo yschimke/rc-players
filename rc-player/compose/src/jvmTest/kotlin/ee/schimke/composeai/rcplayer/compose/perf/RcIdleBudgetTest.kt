@@ -151,10 +151,11 @@ class RcIdleBudgetTest {
       repeat(times) { i ->
         trace.wake(RcFrameReason.SECOND_TICK)
         trace.cause(RcFrameReason.SECOND_TICK)
-        trace.namedValueArrived()
+        trace.namedValueObserved()
+        trace.namedValueApplied()
         trace.frame(i.toLong())
         trace.clockReads(i and 1)
-        trace.nextWake(i.toLong())
+        trace.nextWake(RcFrameScheduleTrace.SECOND_TICK, i.toLong())
         RcTrace.counter(RcTraceCategory.FRAME, "rc:opsExecuted", i.toLong())
         rcTrace(RcTraceCategory.FRAME, "rc:drawRoot") { i }
       }
