@@ -524,8 +524,11 @@ private constructor(
    */
   private val floatArrayOverrides = RcObservedValues<FloatArray>(noteMapRead)
 
-  /** Host bitmap overrides by image id: encoded bytes a player decodes ([imageOverride]). */
-  private val imageOverrides = mutableMapOf<Int, ByteArray>()
+  /**
+   * Host bitmap overrides by image id: encoded bytes a player decodes ([imageOverride]). Observed,
+   * and part of [valueSignature], so whatever draws the bitmap is redrawn when the host swaps it.
+   */
+  private val imageOverrides = RcObservedValues<ByteArray>(noteMapRead)
 
   /** Colour ids the host overrides by name; document writes to them are ignored ([setColor]). */
   private val colorOverrides = mutableSetOf<Int>()
@@ -995,6 +998,7 @@ private constructor(
       booleans.peek(id),
       paths.peek(id),
       (floatArrayOverrides.peek(id) ?: dynamicFloatLists.peek(id))?.toList(),
+      imageOverrides.peek(id),
     )
 
   public fun text(id: Int): String? = texts[id]
@@ -3158,6 +3162,8 @@ private data class RcValueSignature(
   val boolean: Boolean?,
   val path: RcPathData?,
   val floats: List<Float>?,
+  /** Compared by identity: each override the host sets is its own copy of the bytes. */
+  val image: ByteArray?,
 )
 
 /**
