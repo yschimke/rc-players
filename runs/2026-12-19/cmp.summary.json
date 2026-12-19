@@ -1,20 +1,20 @@
 {
  "player": {
   "name": "cmp",
-  "version": "4.15.1-SNAPSHOT"
+  "version": "4.16.1-SNAPSHOT"
  },
  "corpus": {
   "path": "/home/runner/work/rc-players/rc-players/conformance-spec/third_party/rc-conformance-spec/compose/remote/specification/conformance/gold",
   "gold_count": 413
  },
  "summary": {
-  "passed": 363,
-  "failed": 48,
-  "errored": 2,
+  "passed": 368,
+  "failed": 44,
+  "errored": 1,
   "skipped": 0,
   "suspicious": 0,
-  "checks_total": 4849,
-  "checks_failed": 751,
+  "checks_total": 4852,
+  "checks_failed": 746,
   "advisory_total": 587,
   "advisory_failed": 151
  },
@@ -210,13 +210,11 @@
    "name": "canvas_draw_text_run_and_content",
    "category": "canvas",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -884,15 +882,11 @@
    "name": "expr_rpn_comprehensive_float_operators",
    "category": "expressions",
    "profile": "core",
-   "status": "ERROR",
+   "status": "PASS",
    "suspicious": false,
-   "checks_total": 2,
-   "checks_failed": 2,
-   "error": "ee.schimke.composeai.rcplayer.protocol.RcWireException: Float expression too long at byte 42, opcode=81 (FloatExpression), field=expression.count",
-   "diffs_by_probe": {
-    "float": 1,
-    "ops:present": 1
-   },
+   "checks_total": 3,
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -1042,13 +1036,11 @@
    "name": "interactivity_touch_down_up_cancel",
    "category": "interactivity",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 3
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -1066,11 +1058,14 @@
    "name": "interactivity_value_string_and_int_actions",
    "category": "interactivity",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
-   "checks_total": 2,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_total": 3,
+   "checks_failed": 2,
+   "diffs_by_probe": {
+    "int": 1,
+    "text": 1
+   },
    "raster_failures": []
   },
   {
@@ -3932,7 +3927,7 @@
    "suspicious": false,
    "checks_total": 2,
    "checks_failed": 2,
-   "error": "ee.schimke.composeai.rcplayer.protocol.RcWireException: Unsupported operation at byte 33, opcode=110, field=opcode",
+   "error": "ee.schimke.composeai.rcplayer.protocol.RcWireException: Unsupported operation at byte 78, opcode=110, field=opcode",
    "diffs_by_probe": {
     "float": 1,
     "ops:present": 1
@@ -4053,13 +4048,11 @@
    "name": "particle_attractor_radial_field",
    "category": "particles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -4090,13 +4083,11 @@
    "name": "particle_compare_conditional_respawn",
    "category": "particles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -4838,13 +4829,11 @@
    "name": "wire_component_value_and_custom_layout",
    "category": "wire",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 3
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -4875,7 +4864,7 @@
    "profile": "core",
    "status": "PASS",
    "suspicious": false,
-   "checks_total": 2,
+   "checks_total": 3,
    "checks_failed": 0,
    "diffs_by_probe": {},
    "raster_failures": []

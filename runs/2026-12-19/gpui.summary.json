@@ -8,13 +8,13 @@
   "gold_count": 413
  },
  "summary": {
-  "passed": 404,
-  "failed": 9,
+  "passed": 408,
+  "failed": 5,
   "errored": 0,
   "skipped": 0,
   "suspicious": 0,
-  "checks_total": 4849,
-  "checks_failed": 21,
+  "checks_total": 4852,
+  "checks_failed": 17,
   "advisory_total": 587,
   "advisory_failed": 226
  },
@@ -210,13 +210,11 @@
    "name": "canvas_draw_text_run_and_content",
    "category": "canvas",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -886,7 +884,7 @@
    "profile": "core",
    "status": "PASS",
    "suspicious": false,
-   "checks_total": 2,
+   "checks_total": 3,
    "checks_failed": 0,
    "diffs_by_probe": {},
    "raster_failures": []
@@ -1038,13 +1036,11 @@
    "name": "interactivity_touch_down_up_cancel",
    "category": "interactivity",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 3
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -1062,11 +1058,13 @@
    "name": "interactivity_value_string_and_int_actions",
    "category": "interactivity",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
-   "checks_total": 2,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_total": 3,
+   "checks_failed": 1,
+   "diffs_by_probe": {
+    "int": 1
+   },
    "raster_failures": []
   },
   {
@@ -4413,13 +4411,11 @@
    "name": "particle_attractor_radial_field",
    "category": "particles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -4437,13 +4433,11 @@
    "name": "particle_compare_conditional_respawn",
    "category": "particles",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 1
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -5117,13 +5111,11 @@
    "name": "wire_component_value_and_custom_layout",
    "category": "wire",
    "profile": "core",
-   "status": "FAIL",
+   "status": "PASS",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 1,
-   "diffs_by_probe": {
-    "ops:present": 3
-   },
+   "checks_failed": 0,
+   "diffs_by_probe": {},
    "raster_failures": []
   },
   {
@@ -5154,7 +5146,7 @@
    "profile": "core",
    "status": "PASS",
    "suspicious": false,
-   "checks_total": 2,
+   "checks_total": 3,
    "checks_failed": 0,
    "diffs_by_probe": {},
    "raster_failures": []
