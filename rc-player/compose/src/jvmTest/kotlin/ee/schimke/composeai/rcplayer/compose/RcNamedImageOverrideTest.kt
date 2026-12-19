@@ -10,6 +10,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
+import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmapInt
+import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmapScaled
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
@@ -17,6 +19,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
@@ -34,10 +37,10 @@ import org.jetbrains.skia.Image
  * picks, swapped without capturing the document again. Clearing it brings the document's back.
  */
 class RcNamedImageOverrideTest {
-  private fun png(color: Int): ByteArray {
+  private fun png(color: Int, size: Int = 4): ByteArray {
     val bitmap =
       Bitmap().apply {
-        allocN32Pixels(4, 4)
+        allocN32Pixels(size, size)
         erase(color)
       }
     return Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.PNG)!!.bytes
@@ -127,6 +130,76 @@ class RcNamedImageOverrideTest {
     }
   }
 
+  /**
+   * A host image of another size than the document's draws whole: the document's draws name source
+   * rectangles in its own bitmap's pixels (a 64 x 64 placeholder frame, say), which an 8 x 8 icon
+   * from a provider does not have. Both the int and the scaled draws, as a watch face uses them.
+   */
+  @Test
+  fun aHostImageOfAnotherSizeDrawsWhole() {
+    val big = RcFloatWord.literal(SIZE.toFloat())
+    val zero = RcFloatWord.literal(0f)
+    val doc = { draw: RcOperation ->
+      RcDocument(
+        RcHeader(RcVersion(1, 0, 0), legacyWidth = SIZE, legacyHeight = SIZE, modern = false),
+        listOf(
+          RcBitmapData(
+            IMAGE_ID,
+            SIZE,
+            SIZE,
+            RcBitmapData.TYPE_PNG,
+            RcBitmapData.ENCODING_INLINE,
+            png(Color.RED, SIZE),
+          ),
+          RcNamedVariable(IMAGE_ID, RcNamedVariable.IMAGE_TYPE, "USER:photo"),
+          draw,
+        ),
+      )
+    }
+    val draws =
+      listOf(
+        RcDrawBitmapInt(IMAGE_ID, 0, 0, SIZE, SIZE, 0, 0, SIZE, SIZE, 0),
+        RcDrawBitmapScaled(
+          IMAGE_ID,
+          zero,
+          zero,
+          big,
+          big,
+          zero,
+          zero,
+          big,
+          big,
+          0,
+          RcFloatWord.literal(1f),
+          0,
+        ),
+      )
+    for (draw in draws) {
+      val namedValues =
+        mutableStateMapOf<String, RcNamedValue>(
+          "USER:photo" to RcNamedValue.Image(png(Color.BLUE, 2)),
+        )
+      val scene =
+        ImageComposeScene(SIZE, SIZE, Density(1f)) {
+          RcComposePlayer(doc(draw), Modifier.fillMaxSize(), namedValues = namedValues)
+        }
+      try {
+        assertEquals(
+          Color.BLUE,
+          scene.centre(0L),
+          "a 2 x 2 host image through ${draw::class.simpleName}",
+        )
+        assertEquals(
+          Color.BLUE,
+          scene.corner(0L),
+          "the whole of it, to the corner, through ${draw::class.simpleName}",
+        )
+      } finally {
+        scene.close()
+      }
+    }
+  }
+
   @Test
   fun bytesThatDoNotDecodeLeaveTheDocumentsBitmap() {
     val namedValues =
@@ -142,6 +215,12 @@ class RcNamedImageOverrideTest {
     } finally {
       scene.close()
     }
+  }
+
+  private fun ImageComposeScene.corner(nanos: Long): Int {
+    val pixels = Bitmap().apply { allocN32Pixels(SIZE, SIZE) }
+    check(render(nanos).readPixels(pixels))
+    return pixels.getColor(SIZE - 2, SIZE - 2)
   }
 
   private fun ImageComposeScene.centre(nanos: Long): Int {
