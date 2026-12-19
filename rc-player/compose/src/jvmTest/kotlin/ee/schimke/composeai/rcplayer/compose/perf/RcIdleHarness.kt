@@ -1,7 +1,10 @@
 package ee.schimke.composeai.rcplayer.compose.perf
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
@@ -49,11 +52,14 @@ internal object RcIdleHarness {
     width: Int = document.header.width.coerceAtLeast(1),
     height: Int = document.header.height.coerceAtLeast(1),
     alongside: RcDocument? = null,
+    replacement: Pair<Long, RcDocument>? = null,
   ): RcIdleRun {
     val scheduler = TestCoroutineScheduler()
     val time = VirtualTimeSource(startEpochMillis) { scheduler.currentTime }
     val recorder = RcTraceRecorder(clock = { scheduler.currentTime * NANOS_PER_MILLI })
     val namedValues = mutableStateMapOf<String, RcNamedValue>().apply { putAll(initialValues) }
+    // The document the player shows, swapped at the same call site at `replacement`'s time.
+    var shown by mutableStateOf(document)
     val previous = RcTrace.recorder
     RcTrace.recorder = recorder
     val renders = mutableListOf<Long>()
@@ -64,7 +70,7 @@ internal object RcIdleHarness {
       ImageComposeScene(width, height, Density(1f), StandardTestDispatcher(scheduler)) {
         CompositionLocalProvider(LocalRcTimeSource provides time) {
           if (alongside == null) {
-            RcComposePlayer(document, namedValues = namedValues)
+            RcComposePlayer(shown, namedValues = namedValues)
           } else {
             // Two players in one scene, as the cards of a feed share one.
             androidx.compose.foundation.layout.Column {
@@ -87,6 +93,10 @@ internal object RcIdleHarness {
         }
         scheduler.advanceTimeBy(vsync - scheduler.currentTime)
         scheduler.runCurrent()
+        if (replacement != null && vsync >= replacement.first && shown !== replacement.second) {
+          shown = replacement.second
+          Snapshot.sendApplyNotifications()
+        }
         if (scene.hasInvalidations()) {
           val image = scene.render(vsync * NANOS_PER_MILLI)
           renders += vsync

@@ -964,7 +964,9 @@ internal fun RcComposePlayerResolved(
   }
   // The loops below follow `clockReads` through `snapshotFlow`; composition never reads it. The
   // first draw raises it from none, and a composition that read it would then recompose the player
-  // and draw the same frame again before the first tick.
+  // and draw the same frame again before the first tick. A new document lineage remembers a new
+  // `clockReads`, so each loop is keyed on the lineage too: a collector started for the previous
+  // document would follow the old holder and never see the new document's reads.
   val documentReadsContinuousClock: () -> Boolean = { clockReads == CLOCK_READS_CONTINUOUS }
   LaunchedEffect(prepared.lineage) {
     snapshotFlow { clockReads }.collect(scheduleTrace::clockReads)
@@ -1027,7 +1029,12 @@ internal fun RcComposePlayerResolved(
   // at a fixed time pauses these loops, and idles on its first frame.
   val infiniteAnimationPolicy = LocalRcInfiniteAnimationPolicy.current
   val infiniteAnimationContext = infiniteAnimationPolicy ?: EmptyCoroutineContext
-  LaunchedEffect(infiniteAnimationPolicy, animationClock, documentDeclaresFloatAnimation) {
+  LaunchedEffect(
+    prepared.lineage,
+    infiniteAnimationPolicy,
+    animationClock,
+    documentDeclaresFloatAnimation,
+  ) {
     snapshotFlow { needsContinuousFrames() }
       .collectLatest { needs ->
         if (!needs) return@collectLatest
@@ -1075,7 +1082,12 @@ internal fun RcComposePlayerResolved(
       floatAnimationLoop.wake += 1
     }
   }
-  LaunchedEffect(floatAnimationLoop.wake, animationClock, documentDeclaresFloatAnimation) {
+  LaunchedEffect(
+    prepared.lineage,
+    floatAnimationLoop.wake,
+    animationClock,
+    documentDeclaresFloatAnimation,
+  ) {
     if (!documentDeclaresFloatAnimation) return@LaunchedEffect
     // Restarted when continuous frames stop, as a key change did, and stopped when they start.
     snapshotFlow { needsContinuousFrames() }
@@ -1109,7 +1121,12 @@ internal fun RcComposePlayerResolved(
     noteClockReads()
     wakeFloatAnimations()
   }
-  LaunchedEffect(infiniteAnimationPolicy, animationClock, documentDeclaresFloatAnimation) {
+  LaunchedEffect(
+    prepared.lineage,
+    infiniteAnimationPolicy,
+    animationClock,
+    documentDeclaresFloatAnimation,
+  ) {
     snapshotFlow { if (needsContinuousFrames()) 0L else tickMillisNow() }
       .collectLatest { tickMillis ->
         if (tickMillis > 0L) {

@@ -32,6 +32,31 @@ class RcIdleBudgetTest {
    * the canvas face (which reads the clock in draw) and in a layout tree (which reads it in
    * composition).
    */
+  /**
+   * A host swaps a static document for a seconds face at the same call site: the scheduling loops
+   * follow the new document's clock reads, so it ticks each second as if it were shown first. A
+   * loop kept from the static document followed its clock-read holder, and never ticked.
+   */
+  @Test
+  fun aDocumentSwappedInAtTheSameCallSiteTicks() {
+    for ((name, face) in
+      listOf(
+        "seconds" to RcIdleFixtures.secondsFace,
+        "continuous" to RcIdleFixtures.continuousFace,
+      )) {
+      val run =
+        RcIdleHarness.run(
+          RcIdleFixtures.staticFace,
+          durationMillis = 5_000,
+          replacement = 1_000L to face,
+        )
+      assertTrue(
+        run.rendersIn(2_000, 5_000).size >= 3,
+        "$name: the swapped-in document draws its clock: ${run.summary()}",
+      )
+    }
+  }
+
   @Test
   fun eachTickDrawsItsOwnSecondInOneFrame() {
     for ((name, inLayout) in listOf("canvas" to false, "layout" to true)) {
