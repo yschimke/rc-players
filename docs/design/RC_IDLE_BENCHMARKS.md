@@ -44,8 +44,9 @@ without a debugger.
 
 ## 2. Instrumentation (`:rc-player-trace` + the players)
 
-Everything below is behind the existing "is a tracer or recorder installed" check, so it costs
-nothing when tracing is off. Section 7 covers how we verify that.
+Every app that plays a document pays for this instrumentation, not only benchmarks. So the rules
+for its cost are a hard requirement of this proposal (§2.5): **zero cost in a release build, and as
+close to zero as can be measured in a benchmark build.**
 
 ### 2.1 One span per document frame, with its reason
 
@@ -101,6 +102,72 @@ With these, a trace shows the player's **intent** ("asleep until 12:01:00.000") 
    Long>`).
 3. **Instants and counters in `toChromeTraceJson`**, so the JVM lane's timelines open in Perfetto UI
    with the same names as a device trace.
+
+### 2.5 Cost to every player user
+
+**What tracing costs today.** Each `rcTrace` site costs one read of `RcTrace.recorder` plus one
+`Tracer.global.isCategoryEnabled(category)` call. That is cheap, but it is not free: the category
+check is a virtual call into whatever tracer the process installed, and on Android it reaches the
+platform's atrace enable state. The player has about 16 such sites, most of them per frame or per
+canvas. This proposal must not multiply that cost by adding a check **per operation**.
+
+The design follows six rules.
+
+1. **One gate per frame, not per operation.** `rc:frame` reads the gate once:
+   `RcPerf.counting`, a plain `@JvmField` static boolean, set from `RcTrace.isEnabled(FRAME)` at
+   frame start. Every counter in §2.2 is accumulated in a per-frame `RcFrameStats` that already
+   exists only when the gate is on. When the gate is off, nothing in the operation, expression or
+   draw loops changes. Where a counter needs a hook inside a hot loop, it is one
+   `if (stats != null) stats.ops++` on a local captured once per frame. That is a predictable,
+   never-taken branch with no memory traffic.
+2. **Count without hooks where possible.** Most counts can be derived after the frame instead of
+   per operation: operations walked from the draw stream's index range, draw commands from the
+   canvas recorder, text measures from the existing cache's own hit/miss fields. Only expression
+   evaluations need a counting hook in the evaluator.
+3. **Nothing allocates when off.** Wake reasons are an `Int` the scheduling loops write anyway (one
+   field store). The `rc:wake/<reason>` names are a precomputed `const val` table, never string
+   concatenation. No lambdas, no boxing, no `RcTraceSpan`. A Lane A test asserts this directly: run
+   10,000 idle frames with tracing off, then assert that
+   `ThreadMXBean.getThreadAllocatedBytes` grew by 0 bytes inside `rc:frame`, and that the frame cost
+   matches `main` within the noise band.
+4. **Release builds can remove it entirely.** The gate is a method, `RcPerf.isCounting()`, so R8
+   can fold it. `:rc-player-trace` publishes an **opt-in** keep-rules file, `rc-player-no-trace.pro`,
+   that apps add to their release build type:
+
+   ```proguard
+   -assumevalues class ee.schimke.composeai.rcplayer.trace.RcPerf {
+     boolean isCounting() return false;
+   }
+   -assumevalues class ee.schimke.composeai.rcplayer.trace.RcTrace {
+     boolean isEnabled(java.lang.String) return false;
+   }
+   ```
+
+   R8 then removes every counting branch and span body as dead code. It is opt-in, not a consumer
+   rule, because a consumer rule would also apply to the `benchmark` build type. That build type is
+   minified too (Macrobenchmark requires non-debuggable, release-like builds), and a consumer rule
+   cannot be undone there. Without the rule, the residual cost is the current one: one static
+   boolean read per frame, plus today's per-site category check. The release lane of the Wear
+   benchmark host applies the rule, and a check asserts the `RcPerf` call sites are gone from the
+   dex (`apkanalyzer dex code` / R8 mapping).
+5. **Benchmark builds stay close to zero.** Emission happens once per frame at frame end: one
+   `rc:frame` slice, one wake instant and about 8 counter samples. Nothing is emitted per
+   operation, and there is no per-operation span anywhere. Macrobenchmark measurements are split by
+   what overhead can distort:
+   - **Counts** (frames, wakes, operations per frame, settle) use everything on. Overhead does not
+     change a count.
+   - **Time and power** use only `rc:frame` and `rc:wake/*`, with the work counters off through a
+     second category, `rc-player.frame.stats`. A Perfetto config can then enable the cheap slice and
+     drop the counters.
+   - **Overhead itself** is a pair of benchmarks: tracing off and everything on, on the same
+     fixture and device. The budget is **< 1% of frame CPU time and < 2 µs per frame** on a Pixel
+     Watch-class device. Going over it fails the nightly job.
+6. **Wasm and Apple are unchanged.** Wasm still emits nothing unless the host opts in
+   (`?rcTrace=1`). On Apple targets the platform tracer is a no-op, so only an installed recorder
+   pays.
+
+The rest of §2 is written against these rules. Lane A's pixel hashing, damage area and allocation
+measurement live in the **test harness**, not in the library, and cost the library nothing.
 
 ## 3. Three lanes, one budget
 
@@ -370,8 +437,10 @@ Beyond the four examples in the brief:
 10. **Invalidation precision.** When a named value changes, which components re-evaluate or redraw?
     Measure the ratio of drawn components to components that depend on the value.
 11. **Tap latency on complications**: input to the `rc:actions` span to the next frame.
-12. **Instrumentation overhead.** One Lane B benchmark runs with tracing off and one with the
-    recorder on. This shows the "zero cost when off" claim holds.
+12. **Instrumentation overhead** is a gated metric with its own budget, not a footnote (§2.5):
+    - zero allocation and no slowdown against `main` with tracing off (Lane A);
+    - no `RcPerf` call sites left in a release build that applies `rc-player-no-trace.pro`;
+    - < 1% frame CPU with everything on (Lane B).
 13. **Thermal and long-run drift.** In a 30-minute animation loop on a device, check that frame
     cost does not climb.
 
@@ -379,15 +448,19 @@ Beyond the four examples in the brief:
 
 | Phase | Deliverable | Gate |
 | --- | --- | --- |
-| **P0** | §2 instrumentation (`rc:frame`, `rc:wake/*`, the work counters, `rc:nextWakeEpochMillis`). `RcTraceRecorder` with an injectable clock and counter series. Lane A harness with 4 fixtures (digital seconds, digital HH:MM, ambient, complication update). Baselines recorded, nothing fixed yet. | the harness's own tests |
+| **P0** | §2 instrumentation (`rc:frame`, `rc:wake/*`, the work counters, `rc:nextWakeEpochMillis`), built to the §2.5 cost rules, with the zero-allocation-when-off test and an off-vs-`main` frame-cost check. `RcTraceRecorder` with an injectable clock and counter series. Lane A harness with 4 fixtures (digital seconds, digital HH:MM, ambient, complication update). Baselines recorded, nothing fixed yet. | the harness's own tests |
 | **P1** | Budget DSL with the §4 assertions. `wastedFrames`, damage area and allocation per frame. Corpus sweep report. `ab.sh`. PR rule for scheduling changes. | Lane A in `check` for fixtures with a budget |
-| **P2** | `:rc-player-benchmark-host` + `:rc-player-benchmark`. Shared SQL as `TraceMetric`s. Emulator CI job for counts. Device runbook for power and timing. | nightly, non-blocking at first |
+| **P2** | `:rc-player-benchmark-host` + `:rc-player-benchmark`. Shared SQL as `TraceMetric`s. The tracing-overhead benchmark pair and the release dex check (§2.5). Emulator CI job for counts. Device runbook for power and timing. | nightly, non-blocking at first |
 | **P3** | `analyze.py` report. Inferred budgets from static document analysis. Lint for continuous-clock reads that only need second granularity. Expected-cadence surfaced to UI Builder / watchface-remote. | — |
 
 P0 and P1 need no device and catch the scheduling bugs that matter most. P2 turns counts into
 milliwatts.
 
 ## Open questions
+
+- **Category-check cost on Android.** How much does `Tracer.global.isCategoryEnabled` cost on
+  Android with no driver installed? If it is measurable, sample it once per frame for all sites, not
+  per `rcTrace` call. That would cut today's cost as well.
 
 - **Trace args.** Does `androidx.tracing` 2.x's `Tracer` expose per-slice debug args on the JVM and
   Android back ends we use? If it does not, §2.1 falls back to same-timestamp counters, and the SQL
