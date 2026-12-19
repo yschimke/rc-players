@@ -3,9 +3,6 @@ package ee.schimke.composeai.rcplayer.compose
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Density
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
@@ -93,18 +90,18 @@ class RcDrawOperationBudgetTest {
           listOf(end, end),
         setup = namedBound(1f),
       )
-    val failures = mutableListOf<IllegalArgumentException>()
+    val failures = mutableListOf<String>()
     val namedValues = mutableStateMapOf<String, RcNamedValue>()
     ImageComposeScene(WIDTH, HEIGHT, Density(1f)) {
         RcComposePlayer(
           document,
-          modifier = Modifier.captureDrawFailures(failures),
           namedValues = namedValues,
+          onEvent = failures.failureRecorder(),
         )
       }
       .withScene { scene ->
         scene.pixels(0L).close()
-        assertEquals(LIMIT_ERROR, failures.single().message)
+        assertEquals(LIMIT_ERROR, failures.single())
 
         namedValues[BOUND_NAME] = RcNamedValue.FloatValue(0f)
         scene.pixels(NEXT_FRAME).use { assertEquals(BLUE, it.getColor(CENTER, CENTER)) }
@@ -159,7 +156,7 @@ class RcDrawOperationBudgetTest {
         ),
         setup = namedBound(OVER_CAP_ITERATIONS.toFloat()) + function + bitmap,
       )
-    val failures = mutableListOf<IllegalArgumentException>()
+    val failures = mutableListOf<String>()
     val namedValues = mutableStateMapOf<String, RcNamedValue>()
     var diagnosticCount = 0
     var playerState: RcPlayerState? = null
@@ -171,22 +168,25 @@ class RcDrawOperationBudgetTest {
           typefaces = RcTypefaceLoader.Default,
           systemColors = { null },
           customComponents = RcCustomComponentRegistry.Empty,
-          modifier = Modifier.captureDrawFailures(failures),
+          modifier = Modifier,
           namedValues = namedValues,
           onStateChanged = { playerState = it },
-          onEvent = { if (it is RcPlayerEvent.DebugMessage) diagnosticCount++ },
+          onEvent = {
+            if (it is RcPlayerEvent.DebugMessage) diagnosticCount++
+            failures.failureRecorder()(it)
+          },
         )
       }
       .withScene { scene ->
         scene.pixels(0L).use { pixels ->
           assertEquals(
-            RED,
+            0,
             pixels.getColor(CENTER, CENTER),
-            "the host draws without the failed stream's transform",
+            "the frame stops at the budget: nothing reaches the main canvas",
           )
           assertEquals(0, pixels.getColor(CANVAS_PIXELS + CENTER, CENTER))
         }
-        assertEquals(LIMIT_ERROR, failures.single().message)
+        assertEquals(LIMIT_ERROR, failures.single())
         // 4 initial operations and 5 visits per iteration; the 4,000th function is never called.
         assertEquals(ADMITTED_ITERATIONS, diagnosticCount)
         val originalState = checkNotNull(playerState)
@@ -207,15 +207,12 @@ class RcDrawOperationBudgetTest {
       }
   }
 
-  private fun Modifier.captureDrawFailures(failures: MutableList<IllegalArgumentException>) =
-    drawWithContent {
-      try {
-        drawContent()
-      } catch (error: IllegalArgumentException) {
-        failures += error
-        drawRect(Color(RED), size = Size(CANVAS_PIXELS.toFloat(), CANVAS_PIXELS.toFloat()))
-      }
-    }
+  /**
+   * Records the player's [RcPlayerEvent.PlaybackFailure]s: a frame past its budget stops, undrawn.
+   */
+  private fun MutableList<String>.failureRecorder(): (RcPlayerEvent) -> Unit = {
+    if (it is RcPlayerEvent.PlaybackFailure) add(it.reason)
+  }
 
   private inline fun ImageComposeScene.withScene(block: (ImageComposeScene) -> Unit) {
     try {

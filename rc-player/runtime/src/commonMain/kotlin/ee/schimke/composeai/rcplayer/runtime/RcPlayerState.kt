@@ -76,6 +76,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcValueStringChangeAction
 import ee.schimke.composeai.rcplayer.protocol.RcWakeIn
 import ee.schimke.composeai.rcplayer.trace.RcTraceCategory
 import ee.schimke.composeai.rcplayer.trace.rcTrace
+import kotlin.coroutines.cancellation.CancellationException
 
 private const val MAX_LOOP_ITERATIONS = 10_000
 
@@ -1268,6 +1269,15 @@ private constructor(
     effectSink(RcPlayerEffect.WakeIn(resolve(operation.seconds)))
   }
 
+  /**
+   * Tells the host the document asked for something this player won't play, so it drew less than
+   * the document describes (a frame past its operation budget, a value it can't use). The host may
+   * treat the document as unplayable and show something else.
+   */
+  public fun reportPlaybackFailure(reason: String) {
+    eventSink(RcPlayerEvent.PlaybackFailure(reason))
+  }
+
   /** Emits AndroidX `DebugMessage.apply` as a typed host diagnostic. */
   public fun emitDebugMessage(operation: RcDebugMessage) {
     eventSink(
@@ -1842,6 +1852,29 @@ private constructor(
     currentTheme: Int,
     requestedTheme: Int,
     enclosingComponentId: Int? = null,
+  ): Int =
+    try {
+      applyContentStateOperationUnchecked(
+        operation,
+        currentTheme,
+        requestedTheme,
+        enclosingComponentId,
+      )
+    } catch (invalid: RuntimeException) {
+      // A data operation this player cannot evaluate (an unknown expression token or colour
+      // attribute, a lookup of an id the document never defined) is skipped, its output keeping
+      // its previous value, and the host is told: it runs while the host composes, so a throw
+      // here would fail the host's whole composition.
+      if (invalid is CancellationException) throw invalid
+      reportPlaybackFailure(invalid.message ?: invalid::class.simpleName ?: "Invalid document")
+      currentTheme
+    }
+
+  private fun applyContentStateOperationUnchecked(
+    operation: RcOperation?,
+    currentTheme: Int,
+    requestedTheme: Int,
+    enclosingComponentId: Int?,
   ): Int {
     if (operation is RcTheme) return operation.theme
     val visible =
@@ -2958,6 +2991,14 @@ public sealed interface RcPlayerEvent {
   /** AndroidX prints this to stdout; CMP exposes it without imposing a platform logging API. */
   public data class DebugMessage(val message: String, val value: Float, val flags: Int) :
     RcPlayerEvent
+
+  /**
+   * The player drew less than the document describes because the document asked for something it
+   * won't play: [reason] says what, e.g. "Too many operations executed" for a frame past the
+   * drawing budget. Where AndroidX's player throws out of the frame, this one stops that part of
+   * the frame and reports it, possibly once per frame; a host may treat the document as unplayable.
+   */
+  public data class PlaybackFailure(val reason: String) : RcPlayerEvent
 }
 
 /** Effects fulfilled by the local CMP host rather than forwarded to the embedding application. */
