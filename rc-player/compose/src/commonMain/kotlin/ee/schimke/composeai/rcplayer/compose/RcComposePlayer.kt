@@ -355,6 +355,7 @@ import ee.schimke.composeai.rcplayer.runtime.RcTouchActionType
 import ee.schimke.composeai.rcplayer.runtime.RcTouchExpressionRuntime
 import ee.schimke.composeai.rcplayer.runtime.rcFontWeight
 import ee.schimke.composeai.rcplayer.runtime.roundHalfUpToInt
+import ee.schimke.composeai.rcplayer.trace.RcFrameReason
 import ee.schimke.composeai.rcplayer.trace.RcTraceCategory
 import ee.schimke.composeai.rcplayer.trace.rcTrace
 import kotlin.coroutines.EmptyCoroutineContext
@@ -613,6 +614,9 @@ internal fun RcComposePlayerResolved(
   val latestSystemColors by rememberUpdatedState(systemColors)
   val latestOnStateChanged by rememberUpdatedState(onStateChanged)
   val latestTimeSource by rememberUpdatedState(LocalRcTimeSource.current)
+  // Why the player wakes and draws, for a trace (RC_IDLE_BENCHMARKS.md §2). Free when nothing
+  // listens.
+  val scheduleTrace = remember(prepared.lineage) { RcFrameScheduleTrace() }
   val latestHapticFeedback by rememberUpdatedState(LocalHapticFeedback.current)
   val soundHost = LocalRcSoundHost.current
   val soundDispatcher = remember(base) { RcSoundHostDispatcher(soundHost) }
@@ -790,6 +794,7 @@ internal fun RcComposePlayerResolved(
   val applyHostValues: (Map<String, RcNamedValue>) -> Unit =
     remember(state) {
       { current ->
+        scheduleTrace.namedValueArrived()
         state.applyHostValueChanges(applied = appliedNamedValues, current = current)
         appliedNamedValues.clear()
         appliedNamedValues.putAll(current)
@@ -932,6 +937,7 @@ internal fun RcComposePlayerResolved(
     if (reads > clockReads) clockReads = reads
   }
   val documentReadsContinuousClock = clockReads == CLOCK_READS_CONTINUOUS
+  SideEffect { scheduleTrace.clockReads(clockReads) }
   val ticksEverySecond = clockReads == CLOCK_READS_EVERY_SECOND
   // An implicit graphics-layer tween needs no document frames: it runs on Compose's own frame clock
   // and updates only its layer (see `applyGraphicsLayer`).
@@ -947,7 +953,12 @@ internal fun RcComposePlayerResolved(
   val frameTime = remember { mutableFloatStateOf(0f) }
   val paintVersion =
     remember(state) {
-      mutableIntStateOf(0).also { version -> state.onRepaint = { version.intValue += 1 } }
+      mutableIntStateOf(0).also { version ->
+        state.onRepaint = {
+          scheduleTrace.wake(RcFrameReason.REPAINT)
+          version.intValue += 1
+        }
+      }
     }
   // The clock's holders are kept for as long as a stream plays (`prepared.lineage`): its next
   // version carries on at the time the last one reached, as its state does (`carryFrom`).
@@ -982,8 +993,12 @@ internal fun RcComposePlayerResolved(
       withContext(infiniteAnimationContext) {
         state.forgetRecentClockReads()
         var quietFrames = 0
+        val onFrame: (Long) -> Unit = { nanos ->
+          scheduleTrace.wake(RcFrameReason.CONTINUOUS)
+          recordFrame(nanos)
+        }
         while (true) {
-          withInfiniteFrameNanos(recordFrame)
+          withInfiniteFrameNanos(onFrame)
           // A host that drives the clock keeps every frame; see `needsContinuousFrames`.
           if (animationClock != null || !documentReadsContinuousClock) continue
           // Between two frame callbacks the player composed, laid out and drew a whole frame.
@@ -1026,6 +1041,7 @@ internal fun RcComposePlayerResolved(
       var first = true
       while (true) {
         withFrameNanos { nanos ->
+          scheduleTrace.wake(RcFrameReason.FLOAT_ANIMATION)
           // The target moved while the loop was asleep, so it was stamped with the last frame
           // time the player had — possibly seconds ago. Resume the animation clock from there
           // instead of jumping it across the idle gap, or a tween would start already finished.
@@ -1053,26 +1069,37 @@ internal fun RcComposePlayerResolved(
         state.forgetRecentClockReads()
         var quietTicks = 0
         while (true) {
-          delay(MILLIS_PER_SECOND - latestTimeSource.currentTimeMillis().mod(MILLIS_PER_SECOND))
+          val now = latestTimeSource.currentTimeMillis()
+          val untilNextSecond = MILLIS_PER_SECOND - now.mod(MILLIS_PER_SECOND)
+          scheduleTrace.nextWake(now + untilNextSecond)
+          delay(untilNextSecond)
+          // Before the early exit below: a tick that stops the loop still woke the CPU.
+          scheduleTrace.wake(RcFrameReason.SECOND_TICK)
           // What the last tick drew: a clock nothing shown reads any more needs no more ticks.
           if (state.readClockRecently) {
             quietTicks = 0
             state.forgetRecentClockReads()
           } else if (++quietTicks >= QUIET_TICKS_BEFORE_IDLE) {
             clockReads = CLOCK_READS_NONE
+            scheduleTrace.nextWake(Long.MAX_VALUE)
             break
           }
           // A tick a second, forever: infinite too.
           withInfiniteFrameNanos(recordFrame)
           invalidationVersion += 1
+          scheduleTrace.cause(RcFrameReason.SECOND_TICK)
         }
       }
     }
   }
   LaunchedEffect(nextFrameRequestVersion) {
     if (nextFrameRequestVersion > 0) {
-      withFrameNanos(recordFrame)
+      withFrameNanos { nanos ->
+        scheduleTrace.wake(RcFrameReason.NEXT_FRAME)
+        recordFrame(nanos)
+      }
       invalidationVersion += 1
+      scheduleTrace.cause(RcFrameReason.NEXT_FRAME)
     }
   }
   LaunchedEffect(wakeIntervalSeconds) {
@@ -1080,7 +1107,11 @@ internal fun RcComposePlayerResolved(
     val delayMillis =
       if (!seconds.isFinite()) Int.MAX_VALUE.toLong()
       else (seconds * 1_000f).toLong().coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong())
-    if (delayMillis > 0L) delay(delayMillis)
+    if (delayMillis > 0L) {
+      scheduleTrace.nextWake(latestTimeSource.currentTimeMillis() + delayMillis)
+      delay(delayMillis)
+    }
+    scheduleTrace.wake(RcFrameReason.WAKE_INTERVAL)
     withFrameNanos(recordFrame)
     wakeIntervalSeconds = null
     invalidationVersion += 1
@@ -1201,6 +1232,7 @@ internal fun RcComposePlayerResolved(
     // branch as well as the draw layer.
     invalidationVersion
     val frameSeconds = animationClock?.seconds() ?: (frameNanos / 1_000_000_000f)
+    scheduleTrace.frame(frameEpochMillis[0])
     state.beginFrame(frameSeconds, frameEpochMillis[0])
     // Written, never read, here — after `beginFrame`, so a draw or layer block reading it redraws
     // with this frame's values. See [LocalRcFrameTime].
@@ -1369,6 +1401,7 @@ internal fun RcComposePlayerResolved(
         translate(rootTransform.translateX, rootTransform.translateY)
         scale(rootTransform.scaleX, rootTransform.scaleY, Offset.Zero)
       }) {
+        scheduleTrace.frame(frameEpochMillis[0])
         state.beginFrame(
           animationClock?.seconds() ?: (frameNanos / 1_000_000_000f),
           frameEpochMillis[0],
