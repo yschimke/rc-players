@@ -194,7 +194,8 @@ internal class RcPerfBudget(val name: String, val scenarios: List<Scenario>) {
      * No scheduled wake (`secondTick`, `minuteTick`, `wakeInterval`) and no scheduled frame (those
      * and `continuous`) before the `rc:nextWakeEpochMillis` the player last declared. Wakes are
      * checked as well as frames: a loop that woke early and drew late, or not at all, still woke
-     * the CPU before it said it would. Frames answering an event are exempt.
+     * the CPU before it said it would. A frame is held to the deadline declared before the wake it
+     * answered. Frames answering an event are exempt.
      */
     fun nextWakeHonoured() {
       assertions += { run ->
@@ -214,7 +215,14 @@ internal class RcPerfBudget(val name: String, val scenarios: List<Scenario>) {
           run.frames
             .filter { it.reason in SCHEDULED }
             .mapNotNull { frame ->
-              val promise = promiseBefore(frame.timeNanos) ?: return@mapNotNull null
+              // Held to the deadline its wake answered: the player clears the declared deadline
+              // (to Long.MAX_VALUE) once a wake fires, before the frame it asked for is drawn.
+              val answered =
+                run.instants.lastOrNull {
+                  it.name in SCHEDULED_WAKES && it.startNanos <= frame.timeNanos
+                }
+              val promise =
+                promiseBefore(answered?.startNanos ?: frame.timeNanos) ?: return@mapNotNull null
               if (frame.epochMillis < promise) {
                 "${frame.reason} frame at ${frame.epochMillis} came before the declared wake $promise"
               } else null

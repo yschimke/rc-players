@@ -92,6 +92,13 @@ internal object RcIdleFixtures {
     bar(RcFloatWord.literal(30f), after = listOf(RcWakeIn(RcFloatWord.literal(2f))))
 
   /**
+   * A face that asks to be woken every second: 1000 ms is not a whole number of 16 ms vsyncs, so
+   * each wake lands between frames and draws on the next.
+   */
+  val wakeEverySecondFace: RcDocument =
+    bar(RcFloatWord.literal(30f), after = listOf(RcWakeIn(RcFloatWord.literal(1f))))
+
+  /**
    * A face running a one-second impulse from the start: while it processes, each draw asks for the
    * next frame ([RcImpulseProcess] requests one).
    */

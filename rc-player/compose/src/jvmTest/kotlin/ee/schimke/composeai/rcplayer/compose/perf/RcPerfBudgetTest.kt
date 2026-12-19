@@ -27,6 +27,18 @@ class RcPerfBudgetTest {
   @Test fun impulse() = RcIdleBudgets.impulse.assertMet()
 
   /** A budget the run breaks names every rule it broke, not just the first. */
+  /**
+   * A wake that lands between vsyncs draws on the next one, after the player has cleared its
+   * declared deadline: the frame is held to the deadline its wake answered, not the cleared one.
+   */
+  @Test
+  fun aWakeBetweenVsyncsIsHeldToTheDeadlineItAnswered() {
+    rcPerfBudget("wake-every-second", RcIdleFixtures.wakeEverySecondFace) {
+        scenario("interactive", duration = 5.seconds) { nextWakeHonoured() }
+      }
+      .assertMet()
+  }
+
   @Test
   fun aBrokenBudgetListsEveryViolation() {
     val violations =
