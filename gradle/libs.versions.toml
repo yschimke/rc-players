@@ -194,7 +194,7 @@ kotlinx-coroutines = "1.11.0"
 # document host under a `ViewModel` and `collectAsStateWithLifecycle` with it, and
 # `rc-widget/wear-live` content collects with it on Android.
 androidx-lifecycle = "2.11.1"
-kotlinx-datetime = "0.8.0"
+kotlinx-datetime = "0.9.0"
 kotlinx-serialization = "1.13.0"
 okio = "3.18.2"
 junit = "4.13.2"
