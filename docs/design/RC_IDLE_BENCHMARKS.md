@@ -56,6 +56,9 @@ nothing when tracing is off. Section 7 covers how we verify that.
   `secondTick`, `wakeInterval`, `nextFrame`, `namedValue`, `hostChange`, `repaint`, `input`,
   `resize`. There is also `external`: a frame Compose gave us that no player loop requested, such
   as a parent recomposition.
+- **`rc:event/<kind>`** (`namedValue`, `hostChange`, `input`) is an instant emitted when an external
+  event **arrives**, before any frame handles it. Settle times are measured from this instant, not
+  from the frame that applied the event.
 - Where the tracer can attach arguments, `rc:frame` carries `reason`, `epochMillis` (the
   `frameEpochMillis` the frame used) and `frameTimeSeconds`. Otherwise these are emitted as
   counters at the same timestamp. **`epochMillis` matters a lot:** Perfetto timestamps are boot
@@ -81,7 +84,8 @@ These are emitted as counters whenever they change.
 - **`rc:clockReads`**: 0 means none, 1 means every second, 2 means continuous. This is the
   player's own classification (`CLOCK_READS_*`).
 - **`rc:nextWakeEpochMillis`**: when the player has decided to wake next. Every loop that `delay`s
-  sets it. `Long.MAX_VALUE` means it is waiting on an external event.
+  sets it. `Long.MAX_VALUE` means it is waiting on an external event. An external event voids the
+  value, and the player declares a new one once it has handled the event.
 - **`rc:activeAnimations`**: the count behind `hasActiveFloatAnimations`.
 
 With these, a trace shows the player's **intent** ("asleep until 12:01:00.000") alongside its
@@ -185,7 +189,7 @@ wakeup, so Lane B also counts `rc:wake/*` instants that are **not** followed by 
   It produces a markdown report:
   - frames per second and per minute, split by wake reason;
   - the quiet windows found and the longest one;
-  - settle times after each `rc:namedValueWrites` sample;
+  - settle times after each `rc:event/*` instant;
   - an ops-per-frame histogram and the top 10 most expensive frames, with their reasons;
   - wakeups without frames;
   - when the budget is given, a pass/fail table.
@@ -206,18 +210,30 @@ WHERE s.name = 'rc:frame'
   AND (a.int_value % 1000) BETWEEN 20 AND 980;   -- tolerance window: ±20 ms of the boundary
 ```
 
-Example query: settle time after a complication value lands.
+Example query: settle time after a complication value lands. It is anchored to the
+`rc:event/namedValue` instant the player emits when the value **arrives** (§2.1), not to the frame
+that applied it. It ignores frames that the face's baseline cadence would have drawn anyway
+(`secondTick`, `continuous`, `wakeInterval`). A once-a-second face therefore settles as soon as the
+update's own frames stop. An update that is applied in a single frame settles in that frame's
+duration, not NULL.
 
 ```sql
-WITH writes AS (
-  SELECT c.ts FROM counter c JOIN counter_track t ON c.track_id = t.id
-  WHERE t.name = 'rc:namedValueWrites' AND c.value > 0
+WITH events AS (
+  SELECT ts FROM slice WHERE name = 'rc:event/namedValue'
+),
+update_frames AS (           -- frames whose wake reason is the update or what it set moving
+  SELECT f.ts, f.dur FROM slice f
+  JOIN slice w ON w.name IN ('rc:wake/namedValue', 'rc:wake/hostChange',
+                             'rc:wake/floatAnimation', 'rc:wake/nextFrame')
+              AND w.ts BETWEEN f.ts - 20e6 AND f.ts
+  WHERE f.name = 'rc:frame'
 )
-SELECT w.ts,
-       (SELECT MAX(s.ts + s.dur) FROM slice s
-         WHERE s.name = 'rc:frame' AND s.ts >= w.ts
-           AND s.ts < w.ts + 10e9) - w.ts AS settle_ns
-FROM writes w;
+SELECT e.ts,
+       (SELECT MAX(u.ts + u.dur) FROM update_frames u
+         WHERE u.ts >= e.ts
+           AND u.ts < COALESCE((SELECT MIN(n.ts) FROM events n WHERE n.ts > e.ts), e.ts + 10e9)
+       ) - e.ts AS settle_ns
+FROM events e;
 ```
 
 ## 4. The budget spec
@@ -268,7 +284,7 @@ These are the primitive assertions. Each is a Lane A predicate and a Lane C quer
 | `opsPerFrame` / `exprsPerFrame` / `drawCommandsPerFrame` | max and p95 work per frame |
 | `wastedFrames`, `allocationPerIdleFrame`, `damageArea` | Lane A rendering-side checks |
 | `memory.afterLoad / steadyState` | heap, bitmap and offscreen bytes (Lane B: `MemoryUsageMetric`) |
-| `nextWakeHonoured` | no frame earlier than the `rc:nextWakeEpochMillis` the player declared |
+| `nextWakeHonoured` | no **scheduled** frame (`secondTick`, `wakeInterval`, `continuous`) earlier than the `rc:nextWakeEpochMillis` the player declared. Frames answering an `rc:event/*` (`namedValue`, `hostChange`, `input`, `repaint`, `resize`) are exempt: an external event cancels the previous promise, and the player re-declares its next wake after handling it |
 
 ### Expected cadence from the document
 
