@@ -8836,13 +8836,15 @@ private fun DrawScope.drawBitmapInt(
   paint: RcPaintState,
   images: Map<Int, ImageBitmap>,
 ) {
-  val image = images[state.drawId(operation.imageId)] ?: return
+  val id = state.drawId(operation.imageId)
+  val image = images[id] ?: return
+  val (sx, sy) = images.sourceScale(id)
   drawBitmapRegion(
     image,
-    operation.srcLeft,
-    operation.srcTop,
-    operation.srcRight,
-    operation.srcBottom,
+    (operation.srcLeft * sx).toInt(),
+    (operation.srcTop * sy).toInt(),
+    (operation.srcRight * sx).toInt(),
+    (operation.srcBottom * sy).toInt(),
     operation.dstLeft,
     operation.dstTop,
     operation.dstRight,
@@ -8857,7 +8859,9 @@ private fun DrawScope.drawBitmapScaled(
   paint: RcPaintState,
   images: Map<Int, ImageBitmap>,
 ) {
-  val image = images[state.drawId(operation.imageId)] ?: return
+  val id = state.drawId(operation.imageId)
+  val image = images[id] ?: return
+  val (sx, sy) = images.sourceScale(id)
   val sl = state.resolve(operation.srcLeft)
   val st = state.resolve(operation.srcTop)
   val sr = state.resolve(operation.srcRight)
@@ -8882,10 +8886,10 @@ private fun DrawScope.drawBitmapScaled(
   withTransform({ clipRect(dl, dt, dr, db) }) {
     drawBitmapRegion(
       image,
-      sl.toInt(),
-      st.toInt(),
-      sr.toInt(),
-      sb.toInt(),
+      (sl * sx).toInt(),
+      (st * sy).toInt(),
+      (sr * sx).toInt(),
+      (sb * sy).toInt(),
       scaled.left.toInt(),
       scaled.top.toInt(),
       scaled.right.toInt(),
@@ -8894,6 +8898,13 @@ private fun DrawScope.drawBitmapScaled(
     )
   }
 }
+
+/**
+ * The scale from the document bitmap's pixels to those of the bitmap drawn for [id]: 1 by 1 unless
+ * a host image of another size replaced it ([RcHostImages.sourceScale]).
+ */
+private fun Map<Int, ImageBitmap>.sourceScale(id: Int): Pair<Float, Float> =
+  (this as? RcHostImages)?.sourceScale(id) ?: (1f to 1f)
 
 private fun DrawScope.drawBitmapRegion(
   image: ImageBitmap,

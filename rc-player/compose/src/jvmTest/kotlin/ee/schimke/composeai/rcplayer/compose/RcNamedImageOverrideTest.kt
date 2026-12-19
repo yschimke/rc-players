@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.unit.Density
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
@@ -24,6 +25,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
+import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.jetbrains.skia.Bitmap
@@ -198,6 +200,37 @@ class RcNamedImageOverrideTest {
         scene.close()
       }
     }
+  }
+
+  /**
+   * The host image keeps its own size and aspect: what reads it whole (an `ImageLayout` sizing to
+   * its content, or fitting it) sees a 2:1 photo as 2:1, not squeezed into the document's square.
+   * Only draws in the document bitmap's pixels scale their source rectangle.
+   */
+  @Test
+  fun aHostImageKeepsItsOwnSizeForWholeImageReaders() {
+    val wide =
+      Image.makeFromBitmap(
+          Bitmap().apply {
+            allocN32Pixels(8, 4)
+            erase(Color.BLUE)
+          },
+        )
+        .encodeToData(EncodedImageFormat.PNG)!!
+        .bytes
+    val state = RcPlayerState(document)
+    state.setNamedValue("USER:photo", RcNamedValue.Image(wide))
+    val square =
+      Bitmap()
+        .apply {
+          allocN32Pixels(SIZE, SIZE)
+          erase(Color.RED)
+        }
+        .asComposeImageBitmap()
+    val images = RcHostImages(mutableMapOf(IMAGE_ID to square), state)
+    val drawn = checkNotNull(images[IMAGE_ID])
+    assertEquals(8 to 4, drawn.width to drawn.height, "the host image at its own size")
+    assertEquals(8f / SIZE to 4f / SIZE, images.sourceScale(IMAGE_ID))
   }
 
   @Test

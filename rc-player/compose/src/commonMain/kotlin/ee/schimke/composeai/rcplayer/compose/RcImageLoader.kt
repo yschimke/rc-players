@@ -7,11 +7,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.graphics.Canvas
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.unit.IntSize
 import coil3.Image
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -229,33 +225,23 @@ internal class RcHostImages(
   private fun hostImage(id: Int): ImageBitmap? {
     val bytes = state.imageOverride(id) ?: return null
     decoded[id]?.let { (from, image) -> if (from === bytes) return image }
-    val image = runCatching {
-      decodeRcEncodedImage(bytes)
-    }
-      .getOrNull()
-      ?.let { fitTo(it, loaded[id]) }
+    val image = runCatching { decodeRcEncodedImage(bytes) }.getOrNull()
     decoded[id] = bytes to image
     return image
   }
 
   /**
-   * [image] at the size of the document's own bitmap [document], when it has one of another size. A
-   * document's draws name source rectangles in its own bitmap's pixels (a 64 x 64 placeholder,
-   * say), which a host image of another size (a provider's 24 x 24 icon) does not have: scaled once
-   * here, every draw takes the whole of it.
+   * How much larger the bitmap drawn for [id] is than the document's own, across and down, when a
+   * host image of another size replaces it; null otherwise. A draw that names a source rectangle in
+   * the document bitmap's pixels (`DrawBitmapInt`, `DrawBitmapScaled`) scales it by this, so a
+   * provider's 8 x 8 icon over a 64 x 64 placeholder is drawn whole. The image itself keeps its own
+   * size and aspect for what reads it whole (an `ImageLayout`).
    */
-  private fun fitTo(image: ImageBitmap, document: ImageBitmap?): ImageBitmap {
-    if (document == null) return image
-    if (document.width == image.width && document.height == image.height) return image
-    return ImageBitmap(document.width, document.height).also { fitted ->
-      Canvas(fitted)
-        .drawImageRect(
-          image,
-          srcSize = IntSize(image.width, image.height),
-          dstSize = IntSize(document.width, document.height),
-          paint = Paint().apply { filterQuality = FilterQuality.Medium },
-        )
-    }
+  fun sourceScale(id: Int): Pair<Float, Float>? {
+    val host = hostImage(id) ?: return null
+    val document = loaded[id] ?: return null
+    if (host.width == document.width && host.height == document.height) return null
+    return host.width.toFloat() / document.width to host.height.toFloat() / document.height
   }
 }
 
