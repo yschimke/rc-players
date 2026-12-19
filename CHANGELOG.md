@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.17.0](https://github.com/yschimke/rc-players/compare/v4.16.0...v4.17.0) (2026-12-19)
+
+
+### Features
+
+* **conformance-site:** show the pushback doc and toggles that set its failures aside ([#1283](https://github.com/yschimke/rc-players/issues/1283)) ([0729b5c](https://github.com/yschimke/rc-players/commit/0729b5c0bb9a45ae130e146de294262c76646910))
+
+
+### Bug Fixes
+
+* **deps:** update dependency ee.schimke.composeai:compose-preview-contracts-bom to v3.52.0 ([#1281](https://github.com/yschimke/rc-players/issues/1281)) ([0510316](https://github.com/yschimke/rc-players/commit/051031623afc020d8c92c380b82a08699d8c7cb4))
+* **deps:** update rust crate smallvec to v1.16.7 ([#1280](https://github.com/yschimke/rc-players/issues/1280)) ([cb249b3](https://github.com/yschimke/rc-players/commit/cb249b3ae72d02597c63ba85a90a4ac5c83b9b5a))
+* **native-appkit:** play the golds AndroidX's own writer rebuilt ([#1269](https://github.com/yschimke/rc-players/issues/1269)) ([b5a79c4](https://github.com/yschimke/rc-players/commit/b5a79c4d57dc542cf85b1738b4ff76f76d15b857))
+
 ## [4.16.0](https://github.com/yschimke/rc-players/compare/v4.15.0...v4.16.0) (2026-12-19)
 
 
