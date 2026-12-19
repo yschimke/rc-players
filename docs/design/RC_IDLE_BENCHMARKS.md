@@ -52,8 +52,12 @@ close to zero as can be measured in a benchmark build.**
 
 - **`rc:frame`** (`rc-player.frame`) wraps the whole document pass for one frame: beginFrame, then
   evaluate, then draw. Every per-frame span already in the player nests under it.
-- **`rc:wake/<reason>`** is an instant emitted just before the frame, naming the loop that asked
-  for it. The reasons come from the table above: `first`, `continuous`, `floatAnimation`,
+- **`rc:wake/<reason>`** is an instant emitted **when a scheduling loop resumes**: on return from
+  its `delay` or `withFrameNanos`, before any early-exit check. It names the loop. A resumption that
+  then exits without asking for a frame still leaves its instant. One case already exists: the
+  second-tick loop breaks after `QUIET_TICKS_BEFORE_IDLE` and asks for no frame. So wakes that
+  produce no frame are countable. A frame that follows is tied to its wake by the nearest preceding
+  instant on the same thread, or by the `reason` argument on `rc:frame`. The reasons come from the table above: `first`, `continuous`, `floatAnimation`,
   `secondTick`, `wakeInterval`, `nextFrame`, `namedValue`, `hostChange`, `repaint`, `input`,
   `resize`. There is also `external`: a frame Compose gave us that no player loop requested, such
   as a parent recomposition.
