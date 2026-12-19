@@ -8,13 +8,13 @@
   "gold_count": 413
  },
  "summary": {
-  "passed": 382,
-  "failed": 31,
+  "passed": 373,
+  "failed": 40,
   "errored": 0,
   "skipped": 0,
   "suspicious": 0,
-  "checks_total": 4852,
-  "checks_failed": 1414,
+  "checks_total": 4849,
+  "checks_failed": 1429,
   "advisory_total": 587,
   "advisory_failed": 213
  },
@@ -192,11 +192,14 @@
    "name": "canvas_draw_bitmap_and_offscreen",
    "category": "canvas",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_failed": 2,
+   "diffs_by_probe": {
+    "float": 1,
+    "ops:present": 1
+   },
    "raster_failures": []
   },
   {
@@ -214,11 +217,13 @@
    "name": "canvas_draw_text_run_and_content",
    "category": "canvas",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_failed": 1,
+   "diffs_by_probe": {
+    "ops:present": 1
+   },
    "raster_failures": []
   },
   {
@@ -885,10 +890,10 @@
    "profile": "core",
    "status": "FAIL",
    "suspicious": false,
-   "checks_total": 3,
-   "checks_failed": 3,
+   "checks_total": 2,
+   "checks_failed": 2,
    "diffs_by_probe": {
-    "float": 2,
+    "float": 1,
     "ops:present": 1
    },
    "raster_failures": []
@@ -1040,11 +1045,14 @@
    "name": "interactivity_touch_down_up_cancel",
    "category": "interactivity",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_failed": 2,
+   "diffs_by_probe": {
+    "float": 1,
+    "ops:present": 1
+   },
    "raster_failures": []
   },
   {
@@ -1062,11 +1070,14 @@
    "name": "interactivity_value_string_and_int_actions",
    "category": "interactivity",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
-   "checks_total": 3,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_total": 2,
+   "checks_failed": 2,
+   "diffs_by_probe": {
+    "ops:present": 1,
+    "text": 1
+   },
    "raster_failures": []
   },
   {
@@ -3990,11 +4001,13 @@
    "name": "loom_macro_parameter_remapping",
    "category": "loom",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
    "checks_total": 1,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_failed": 1,
+   "diffs_by_probe": {
+    "float": 1
+   },
    "raster_failures": []
   },
   {
@@ -4147,11 +4160,14 @@
    "name": "particle_attractor_radial_field",
    "category": "particles",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_failed": 2,
+   "diffs_by_probe": {
+    "float": 1,
+    "ops:present": 1
+   },
    "raster_failures": []
   },
   {
@@ -4182,11 +4198,14 @@
    "name": "particle_compare_conditional_respawn",
    "category": "particles",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_failed": 2,
+   "diffs_by_probe": {
+    "float": 1,
+    "ops:present": 1
+   },
    "raster_failures": []
   },
   {
@@ -4386,22 +4405,28 @@
    "name": "path_expression_polar_parametric",
    "category": "pathoperations",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_failed": 2,
+   "diffs_by_probe": {
+    "float": 1,
+    "ops:present": 1
+   },
    "raster_failures": []
   },
   {
    "name": "path_expression_wave_oscillator",
    "category": "pathoperations",
    "profile": "core",
-   "status": "PASS",
+   "status": "FAIL",
    "suspicious": false,
    "checks_total": 2,
-   "checks_failed": 0,
-   "diffs_by_probe": {},
+   "checks_failed": 2,
+   "diffs_by_probe": {
+    "float": 1,
+    "ops:present": 1
+   },
    "raster_failures": []
   },
   {
@@ -4963,7 +4988,7 @@
    "profile": "core",
    "status": "PASS",
    "suspicious": false,
-   "checks_total": 3,
+   "checks_total": 2,
    "checks_failed": 0,
    "diffs_by_probe": {},
    "raster_failures": []
