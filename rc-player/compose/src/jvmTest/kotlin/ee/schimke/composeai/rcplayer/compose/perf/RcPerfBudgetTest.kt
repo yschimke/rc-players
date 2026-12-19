@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcplayer.compose.perf
 
+import ee.schimke.composeai.rcplayer.compose.RcFrameScheduleTrace
 import ee.schimke.composeai.rcplayer.trace.RcFrameReason
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,6 +46,44 @@ class RcPerfBudgetTest {
     assertEquals(2, violations.size, "$messages")
   }
 
+  /** A wake before the deadline the player declared fails `nextWakeHonoured`, frame or not. */
+  @Test
+  fun aWakeBeforeItsDeclaredDeadlineIsReported() {
+    val run = RcIdleHarness.run(RcIdleFixtures.secondOfMinuteBar(false), durationMillis = 3_000)
+    // The same run, with every declaration moved 10 ms later than the player made it.
+    val late =
+      RcIdleRun(
+        run.startEpochMillis,
+        run.durationMillis,
+        run.renders,
+        run.barWidths,
+        run.damage,
+        run.frames,
+        run.instants,
+        run.counters.map {
+          if (it.name == RcFrameScheduleTrace.NEXT_WAKE) {
+            it.copy(value = it.value + 10)
+          } else it
+        },
+        run.spans,
+        run.chromeTrace,
+      )
+    val budget =
+      RcPerfBudget.ScenarioBuilder(
+          "early",
+          RcIdleFixtures.secondOfMinuteBar(false),
+          3_000,
+          run.startEpochMillis,
+        )
+        .apply { nextWakeHonoured() }
+        .build()
+    val messages = budget.assertions.flatMap { it(late) }
+
+    assertTrue(messages.any { it.startsWith("rc:wake/secondTick at") }, "$messages")
+    assertTrue(messages.any { it.startsWith("secondTick frame at") }, "$messages")
+    assertTrue(budget.assertions.flatMap { it(run) }.isEmpty())
+  }
+
   /**
    * Every frame of an impulse that draws nothing new is wasted: the cadence is what the document
    * asked for, and only the pixels say it showed nothing.
@@ -63,8 +102,6 @@ class RcPerfBudgetTest {
     val run = RcIdleHarness.run(RcIdleFixtures.secondOfMinuteBar(false), durationMillis = 5_000)
 
     assertEquals(1.0, run.damage.first())
-    // After the startup frame that repeats the first (the baseline in [RcIdleBudgets]).
-    assertEquals(0.0, run.damage[1])
-    assertEquals(setOf(1.0 / 60), run.damage.drop(2).toSet(), run.summary())
+    assertEquals(setOf(1.0 / 60), run.damage.drop(1).toSet(), run.summary())
   }
 }

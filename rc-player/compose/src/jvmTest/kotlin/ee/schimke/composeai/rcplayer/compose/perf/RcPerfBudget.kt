@@ -191,22 +191,35 @@ internal class RcPerfBudget(val name: String, val scenarios: List<Scenario>) {
     }
 
     /**
-     * No scheduled frame (`secondTick`, `minuteTick`, `wakeInterval`, `continuous`) before the
-     * `rc:nextWakeEpochMillis` the player last declared. Frames answering an event are exempt.
+     * No scheduled wake (`secondTick`, `minuteTick`, `wakeInterval`) and no scheduled frame (those
+     * and `continuous`) before the `rc:nextWakeEpochMillis` the player last declared. Wakes are
+     * checked as well as frames: a loop that woke early and drew late, or not at all, still woke
+     * the CPU before it said it would. Frames answering an event are exempt.
      */
     fun nextWakeHonoured() {
       assertions += { run ->
         val declared = run.counters.filter { it.name == RcFrameScheduleTrace.NEXT_WAKE }
-        run.frames
-          .filter { it.reason in SCHEDULED }
-          .mapNotNull { frame ->
-            val promise =
-              declared.lastOrNull { it.timeNanos < frame.timeNanos }?.value
-                ?: return@mapNotNull null
-            if (frame.epochMillis < promise) {
-              "${frame.reason} frame at ${frame.epochMillis} came before the declared wake $promise"
-            } else null
-          }
+        fun promiseBefore(timeNanos: Long): Long? =
+          declared.lastOrNull { it.timeNanos < timeNanos }?.value
+        val wakes =
+          run.instants
+            .filter { it.name in SCHEDULED_WAKES }
+            .mapNotNull { wake ->
+              val promise = promiseBefore(wake.startNanos) ?: return@mapNotNull null
+              val wokeAt = run.startEpochMillis + wake.startNanos / 1_000_000L
+              if (wokeAt < promise) "${wake.name} at $wokeAt came before the declared wake $promise"
+              else null
+            }
+        val frames =
+          run.frames
+            .filter { it.reason in SCHEDULED }
+            .mapNotNull { frame ->
+              val promise = promiseBefore(frame.timeNanos) ?: return@mapNotNull null
+              if (frame.epochMillis < promise) {
+                "${frame.reason} frame at ${frame.epochMillis} came before the declared wake $promise"
+              } else null
+            }
+        wakes + frames
       }
     }
 
@@ -458,6 +471,14 @@ internal class RcPerfBudget(val name: String, val scenarios: List<Scenario>) {
   }
 
   private companion object {
+    /** The wakes that declare their deadline first (`rc:nextWakeEpochMillis`). */
+    val SCHEDULED_WAKES =
+      setOf(
+        RcFrameReason.wakeName(RcFrameReason.SECOND_TICK),
+        RcFrameReason.wakeName(RcFrameReason.MINUTE_TICK),
+        RcFrameReason.wakeName(RcFrameReason.WAKE_INTERVAL),
+      )
+
     val SCHEDULED =
       setOf(
         RcFrameReason.SECOND_TICK,

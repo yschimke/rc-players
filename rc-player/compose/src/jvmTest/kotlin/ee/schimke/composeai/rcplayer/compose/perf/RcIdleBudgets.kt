@@ -29,10 +29,7 @@ internal object RcIdleBudgets {
         wakeReasons { only(RcFrameReason.SECOND_TICK) }
         quiet { betweenTicks() }
         nextWakeHonoured()
-        // BASELINE, target 0: the frame after the first draws the same pixels at the same time.
-        // The first draw raises the player's clock-read level, which composition reads, so the
-        // player recomposes and draws again before the tick loop's first frame.
-        wastedFrames { exactly(1) }
+        wastedFrames { max(0) }
         // A tick moves the bar's end by one column; only the wrap from second 59 to 0 redraws it
         // all.
         damageArea { p95(1.0 / 60) }
@@ -46,19 +43,13 @@ internal object RcIdleBudgets {
         wakeReasons { only(RcFrameReason.MINUTE_TICK) }
         quiet { betweenTicks(period = 1.minutes) }
         nextWakeHonoured()
-        // BASELINE, target 0: the frame after the first draws the same pixels at the same time.
-        // The first draw raises the player's clock-read level, which composition reads, so the
-        // player recomposes and draws again before the tick loop's first frame.
-        wastedFrames { exactly(1) }
+        wastedFrames { max(0) }
       }
       scenario("ambient", start = "12:00:30", duration = 5.minutes) {
         frames { atMost(1).perMinute().aligned() }
         quiet { betweenTicks(period = 1.minutes) }
         wakeReasons { none(RcFrameReason.CONTINUOUS, RcFrameReason.FLOAT_ANIMATION) }
-        // BASELINE, target 0: the frame after the first draws the same pixels at the same time.
-        // The first draw raises the player's clock-read level, which composition reads, so the
-        // player recomposes and draws again before the tick loop's first frame.
-        wastedFrames { exactly(1) }
+        wastedFrames { max(0) }
       }
     }
 
@@ -68,10 +59,7 @@ internal object RcIdleBudgets {
         // 1000 / 16: 62 or 63 vsyncs fall in each second.
         frames { between(62, 63).perSecond() }
         wakeReasons { only(RcFrameReason.CONTINUOUS) }
-        // BASELINE, target 0: the frame after the first draws the same pixels at the same time.
-        // The first draw raises the player's clock-read level, which composition reads, so the
-        // player recomposes and draws again before the tick loop's first frame.
-        wastedFrames { exactly(1) }
+        wastedFrames { max(0) }
       }
     }
 

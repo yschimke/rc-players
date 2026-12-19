@@ -557,12 +557,13 @@ returns every violation in one run instead of stopping at the first. The budgets
 `:rc-player-compose:jvmTest`, so they are part of `check`. Still to do from §4:
 `allocationPerIdleFrame`, `memory`, and the TOML export for Lane C.
 
-The pixel check found a wasted frame on its first run. Every face that reads the clock draws a
-second frame at 16 ms whose pixels match the first frame, with reason `external`; faces that read
-no clock (static, complication, wake-in) do not. The first draw raises `clockReads` from none, and
-composition reads that value. The player then recomposes and draws again at the unchanged frame
-time, before the tick loop's first frame. The seconds, minutes and continuous budgets pin it as
-`wastedFrames { exactly(1) }`, with target 0.
+The pixel check found a wasted frame on its first run. Every face that reads the clock drew a
+second frame at 16 ms, with reason `external`, whose pixels matched the first frame; faces that
+read no clock (static, complication, wake-in) did not. The first draw raises `clockReads` from none.
+Two places read that value: composition, to key the tick and continuous loops, and the root draw
+itself, whose `noteClockReads()` compared against it. Raising it therefore redrew the frame at the
+unchanged time. Now the loops follow `clockReads` through `snapshotFlow` and the draw reads it
+unobserved, so every budget holds `wastedFrames { max(0) }`.
 
 Wasted frames also tell a player bug from a document bug. The wake-in fixture's 4 wakes and the
 impulse fixture's roughly 60 frames all draw identical pixels, because those documents ask for
