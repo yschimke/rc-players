@@ -193,7 +193,7 @@ private class NativeSwiftSession(
     when (step.kind) {
       "paint" -> {
         step.float("animation_time_seconds")?.let { clock = it.toDouble() }
-        request(step.id, paints = step.int("frames", 1).coerceAtLeast(1))
+        request(step.id, paints = step.frames.coerceAtLeast(1))
       }
       "resize" -> {
         width = step.int("width", width)
