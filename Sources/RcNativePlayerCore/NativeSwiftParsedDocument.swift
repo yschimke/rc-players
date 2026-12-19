@@ -675,9 +675,31 @@ extension ParsedNode {
   /// each draw command's own words, path, gradient and image fields. Without
   /// `countingScrollExtents` it skips a scroll's maximum and content length, which layout writes;
   /// `includingReadsWhenRun` adds what the node's actions read when a tap runs them.
+  ///
+  /// The subtree is walked with a worklist rather than by recursion: one level per call would put
+  /// this node's whole frame, several KB in a debug build, on the stack for every level of a deep
+  /// tree, on top of the decoder that calls it, and a secondary thread on Apple platforms has
+  /// 512 KB (`NativeSwiftDeepTreeSnapshotTests`).
   func references(
     where isTarget: (Int) -> Bool, includingReadsWhenRun: Bool = false,
     countingScrollExtents: Bool = true
+  ) -> Bool {
+    var pending: [ParsedNode] = [self]
+    while let node = pending.popLast() {
+      if node.ownReferences(
+        where: isTarget, includingReadsWhenRun: includingReadsWhenRun,
+        countingScrollExtents: countingScrollExtents)
+      {
+        return true
+      }
+      pending.append(contentsOf: node.children)
+    }
+    return false
+  }
+
+  /// Whether this node's own words, not its children's, read a variable `isTarget` accepts.
+  private func ownReferences(
+    where isTarget: (Int) -> Bool, includingReadsWhenRun: Bool, countingScrollExtents: Bool
   ) -> Bool {
     func matches(_ word: UInt32) -> Bool {
       NativeSwiftFloatExpression.referenceID(word).map(isTarget) ?? false
@@ -765,11 +787,7 @@ extension ParsedNode {
       if matches(command.paint.textSize) { return true }
       if let alphaWord = command.alphaWord, matches(alphaWord) { return true }
     }
-    return children.contains {
-      $0.references(
-        where: isTarget, includingReadsWhenRun: includingReadsWhenRun,
-        countingScrollExtents: countingScrollExtents)
-    }
+    return false
   }
 }
 

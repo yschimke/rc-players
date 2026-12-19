@@ -74,38 +74,42 @@ enum NativeSwiftDocumentDecoder {
     // built in memory and encoded op by op (`MacroDefineCodec`) does not, so the end after it may
     // be the enclosing container's. As the Kotlin linker's `dropMacroBodyTerminators` does, the
     // ends are taken as the definitions' own only when that leaves the document balanced.
-    var definitionEnds = MacroDefinitionEnds(consumes: true)
-    var firstSpans: [NativeSwiftOperationSpan] = []
-    let first: Result<ParsedDocument, Error>
+    //
+    // Every pass returns straight into this function's caller, so no decoded document is held in
+    // this frame while another pass runs: `decodePass` alone needs over 160 KB of stack in a debug
+    // build, and a test thread or a cooperative-pool thread has 512 KB.
+    var definitionEnds = MacroDefinitionEnds(consumes: true, requiresBalance: true)
+    spans = []
     do {
-      first = .success(
-        try decodePass(
-          data, spans: &firstSpans, toleratingRootlessData: toleratingRootlessData,
-          definitionEnds: &definitionEnds))
+      return try decodePass(
+        data, spans: &spans, toleratingRootlessData: toleratingRootlessData,
+        definitionEnds: &definitionEnds)
     } catch {
-      first = .failure(error)
+      // Nothing was taken as a definition's own end, so there is no other reading to try.
+      guard definitionEnds.consumed > 0 else { throw error }
     }
-    if definitionEnds.consumed == 0 || (definitionEnds.balanced && (try? first.get()) != nil) {
-      spans = firstSpans
-      return try first.get()
-    }
-    var asEncoded = MacroDefinitionEnds(consumes: false)
-    var encodedSpans: [NativeSwiftOperationSpan] = []
-    if let document = try? decodePass(
-      data, spans: &encodedSpans, toleratingRootlessData: toleratingRootlessData,
-      definitionEnds: &asEncoded)
-    {
-      spans = encodedSpans
-      return document
-    }
-    spans = firstSpans
-    return try first.get()
+    do {
+      var asEncoded = MacroDefinitionEnds(consumes: false, requiresBalance: false)
+      spans = []
+      return try decodePass(
+        data, spans: &spans, toleratingRootlessData: toleratingRootlessData,
+        definitionEnds: &asEncoded)
+    } catch {}
+    // Neither reading balanced the document: the first one's answer, document or error, stands.
+    var firstReading = MacroDefinitionEnds(consumes: true, requiresBalance: false)
+    spans = []
+    return try decodePass(
+      data, spans: &spans, toleratingRootlessData: toleratingRootlessData,
+      definitionEnds: &firstReading)
   }
 
   /// Whether a decoding pass takes the ContainerEnd after a length-prefixed `MacroDefine` as the
   /// definition's own, how many it took, and whether the document balanced with them taken.
   private struct MacroDefinitionEnds {
     let consumes: Bool
+    /// Whether a pass that took any of those ends throws when the document did not balance with
+    /// them taken, so that the other reading is tried.
+    let requiresBalance: Bool
     var consumed = 0
     /// Every container closed by its own end, with no end left over.
     var balanced = true
@@ -1453,38 +1457,8 @@ enum NativeSwiftDocumentDecoder {
               imageID: imageID, source: source, destination: destination, scaleType: scaleType,
               scaleFactor: scaleFactor, contentDescriptionID: descriptionID)))
       case NativeSwiftWireOpcode.drawBitmapInt:
-        // AndroidX `DrawBitmapInt`: an integer source rectangle of the bitmap drawn into an integer
-        // destination rectangle (`PaintContext.drawBitmap(int, int...)`), stretched to fill it.
-        // The id word is read as `PaintOperation.getId` reads it when the operation paints: with
-        // the dereference bit set, its low sixteen bits are an integer variable naming the bitmap,
-        // followed each frame; otherwise a literal id, looked up whole first as a path id is.
-        let imageWord = try input.int("int bitmap image id")
-        let source = try (0..<4).map { _ in Float(try input.int("int bitmap source")).bitPattern }
-        let destination = try (0..<4).map { _ in
-          Float(try input.int("int bitmap destination")).bitPattern
-        }
-        let descriptionID = try input.int("int bitmap content description id")
-        var imageID = 0
-        var imageIDVariable: Int?
-        if imageWord & NativeSwiftPaintOperationID.pointerDereference != 0 {
-          imageIDVariable = imageWord & NativeSwiftPaintOperationID.valueMask
-        } else {
-          imageID =
-            images[imageWord] != nil ? imageWord : imageWord & NativeSwiftPaintOperationID.valueMask
-          guard let bitmap = images[imageID] else {
-            throw input.malformed("Missing bitmap \(imageID)")
-          }
-          guard bitmap.width > 0, bitmap.height > 0 else {
-            throw input.malformed("Invalid bitmap dimensions")
-          }
-        }
         try drawingNode().commands.append(
-          ParsedDrawCommand(
-            kind: NativeSwiftDrawKind.bitmap, words: [], paint: paint,
-            image: ParsedImageDraw(
-              imageID: imageID, source: source, destination: destination,
-              scaleType: NativeSwiftImageScaleType.fillBounds, scaleFactor: Float(1).bitPattern,
-              contentDescriptionID: descriptionID, imageIDVariable: imageIDVariable)))
+          intBitmapDraw(input: &input, images: images, paint: paint))
       case NativeSwiftWireOpcode.drawToBitmap:
         // AndroidX `DrawToBitmap(bitmapId, mode, color)`: later drawing goes to the declared
         // bitmap, or back to the canvas for id 0. The id word is read as `PaintOperation.getId`
@@ -3256,6 +3230,9 @@ enum NativeSwiftDocumentDecoder {
     guard functionScope == nil else { throw input.malformed("Unclosed FloatFunctionDefine") }
     guard stack.isEmpty else { throw input.malformed("Unclosed layout container") }
     if !modifierContainers.isEmpty { definitionEnds.balanced = false }
+    if definitionEnds.requiresBalance, definitionEnds.consumed > 0, !definitionEnds.balanced {
+      throw input.malformed("Definition ends leave the document unbalanced")
+    }
     // A *data-only* document declares expressions, colours and text with nothing to draw, so it
     // carries no root component at all. A renderer handed one has been given something it cannot
     // paint and refusing it is right — but a conformance run still has to answer the scalar probes
@@ -3464,6 +3441,44 @@ enum NativeSwiftDocumentDecoder {
       floatExpressionsReadForward: floatExpressionsReadForward,
       layoutReadsComponentValues: !componentValueIDs.isEmpty
         && root.references(where: componentValueIDs.contains))
+  }
+
+  /// AndroidX `DrawBitmapInt`: an integer source rectangle of the bitmap drawn into an integer
+  /// destination rectangle (`PaintContext.drawBitmap(int, int...)`), stretched to fill it.
+  ///
+  /// The id word is read as `PaintOperation.getId` reads it when the operation paints: with the
+  /// dereference bit set, its low sixteen bits are an integer variable naming the bitmap, followed
+  /// each frame; otherwise a literal id, looked up whole first as a path id is. A function of its
+  /// own rather than a case of `decodePass`, whose frame every local of every case adds to.
+  private static func intBitmapDraw(
+    input: inout WireReader, images: [Int: ParsedImageResource], paint: ParsedPaint
+  ) throws -> ParsedDrawCommand {
+    let imageWord = try input.int("int bitmap image id")
+    let source = try (0..<4).map { _ in Float(try input.int("int bitmap source")).bitPattern }
+    let destination = try (0..<4).map { _ in
+      Float(try input.int("int bitmap destination")).bitPattern
+    }
+    let descriptionID = try input.int("int bitmap content description id")
+    var imageID = 0
+    var imageIDVariable: Int?
+    if imageWord & NativeSwiftPaintOperationID.pointerDereference != 0 {
+      imageIDVariable = imageWord & NativeSwiftPaintOperationID.valueMask
+    } else {
+      imageID =
+        images[imageWord] != nil ? imageWord : imageWord & NativeSwiftPaintOperationID.valueMask
+      guard let bitmap = images[imageID] else {
+        throw input.malformed("Missing bitmap \(imageID)")
+      }
+      guard bitmap.width > 0, bitmap.height > 0 else {
+        throw input.malformed("Invalid bitmap dimensions")
+      }
+    }
+    return ParsedDrawCommand(
+      kind: NativeSwiftDrawKind.bitmap, words: [], paint: paint,
+      image: ParsedImageDraw(
+        imageID: imageID, source: source, destination: destination,
+        scaleType: NativeSwiftImageScaleType.fillBounds, scaleFactor: Float(1).bitPattern,
+        contentDescriptionID: descriptionID, imageIDVariable: imageIDVariable))
   }
 
   private static func applyPaint(_ words: [Int], to paint: inout ParsedPaint, input: WireReader)
