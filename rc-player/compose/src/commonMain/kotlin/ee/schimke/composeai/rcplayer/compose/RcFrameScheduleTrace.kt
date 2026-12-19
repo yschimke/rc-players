@@ -65,6 +65,14 @@ internal class RcFrameScheduleTrace {
     wake(RcFrameReason.NAMED_VALUE)
   }
 
+  /**
+   * A change [namedValueObserved] saw was never applied (the host put the old values back while the
+   * lookahead pass settled): the next change is a new event of its own.
+   */
+  fun namedValueAbandoned() {
+    namedValueObserved = false
+  }
+
   fun frame(epochMillis: Long) {
     if (!RcTrace.isEnabled(RcTraceCategory.FRAME)) return
     frameId += 1

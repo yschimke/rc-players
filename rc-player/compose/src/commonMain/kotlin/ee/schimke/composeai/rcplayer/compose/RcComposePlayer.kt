@@ -820,7 +820,11 @@ internal fun RcComposePlayerResolved(
             } finally {
               switchingOnLookahead[0] = false
             }
-            if (namedValues.toMap() == appliedNamedValues) return@collect
+            if (namedValues.toMap() == appliedNamedValues) {
+              // Reverted while the pass settled: nothing to apply, and nothing still in flight.
+              scheduleTrace.namedValueAbandoned()
+              return@collect
+            }
           }
           applyHostValues(current)
           // `setNamedValue` writes into the state's maps without going through the action path, so
@@ -886,6 +890,8 @@ internal fun RcComposePlayerResolved(
         applyHostValues(latest)
         if (perValueInvalidation) hostValueVersion += 1 else invalidationVersion += 1
         hostChanges += 1
+      } else {
+        scheduleTrace.namedValueAbandoned()
       }
       pendingDeferredNamedValues = null
     }
@@ -1128,6 +1134,7 @@ internal fun RcComposePlayerResolved(
     withFrameNanos(recordFrame)
     wakeIntervalSeconds = null
     invalidationVersion += 1
+    scheduleTrace.cause(RcFrameReason.WAKE_INTERVAL)
   }
   val linkedDocument = prepared.linked
   val layout = prepared.layout

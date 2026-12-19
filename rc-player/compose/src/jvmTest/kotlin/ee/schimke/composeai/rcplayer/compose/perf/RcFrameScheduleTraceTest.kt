@@ -45,6 +45,24 @@ class RcFrameScheduleTraceTest {
     )
   }
 
+  /** A change reverted before it was applied leaves the next one its own event. */
+  @Test
+  fun anAbandonedNamedValueDoesNotSwallowTheNext() = traced { recorder ->
+    val trace = RcFrameScheduleTrace()
+    trace.namedValueObserved()
+    trace.namedValueAbandoned()
+    trace.namedValueObserved()
+    trace.namedValueApplied()
+    assertEquals(
+      listOf(
+        RcFrameScheduleTrace.NAMED_VALUE_EVENT,
+        RcFrameScheduleTrace.NAMED_VALUE_EVENT,
+        "rc:wake/namedValue",
+      ),
+      recorder.instants().map { it.name },
+    )
+  }
+
   private fun traced(block: (RcTraceRecorder) -> Unit) {
     val recorder = RcTraceRecorder(clock = { 0L })
     val previous = RcTrace.recorder
