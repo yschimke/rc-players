@@ -1272,10 +1272,10 @@ private constructor(
   /**
    * Tells the host the document asked for something this player won't play, so it drew less than
    * the document describes (a frame past its operation budget, a value it can't use). The host may
-   * treat the document as unplayable and show something else.
+   * treat the document as unplayable and show something else, or throw [cause] to fail fast.
    */
-  public fun reportPlaybackFailure(reason: String) {
-    eventSink(RcPlayerEvent.PlaybackFailure(reason))
+  public fun reportPlaybackFailure(reason: String, cause: Throwable? = null) {
+    eventSink(RcPlayerEvent.PlaybackFailure(reason, cause))
   }
 
   /** Emits AndroidX `DebugMessage.apply` as a typed host diagnostic. */
@@ -1866,7 +1866,10 @@ private constructor(
       // its previous value, and the host is told: it runs while the host composes, so a throw
       // here would fail the host's whole composition.
       if (invalid is CancellationException) throw invalid
-      reportPlaybackFailure(invalid.message ?: invalid::class.simpleName ?: "Invalid document")
+      reportPlaybackFailure(
+        invalid.message ?: invalid::class.simpleName ?: "Invalid document",
+        invalid,
+      )
       currentTheme
     }
 
@@ -2997,8 +3000,12 @@ public sealed interface RcPlayerEvent {
    * won't play: [reason] says what, e.g. "Too many operations executed" for a frame past the
    * drawing budget. Where AndroidX's player throws out of the frame, this one stops that part of
    * the frame and reports it, possibly once per frame; a host may treat the document as unplayable.
+   * [cause] is what the player caught, if it caught something: a host that would rather fail fast
+   * (a debug build) can throw it from its event sink, which runs on the frame that failed, and so
+   * crash where AndroidX's player would, with the original stack trace.
    */
-  public data class PlaybackFailure(val reason: String) : RcPlayerEvent
+  public data class PlaybackFailure(val reason: String, val cause: Throwable? = null) :
+    RcPlayerEvent
 }
 
 /** Effects fulfilled by the local CMP host rather than forwarded to the embedding application. */

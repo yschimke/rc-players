@@ -37,6 +37,7 @@ import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import org.jetbrains.skia.Bitmap
 
@@ -68,6 +69,24 @@ class RcDrawOperationBudgetTest {
           }
         }
       }
+  }
+
+  @Test
+  fun aHostThatThrowsTheFailuresCauseFailsTheFrameWithIt() {
+    // Two loops past the budget in one canvas, and a host that would rather fail fast.
+    val document =
+      document(canvas(3, work(SHARED_DRAW_ITERATIONS) + work(SHARED_DRAW_ITERATIONS) + fill(RED)))
+    val thrown =
+      assertFailsWith<RcDrawOperationLimitExceeded> {
+        ImageComposeScene(WIDTH, HEIGHT, Density(1f)) {
+            RcComposePlayer(
+              document,
+              onEvent = { if (it is RcPlayerEvent.PlaybackFailure) throw checkNotNull(it.cause) },
+            )
+          }
+          .withScene { scene -> scene.pixels(0L).close() }
+      }
+    assertEquals(LIMIT_ERROR, thrown.message)
   }
 
   @Test
