@@ -160,6 +160,9 @@ export const TOGGLE_SCRIPT = String.raw`
   var fromUrl = "rcExemptFromUrl" in window ? window.rcExemptFromUrl
     : new URLSearchParams(location.search).get("exempt");
   var chosen = fromUrl !== null ? parse(fromUrl) : parse(localStorage.getItem(KEY));
+  // A link's choice becomes the reader's, so the pages it leads to (which drop the parameter for
+  // the raw view) keep it rather than restoring an older one.
+  if (fromUrl !== null) localStorage.setItem(KEY, chosen.join(","));
   function modeKey() { return KINDS.filter(function (k) { return chosen.indexOf(k) >= 0; }).join(",") || "raw"; }
   var listeners = [];
   function apply() {
