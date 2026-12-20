@@ -64,11 +64,30 @@ class RcTextInputLayoutCodecTest {
   }
 
   @Test
+  fun repeatedAttributesKeepTheLastValue() {
+    val operation =
+      byteArrayOf(60) +
+        int(10) +
+        int(-1) +
+        int(58) +
+        byteArrayOf(0, 2) +
+        attribute(1, 3) +
+        attribute(1, 6)
+
+    val decoded =
+      RcDocumentCodec.decode(
+        headerBytes + operation + byteArrayOf(RcOpcodes.CONTAINER_END.toByte()),
+      )
+
+    assertEquals(RcTextInputLayout(10, -1, 58, keyboardType = 6), decoded.operations.first())
+  }
+
+  @Test
   fun rejectsAnAttributeAndroidXDoesNotDefine() {
     val operation =
       byteArrayOf(60) + int(10) + int(-1) + int(58) + byteArrayOf(0, 1) + attribute(8, 1)
 
-    assertFailsWith<IllegalArgumentException> { RcDocumentCodec.decode(headerBytes + operation) }
+    assertFailsWith<RcWireException> { RcDocumentCodec.decode(headerBytes + operation) }
   }
 
   private fun attribute(id: Int, value: Int): ByteArray = byteArrayOf(id.toByte()) + int(value)

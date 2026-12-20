@@ -1676,6 +1676,7 @@ public object RcNativeSnapshotBridge {
         horizontalPositioning =
           when (operation) {
             is RcBoxLayout -> operation.horizontalPositioning
+            is RcTextInputLayout -> RcTextInputLayout.HORIZONTAL_POSITIONING
             is RcRowLayout -> operation.horizontalPositioning
             is RcColumnLayout -> operation.horizontalPositioning
             is RcStateLayout -> operation.horizontalPositioning
@@ -1684,6 +1685,7 @@ public object RcNativeSnapshotBridge {
         verticalPositioning =
           when (operation) {
             is RcBoxLayout -> operation.verticalPositioning
+            is RcTextInputLayout -> RcTextInputLayout.VERTICAL_POSITIONING
             is RcRowLayout -> operation.verticalPositioning
             is RcColumnLayout -> operation.verticalPositioning
             is RcStateLayout -> operation.verticalPositioning

@@ -614,7 +614,9 @@ private object TextInputLayoutCodec : RcOperationCodec<RcTextInputLayout> {
     val attributes = IntArray(CONTENT_TYPE + 1)
     repeat(input.readU16("count")) {
       val id = input.readU8("attributeId")
-      require(id in KEYBOARD_TYPE..CONTENT_TYPE) { "Unknown TextInputLayout attribute $id" }
+      if (id !in KEYBOARD_TYPE..CONTENT_TYPE) {
+        input.fail("attributeId", "Unknown TextInputLayout attribute $id")
+      }
       attributes[id] = if (id == HINT_ID) input.readId("hintId") else input.readInt("attribute")
     }
     return RcTextInputLayout(
