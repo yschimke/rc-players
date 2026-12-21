@@ -1,5 +1,84 @@
 # Changelog
 
+## [4.18.2](https://github.com/yschimke/rc-players/compare/v4.18.1...v4.18.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **player:** drop the wasted startup frame; add wasted-frame detection and the idle budget DSL ([#1300](https://github.com/yschimke/rc-players/issues/1300)) ([a71876f](https://github.com/yschimke/rc-players/commit/a71876f3d0385c6f211d40bbde0236c5458ed67b))
+* prevent font-scan crash on undecodable docs and decode TextInputLayout ([#1310](https://github.com/yschimke/rc-players/issues/1310)) ([ff805a6](https://github.com/yschimke/rc-players/commit/ff805a6f98758b16dc5d07a82bf1645797343160))
+
+
+### Performance Improvements
+
+* **baseline-profile:** refresh Android baseline profiles ([#1308](https://github.com/yschimke/rc-players/issues/1308)) ([de488a3](https://github.com/yschimke/rc-players/commit/de488a3406ac6d765c053047d0b192ca2ea672d1))
+* **baseline-profile:** refresh profiles and schedule weekly updates ([#1306](https://github.com/yschimke/rc-players/issues/1306)) ([3a7b638](https://github.com/yschimke/rc-players/commit/3a7b638c375119f96156b9c8eea7e017613d3364))
+
+## [4.18.1](https://github.com/yschimke/rc-players/compare/v4.18.0...v4.18.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **player:** draw each wake-in and next-frame request in one frame ([#1297](https://github.com/yschimke/rc-players/issues/1297)) ([b5e1bf2](https://github.com/yschimke/rc-players/commit/b5e1bf23de9887383a2fc376ee443ddea8f1c98a))
+* **player:** report a host image's own size from ImageAttribute ([#1302](https://github.com/yschimke/rc-players/issues/1302)) ([0f99b1e](https://github.com/yschimke/rc-players/commit/0f99b1e428286d50a896eb8da57e036ec07f5360))
+* **player:** tick a face that reads only minutes once a minute ([#1299](https://github.com/yschimke/rc-players/issues/1299)) ([54c3cd0](https://github.com/yschimke/rc-players/commit/54c3cd074d16494de5a75ec8fdccf52f5c640e9c))
+
+## [4.18.0](https://github.com/yschimke/rc-players/compare/v4.17.0...v4.18.0) (2026-12-19)
+
+
+### Features
+
+* **edit:** lower DrawTextOnCircle a glyph at a time for players without it ([#1289](https://github.com/yschimke/rc-players/issues/1289)) ([b62a520](https://github.com/yschimke/rc-players/commit/b62a520de1c26238fcda2139b84b8e5c3a4054a5))
+* hosts set a named bitmap as encoded bytes ([#1295](https://github.com/yschimke/rc-players/issues/1295)) ([7a8cbbf](https://github.com/yschimke/rc-players/commit/7a8cbbfb2766e6df4bf19f4a002b52606af09f5d))
+* **trace:** frame and wake instrumentation with a virtual-time idle harness ([#1288](https://github.com/yschimke/rc-players/issues/1288)) ([7301d48](https://github.com/yschimke/rc-players/commit/7301d48a04432bd6446b7496c38e0004142155ec))
+* **trace:** per-frame work counters ([#1293](https://github.com/yschimke/rc-players/issues/1293)) ([c21f2ac](https://github.com/yschimke/rc-players/commit/c21f2ac9549a48eef45333a9d9d05ea0fb18a53c))
+
+
+### Bug Fixes
+
+* **deps:** update dependency ee.schimke.composeai:compose-preview-daemon-bom to v3.30.8 ([#1292](https://github.com/yschimke/rc-players/issues/1292)) ([d769b55](https://github.com/yschimke/rc-players/commit/d769b554e4233b272ac9b01c3e52057cc444905c))
+* **edit:** keep text-on-circle lowering a no-op where the operation draws nothing ([#1290](https://github.com/yschimke/rc-players/issues/1290)) ([f5a5b6b](https://github.com/yschimke/rc-players/commit/f5a5b6b4952b0e4d84c10804beab6c40cf97ce84))
+* **player:** draw each seconds tick in one frame ([#1296](https://github.com/yschimke/rc-players/issues/1296)) ([8683584](https://github.com/yschimke/rc-players/commit/8683584a9cd2df078a9a62b61defc7467dd860a8))
+* **trace:** count work per player and keep reused text layouts in the hit history ([#1294](https://github.com/yschimke/rc-players/issues/1294)) ([f0fca09](https://github.com/yschimke/rc-players/commit/f0fca09ede11091a9a2d9418647433132d82af8d))
+
+## [4.17.0](https://github.com/yschimke/rc-players/compare/v4.16.0...v4.17.0) (2026-12-19)
+
+
+### Features
+
+* **conformance-site:** show the pushback doc and toggles that set its failures aside ([#1283](https://github.com/yschimke/rc-players/issues/1283)) ([0729b5c](https://github.com/yschimke/rc-players/commit/0729b5c0bb9a45ae130e146de294262c76646910))
+
+
+### Bug Fixes
+
+* **conformance-site:** count state_layout_expandable_card's first switch as CMP's cross-fade ([#1286](https://github.com/yschimke/rc-players/issues/1286)) ([52dcfc4](https://github.com/yschimke/rc-players/commit/52dcfc418b386e2745d90a93f289fbc4cefb5aa9))
+* **deps:** update dependency ee.schimke.composeai:compose-preview-contracts-bom to v3.52.0 ([#1281](https://github.com/yschimke/rc-players/issues/1281)) ([0510316](https://github.com/yschimke/rc-players/commit/051031623afc020d8c92c380b82a08699d8c7cb4))
+* **deps:** update rust crate smallvec to v1.16.7 ([#1280](https://github.com/yschimke/rc-players/issues/1280)) ([cb249b3](https://github.com/yschimke/rc-players/commit/cb249b3ae72d02597c63ba85a90a4ac5c83b9b5a))
+* **native-appkit:** play the golds AndroidX's own writer rebuilt ([#1269](https://github.com/yschimke/rc-players/issues/1269)) ([b5a79c4](https://github.com/yschimke/rc-players/commit/b5a79c4d57dc542cf85b1738b4ff76f76d15b857))
+* **player:** stop the frame and report instead of throwing on bad document data ([#1285](https://github.com/yschimke/rc-players/issues/1285)) ([0c02b01](https://github.com/yschimke/rc-players/commit/0c02b016f1d8135664ace2c290fc5129fc218620))
+
+## [4.16.0](https://github.com/yschimke/rc-players/compare/v4.15.0...v4.16.0) (2026-12-19)
+
+
+### Features
+
+* **creation:** write particle systems and impulses ([#1272](https://github.com/yschimke/rc-players/issues/1272)) ([f9df969](https://github.com/yschimke/rc-players/commit/f9df96904bd1f20f6e7018d89cbf78878d3c1b4e))
+* **rc-creation:** @RemoteState, view-owned state as SwiftUI's @State ([#1248](https://github.com/yschimke/rc-players/issues/1248)) ([4cdb45c](https://github.com/yschimke/rc-players/commit/4cdb45cfddc252721bff9d014906ca5bf4821f98))
+* **runtime:** shorten a reversed tween to the share it retraces ([#1271](https://github.com/yschimke/rc-players/issues/1271)) ([f7f6456](https://github.com/yschimke/rc-players/commit/f7f6456848ca348f8e72ac3bf106f7f0cbd10fb2))
+* **swift:** measure version 5 on the UIKit player and a defaultMeasureVersion host option ([#1266](https://github.com/yschimke/rc-players/issues/1266)) ([084ef63](https://github.com/yschimke/rc-players/commit/084ef638c2b255f6d5519af090cc070df906d87e))
+
+
+### Bug Fixes
+
+* **appkit:** report a FitBox alternative given up as VISIBLE while its exit plays ([#1260](https://github.com/yschimke/rc-players/issues/1260)) ([854f69c](https://github.com/yschimke/rc-players/commit/854f69c8d81506eec00e07a957da20459e4b1147))
+* **deps:** update dependency androidx.activity:activity-compose to v1.13.1 ([#1275](https://github.com/yschimke/rc-players/issues/1275)) ([60e92a7](https://github.com/yschimke/rc-players/commit/60e92a77193209c5e02555975cc665554beb9288))
+* **deps:** update dependency com.squareup:kotlinpoet to v2.5.0 ([#1277](https://github.com/yschimke/rc-players/issues/1277)) ([49d82db](https://github.com/yschimke/rc-players/commit/49d82db20226bebc4db918319f4baca51bf49f82))
+* **deps:** update dependency ee.schimke.composeai:compose-preview-daemon-bom to v3.30.6 ([#1276](https://github.com/yschimke/rc-players/issues/1276)) ([40b1055](https://github.com/yschimke/rc-players/commit/40b10555251ccd8976fd1bfbccc27bb39e7bdcf1))
+* **native-appkit:** draw DrawTextOnPath along its path ([#1262](https://github.com/yschimke/rc-players/issues/1262)) ([5a615e8](https://github.com/yschimke/rc-players/commit/5a615e82cfd647d10fefa3f832015f2e67162c2b))
+* **native-appkit:** measure autosized CoreText blocks as the reference does ([#1270](https://github.com/yschimke/rc-players/issues/1270)) ([09b78ac](https://github.com/yschimke/rc-players/commit/09b78ac92847c67dc6e83c4c2833d8442affd000))
+* **native-appkit:** pan anchored text vertically by its ink, as AndroidX does ([#1263](https://github.com/yschimke/rc-players/issues/1263)) ([f58c5e6](https://github.com/yschimke/rc-players/commit/f58c5e605442473a0c6d9a219835aca2940c1f92))
+* **swift:** keep the static path while a visibility change only reports ([#1265](https://github.com/yschimke/rc-players/issues/1265)) ([fe7beff](https://github.com/yschimke/rc-players/commit/fe7beff1118d51d4b17afecc6f1ff1a0c526d84f))
+
 ## [4.15.0](https://github.com/yschimke/rc-players/compare/v4.14.0...v4.15.0) (2026-12-18)
 
 

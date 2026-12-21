@@ -53,6 +53,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcRowLayout
 import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextFromFloat
+import ee.schimke.composeai.rcplayer.protocol.RcTextInputLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextLength
 import ee.schimke.composeai.rcplayer.protocol.RcTextLookup
@@ -645,6 +646,7 @@ private fun nativeComponentId(operation: RcOperation): Int? =
     is RcCanvasLayout -> operation.componentId
     is RcCanvasContent -> operation.componentId
     is RcBoxLayout -> operation.componentId
+    is RcTextInputLayout -> operation.componentId
     is RcRowLayout -> operation.componentId
     is RcColumnLayout -> operation.componentId
     is RcStateLayout -> operation.componentId
@@ -700,6 +702,8 @@ private fun nativeEvent(event: RcPlayerEvent): RcNativeEvent =
         textValue = event.message,
         floatValue = event.value,
       )
+    is RcPlayerEvent.PlaybackFailure ->
+      RcNativeEvent(kind = RcNativeEvent.DEBUG, textValue = event.reason)
   }
 
 /** Decode `.rc` bytes into the deliberately small immutable POC render model. */
@@ -1144,6 +1148,7 @@ public object RcNativeSnapshotBridge {
           is RcCanvasLayout,
           is RcCanvasContent -> RcNativeNodeSnapshot.CANVAS
           is RcBoxLayout,
+          is RcTextInputLayout,
           is RcStateLayout -> RcNativeNodeSnapshot.BOX
           is RcRowLayout -> RcNativeNodeSnapshot.ROW
           is RcColumnLayout -> RcNativeNodeSnapshot.COLUMN
@@ -1393,6 +1398,7 @@ public object RcNativeSnapshotBridge {
           operation !is RcCanvasLayout &&
           operation !is RcCanvasContent &&
           operation !is RcBoxLayout &&
+          operation !is RcTextInputLayout &&
           operation !is RcRowLayout &&
           operation !is RcColumnLayout &&
           operation !is RcStateLayout &&
@@ -1670,6 +1676,7 @@ public object RcNativeSnapshotBridge {
         horizontalPositioning =
           when (operation) {
             is RcBoxLayout -> operation.horizontalPositioning
+            is RcTextInputLayout -> RcTextInputLayout.HORIZONTAL_POSITIONING
             is RcRowLayout -> operation.horizontalPositioning
             is RcColumnLayout -> operation.horizontalPositioning
             is RcStateLayout -> operation.horizontalPositioning
@@ -1678,6 +1685,7 @@ public object RcNativeSnapshotBridge {
         verticalPositioning =
           when (operation) {
             is RcBoxLayout -> operation.verticalPositioning
+            is RcTextInputLayout -> RcTextInputLayout.VERTICAL_POSITIONING
             is RcRowLayout -> operation.verticalPositioning
             is RcColumnLayout -> operation.verticalPositioning
             is RcStateLayout -> operation.verticalPositioning

@@ -656,6 +656,17 @@ sealed interface ee.schimke.composeai.rcplayer.runtime/RcNamedValue { // ee.schi
         final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.FloatValue.toString|toString(){}[0]
     }
 
+    final class Image : ee.schimke.composeai.rcplayer.runtime/RcNamedValue { // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.Image|null[0]
+        constructor <init>(kotlin/ByteArray) // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.Image.<init>|<init>(kotlin.ByteArray){}[0]
+
+        final val encoded // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.Image.encoded|{}encoded[0]
+            final fun <get-encoded>(): kotlin/ByteArray // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.Image.encoded.<get-encoded>|<get-encoded>(){}[0]
+
+        final fun equals(kotlin/Any?): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.Image.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.Image.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.Image.toString|toString(){}[0]
+    }
+
     final class Integer : ee.schimke.composeai.rcplayer.runtime/RcNamedValue { // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.Integer|null[0]
         constructor <init>(kotlin/Int) // ee.schimke.composeai.rcplayer.runtime/RcNamedValue.Integer.<init>|<init>(kotlin.Int){}[0]
 
@@ -793,6 +804,22 @@ sealed interface ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent { // ee.sch
         final fun equals(kotlin/Any?): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.HostNamedAction.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.HostNamedAction.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.HostNamedAction.toString|toString(){}[0]
+    }
+
+    final class PlaybackFailure : ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent { // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure|null[0]
+        constructor <init>(kotlin/String, kotlin/Throwable? = ...) // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.<init>|<init>(kotlin.String;kotlin.Throwable?){}[0]
+
+        final val cause // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.cause|{}cause[0]
+            final fun <get-cause>(): kotlin/Throwable? // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.cause.<get-cause>|<get-cause>(){}[0]
+        final val reason // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.reason.<get-reason>|<get-reason>(){}[0]
+
+        final fun component1(): kotlin/String // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.component1|component1(){}[0]
+        final fun component2(): kotlin/Throwable? // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.component2|component2(){}[0]
+        final fun copy(kotlin/String = ..., kotlin/Throwable? = ...): ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.copy|copy(kotlin.String;kotlin.Throwable?){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // ee.schimke.composeai.rcplayer.runtime/RcPlayerEvent.PlaybackFailure.toString|toString(){}[0]
     }
 }
 
@@ -1206,6 +1233,8 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerState { // ee.schimke.
         final fun <get-readClockRecently>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readClockRecently.<get-readClockRecently>|<get-readClockRecently>(){}[0]
     final val readContinuousClockRecently // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readContinuousClockRecently|{}readContinuousClockRecently[0]
         final fun <get-readContinuousClockRecently>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readContinuousClockRecently.<get-readContinuousClockRecently>|<get-readContinuousClockRecently>(){}[0]
+    final val readSecondsClockRecently // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readSecondsClockRecently|{}readSecondsClockRecently[0]
+        final fun <get-readSecondsClockRecently>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readSecondsClockRecently.<get-readSecondsClockRecently>|<get-readSecondsClockRecently>(){}[0]
     final val readsClock // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readsClock|{}readsClock[0]
         final fun <get-readsClock>(): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readsClock.<get-readsClock>|<get-readsClock>(){}[0]
     final val readsContinuousClock // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readsContinuousClock|{}readsContinuousClock[0]
@@ -1276,6 +1305,7 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerState { // ee.schimke.
     final fun forEachParticle(ee.schimke.composeai.rcplayer.protocol/RcParticleLoop, kotlin/Function0<kotlin/Unit>) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.forEachParticle|forEachParticle(ee.schimke.composeai.rcplayer.protocol.RcParticleLoop;kotlin.Function0<kotlin.Unit>){}[0]
     final fun forgetRecentClockReads() // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.forgetRecentClockReads|forgetRecentClockReads(){}[0]
     final fun hasComponentValues(kotlin/Int): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.hasComponentValues|hasComponentValues(kotlin.Int){}[0]
+    final fun imageOverride(kotlin/Int): kotlin/ByteArray? // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.imageOverride|imageOverride(kotlin.Int){}[0]
     final fun integer(kotlin/Int): kotlin/Int? // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.integer|integer(kotlin.Int){}[0]
     final fun isContinuouslyDriven(kotlin/Int): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.isContinuouslyDriven|isContinuouslyDriven(kotlin.Int){}[0]
     final fun long(kotlin/Int): kotlin/Long? // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.long|long(kotlin.Int){}[0]
@@ -1295,6 +1325,7 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerState { // ee.schimke.
     final fun publishTouchPosition(kotlin/Float, kotlin/Float): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.publishTouchPosition|publishTouchPosition(kotlin.Float;kotlin.Float){}[0]
     final fun readsComponentSizeOnly(kotlin/Int): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.readsComponentSizeOnly|readsComponentSizeOnly(kotlin.Int){}[0]
     final fun redeclare(kotlin.collections/List<ee.schimke.composeai.rcplayer.protocol/RcOperation>): kotlin/Boolean // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.redeclare|redeclare(kotlin.collections.List<ee.schimke.composeai.rcplayer.protocol.RcOperation>){}[0]
+    final fun reportPlaybackFailure(kotlin/String, kotlin/Throwable? = ...) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.reportPlaybackFailure|reportPlaybackFailure(kotlin.String;kotlin.Throwable?){}[0]
     final fun requestWakeIn(ee.schimke.composeai.rcplayer.protocol/RcWakeIn) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.requestWakeIn|requestWakeIn(ee.schimke.composeai.rcplayer.protocol.RcWakeIn){}[0]
     final fun resolve(ee.schimke.composeai.rcplayer.protocol/RcFloatWord): kotlin/Float // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.resolve|resolve(ee.schimke.composeai.rcplayer.protocol.RcFloatWord){}[0]
     final fun seedParticles(ee.schimke.composeai.rcplayer.protocol/RcParticleDefine) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.seedParticles|seedParticles(ee.schimke.composeai.rcplayer.protocol.RcParticleDefine){}[0]

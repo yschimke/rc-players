@@ -25,7 +25,6 @@ import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcIdList
 import ee.schimke.composeai.rcplayer.protocol.RcIdMap
-import ee.schimke.composeai.rcplayer.protocol.RcIdRemapper
 import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerExpression
@@ -42,10 +41,10 @@ import ee.schimke.composeai.rcplayer.protocol.RcRowLayout
 import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextFromFloat
+import ee.schimke.composeai.rcplayer.protocol.RcTextInputLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyleProperty
-import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
 
 /** Two documents as the two branches of one `StateLayout` — see [combineAsStates]. */
@@ -288,15 +287,7 @@ private fun idMapping(base: Map<Int, Int>, shared: Map<Int, Int>): Map<Int, Int>
 
 /** [operations] re-read with [mapping] applied to every id field, as the codec knows them. */
 private fun remap(operations: List<RcOperation>, mapping: Map<Int, Int>): List<RcOperation> {
-  val writer = RcWireWriter()
-  operations.forEach { RcDocumentCodec.encodeOperation(writer, it) }
-  val bytes = writer.toByteArray()
-  val reserved = mapping.values.toSet()
-  return RcDocumentCodec.decodeOperations(
-    bytes,
-    RcWireLimits(maxBlobBytes = maxOf(bytes.size, RcWireLimits().maxBlobBytes)),
-    RcIdRemapper.expanding(mapping, reserved),
-  )
+  return remapDocumentOperations(operations, mapping, mapping.values.toSet())
 }
 
 /**
@@ -504,6 +495,7 @@ private fun MutableList<RcOperation>.setAnimationId(componentId: Int, animationI
 private fun RcOperation.componentIdOrNull(): Int? =
   when (this) {
     is RcBoxLayout -> componentId
+    is RcTextInputLayout -> componentId
     is RcRowLayout -> componentId
     is RcColumnLayout -> componentId
     is RcFlowLayout -> componentId
@@ -522,6 +514,7 @@ private fun RcOperation.componentIdOrNull(): Int? =
 private fun RcOperation.withAnimationId(id: Int): RcOperation? =
   when (this) {
     is RcBoxLayout -> copy(animationId = id)
+    is RcTextInputLayout -> copy(animationId = id)
     is RcRowLayout -> copy(animationId = id)
     is RcColumnLayout -> copy(animationId = id)
     is RcFlowLayout -> copy(animationId = id)
@@ -555,6 +548,7 @@ private fun animationIds(operations: List<RcOperation>): Int =
 private fun RcOperation.withAnimationIdValue(): Int =
   when (this) {
     is RcBoxLayout -> animationId
+    is RcTextInputLayout -> animationId
     is RcRowLayout -> animationId
     is RcColumnLayout -> animationId
     is RcFlowLayout -> animationId
