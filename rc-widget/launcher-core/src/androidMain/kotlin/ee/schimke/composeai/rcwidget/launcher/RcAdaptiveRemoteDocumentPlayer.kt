@@ -273,7 +273,7 @@ private fun forceLayoutTree(view: View) {
  * [primeAndMeasure] there's no intrinsic re-measure: an EXACTLY constraint sizes the View directly,
  * and subsequent (e.g. animated) sizes are handled by the View re-measuring in place.
  */
-private fun primeFixed(view: RemoteComposePlayer, wPx: Int, hPx: Int) {
+internal fun primeFixed(view: RemoteComposePlayer, wPx: Int, hPx: Int) {
   val w = wPx.coerceIn(1, MAX_WARMUP_DIMENSION_PX)
   val h = hPx.coerceIn(1, MAX_WARMUP_DIMENSION_PX)
   val widthSpec = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY)
