@@ -123,25 +123,69 @@ class RcFlattenGraphicsLayersTest {
   }
 
   @Test
-  fun foldsTranslucentAlphaIntoLiteralColorIdAndImageAlpha() {
-    val doc =
+  fun foldsTranslucentAlphaIntoSingleColorIdBackgroundOrSingleImage() {
+    val bgDoc =
       parentWithChildLayer(
         layer(RcGraphicsLayerModifier.ALPHA to RcFloatWord.literal(0.5f)),
         childBg = bgColorRef(colorId = 50),
         extraPrefix = listOf(RcColorConstant(50, 0xFF336699.toInt())),
+      )
+    val flattenedBg = assertRoundTrips(bgDoc.flattenGraphicsLayers())
+    assertTrue(flattenedBg.operations.none { it is RcGraphicsLayerModifier })
+    val bg = flattenedBg.operations.filterIsInstance<RcBackgroundModifier>().single()
+    assertFalse(bg.usesColorId)
+    assertEquals(0.5f, bg.alpha.value, 0.01f)
+
+    val imageDoc =
+      document(
+        RcBoxLayout(1, 0, 0, 0),
+        RcHeightModifier(0, RcFloatWord.literal(200f)),
+        RcLayoutContent(-1),
+        RcImageLayout(3, 0, 10, 0, RcFloatWord.literal(0.8f)),
+        layer(RcGraphicsLayerModifier.ALPHA to RcFloatWord.literal(0.5f)),
+        end,
+        end,
+        end,
+      )
+    val flattenedImg = assertRoundTrips(imageDoc.flattenGraphicsLayers())
+    assertTrue(flattenedImg.operations.none { it is RcGraphicsLayerModifier })
+    val img = flattenedImg.operations.filterIsInstance<RcImageLayout>().single()
+    assertEquals(0.4f, img.alpha.value, 0.01f)
+  }
+
+  @Test
+  fun retainsTranslucentLayerWithOverlappingDrawsOrUnsupportedContent() {
+    val overlapping =
+      parentWithChildLayer(
+        layer(RcGraphicsLayerModifier.ALPHA to RcFloatWord.literal(0.5f)),
+        childBg = bgLiteral(1f),
+        extraChildOps = listOf(RcImageLayout(3, 0, 10, 0, RcFloatWord.literal(1f)), end),
+      )
+    assertSame(overlapping, overlapping.flattenGraphicsLayers())
+
+    val withText =
+      parentWithChildLayer(
+        layer(RcGraphicsLayerModifier.ALPHA to RcFloatWord.literal(0.5f)),
+        childBg = bgLiteral(1f),
         extraChildOps =
           listOf(
-            RcImageLayout(3, 0, 10, 0, RcFloatWord.literal(0.8f)),
+            ee.schimke.composeai.rcplayer.protocol.RcTextLayout(
+              componentId = 4,
+              animationId = 0,
+              textId = 1,
+              color = 0xFFFFFFFF.toInt(),
+              fontSize = RcFloatWord.literal(14f),
+              fontStyle = 0,
+              fontWeight = RcFloatWord.literal(400f),
+              fontFamilyId = -1,
+              textAlignAndFlags = 0,
+              overflow = 0,
+              maxLines = 1,
+            ),
             end,
           ),
       )
-    val flattened = assertRoundTrips(doc.flattenGraphicsLayers())
-    assertTrue(flattened.operations.none { it is RcGraphicsLayerModifier })
-    val bg = flattened.operations.filterIsInstance<RcBackgroundModifier>().single()
-    assertFalse(bg.usesColorId)
-    assertEquals(0.5f, bg.alpha.value, 0.01f)
-    val img = flattened.operations.filterIsInstance<RcImageLayout>().single()
-    assertEquals(0.4f, img.alpha.value, 0.01f)
+    assertSame(withText, withText.flattenGraphicsLayers())
   }
 
   @Test

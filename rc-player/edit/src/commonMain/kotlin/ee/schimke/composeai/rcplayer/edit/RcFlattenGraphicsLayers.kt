@@ -1,7 +1,12 @@
 package ee.schimke.composeai.rcplayer.edit
 
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
+import ee.schimke.composeai.rcplayer.protocol.RcBorderModifier
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasContent
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
+import ee.schimke.composeai.rcplayer.protocol.RcCoreText
+import ee.schimke.composeai.rcplayer.protocol.RcDocLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
@@ -10,6 +15,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
 import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcTextInputLayout
+import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -29,9 +36,11 @@ import kotlin.math.cos
  *   entire component subtree is dropped.
  * - **Identity** (`alpha >= 0.999`, `|rotationX| <= 0.5°`, `scaleX == 1`, `scaleY == 1`): the
  *   graphics-layer modifier is stripped.
- * - **Translucent** (`0.005 < alpha < 0.999`, `scaleX == 1`, `scaleY == 1`): the modifier is
- *   stripped and `alpha` is multiplied into descendant [RcBackgroundModifier]s (literal RGBA or
- *   constant `colorId` references) and [RcImageLayout]s with literal alpha.
+ * - **Translucent** (`0.005 < alpha < 0.999`, `scaleX == 1`, `scaleY == 1`): flattened only when
+ *   the subtree contains no unsupported drawing operations (text, borders, canvas, dynamic alpha,
+ *   nested layers) and at most one alpha-absorbing draw ([RcBackgroundModifier] with literal alpha
+ *   or constant `colorId`, or [RcImageLayout] with literal alpha), preserving group compositing.
+ *   Subtrees with text, multiple draws, or unsupported operations retain their layer.
  * - **Tilted around X** (`0.5° < |rotationX| < 80°`, `scaleX == 1`, `scaleY == 1`): the modifier is
  *   stripped and the component's direct literal `EXACT`/`EXACT_DP` [RcHeightModifier] (or a `FILL`
  *   height, using the enclosing parent's literal height) is scaled by `cos(rotationX)`.
@@ -91,7 +100,11 @@ private fun flattenRange(
           i = end + 1
           continue
         }
-        val canFlatten = staticLayer.scaleX == 1f && staticLayer.scaleY == 1f
+        val canFlatten =
+          staticLayer.scaleX == 1f &&
+            staticLayer.scaleY == 1f &&
+            (effectiveAlpha >= 0.999f ||
+              canFlattenTranslucentSubtree(ops, i, end, directLayer, colors))
         if (canFlatten) {
           val heightFactor =
             if (abs(staticLayer.rotationX) > 0.5f) {
@@ -268,6 +281,43 @@ private fun isLiteralHeight(op: RcHeightModifier): Boolean =
 
 private fun scaleHeight(op: RcHeightModifier, factor: Float): RcHeightModifier =
   RcHeightModifier(op.type, RcFloatWord.literal(op.value.value * factor))
+
+private fun canFlattenTranslucentSubtree(
+  ops: List<RcOperation>,
+  start: Int,
+  end: Int,
+  directLayer: RcGraphicsLayerModifier,
+  colors: Map<Int, RcColorConstant>,
+): Boolean {
+  var alphaAbsorbingDraws = 0
+  for (idx in start..end) {
+    val candidate = ops[idx]
+    if (candidate === directLayer) continue
+    when (candidate) {
+      is RcGraphicsLayerModifier -> return false
+      is RcBackgroundModifier -> {
+        val canAbsorb =
+          if (!candidate.usesColorId) !candidate.alpha.isNaNEncoded else candidate.colorId in colors
+        if (!canAbsorb) return false
+        alphaAbsorbingDraws++
+      }
+      is RcImageLayout -> {
+        if (candidate.alpha.isNaNEncoded) return false
+        alphaAbsorbingDraws++
+      }
+      is RcBorderModifier,
+      is RcTextLayout,
+      is RcCoreText,
+      is RcCanvasLayout,
+      is RcCanvasContent,
+      is RcDocLayout,
+      is RcTextInputLayout -> return false
+      else -> if (candidate.opcode == RcOpcodes.CANVAS_OPERATIONS) return false
+    }
+    if (alphaAbsorbingDraws > 1) return false
+  }
+  return true
+}
 
 private fun RcOperation.withScaledImageAlpha(scale: Float): RcOperation =
   if (scale < 0.999f && this is RcImageLayout && !alpha.isNaNEncoded) {
