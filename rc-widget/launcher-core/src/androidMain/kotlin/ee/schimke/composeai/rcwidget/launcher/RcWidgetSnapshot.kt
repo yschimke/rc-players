@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.os.Looper
 import android.widget.RemoteViews
 import androidx.compose.remote.core.CoreDocument
+import androidx.compose.remote.core.Operation
 import androidx.compose.remote.core.RemoteComposeBuffer
 import androidx.compose.remote.core.operations.layout.ClickModifierOperation
 import androidx.compose.remote.core.operations.layout.ClickModifierOperation2
@@ -70,23 +71,10 @@ public fun widgetSnapshot(
     val bounds = Rect(coords[0], coords[1], coords[2], coords[3])
     if (!bounds.intersect(clip)) return
     if (component is LayoutComponent) {
-      for (modifier in component.componentModifiers.list) {
-        val actions =
-          when (modifier) {
-            is ClickModifierOperation -> modifier.list
-            is ClickModifierOperation2 -> modifier.list
-            is MultiClickModifier ->
-              if (modifier.clickType == MultiClickModifier.CLICK_TYPE_SINGLE) modifier.list
-              else continue
-            is MultiClickModifierOperation2 ->
-              if (modifier.clickType == MultiClickModifierOperation2.CLICK_TYPE_SINGLE)
-                modifier.list
-              else continue
-            else -> continue
-          }
+      snapshotAction(component.componentModifiers.list)?.let { action ->
         require(++count <= 32)
         val (intent, label) =
-          when (val action = actions.single()) {
+          when (action) {
             is HostActionOperation -> tap(action.actionId, null)
             is HostActionMetadataOperation ->
               tap(
@@ -114,4 +102,27 @@ public fun widgetSnapshot(
   for (child in requireNotNull(core.rootLayoutComponent).list) if (child is Component)
     visit(child, slot)
   return views
+}
+
+// Each modifier covers the entire component. Two handlers would silently mask one another.
+internal fun snapshotAction(modifiers: List<Operation>): Operation? {
+  var result: Operation? = null
+  for (modifier in modifiers) {
+    val actions =
+      when (modifier) {
+        is ClickModifierOperation -> modifier.list
+        is ClickModifierOperation2 -> modifier.list
+        is MultiClickModifier ->
+          if (modifier.clickType == MultiClickModifier.CLICK_TYPE_SINGLE) modifier.list
+          else continue
+        is MultiClickModifierOperation2 ->
+          if (modifier.clickType == MultiClickModifierOperation2.CLICK_TYPE_SINGLE) modifier.list
+          else continue
+        else -> continue
+      }
+
+    require(result == null) { "Multiple single-tap modifiers on one component" }
+    result = actions.single()
+  }
+  return result
 }
