@@ -273,7 +273,7 @@ private fun forceLayoutTree(view: View) {
  * [primeAndMeasure] there's no intrinsic re-measure: an EXACTLY constraint sizes the View directly,
  * and subsequent (e.g. animated) sizes are handled by the View re-measuring in place.
  */
-internal fun primeFixed(view: RemoteComposePlayer, wPx: Int, hPx: Int) {
+private fun primeFixed(view: RemoteComposePlayer, wPx: Int, hPx: Int) {
   val w = wPx.coerceIn(1, MAX_WARMUP_DIMENSION_PX)
   val h = hPx.coerceIn(1, MAX_WARMUP_DIMENSION_PX)
   val widthSpec = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY)
@@ -283,6 +283,17 @@ internal fun primeFixed(view: RemoteComposePlayer, wPx: Int, hPx: Int) {
   val warmupBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
   view.draw(Canvas(warmupBmp))
   warmupBmp.recycle()
+}
+
+/** The unattached snapshot player never receives the layout pass requested by its first draw. */
+internal fun layoutSnapshot(view: RemoteComposePlayer, width: Int, height: Int) {
+  val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+  val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+  primeFixed(view, width, height)
+  view.document.document.invalidateMeasure()
+  forceLayoutTree(view)
+  view.measure(widthSpec, heightSpec)
+  view.layout(0, 0, width, height)
 }
 
 private fun clampWarmupDimension(measuredPx: Int, constraintMaxPx: Int): Int {

@@ -25,9 +25,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RcWidgetSnapshotTest {
   private val context = RuntimeEnvironment.getApplication()
 
@@ -44,11 +46,16 @@ class RcWidgetSnapshotTest {
           }
         }
       }
-      return widgetSnapshot(context, captured.bytes, width, 100, "Schedule") { id, metadata ->
-        val label = captured.actions.getValue(id)
-        assertEquals(label, metadata)
-        RcPlatformWidgets.actionBroadcast(context, javaClass, 42, id, label) to label
-      }
+      val bound = mutableListOf<String>()
+      val views =
+        widgetSnapshot(context, captured.bytes, width, 100, "Schedule") { id, metadata ->
+          val label = captured.actions.getValue(id)
+          bound += label
+          assertEquals(label, metadata)
+          RcPlatformWidgets.actionBroadcast(context, javaClass, 42, id, label) to label
+        }
+      assertEquals(labels, bound, "Snapshot actions in layout order")
+      return views
     }
     val views = snapshot(200, listOf("First", "Second"))
     val root = views.apply(context, FrameLayout(context)) as FrameLayout

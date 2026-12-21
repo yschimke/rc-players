@@ -55,7 +55,7 @@ public fun widgetSnapshot(
     }
   val player = RemoteComposePlayer(context)
   player.setDocument(RemoteDocument(core))
-  primeFixed(player, widthPx, heightPx)
+  layoutSnapshot(player, widthPx, heightPx)
   val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
   player.draw(Canvas(bitmap))
   val views = RemoteViews(context.packageName, R.layout.rc_widget_snapshot)
@@ -71,7 +71,9 @@ public fun widgetSnapshot(
     val bounds = Rect(coords[0], coords[1], coords[2], coords[3])
     if (!bounds.intersect(clip)) return
     if (component is LayoutComponent) {
-      snapshotAction(component.componentModifiers.list)?.let { action ->
+      val tapAction =
+        snapshotAction(component.componentModifiers.list) ?: snapshotAction(component.list)
+      tapAction?.let { action ->
         require(++count <= 32)
         val (intent, label) =
           when (action) {
