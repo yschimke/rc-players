@@ -16,6 +16,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
+import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.runtime.RcFloatExpressionEvaluator
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,6 +24,27 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class RcCombineStatesTest {
+  @Test
+  fun mergedDocumentUrlTracksRemappedBlob() {
+    val ops =
+      listOf(
+        RcBinaryData(
+          150,
+          RcBinaryData.TYPE_RC_DOC,
+          0,
+          RcDocumentCodec.encode(document(RcTextData(60, "child"))),
+        ),
+        RcTextData(151, "rc:embedded/150"),
+        RcTextData(152, ""),
+        RcTextMerge(153, 151, 152),
+        RcTextMerge(154, 152, 153),
+        RcDocLayout(-4, -1, 154),
+        END,
+      )
+    val result = remapDocumentOperations(ops, mapOf(150 to 250), emptySet())
+    assertEquals("rc:embedded/250", result.filterIsInstance<RcTextData>().first().text)
+  }
+
   @Test
   fun eachEmbeddedUrlStillNamesItsOwnDocument() {
     fun page(label: String) =
