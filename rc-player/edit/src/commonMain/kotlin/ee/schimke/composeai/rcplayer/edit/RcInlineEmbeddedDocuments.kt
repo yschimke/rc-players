@@ -44,6 +44,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcTextLookup
 import ee.schimke.composeai.rcplayer.protocol.RcTextLookupInt
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyleProperty
+import ee.schimke.composeai.rcplayer.protocol.RcTextSubtext
+import ee.schimke.composeai.rcplayer.protocol.RcTextTransform
 import ee.schimke.composeai.rcplayer.protocol.RcTheme
 import ee.schimke.composeai.rcplayer.protocol.RcTouchExpression
 import ee.schimke.composeai.rcplayer.protocol.RcValueFloatChangeAction
@@ -554,6 +556,10 @@ private fun documentUrlInputs(operations: List<RcOperation>): Set<Int> {
     when (op) {
       is RcTextMerge ->
         inputs.getOrPut(op.outId) { mutableListOf() }.addAll(listOf(op.leftId, op.rightId))
+      is RcValueStringChangeAction ->
+        inputs.getOrPut(op.targetValueId) { mutableListOf() }.add(op.valueId)
+      is RcTextSubtext -> inputs.getOrPut(op.outId) { mutableListOf() }.add(op.textId)
+      is RcTextTransform -> inputs.getOrPut(op.outId) { mutableListOf() }.add(op.textId)
       is RcTextLookup -> inputs.getOrPut(op.outId) { mutableListOf() }.add(op.listId)
       is RcTextLookupInt -> inputs.getOrPut(op.outId) { mutableListOf() }.add(op.listId)
       is RcIdList -> inputs.getOrPut(op.id) { mutableListOf() }.addAll(op.ids)

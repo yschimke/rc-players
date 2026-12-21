@@ -17,6 +17,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
+import ee.schimke.composeai.rcplayer.protocol.RcValueStringChangeAction
 import ee.schimke.composeai.rcplayer.runtime.RcFloatExpressionEvaluator
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,11 +39,16 @@ class RcCombineStatesTest {
         RcTextData(152, ""),
         RcTextMerge(153, 151, 152),
         RcTextMerge(154, 152, 153),
+        RcTextData(155, "rc:embedded/150"),
+        RcValueStringChangeAction(154, 155),
         RcDocLayout(-4, -1, 154),
         END,
       )
     val result = remapDocumentOperations(ops, mapOf(150 to 250), emptySet())
-    assertEquals("rc:embedded/250", result.filterIsInstance<RcTextData>().first().text)
+    assertEquals(
+      listOf("rc:embedded/250", "", "rc:embedded/250"),
+      result.filterIsInstance<RcTextData>().map { it.text },
+    )
   }
 
   @Test
