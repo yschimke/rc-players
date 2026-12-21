@@ -364,7 +364,7 @@ private fun inlineChild(
 
   val remappedChildOps =
     remapComponentIds(
-      remapChildOperations(filteredChildOps, fullResourceMapping, usedIds),
+      remapDocumentOperations(filteredChildOps, fullResourceMapping, usedIds),
       componentMapping,
     )
   val remappedTree = operationTree(remappedChildOps) ?: return null
@@ -548,7 +548,7 @@ private fun remapComponentIds(
   }
 }
 
-private fun remapChildOperations(
+internal fun remapDocumentOperations(
   operations: List<RcOperation>,
   mapping: Map<Int, Int>,
   reserved: Set<Int>,
@@ -562,11 +562,19 @@ private fun remapChildOperations(
       RcWireLimits(maxBlobBytes = maxOf(bytes.size, RcWireLimits().maxBlobBytes)),
       RcIdRemapper.expanding(mapping, reserved),
     )
+  // A literal that looks like a URL may just be a label. Only follow actual document links.
+  val urls = decoded.filterIsInstance<RcDocLayout>().mapTo(HashSet()) { it.urlId }
+  if (urls.isEmpty()) return decoded
+  val blobs =
+    operations
+      .filterIsInstance<RcBinaryData>()
+      .filter { it.type == RcBinaryData.TYPE_RC_DOC }
+      .mapTo(HashSet()) { it.id }
   // Rewrite nested `"rc:embedded/<id>"` text references so they track remapped BinaryData ids.
   return decoded.map { op ->
-    if (op is RcTextData && op.text.startsWith(RcDocLayout.EMBEDDED_URL_PREFIX)) {
+    if (op is RcTextData && op.id in urls && op.text.startsWith(RcDocLayout.EMBEDDED_URL_PREFIX)) {
       val oldId = op.text.substring(RcDocLayout.EMBEDDED_URL_PREFIX.length).trim().toIntOrNull()
-      val newId = if (oldId != null) mapping[oldId] else null
+      val newId = if (oldId != null && oldId in blobs) mapping[oldId] else null
       if (newId != null && newId != oldId) {
         op.copy(text = "${RcDocLayout.EMBEDDED_URL_PREFIX}$newId")
       } else {

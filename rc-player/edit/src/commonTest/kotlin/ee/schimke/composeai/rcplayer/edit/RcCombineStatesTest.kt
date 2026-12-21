@@ -1,7 +1,10 @@
 package ee.schimke.composeai.rcplayer.edit
 
+import ee.schimke.composeai.rcplayer.protocol.RcBinaryData
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
+import ee.schimke.composeai.rcplayer.protocol.RcDocLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
@@ -20,6 +23,35 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class RcCombineStatesTest {
+  @Test
+  fun eachEmbeddedUrlStillNamesItsOwnDocument() {
+    fun page(label: String) =
+      screen(
+        RcBinaryData(
+          150,
+          RcBinaryData.TYPE_RC_DOC,
+          0,
+          RcDocumentCodec.encode(document(RcTextData(60, label))),
+        ),
+        RcTextData(151, "rc:embedded/150"),
+        RcTextData(152, "rc:embedded/150"),
+        content = listOf(RcDocLayout(-4, -1, 151), END) + text(-5, 152),
+      )
+    val ops = page("first").combineAsStates(page("second")).document.operations
+    val texts = ops.filterIsInstance<RcTextData>().associate { it.id to it.text }
+    val blobs = ops.filterIsInstance<RcBinaryData>().associateBy { it.id }
+    val labels =
+      ops.filterIsInstance<RcDocLayout>().map {
+        val id = texts.getValue(it.urlId).removePrefix(RcDocLayout.EMBEDDED_URL_PREFIX).toInt()
+        (RcDocumentCodec.decode(blobs.getValue(id).data).operations.single() as RcTextData).text
+      }
+    assertEquals(listOf("first", "second"), labels)
+    for (text in ops.filterIsInstance<RcTextLayout>()) assertEquals(
+      "rc:embedded/150",
+      texts[text.textId],
+    )
+  }
+
   private fun text(componentId: Int, textId: Int) =
     listOf(
       RcTextLayout(
