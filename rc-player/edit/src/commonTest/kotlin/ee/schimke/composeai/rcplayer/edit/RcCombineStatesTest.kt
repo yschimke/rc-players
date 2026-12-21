@@ -2,12 +2,15 @@ package ee.schimke.composeai.rcplayer.edit
 
 import ee.schimke.composeai.rcplayer.protocol.RcBinaryData
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
+import ee.schimke.composeai.rcplayer.protocol.RcDataMapEntry
+import ee.schimke.composeai.rcplayer.protocol.RcDataMapLookup
 import ee.schimke.composeai.rcplayer.protocol.RcDocLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcIdMap
 import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
@@ -25,6 +28,30 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class RcCombineStatesTest {
+  @Test
+  fun documentUrlFromMapTracksRemappedBlob() {
+    val ops =
+      listOf(
+        RcBinaryData(
+          150,
+          RcBinaryData.TYPE_RC_DOC,
+          0,
+          RcDocumentCodec.encode(document(RcTextData(60, "child"))),
+        ),
+        RcTextData(151, "rc:embedded/150"),
+        RcTextData(152, "key"),
+        RcIdMap(153, listOf(RcDataMapEntry("key", RcIdMap.TYPE_STRING, 151))),
+        RcDataMapLookup(154, 153, 152),
+        RcDocLayout(-4, -1, 154),
+        END,
+      )
+    val result = remapDocumentOperations(ops, mapOf(150 to 250), emptySet())
+    assertEquals(
+      listOf("rc:embedded/250", "key"),
+      result.filterIsInstance<RcTextData>().map { it.text },
+    )
+  }
+
   @Test
   fun mergedDocumentUrlTracksRemappedBlob() {
     val ops =

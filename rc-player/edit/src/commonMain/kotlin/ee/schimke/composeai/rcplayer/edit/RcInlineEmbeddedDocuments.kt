@@ -13,6 +13,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcColumnLayout
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcCoreText
 import ee.schimke.composeai.rcplayer.protocol.RcCustomLayout
+import ee.schimke.composeai.rcplayer.protocol.RcDataMapLookup
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
@@ -23,6 +24,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcFlowLayout
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
 import ee.schimke.composeai.rcplayer.protocol.RcIdList
+import ee.schimke.composeai.rcplayer.protocol.RcIdMap
 import ee.schimke.composeai.rcplayer.protocol.RcIdRemapper
 import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
@@ -562,6 +564,11 @@ private fun documentUrlInputs(operations: List<RcOperation>): Set<Int> {
       is RcTextTransform -> inputs.getOrPut(op.outId) { mutableListOf() }.add(op.textId)
       is RcTextLookup -> inputs.getOrPut(op.outId) { mutableListOf() }.add(op.listId)
       is RcTextLookupInt -> inputs.getOrPut(op.outId) { mutableListOf() }.add(op.listId)
+      is RcDataMapLookup -> inputs.getOrPut(op.outId) { mutableListOf() }.add(op.mapId)
+      is RcIdMap -> {
+        val entries = inputs.getOrPut(op.id) { mutableListOf() }
+        for (entry in op.entries) if (entry.type == RcIdMap.TYPE_STRING) entries.add(entry.id)
+      }
       is RcIdList -> inputs.getOrPut(op.id) { mutableListOf() }.addAll(op.ids)
       else -> Unit
     }
