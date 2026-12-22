@@ -5,6 +5,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
+import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
@@ -13,6 +14,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerModifier
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
+import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
@@ -302,6 +306,7 @@ class RcGraphicsLayerImagesTest {
             content = listOf(square(reference(62))),
             before = listOf(RcComponentValue(RcComponentValue.HEIGHT, 9, 62)),
           ),
+        "drawing straight into its component" to nested(layer(tilt), square(word(10f))),
         "an offset inside its layer" to
           nested(layer(tilt), background, RcOffsetModifier(word(4f), word(4f))),
         "a size inside it read from outside" to
@@ -387,6 +392,33 @@ class RcGraphicsLayerImagesTest {
           listOf(RcBoxLayout(3, -1, 0, 0), shadow, background, RcLayoutContent(-30), END, END),
       )
     assertTrue(shadow in source.captured().document.operations)
+  }
+
+  @Test
+  fun aSizeIsWrittenInTheDocumentsOwnUnit() {
+    fun widths(behavior: Int): List<Float> {
+      pictures.clear()
+      val source = nested(layer(RcGraphicsLayerModifier.ROTATION_X to word(30f)), background)
+      val property =
+        RcHeaderProperty(RcHeader.DOC_DENSITY_BEHAVIOR, RcHeaderValue.IntValue(behavior))
+      val header = source.header.copy(modern = true, properties = listOf(property))
+      val result =
+        source.copy(header = header).graphicsLayersAsImages(rasterizer, RcDisplay(density = 2f)) {
+          sizes[it]
+        }
+      assertEquals(listOf(2), result.images)
+      assertEquals(200, pictures.single().width)
+      return listOf(result.document, pictures.single().document).map { document ->
+        document.operations
+          .filterIsInstance<RcWidthModifier>()
+          .first { it.type == RcDimensionType.EXACT }
+          .value
+          .value
+      }
+    }
+    assertEquals(listOf(100f, 100f), widths(RcHeader.DENSITY_BEHAVIOR_DP))
+    assertEquals(listOf(200f, 200f), widths(RcHeader.DENSITY_BEHAVIOR_PIXELS))
+    assertEquals(listOf(200f, 200f), widths(RcHeader.DENSITY_BEHAVIOR_LEGACY))
   }
 
   @Test

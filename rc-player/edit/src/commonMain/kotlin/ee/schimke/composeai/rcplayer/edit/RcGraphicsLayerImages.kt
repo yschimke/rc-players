@@ -121,9 +121,10 @@ public data class RcLayerImages(
  * constant; when it has a shadow, blur, shape or modulated alpha; when something inside it takes
  * taps, which an image can't; when the component itself takes taps and the layer moves it, since
  * the taps would stay behind; when its component's size is unknown, or has padding outside it or
- * its layer; when something outside it reads the size or place of a component inside it; when its
- * drawing reads the window's size, or one outside it that isn't known; or when [rasterizer]
- * declines it. What a component draws outside its own bounds may be cut off.
+ * its layer; when it draws straight into itself, not in a canvas, scrolls, or clips to a path; when
+ * something outside it reads the size or place of a component inside it; when its drawing reads the
+ * window's size, or one outside it that isn't known; or when [rasterizer] declines it. What a
+ * component draws outside its own bounds may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -189,7 +190,7 @@ private class LayerCapture(
   private val document: RcDocument,
   private val node: RcOperationNode,
   private val id: Int,
-  display: RcDisplay,
+  private val display: RcDisplay,
   private val componentSize: (Int) -> RcComponentSize?,
 ) {
   private val operations = document.operations
@@ -247,6 +248,8 @@ private class LayerCapture(
     // Nor are they the layer's, which is inside any padding ahead of it.
     val paddedLayer = modifiers.any { it.start < layerAt && settled[it.start].insets() }
     if (!layer.onlyFades && paddedLayer) return null
+    // One drawn neither with the layer nor with its component would be drawn as if there were none.
+    if (modifiers.any { !it.operation.hasItsPlace() }) return null
     // An offset after the layer moves only part of what the layer draws.
     if (modifiers.any { it.start > layerAt && it.operation is RcOffsetModifier }) return null
     // The layer moves where a tap lands too, and the image alone would move away from its taps.
@@ -432,11 +435,15 @@ private class LayerCapture(
     return picture.takeIf { it.operations.none { op -> op.readsAnyOf(elsewhere) } }
   }
 
-  private fun exactly(size: RcComponentSize): List<RcOperation> =
-    listOf(
-      RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(size.width)),
-      RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(size.height)),
+  /** [size] as this document writes one: in dp where it is written in dp, otherwise in pixels. */
+  private fun exactly(size: RcComponentSize): List<RcOperation> {
+    val inDp = document.header.densityBehavior == RcHeader.DENSITY_BEHAVIOR_DP
+    val unit = if (inDp) display.density else 1f
+    return listOf(
+      RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(size.width / unit)),
+      RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(size.height / unit)),
     )
+  }
 
   /** The layer [modifier] is, or null when it isn't constant or has more than an image can show. */
   private fun layer(modifier: RcGraphicsLayerModifier, at: Int): Layer? {
@@ -611,6 +618,37 @@ private fun RcOperation.isDrawn(): Boolean =
     this === RcClipRectModifier ||
     opcode == RcOpcodes.MODIFIER_DRAW_CONTENT ||
     opcode == RcOpcodes.CANVAS_OPERATIONS
+
+/**
+ * Whether [LayerCapture] knows where this belongs: in the picture, or on the component that stands
+ * in for the one captured. A drawing operation written straight into the component, a clip to a
+ * path or a scroll has no such place.
+ */
+private fun RcOperation.hasItsPlace(): Boolean =
+  isSize() ||
+    this is RcPaddingModifier ||
+    this is RcRemark ||
+    isDrawn() ||
+    isKeptDefinition() ||
+    opcode in ON_THE_COMPONENT
+
+private val ON_THE_COMPONENT: Set<Int> =
+  setOf(
+    RcOpcodes.MODIFIER_CLICK,
+    RcOpcodes.MODIFIER_MULTI_CLICK,
+    RcOpcodes.MODIFIER_TOUCH_DOWN,
+    RcOpcodes.MODIFIER_TOUCH_UP,
+    RcOpcodes.MODIFIER_TOUCH_CANCEL,
+    RcOpcodes.MODIFIER_RIPPLE,
+    RcOpcodes.MODIFIER_OFFSET,
+    RcOpcodes.MODIFIER_ZINDEX,
+    RcOpcodes.MODIFIER_VISIBILITY,
+    RcOpcodes.MODIFIER_ALIGN_BY,
+    RcOpcodes.MODIFIER_COLLAPSIBLE_PRIORITY,
+    RcOpcodes.MODIFIER_PROPERTY_BUNDLE,
+    RcOpcodes.ACCESSIBILITY_SEMANTICS,
+    RcOpcodes.ANIMATION_SPEC,
+  )
 
 /**
  * A definition that stays when the drawing around it goes, since ids are document-wide: a value, a
