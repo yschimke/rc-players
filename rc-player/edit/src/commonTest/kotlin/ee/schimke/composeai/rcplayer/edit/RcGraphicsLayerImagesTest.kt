@@ -1,0 +1,306 @@
+package ee.schimke.composeai.rcplayer.edit
+
+import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
+import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
+import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
+import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
+import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
+import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerModifier
+import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
+import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
+import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
+import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class RcGraphicsLayerImagesTest {
+  private val pictures = mutableListOf<RcLayerPicture>()
+  private val rasterizer = RcLayerRasterizer {
+    pictures += it
+    RcLayerImage(byteArrayOf(it.componentId.toByte()), it.imageWidth, it.imageHeight)
+  }
+  private val sizes = mapOf(1 to RcComponentSize(400f, 300f), 2 to RcComponentSize(200f, 100f))
+
+  private fun word(value: Float) = RcFloatWord.literal(value)
+
+  private fun reference(id: Int) = RcFloatWord(0xff800000.toInt() or id)
+
+  private fun layer(vararg attributes: Pair<Int, RcFloatWord>): RcOperation =
+    RcGraphicsLayerModifier(
+      attributes.map { (index, value) -> RcGraphicsLayerAttribute.FloatValue(index, value) },
+    )
+
+  private val SECONDS = RcSystemVariables.CONTINUOUS_SEC
+
+  private val background =
+    RcBackgroundModifier(0, 0, 0, 0, word(0.2f), word(0.4f), word(0.6f), word(1f), 0)
+
+  /** Box 1 holding box 2, which has [modifiers] and [content]. */
+  private fun nested(
+    vararg modifiers: RcOperation,
+    before: List<RcOperation> = emptyList(),
+    content: List<RcOperation> = emptyList(),
+  ): RcDocument =
+    document(
+      *before.toTypedArray(),
+      *rootLayout(
+          *box(
+              1,
+              RcBoxLayout(2, -1, 0, 0),
+              *modifiers,
+              RcLayoutContent(-20),
+              *content.toTypedArray(),
+              END,
+              END,
+            )
+            .toTypedArray(),
+        )
+        .toTypedArray(),
+    )
+
+  private fun RcDocument.captured() = graphicsLayersAsImages(rasterizer) { sizes[it] }
+
+  private fun RcLayerPicture.maps(x: Float, y: Float): Pair<Float, Float> {
+    val w = matrix[6] * x + matrix[7] * y + matrix[8]
+    return (matrix[0] * x + matrix[1] * y + matrix[2]) / w to
+      (matrix[3] * x + matrix[4] * y + matrix[5]) / w
+  }
+
+  private fun assertAt(expected: Pair<Float, Float>, actual: Pair<Float, Float>) {
+    assertTrue(
+      abs(expected.first - actual.first) < 0.05f && abs(expected.second - actual.second) < 0.05f,
+      "$actual, not $expected",
+    )
+  }
+
+  @Test
+  fun aTiltBecomesAnImageWhereItIsDrawn() {
+    val source =
+      nested(
+        layer(
+          RcGraphicsLayerModifier.ROTATION_X to word(60f),
+          RcGraphicsLayerModifier.TRANSFORM_ORIGIN_X to word(0.5f),
+        ),
+        background,
+      )
+    val result = source.captured()
+    assertEquals(listOf(2), result.images)
+    assertEquals(emptyList(), result.skipped)
+
+    val picture = pictures.single()
+    assertEquals(200 to 100, picture.width to picture.height)
+    assertTrue(picture.document.operations.none { it is RcGraphicsLayerModifier })
+    assertTrue(background in picture.document.operations)
+    assertEquals(200 to 100, picture.document.header.width to picture.document.header.height)
+    // Hinged at its top, which stays; its foot is nearer: 576 / (576 - 100 sin 60) as wide.
+    val near = 576f / (576f - 86.6025f)
+    val draw = result.document.operations.filterIsInstance<RcDrawBitmap>().single()
+    assertAt(0f to 0f, draw.left.value + picture.maps(0f, 0f).first to picture.maps(0f, 0f).second)
+    assertAt(
+      100f + 100f * near to 50f * near,
+      draw.left.value + picture.maps(200f, 100f).first to picture.maps(200f, 100f).second,
+    )
+    assertEquals(-18f, draw.left.value)
+    assertEquals(236, picture.imageWidth)
+    assertEquals(59, picture.imageHeight)
+
+    // The component keeps its id and size, and draws the image alone.
+    val operations = assertRoundTrips(result.document).operations
+    assertTrue(operations.none { it is RcGraphicsLayerModifier || it == background })
+    assertEquals(1, operations.count { it is RcBoxLayout && it.componentId == 2 })
+    assertTrue(RcWidthModifier(0, word(200f)) in operations)
+    assertContentEquals(byteArrayOf(2), operations.filterIsInstance<RcBitmapData>().single().data)
+  }
+
+  private val middle =
+    arrayOf(
+      RcGraphicsLayerModifier.TRANSFORM_ORIGIN_X to word(0.5f),
+      RcGraphicsLayerModifier.TRANSFORM_ORIGIN_Y to word(0.5f),
+    )
+
+  @Test
+  fun turnsAboutEachAxisGoTheWayAndroidTurnsThem() {
+    fun corner(vararg attributes: Pair<Int, RcFloatWord>): Pair<Float, Float> {
+      pictures.clear()
+      val result = nested(layer(*middle, *attributes), background).captured()
+      val draw = result.document.operations.filterIsInstance<RcDrawBitmap>().single()
+      val (x, y) = pictures.single().maps(200f, 100f)
+      return x + draw.left.value to y + draw.top.value
+    }
+    // Clockwise about the middle: the bottom right corner goes to the bottom left.
+    assertAt(50f to 150f, corner(RcGraphicsLayerModifier.ROTATION_Z to word(90f)))
+    // The right edge goes away from the viewer: 100 cos 60 across, seen from 576 + 100 sin 60.
+    val far = 576f / (576f + 86.6025f)
+    assertAt(
+      100f + 50f * far to 50f + 50f * far,
+      corner(RcGraphicsLayerModifier.ROTATION_Y to word(60f)),
+    )
+    assertAt(
+      210f to 120f,
+      corner(
+        RcGraphicsLayerModifier.TRANSLATION_X to word(10f),
+        RcGraphicsLayerModifier.SCALE_Y to word(1.4f),
+      ),
+    )
+  }
+
+  @Test
+  fun anAttributeWorkedOutFromASizeIsRead() {
+    val source =
+      nested(
+        layer(RcGraphicsLayerModifier.TRANSLATION_X to reference(50)),
+        background,
+        before = listOf(RcComponentValue(RcComponentValue.WIDTH, 1, 50)),
+      )
+    val result = source.captured()
+    assertEquals(listOf(2), result.images)
+    assertEquals(
+      400f,
+      result.document.operations.filterIsInstance<RcDrawBitmap>().single().left.value,
+    )
+  }
+
+  @Test
+  fun aHostsValueIsCapturedAsItStands() {
+    val result =
+      nested(
+          layer(RcGraphicsLayerModifier.TRANSLATION_X to reference(50)),
+          background,
+          before = listOf(RcNamedVariable(50, 1, "USER:open"), RcFloatConstant(50, word(30f))),
+        )
+        .captured()
+    assertEquals(listOf(2), result.images)
+    assertEquals(
+      30f,
+      result.document.operations.filterIsInstance<RcDrawBitmap>().single().left.value,
+    )
+    assertTrue(RcNamedVariable(50, 1, "USER:open") in result.document.operations)
+  }
+
+  @Test
+  fun aLayerInsideAnotherIsPartOfItsImage() {
+    val source =
+      document(
+        *rootLayout(
+            RcBoxLayout(1, -1, 0, 0),
+            layer(RcGraphicsLayerModifier.ROTATION_Z to word(5f)),
+            RcLayoutContent(-10),
+            RcBoxLayout(2, -1, 0, 0),
+            layer(RcGraphicsLayerModifier.ROTATION_X to word(20f)),
+            background,
+            RcLayoutContent(-20),
+            END,
+            END,
+            END,
+            END,
+          )
+          .toTypedArray(),
+      )
+    val result = source.captured()
+    assertEquals(listOf(2, 1), result.images)
+    assertTrue(pictures.all { p -> p.document.operations.none { it is RcGraphicsLayerModifier } })
+    assertEquals(1, pictures.last().document.operations.count { it is RcBitmapData })
+    assertEquals(
+      1,
+      result.document.optimize().operations.count { it is RcBitmapData },
+      "only the outer image is drawn",
+    )
+  }
+
+  @Test
+  fun layersThatNeedNoImageGetNone() {
+    val identity = nested(layer(RcGraphicsLayerModifier.ALPHA to word(1f)), background).captured()
+    assertTrue(identity.document.operations.none { it is RcGraphicsLayerModifier })
+    val faded = nested(layer(RcGraphicsLayerModifier.ALPHA to word(0.5f)), background).captured()
+    assertTrue(faded.document.operations.none { it is RcGraphicsLayerModifier })
+    assertEquals(
+      0.5f,
+      faded.document.operations.filterIsInstance<RcBackgroundModifier>().single().alpha.value,
+    )
+    // Unseen, it still takes its space.
+    val gone = nested(layer(RcGraphicsLayerModifier.ALPHA to word(0f)), background).captured()
+    assertTrue(background !in gone.document.operations)
+    assertTrue(RcWidthModifier(0, word(200f)) in gone.document.operations)
+    listOf(identity, faded, gone).forEach {
+      assertEquals(emptyList(), it.images)
+      assertEquals(emptyList(), it.skipped)
+    }
+    assertTrue(pictures.isEmpty())
+  }
+
+  @Test
+  fun whatAnImageCannotStandInForIsLeft() {
+    val tilt = RcGraphicsLayerModifier.ROTATION_X to word(30f)
+    val left =
+      mapOf(
+        "a value the host never gave" to
+          nested(
+            layer(RcGraphicsLayerModifier.ROTATION_X to reference(50)),
+            before = listOf(RcNamedVariable(50, 1, "USER:tilt")),
+          ),
+        "turning with the clock" to
+          nested(layer(RcGraphicsLayerModifier.ROTATION_Z to reference(SECONDS))),
+        "a shadow" to nested(layer(tilt, RcGraphicsLayerModifier.SHADOW_ELEVATION to word(4f))),
+        "padding outside its size" to
+          nested(
+            RcPaddingModifier(word(1f), word(1f), word(1f), word(1f)),
+            RcWidthModifier(0, word(200f)),
+            layer(tilt),
+          ),
+        "taps inside it" to
+          nested(
+            layer(tilt),
+            content =
+              listOf(
+                RcBoxLayout(3, -1, 0, 0),
+                RcClickModifier,
+                END,
+                RcLayoutContent(-30),
+                END,
+                END,
+              ),
+          ),
+      )
+    for ((why, source) in left) {
+      val result = source.captured()
+      assertEquals(source, result.document, why)
+      assertEquals(listOf(2), result.skipped, why)
+    }
+    val source = nested(layer(tilt))
+    assertEquals(listOf(2), source.graphicsLayersAsImages(rasterizer) { null }.skipped)
+    assertEquals(listOf(2), source.graphicsLayersAsImages({ null }) { sizes[it] }.skipped)
+  }
+
+  @Test
+  fun aTapOnTheComponentIsKept() {
+    val result =
+      nested(
+          RcClickModifier,
+          END,
+          layer(RcGraphicsLayerModifier.ROTATION_X to word(30f)),
+          background,
+        )
+        .captured()
+    assertEquals(listOf(2), result.images)
+    assertEquals(1, result.document.operations.count { it === RcClickModifier })
+    assertFalse(pictures.single().document.operations.any { it === RcClickModifier })
+  }
+
+  @Test
+  fun aDocumentWithoutLayersIsItself() {
+    val source = nested(background)
+    assertSame(source, source.captured().document)
+  }
+}

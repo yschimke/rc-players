@@ -8,6 +8,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcColorAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
 import ee.schimke.composeai.rcplayer.protocol.RcConditionalOperations
 import ee.schimke.composeai.rcplayer.protocol.RcCoreText
+import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
@@ -16,6 +17,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
+import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
 import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
@@ -32,6 +34,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyleProperty
 import ee.schimke.composeai.rcplayer.protocol.RcValueIntegerChangeAction
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
+import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -68,6 +71,27 @@ class RcTargetProfileTest {
         result.document.operations.filterIsInstance<RcPaddingModifier>().single().left.value,
       )
     }
+  }
+
+  @Test
+  fun aSizeOrPaddingReadFromAConstantOrTheDensityIsWrittenInForAndroid16() {
+    val density = ref(ee.schimke.composeai.rcplayer.protocol.RcSystemVariables.DENSITY)
+    val source =
+      document(
+        RcFloatConstant(70, RcFloatWord.literal(40f)),
+        *box(
+            1,
+            RcWidthModifier(RcDimensionType.EXACT_DP, ref(70)),
+            RcHeightModifier(RcDimensionType.EXACT_DP, ref(70)),
+            padding(density),
+          )
+          .toTypedArray(),
+      )
+    val adapted =
+      source.adaptTo(RcTargetProfiles.WIDGETS_V6, emptySet(), RcDisplay(3f)).document.operations
+    assertTrue(RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(120f)) in adapted)
+    assertTrue(RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(120f)) in adapted)
+    assertTrue(padding(RcFloatWord.literal(3f)) in adapted)
   }
 
   /**

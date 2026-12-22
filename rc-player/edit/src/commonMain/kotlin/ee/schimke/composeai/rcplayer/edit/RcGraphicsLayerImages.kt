@@ -1,0 +1,612 @@
+package ee.schimke.composeai.rcplayer.edit
+
+import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
+import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
+import ee.schimke.composeai.rcplayer.protocol.RcBorderModifier
+import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
+import ee.schimke.composeai.rcplayer.protocol.RcClipRectModifier
+import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
+import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
+import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
+import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
+import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerModifier
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
+import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
+import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
+import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
+import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
+import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
+import ee.schimke.composeai.rcplayer.protocol.RcMacroForEach
+import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
+import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
+import ee.schimke.composeai.rcplayer.protocol.RcPaintData
+import ee.schimke.composeai.rcplayer.protocol.RcRemark
+import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
+import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
+import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.sin
+
+/** The size of a component as laid out, in pixels. */
+public data class RcComponentSize(val width: Float, val height: Float)
+
+/**
+ * One graphics layer for an [RcLayerRasterizer] to draw: [document] played at [width] × [height]
+ * pixels, drawn through [matrix] at [alpha], into an image of [imageWidth] × [imageHeight] pixels.
+ */
+public class RcLayerPicture
+internal constructor(
+  /** The component the layer is on. */
+  public val componentId: Int,
+  /**
+   * The component alone, without its layer, or any other, so any player can draw it. It fills the
+   * document, and every size it reads from outside itself is a constant.
+   */
+  public val document: RcDocument,
+  public val width: Int,
+  public val height: Int,
+  /**
+   * From [document]'s pixels to the image's: a 3 × 3 matrix by rows, perspective last, as
+   * `android.graphics.Matrix.setValues` takes it.
+   */
+  public val matrix: List<Float>,
+  /** The layer's opacity, for the whole drawing as a group. */
+  public val alpha: Float,
+  public val imageWidth: Int,
+  public val imageHeight: Int,
+)
+
+/**
+ * What an [RcLayerRasterizer] drew: an encoded image in any format the target's player decodes. It
+ * is drawn over the picture's whole area, so it may be smaller than that where bytes matter more
+ * than detail.
+ */
+public class RcLayerImage(public val data: ByteArray, public val width: Int, public val height: Int)
+
+/** Draws a layer to an image for [graphicsLayersAsImages], with whatever player the host has. */
+public fun interface RcLayerRasterizer {
+  /** [picture] as an image, or null to leave its layer as it is. */
+  public fun rasterize(picture: RcLayerPicture): RcLayerImage?
+}
+
+/** A document whose graphics layers were drawn to images, and what was done with each. */
+public data class RcLayerImages(
+  val document: RcDocument,
+  /** Component ids of the layers now shown as images. */
+  val images: List<Int>,
+  /** Component ids of the layers left as they were. */
+  val skipped: List<Int>,
+)
+
+/**
+ * This document with its graphics layers drawn to images by [rasterizer], for a player that can't
+ * draw `MODIFIER_GRAPHICS_LAYER`: Android 16's launcher accepts one but leaves its component out,
+ * and has no operation that could stand in for a perspective tilt. The author writes the layer as
+ * it should look; this gives the target an equivalent document.
+ *
+ * **The result is a still.** A layer's drawing is captured as it is now, so nothing in it animates,
+ * follows a theme, or reads a value the host changes later. Serve a new document for each change.
+ * Run after baking host values ([hardcodeNamedValues]) and [collapseConstantStateLayouts], and
+ * before [flattenGraphicsLayers], which approximates a tilt, and [optimize], which drops the
+ * definitions only the captured drawing read.
+ *
+ * Each layer whose attributes are constant is handled as follows, innermost first, so a layer
+ * inside another is part of the outer one's image:
+ * - One that changes nothing is removed, and one that shows nothing keeps only its space.
+ * - An opacity [flattenGraphicsLayers] can carry exactly is flattened, with no image.
+ * - Any other scale, turn, move or opacity becomes an image, in a component of the same id, size
+ *   and place. A layer draws outside its component without changing its layout, and so does the
+ *   image.
+ *
+ * A layer is left as it was, and listed in [RcLayerImages.skipped], when an attribute isn't
+ * constant; when it has a shadow, blur, shape or modulated alpha; when something inside it takes
+ * taps, which an image can't (a tap on the component itself is kept); when its component's size is
+ * unknown, or has padding outside it; or when [rasterizer] declines it. What a component draws
+ * outside its own bounds may be cut off.
+ *
+ * [componentSize] is the size of a component in pixels as the document is laid out on [display],
+ * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
+ * that display and size alone. Images are larger than drawing operations: check [sizeReport]
+ * against the target's limits.
+ */
+public fun RcDocument.graphicsLayersAsImages(
+  rasterizer: RcLayerRasterizer,
+  display: RcDisplay = RcDisplay.DEFAULT,
+  componentSize: (componentId: Int) -> RcComponentSize?,
+): RcLayerImages {
+  val unchanged = RcLayerImages(this, emptyList(), emptyList())
+  if (operations.none { it is RcGraphicsLayerModifier }) return unchanged
+  // An expanded macro can write any id and any component.
+  if (operations.any { it is RcMacroDefine || it is RcMacroCall || it is RcMacroForEach }) {
+    return unchanged
+  }
+  var document = this
+  val images = mutableListOf<Int>()
+  val skipped = mutableListOf<Int>()
+  while (true) {
+    val tree = operationTree(document.operations) ?: return unchanged
+    val node = tree.firstNotNullOfOrNull { it.innermostLayer(skipped) } ?: break
+    val id = node.operation.declaredComponentId() ?: break
+    val replaced = LayerCapture(document, node, id, display, componentSize).replace(rasterizer)
+    if (replaced == null) {
+      skipped += id
+      continue
+    }
+    if (replaced.image) images += id
+    document =
+      document.copy(
+        operations =
+          document.operations.take(node.start) +
+            replaced.operations +
+            document.operations.drop(node.end + 1),
+      )
+  }
+  return RcLayerImages(document, images, skipped)
+}
+
+/** The first component with a layer of its own, and none inside it, that isn't in [skipped]. */
+private fun RcOperationNode.innermostLayer(skipped: List<Int>): RcOperationNode? {
+  children
+    .firstNotNullOfOrNull { it.innermostLayer(skipped) }
+    ?.let {
+      return it
+    }
+  val id = operation.declaredComponentId() ?: return null
+  return takeIf {
+    id !in skipped && modifierNodes().any { it.operation is RcGraphicsLayerModifier }
+  }
+}
+
+/** A component's own modifiers, containers among them: what comes before its content. */
+private fun RcOperationNode.modifierNodes(): List<RcOperationNode> = children.takeWhile {
+  !it.operation.isLayoutComponent()
+}
+
+private class Replaced(val operations: List<RcOperation>, val image: Boolean)
+
+private class LayerCapture(
+  private val document: RcDocument,
+  private val node: RcOperationNode,
+  private val id: Int,
+  display: RcDisplay,
+  private val componentSize: (Int) -> RcComponentSize?,
+) {
+  private val operations = document.operations
+
+  /**
+   * The document as this display plays it now, each operation at its own index: density and sizes
+   * written in, animations settled, host values as they stand, and what follows from them folded.
+   */
+  private val settled =
+    document
+      .hardcodeDensity(display.density, display.fontScale)
+      .let { it.copy(operations = it.operations.map(::asItIsNow)) }
+      .withoutExpressionAnimations()
+      .foldConstantExpressions()
+      .operations
+  private val values = RcValueAnalysis(settled)
+
+  private fun asItIsNow(operation: RcOperation): RcOperation {
+    // A name is the host's handle on the value beside it, which a still keeps.
+    if (operation is RcNamedVariable) return RcRemark("")
+    if (operation !is RcComponentValue) return operation
+    val size = componentSize(operation.componentId) ?: return operation
+    val value =
+      when (operation.type) {
+        RcComponentValue.WIDTH -> size.width
+        RcComponentValue.HEIGHT -> size.height
+        else -> return operation
+      }
+    return RcFloatConstant(operation.valueId, RcFloatWord.literal(value))
+  }
+
+  fun replace(rasterizer: RcLayerRasterizer): Replaced? {
+    val modifiers = node.modifierNodes()
+    val layerAt =
+      modifiers.singleOrNull { it.operation is RcGraphicsLayerModifier }?.start ?: return null
+    val layer = layer(operations[layerAt] as RcGraphicsLayerModifier, layerAt) ?: return null
+    if (layer.isIdentity) {
+      return Replaced(
+        operations.subList(node.start, layerAt) + operations.subList(layerAt + 1, node.end + 1),
+        image = false,
+      )
+    }
+    flattened(layer)?.let {
+      return Replaced(it, image = false)
+    }
+
+    val size = componentSize(id)?.takeIf { it.width >= 1f && it.height >= 1f } ?: return null
+    // Padding ahead of a size is outside it: the component's bounds aren't its size then.
+    val lastSize = modifiers.indexOfLast { it.operation.isSize() }
+    if (modifiers.take(lastSize.coerceAtLeast(0)).any { it.operation is RcPaddingModifier }) {
+      return null
+    }
+    val content = node.children.drop(modifiers.size)
+    if (content.any { it.takesTouch() }) return null
+    // One left as it was, inside this one, would leave a hole in the image.
+    if (content.any { it.holdsLayer() }) return null
+
+    if (layer.isInvisible) return Replaced(component(modifiers, size, emptyList()), image = false)
+    val bounds = layer.bounds(size) ?: return null
+    val image =
+      rasterizer.rasterize(
+        RcLayerPicture(
+          componentId = id,
+          document = picture(modifiers, size) ?: return null,
+          width = ceil(size.width).toInt(),
+          height = ceil(size.height).toInt(),
+          matrix = layer.matrix(size, bounds.left, bounds.top),
+          alpha = layer.alpha,
+          imageWidth = bounds.width,
+          imageHeight = bounds.height,
+        ),
+      ) ?: return null
+    if (image.width <= 0 || image.height <= 0) return null
+    val bitmapId = ids.next()
+    val drawing =
+      listOf(
+        RcBitmapData(
+          bitmapId,
+          image.width,
+          image.height,
+          RcBitmapData.TYPE_PNG_8888,
+          RcBitmapData.ENCODING_INLINE,
+          image.data,
+        ),
+        RcPaintData(listOf(PAINT_COLOR, WHITE, PAINT_FILTER_BITMAP or (1 shl 16))),
+        RcDrawBitmap(
+          bitmapId,
+          RcFloatWord.literal(bounds.left.toFloat()),
+          RcFloatWord.literal(bounds.top.toFloat()),
+          RcFloatWord.literal((bounds.left + bounds.width).toFloat()),
+          RcFloatWord.literal((bounds.top + bounds.height).toFloat()),
+          0,
+        ),
+      )
+    return Replaced(component(modifiers, size, drawing), image = true)
+  }
+
+  private val ids by lazy {
+    RcFreshIds(
+      operations.flatMapTo(mutableSetOf()) { it.mentionedValues() ?: emptySet() },
+      componentIds(operations),
+    )
+  }
+
+  /** This component with an opacity carried by what it draws, where that is exact. */
+  private fun flattened(layer: Layer): List<RcOperation>? {
+    if (!layer.onlyFades || layer.alpha <= FLATTENED_AWAY) return null
+    val component =
+      operations.subList(node.start, node.end + 1).map {
+        if (it is RcGraphicsLayerModifier) layer.asAlpha() else it
+      }
+    val colors = settled.filterIsInstance<RcColorConstant>()
+    val flat = RcDocument(document.header, colors + component).flattenGraphicsLayers().operations
+    if (flat.any { it is RcGraphicsLayerModifier } || flat.size == colors.size) return null
+    return flat.drop(colors.size)
+  }
+
+  /**
+   * What stands in for the component: its id, size and place, its taps, and [drawing]. The values
+   * its content defined stay, since ids are document-wide.
+   */
+  private fun component(
+    modifiers: List<RcOperationNode>,
+    size: RcComponentSize,
+    drawing: List<RcOperation>,
+  ): List<RcOperation> = buildList {
+    for (i in node.start..node.end) {
+      if (operations[i].isPlainValue())
+        add(if (operations[i] is RcComponentValue) settled[i] else operations[i])
+    }
+    add(RcBoxLayout(id, -1, START, TOP))
+    addAll(exactly(size))
+    modifiers.forEach {
+      val op = it.operation
+      if (!op.isSize() && op !is RcPaddingModifier && !op.isDrawn() && !op.isPlainValue()) {
+        addAll(operations.subList(it.start, it.end + 1))
+      }
+    }
+    add(RcLayoutContent(ids.nextComponent()))
+    if (drawing.isNotEmpty()) {
+      add(RcCanvasLayout(ids.nextComponent(), -1))
+      add(RcWidthModifier(RcDimensionType.FILL, RcFloatWord.literal(1f)))
+      add(RcHeightModifier(RcDimensionType.FILL, RcFloatWord.literal(1f)))
+      add(RcLayoutContent(ids.nextComponent()))
+      addAll(drawing)
+      add(END)
+      add(END)
+    }
+    add(END)
+    add(END)
+  }
+
+  /** The component alone, at its size, with the definitions the rest of the document gives it. */
+  private fun picture(modifiers: List<RcOperationNode>, size: RcComponentSize): RcDocument? {
+    val unconditional = unconditionalOperations(operations) ?: return null
+    val out = ArrayList<RcOperation>()
+    fun isDefinition(i: Int): Boolean {
+      val op = settled[i]
+      // A size still measured is of a component that isn't in the picture.
+      return unconditional[i] &&
+        op.opcode !in RcOpcodes.CONTAINER_STARTS &&
+        op.definedIds() != null &&
+        op !is RcComponentValue
+    }
+    for (i in 0 until node.start) if (isDefinition(i)) out += settled[i]
+    // One written later is read too, unless it only changes a value this component read before.
+    val defined = out.flatMapTo(HashSet()) { it.definedIds().orEmpty() }
+    for (i in node.end + 1 until settled.size) {
+      if (isDefinition(i) && settled[i].definedIds().orEmpty().none { it in defined }) {
+        out += settled[i]
+      }
+    }
+    out += RcRootLayout(ids.nextComponent())
+    out += RcLayoutContent(ids.nextComponent())
+    out += node.operation
+    out += exactly(size)
+    modifiers.forEach {
+      val op = it.operation
+      if (
+        op.isPlainValue() ||
+          op is RcPaddingModifier ||
+          op.isDrawn() && op !is RcGraphicsLayerModifier
+      ) {
+        out += settled.subList(it.start, it.end + 1)
+      }
+    }
+    val content = modifiers.lastOrNull()?.end ?: node.start
+    out += settled.subList(content + 1, node.end + 1)
+    out += END
+    out += END
+    val width = ceil(size.width).toInt()
+    val height = ceil(size.height).toInt()
+    val header = document.header
+    val sized =
+      header.copy(
+        legacyWidth = width,
+        legacyHeight = height,
+        properties =
+          if (!header.modern) header.properties
+          else
+            header.properties.filterNot { it.key in DOCUMENT_SIZE } +
+              RcHeaderProperty(RcHeader.DOC_WIDTH, RcHeaderValue.IntValue(width)) +
+              RcHeaderProperty(RcHeader.DOC_HEIGHT, RcHeaderValue.IntValue(height)),
+      )
+    return RcDocument(sized, out).optimize()
+  }
+
+  private fun exactly(size: RcComponentSize): List<RcOperation> =
+    listOf(
+      RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(size.width)),
+      RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(size.height)),
+    )
+
+  /** The layer [modifier] is, or null when it isn't constant or has more than an image can show. */
+  private fun layer(modifier: RcGraphicsLayerModifier, at: Int): Layer? {
+    val floats = HashMap<Int, Float>()
+    for (attribute in modifier.attributes) {
+      when (attribute) {
+        is RcGraphicsLayerAttribute.IntValue ->
+          if (attribute.index in SHAPING && attribute.value != 0) {
+            val offscreen =
+              attribute.index == RcGraphicsLayerModifier.COMPOSITING_STRATEGY &&
+                attribute.value == RcGraphicsLayerModifier.COMPOSITING_STRATEGY_OFFSCREEN
+            // A group drawn off screen is what an image is.
+            if (!offscreen) return null
+          }
+        is RcGraphicsLayerAttribute.FloatValue -> {
+          val word = attribute.value
+          val value =
+            if (word.isNaNEncoded) values.float(word.referencedId ?: return null, at) else word
+          if (value == null || value.isNaNEncoded || !value.value.isFinite()) return null
+          if (attribute.index in SHAPING && value.value != 0f) return null
+          floats[attribute.index] = value.value
+        }
+      }
+    }
+    fun of(index: Int, default: Float = 0f) = floats[index] ?: default
+    return Layer(
+      scaleX = of(RcGraphicsLayerModifier.SCALE_X, 1f),
+      scaleY = of(RcGraphicsLayerModifier.SCALE_Y, 1f),
+      rotationX = of(RcGraphicsLayerModifier.ROTATION_X),
+      rotationY = of(RcGraphicsLayerModifier.ROTATION_Y),
+      rotationZ = of(RcGraphicsLayerModifier.ROTATION_Z),
+      // The format's own default, as every player reads it: the top left, not the middle.
+      originX = of(RcGraphicsLayerModifier.TRANSFORM_ORIGIN_X),
+      originY = of(RcGraphicsLayerModifier.TRANSFORM_ORIGIN_Y),
+      translationX = of(RcGraphicsLayerModifier.TRANSLATION_X),
+      translationY = of(RcGraphicsLayerModifier.TRANSLATION_Y),
+      alpha = of(RcGraphicsLayerModifier.ALPHA, 1f).coerceIn(0f, 1f),
+      cameraDistance = of(RcGraphicsLayerModifier.CAMERA_DISTANCE, DEFAULT_CAMERA_DISTANCE),
+    )
+  }
+}
+
+private class Bounds(val left: Int, val top: Int, val width: Int, val height: Int)
+
+/** A layer's numbers, drawn as Android's `RenderNode` and Compose's `graphicsLayer` draw them. */
+private class Layer(
+  val scaleX: Float,
+  val scaleY: Float,
+  val rotationX: Float,
+  val rotationY: Float,
+  val rotationZ: Float,
+  val originX: Float,
+  val originY: Float,
+  val translationX: Float,
+  val translationY: Float,
+  val alpha: Float,
+  val cameraDistance: Float,
+) {
+  val onlyFades: Boolean =
+    scaleX == 1f &&
+      scaleY == 1f &&
+      rotationX == 0f &&
+      rotationY == 0f &&
+      rotationZ == 0f &&
+      translationX == 0f &&
+      translationY == 0f
+
+  val isIdentity: Boolean = onlyFades && alpha == 1f
+
+  val isInvisible: Boolean = alpha == 0f || scaleX == 0f || scaleY == 0f
+
+  fun asAlpha(): RcGraphicsLayerModifier =
+    RcGraphicsLayerModifier(
+      listOf(
+        RcGraphicsLayerAttribute.FloatValue(
+          RcGraphicsLayerModifier.ALPHA,
+          RcFloatWord.literal(alpha),
+        ),
+      ),
+    )
+
+  /**
+   * From the component's pixels to the image's, whose corner is at [left], [top] of the component:
+   * scaled about the pivot, turned about z, y, then x, seen by a camera on the pivot, and moved.
+   */
+  fun matrix(size: RcComponentSize, left: Int, top: Int): List<Float> =
+    exact(size, left, top).map { it.toFloat() }
+
+  private fun exact(size: RcComponentSize, left: Int, top: Int): DoubleArray {
+    val x = radians(rotationX)
+    val y = radians(rotationY)
+    val z = radians(rotationZ)
+    // Where one unit along each axis of the component lands: across, down, and away.
+    val alongX = doubleArrayOf(cos(z) * scaleX, sin(z) * scaleX)
+    val alongY = doubleArrayOf(-sin(z) * scaleY, cos(z) * scaleY)
+    val camera = abs(cameraDistance.toDouble()).coerceAtLeast(MIN_CAMERA_DISTANCE) * CAMERA_PIXELS
+    fun turned(v: DoubleArray) =
+      doubleArrayOf(
+        v[0] * cos(y),
+        v[1] * cos(x) + v[0] * sin(y) * sin(x),
+        (v[0] * sin(y) * cos(x) - v[1] * sin(x)) / camera,
+      )
+    val a = turned(alongX)
+    val b = turned(alongY)
+    val pivotX = originX.toDouble() * size.width
+    val pivotY = originY.toDouble() * size.height
+    val toX = pivotX + translationX - left
+    val toY = pivotY + translationY - top
+    val w = 1 - a[2] * pivotX - b[2] * pivotY
+    return doubleArrayOf(
+      a[0] + toX * a[2],
+      b[0] + toX * b[2],
+      -a[0] * pivotX - b[0] * pivotY + toX * w,
+      a[1] + toY * a[2],
+      b[1] + toY * b[2],
+      -a[1] * pivotX - b[1] * pivotY + toY * w,
+      a[2],
+      b[2],
+      w,
+    )
+  }
+
+  /** The pixels the component's corners reach, or null when one is at or behind the camera. */
+  fun bounds(size: RcComponentSize): Bounds? {
+    val m = exact(size, 0, 0)
+    val xs = mutableListOf<Double>()
+    val ys = mutableListOf<Double>()
+    for (x in listOf(0f, size.width)) {
+      for (y in listOf(0f, size.height)) {
+        val w = m[6] * x + m[7] * y + m[8]
+        if (w <= NEAREST) return null
+        xs += (m[0] * x + m[1] * y + m[2]) / w
+        ys += (m[3] * x + m[4] * y + m[5]) / w
+      }
+    }
+    // A hair's breadth of rounding isn't another row of pixels.
+    val left = floor(xs.min() + ROUNDING).toInt()
+    val top = floor(ys.min() + ROUNDING).toInt()
+    val width = (ceil(xs.max() - ROUNDING).toInt() - left).coerceAtLeast(1)
+    val height = (ceil(ys.max() - ROUNDING).toInt() - top).coerceAtLeast(1)
+    return Bounds(left, top, width, height)
+  }
+
+  private fun radians(degrees: Float) = degrees * PI / 180.0
+}
+
+private val DOCUMENT_SIZE: Set<Int> = setOf(RcHeader.DOC_WIDTH, RcHeader.DOC_HEIGHT)
+
+private fun RcOperation.isSize(): Boolean =
+  this is RcWidthModifier ||
+    this is RcHeightModifier ||
+    opcode == RcOpcodes.MODIFIER_WIDTH_IN ||
+    opcode == RcOpcodes.MODIFIER_HEIGHT_IN
+
+/** A modifier that is part of what the layer draws, rather than of where its component is. */
+private fun RcOperation.isDrawn(): Boolean =
+  this is RcGraphicsLayerModifier ||
+    this is RcBackgroundModifier ||
+    this is RcBorderModifier ||
+    this is RcRoundedClipRectModifier ||
+    this === RcClipRectModifier ||
+    opcode == RcOpcodes.MODIFIER_DRAW_CONTENT ||
+    opcode == RcOpcodes.CANVAS_OPERATIONS
+
+private fun RcOperationNode.holdsLayer(): Boolean =
+  operation is RcGraphicsLayerModifier || children.any { it.holdsLayer() }
+
+private fun RcOperationNode.takesTouch(): Boolean =
+  operation.opcode in TOUCH_OPCODES || children.any { it.takesTouch() }
+
+private val TOUCH_OPCODES: Set<Int> =
+  setOf(
+    RcOpcodes.MODIFIER_CLICK,
+    RcOpcodes.MODIFIER_MULTI_CLICK,
+    RcOpcodes.MODIFIER_TOUCH_DOWN,
+    RcOpcodes.MODIFIER_TOUCH_UP,
+    RcOpcodes.MODIFIER_TOUCH_CANCEL,
+    RcOpcodes.MODIFIER_SCROLL,
+    RcOpcodes.TOUCH_EXPRESSION,
+    RcOpcodes.LAYOUT_TEXT_INPUT,
+  )
+
+/** An opacity [flattenGraphicsLayers] drops the whole component at, its space with it. */
+private const val FLATTENED_AWAY: Float = 0.005f
+
+/** Attributes that do more than place and fade a drawing; zero is each one's default. */
+private val SHAPING: Set<Int> =
+  setOf(
+    RcGraphicsLayerModifier.SHADOW_ELEVATION,
+    RcGraphicsLayerModifier.COMPOSITING_STRATEGY,
+    RcGraphicsLayerModifier.HAS_BLUR,
+    RcGraphicsLayerModifier.BLUR_RADIUS_X,
+    RcGraphicsLayerModifier.BLUR_RADIUS_Y,
+    RcGraphicsLayerModifier.SHAPE,
+    RcGraphicsLayerModifier.SHAPE_RADIUS,
+  )
+
+/** A layer's camera distance when it names none, and the pixels one unit of it is. */
+private const val DEFAULT_CAMERA_DISTANCE: Float = 8f
+private const val CAMERA_PIXELS: Double = 72.0
+private const val MIN_CAMERA_DISTANCE: Double = 0.01
+
+/** How near the camera, as a part of its distance, a corner may come. */
+private const val NEAREST: Double = 0.05
+private const val ROUNDING: Double = 0.001
+
+/** AndroidX `PaintBundle.COLOR` and `FILTER_BITMAP`, whose value is in its high half. */
+private const val PAINT_COLOR: Int = 4
+private const val PAINT_FILTER_BITMAP: Int = 17
+private const val WHITE: Int = -1
+
+/** AndroidX `BoxLayout.START` and `TOP`. */
+private const val START: Int = 1
+private const val TOP: Int = 4
+
+private val END = RcNoArg(RcOpcodes.CONTAINER_END)
