@@ -240,6 +240,22 @@ class RcGraphicsLayerImagesTest {
     assertTrue(pictures.isEmpty())
   }
 
+  /** Clearing in it must reveal what is behind it, not erase that too. */
+  @Test
+  fun aLayerDrawnOffScreenAsAGroupBecomesAnImage() {
+    val offscreen =
+      RcGraphicsLayerAttribute.IntValue(
+        RcGraphicsLayerModifier.COMPOSITING_STRATEGY,
+        RcGraphicsLayerModifier.COMPOSITING_STRATEGY_OFFSCREEN,
+      )
+    val alpha = RcGraphicsLayerAttribute.FloatValue(RcGraphicsLayerModifier.ALPHA, word(0.5f))
+    for (attributes in listOf(listOf(offscreen), listOf(offscreen, alpha))) {
+      val result = nested(RcGraphicsLayerModifier(attributes), background).captured()
+      assertEquals(listOf(2), result.images)
+      assertTrue(result.document.operations.none { it is RcGraphicsLayerModifier })
+    }
+  }
+
   @Test
   fun whatAnImageCannotStandInForIsLeft() {
     val tilt = RcGraphicsLayerModifier.ROTATION_X to word(30f)
@@ -253,6 +269,7 @@ class RcGraphicsLayerImagesTest {
         "turning with the clock" to
           nested(layer(RcGraphicsLayerModifier.ROTATION_Z to reference(SECONDS))),
         "a shadow" to nested(layer(tilt, RcGraphicsLayerModifier.SHADOW_ELEVATION to word(4f))),
+        "raised on its own" to nested(layer(RcGraphicsLayerModifier.TRANSLATION_Z to word(4f))),
         "padding outside its size" to
           nested(
             RcPaddingModifier(word(1f), word(1f), word(1f), word(1f)),

@@ -105,7 +105,8 @@ public data class RcLayerImages(
  *
  * Each layer whose attributes are constant is handled as follows, innermost first, so a layer
  * inside another is part of the outer one's image:
- * - One that changes nothing is removed, and one that shows nothing keeps only its space.
+ * - One that changes nothing, and isn't drawn off screen as a group, is removed, and one that shows
+ *   nothing keeps only its space.
  * - An opacity [flattenGraphicsLayers] can carry exactly is flattened, with no image.
  * - Any other scale, turn, move or opacity becomes an image, in a component of the same id, size
  *   and place. A layer draws outside its component without changing its layout, and so does the
@@ -288,7 +289,7 @@ private class LayerCapture(
 
   /** This component with an opacity carried by what it draws, where that is exact. */
   private fun flattened(layer: Layer): List<RcOperation>? {
-    if (!layer.onlyFades || layer.alpha <= FLATTENED_AWAY) return null
+    if (!layer.onlyFades || layer.isolated || layer.alpha <= FLATTENED_AWAY) return null
     val component =
       operations.subList(node.start, node.end + 1).map {
         if (it is RcGraphicsLayerModifier) layer.asAlpha() else it
@@ -398,6 +399,7 @@ private class LayerCapture(
   /** The layer [modifier] is, or null when it isn't constant or has more than an image can show. */
   private fun layer(modifier: RcGraphicsLayerModifier, at: Int): Layer? {
     val floats = HashMap<Int, Float>()
+    var isolated = false
     for (attribute in modifier.attributes) {
       when (attribute) {
         is RcGraphicsLayerAttribute.IntValue ->
@@ -405,8 +407,8 @@ private class LayerCapture(
             val offscreen =
               attribute.index == RcGraphicsLayerModifier.COMPOSITING_STRATEGY &&
                 attribute.value == RcGraphicsLayerModifier.COMPOSITING_STRATEGY_OFFSCREEN
-            // A group drawn off screen is what an image is.
             if (!offscreen) return null
+            isolated = true
           }
         is RcGraphicsLayerAttribute.FloatValue -> {
           val word = attribute.value
@@ -432,6 +434,7 @@ private class LayerCapture(
       translationY = of(RcGraphicsLayerModifier.TRANSLATION_Y),
       alpha = of(RcGraphicsLayerModifier.ALPHA, 1f).coerceIn(0f, 1f),
       cameraDistance = of(RcGraphicsLayerModifier.CAMERA_DISTANCE, DEFAULT_CAMERA_DISTANCE),
+      isolated = isolated,
     )
   }
 }
@@ -451,6 +454,11 @@ private class Layer(
   val translationY: Float,
   val alpha: Float,
   val cameraDistance: Float,
+  /**
+   * Drawn off screen as a group, so clearing or blending in it stops at its edge. An image is that
+   * group; the drawing without its layer isn't.
+   */
+  val isolated: Boolean,
 ) {
   val onlyFades: Boolean =
     scaleX == 1f &&
@@ -461,7 +469,7 @@ private class Layer(
       translationX == 0f &&
       translationY == 0f
 
-  val isIdentity: Boolean = onlyFades && alpha == 1f
+  val isIdentity: Boolean = onlyFades && alpha == 1f && !isolated
 
   val isInvisible: Boolean = alpha == 0f || scaleX == 0f || scaleY == 0f
 
@@ -583,6 +591,8 @@ private const val FLATTENED_AWAY: Float = 0.005f
 private val SHAPING: Set<Int> =
   setOf(
     RcGraphicsLayerModifier.SHADOW_ELEVATION,
+    // Players add it to the elevation, so it casts a shadow too.
+    RcGraphicsLayerModifier.TRANSLATION_Z,
     RcGraphicsLayerModifier.COMPOSITING_STRATEGY,
     RcGraphicsLayerModifier.HAS_BLUR,
     RcGraphicsLayerModifier.BLUR_RADIUS_X,
