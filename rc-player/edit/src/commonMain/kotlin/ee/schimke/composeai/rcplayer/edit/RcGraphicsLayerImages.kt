@@ -342,9 +342,12 @@ private class LayerCapture(
     }
     add(RcBoxLayout(id, -1, START, TOP))
     addAll(exactly(size))
-    modifiers.forEach {
+    val lastTap = modifiers.indexOfLast { it.takesTouch() }
+    modifiers.forEachIndexed { index, it ->
       val op = it.operation
-      if (!op.isSize() && op !is RcPaddingModifier && !op.isDrawn() && !op.isKeptDefinition()) {
+      // A clip ahead of a tap cuts where it lands as well as what is drawn.
+      val drawn = op.isDrawn() && !(op.isClip() && index < lastTap)
+      if (!op.isSize() && op !is RcPaddingModifier && !drawn && !op.isKeptDefinition()) {
         addAll(operations.subList(it.start, it.end + 1))
       }
     }
@@ -635,10 +638,12 @@ private fun RcOperation.isDrawn(): Boolean =
   this is RcGraphicsLayerModifier ||
     this is RcBackgroundModifier ||
     this is RcBorderModifier ||
-    this is RcRoundedClipRectModifier ||
-    this === RcClipRectModifier ||
+    isClip() ||
     opcode == RcOpcodes.MODIFIER_DRAW_CONTENT ||
     opcode == RcOpcodes.CANVAS_OPERATIONS
+
+private fun RcOperation.isClip(): Boolean =
+  this is RcRoundedClipRectModifier || this === RcClipRectModifier
 
 /**
  * Whether [LayerCapture] knows where this belongs: in the picture, or on the component that stands

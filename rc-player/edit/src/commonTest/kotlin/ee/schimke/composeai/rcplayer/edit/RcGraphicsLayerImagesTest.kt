@@ -27,6 +27,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
+import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
@@ -398,6 +399,18 @@ class RcGraphicsLayerImagesTest {
     assertEquals(listOf(2), faded.images)
     assertEquals(1, faded.document.operations.count { it === RcClickModifier })
     assertFalse(pictures.single().document.operations.any { it === RcClickModifier })
+
+    // A clip ahead of the tap cuts where it lands; one after it only what is drawn.
+    val clip = RcRoundedClipRectModifier(word(8f), word(8f), word(8f), word(8f))
+    val fade = layer(RcGraphicsLayerModifier.ALPHA to word(0.5f))
+    val content = listOf(RcBoxLayout(3, -1, 0, 0), background, RcLayoutContent(-30), END, END)
+    val clipped = nested(clip, RcClickModifier, END, fade, background, content = content).captured()
+    assertEquals(listOf(2), clipped.images)
+    val kept = clipped.document.operations
+    assertTrue(kept.indexOf(clip) in 0 until kept.indexOf(RcClickModifier))
+    val after = nested(RcClickModifier, END, clip, fade, background, content = content).captured()
+    assertEquals(listOf(2), after.images)
+    assertFalse(clip in after.document.operations)
 
     val tilted = tapped(RcGraphicsLayerModifier.ROTATION_X to word(30f))
     assertEquals(listOf(2), tilted.captured().skipped)
