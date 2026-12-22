@@ -13,6 +13,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatFunctionCall
+import ee.schimke.composeai.rcplayer.protocol.RcFloatFunctionDefine
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
@@ -124,8 +126,8 @@ public data class RcLayerImages(
  * layer or its taps; when it draws straight into itself, not in a canvas, scrolls, clips to a path,
  * or is aligned by a baseline; when something outside it reads the size or place of a component
  * inside it; when its drawing reads the window's size, its own place, or a size or place outside it
- * that isn't known; or when [rasterizer] declines it. What a component draws outside its own bounds
- * may be cut off.
+ * that isn't known; when it needs a function or a conditional value defined outside it; or when
+ * [rasterizer] declines it. What a component draws outside its own bounds may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -375,7 +377,9 @@ private class LayerCapture(
     val components = inside.mapNotNullTo(HashSet()) { operations[it].declaredComponentId() }
     components -= id
     val measuresLost = { op: RcOperation -> op is RcComponentValue && op.componentId in components }
-    if (operations.indices.any { it !in inside && measuresLost(operations[it]) }) return true
+    val outside = operations.indices.filter { it !in inside }
+    if (outside.any { measuresLost(operations[it]) }) return true
+    if (callsFunctionOf(callers = outside, definers = inside)) return true
     // A loop or a condition goes too, and with it when what it holds is worked out.
     val unconditional = unconditionalOperations(operations) ?: return true
     // One measured inside is a constant by now, unless its size is unknown.
@@ -395,9 +399,28 @@ private class LayerCapture(
     }
   }
 
+  /** Whether an operation of [callers] calls a function that is defined among [definers]. */
+  private fun callsFunctionOf(callers: Iterable<Int>, definers: Iterable<Int>): Boolean {
+    val functions =
+      definers.mapNotNullTo(HashSet()) { (operations[it] as? RcFloatFunctionDefine)?.id }
+    return functions.isNotEmpty() &&
+      callers.any { (operations[it] as? RcFloatFunctionCall)?.functionId in functions }
+  }
+
   /** The component alone, at its size, with the definitions the rest of the document gives it. */
   private fun picture(modifiers: List<RcOperationNode>, size: RcComponentSize): RcDocument? {
     val unconditional = unconditionalOperations(operations) ?: return null
+    val outside = operations.indices.filter { it !in node.start..node.end }
+    if (callsFunctionOf(callers = node.start..node.end, definers = outside)) return null
+    // Nor is a value there that only a loop, a condition or a theme outside gives.
+    val gated =
+      outside
+        .filter { !unconditional[it] }
+        .flatMapTo(HashSet()) { settled[it].definedIds().orEmpty() }
+    if (gated.isNotEmpty()) {
+      val reads = settled.subList(node.start, node.end + 1).map { it.mentionedValues() }
+      if (reads.any { it == null || it.any { id -> id in gated } }) return null
+    }
     val out = ArrayList<RcOperation>()
     fun isDefinition(i: Int): Boolean {
       val op = settled[i]

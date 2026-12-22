@@ -7,12 +7,15 @@ import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
+import ee.schimke.composeai.rcplayer.protocol.RcConditionalOperations
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
+import ee.schimke.composeai.rcplayer.protocol.RcFloatFunctionCall
+import ee.schimke.composeai.rcplayer.protocol.RcFloatFunctionDefine
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
@@ -365,6 +368,23 @@ class RcGraphicsLayerImagesTest {
                 ),
             )
             .let { it.copy(operations = it.operations + square(reference(81))) },
+        "a function defined outside it" to
+          nested(
+            layer(tilt),
+            content = listOf(RcFloatFunctionCall(70, listOf(word(1f)))),
+            before = listOf(RcFloatFunctionDefine(70, listOf(71)), square(reference(71)), END),
+          ),
+        "a value a condition outside it sets" to
+          nested(
+            layer(tilt),
+            content = listOf(square(reference(72))),
+            before =
+              listOf(
+                RcConditionalOperations(0, word(1f), word(2f)),
+                RcFloatConstant(72, word(5f)),
+                END,
+              ),
+          ),
         "taps inside it" to
           nested(
             layer(tilt),
