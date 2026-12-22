@@ -246,8 +246,15 @@ private class LayerCapture(
     }
     val content = node.children.drop(modifiers.size)
     if (content.any { it.takesTouch() }) return null
-    // Nor are they the layer's, which is inside any padding ahead of it.
-    val paddedLayer = modifiers.any { it.start < layerAt && settled[it.start].insets() }
+    // Nor are they the layer's, which is inside any padding ahead of it. A player may put a layer
+    // off until something is drawn, and so inside the padding before that too.
+    val drawnFrom =
+      modifiers
+        .firstOrNull { it.operation.isDrawn() && it.operation !is RcGraphicsLayerModifier }
+        ?.start ?: node.end
+    val paddedLayer = modifiers.any {
+      it.start < maxOf(layerAt, drawnFrom) && settled[it.start].insets()
+    }
     if (!layer.onlyFades && paddedLayer) return null
     // One drawn neither with the layer nor with its component would be drawn as if there were none.
     if (modifiers.any { !it.operation.hasItsPlace() }) return null

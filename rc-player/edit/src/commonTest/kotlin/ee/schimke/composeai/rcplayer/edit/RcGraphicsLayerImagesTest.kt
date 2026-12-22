@@ -307,6 +307,12 @@ class RcGraphicsLayerImagesTest {
             content = listOf(square(reference(62))),
             before = listOf(RcComponentValue(RcComponentValue.HEIGHT, 9, 62)),
           ),
+        "padding between its layer and what it draws" to
+          nested(
+            layer(tilt),
+            RcPaddingModifier(word(1f), word(1f), word(1f), word(1f)),
+            background,
+          ),
         "padding outside its taps" to
           nested(
             RcPaddingModifier(word(1f), word(1f), word(1f), word(1f)),
