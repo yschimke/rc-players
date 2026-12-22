@@ -139,9 +139,9 @@ public data class RcLayerImages(
  * or is aligned by a baseline; when something outside it reads the size or place of a component
  * inside it; when its drawing reads the window's size, its own place, or a size or place outside it
  * that isn't known; when it needs a function or a conditional value defined outside it; when a text
- * or label inside it may not be showing; when it is on the document's root; when the document has
- * macros or referenced operations; or when [rasterizer] declines it. What a component draws outside
- * its own bounds may be cut off.
+ * or label inside it may not be showing; when it blends with what is behind it; when it is on the
+ * document's root; when the document has macros or referenced operations; or when [rasterizer]
+ * declines it. What a component draws outside its own bounds may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -298,6 +298,9 @@ private class LayerCapture(
     // One left as it was, inside this one, would leave a hole in the image.
     if (content.any { it.holdsLayer() }) return null
 
+    // One that isn't drawn as a group blends with what is behind it, which an image doesn't have.
+    val grouped = layer.isolated || layer.alpha < 1f
+    if (!grouped && (node.start..node.end).any { settled[it].blendsWithWhatIsBehind() }) return null
     // Nothing in a component that can't be seen is read out either.
     if (layer.isInvisible) return Replaced(component(modifiers, size, emptyList()), image = false)
     val own = ownText(node, modifiers)
@@ -753,6 +756,39 @@ private class Layer(
 
 private val DOCUMENT_SIZE: Set<Int> = setOf(RcHeader.DOC_WIDTH, RcHeader.DOC_HEIGHT)
 
+/** Whether this sets a paint that does more than draw over what is there, or one not known here. */
+private fun RcOperation.blendsWithWhatIsBehind(): Boolean {
+  if (this !is RcPaintData) return false
+  var at = 0
+  while (at < words.size) {
+    val command = words[at++]
+    val packed = command ushr 16
+    when (command and 0xffff) {
+      PAINT_BLEND_MODE -> if (packed != BLEND_SRC_OVER) return true
+      in PAINT_WITHOUT_OPERANDS -> Unit
+      in PAINT_WITH_AN_OPERAND -> at++
+      PAINT_TEXTURE -> at += 3
+      PAINT_FONT_AXIS -> at += packed * 2
+      PAINT_PATH_EFFECT -> at += packed
+      PAINT_GRADIENT -> {
+        val colors = (words.getOrNull(at) ?: return true) and 0xff
+        val stops = words.getOrNull(at + 1 + colors) ?: return true
+        if (stops != 0 && stops != colors) return true
+        val geometry =
+          when (packed) {
+            GRADIENT_LINEAR -> 5
+            GRADIENT_RADIAL -> 4
+            GRADIENT_SWEEP -> 2
+            else -> return true
+          }
+        at += 2 + colors + stops + geometry
+      }
+      else -> return true
+    }
+  }
+  return at > words.size
+}
+
 /** Whether a player lays out only some of what this holds, by a state or by the room there is. */
 private fun RcOperation.showsSomeOfItsContent(): Boolean =
   this is RcStateLayout ||
@@ -889,8 +925,65 @@ private const val NEAREST: Double = 0.05
 private const val ROUNDING: Double = 0.001
 
 /** AndroidX `PaintBundle.COLOR` and `FILTER_BITMAP`, whose value is in its high half. */
+// AndroidX `PaintBundle`'s commands, each in the low half of its word.
+private const val PAINT_TEXT_SIZE: Int = 1
 private const val PAINT_COLOR: Int = 4
+private const val PAINT_STROKE_WIDTH: Int = 5
+private const val PAINT_STROKE_MITER: Int = 6
+private const val PAINT_STROKE_CAP: Int = 7
+private const val PAINT_STYLE: Int = 8
+private const val PAINT_SHADER: Int = 9
+private const val PAINT_IMAGE_FILTER_QUALITY: Int = 10
+private const val PAINT_GRADIENT: Int = 11
+private const val PAINT_ALPHA: Int = 12
+private const val PAINT_COLOR_FILTER: Int = 13
+private const val PAINT_ANTI_ALIAS: Int = 14
+private const val PAINT_STROKE_JOIN: Int = 15
+private const val PAINT_TYPEFACE: Int = 16
 private const val PAINT_FILTER_BITMAP: Int = 17
+private const val PAINT_BLEND_MODE: Int = 18
+private const val PAINT_COLOR_ID: Int = 19
+private const val PAINT_COLOR_FILTER_ID: Int = 20
+private const val PAINT_CLEAR_COLOR_FILTER: Int = 21
+private const val PAINT_SHADER_MATRIX: Int = 22
+private const val PAINT_FONT_AXIS: Int = 23
+private const val PAINT_TEXTURE: Int = 24
+private const val PAINT_PATH_EFFECT: Int = 25
+private const val PAINT_FALLBACK_TYPEFACE: Int = 26
+
+private val PAINT_WITHOUT_OPERANDS: Set<Int> =
+  setOf(
+    PAINT_STROKE_CAP,
+    PAINT_STYLE,
+    PAINT_IMAGE_FILTER_QUALITY,
+    PAINT_ANTI_ALIAS,
+    PAINT_STROKE_JOIN,
+    PAINT_FILTER_BITMAP,
+    PAINT_CLEAR_COLOR_FILTER,
+  )
+
+private val PAINT_WITH_AN_OPERAND: Set<Int> =
+  setOf(
+    PAINT_TEXT_SIZE,
+    PAINT_COLOR,
+    PAINT_STROKE_WIDTH,
+    PAINT_STROKE_MITER,
+    PAINT_SHADER,
+    PAINT_ALPHA,
+    PAINT_COLOR_FILTER,
+    PAINT_TYPEFACE,
+    PAINT_COLOR_ID,
+    PAINT_COLOR_FILTER_ID,
+    PAINT_SHADER_MATRIX,
+    PAINT_FALLBACK_TYPEFACE,
+  )
+
+private const val GRADIENT_LINEAR: Int = 0
+private const val GRADIENT_RADIAL: Int = 1
+private const val GRADIENT_SWEEP: Int = 2
+
+/** `PaintBundle.BLEND_MODE_SRC_OVER`: what a paint does unless told otherwise. */
+private const val BLEND_SRC_OVER: Int = 3
 private const val WHITE: Int = -1
 
 /** AndroidX `BoxLayout.START` and `TOP`. */

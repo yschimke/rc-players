@@ -33,6 +33,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
+import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcRippleModifier
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
@@ -288,6 +289,9 @@ class RcGraphicsLayerImagesTest {
   @Test
   fun whatAnImageCannotStandInForIsLeft() {
     val tilt = RcGraphicsLayerModifier.ROTATION_X to word(30f)
+    val clear = listOf(18)
+    // Two colours, the second written as a blend mode is, no stops, and a line.
+    val gradient = listOf(11, 2, -1, 18, 0, 0, 0, 0, 0, 0)
     val left =
       mapOf(
         "a value the host never gave" to
@@ -410,6 +414,9 @@ class RcGraphicsLayerImagesTest {
             content = listOf(RcIncludeReferencedOperations(70)),
             before = listOf(RcReferencedOperations(70), square(word(10f)), END),
           ),
+        "clearing what is behind it" to nested(layer(tilt), content = listOf(RcPaintData(clear))),
+        "clearing after a gradient" to
+          nested(layer(tilt), content = listOf(RcPaintData(gradient + clear))),
         "taps inside it" to
           nested(
             layer(tilt),
@@ -424,6 +431,23 @@ class RcGraphicsLayerImagesTest {
               ),
           ),
       )
+    // Drawn as a group, it clears only itself; a gradient's own words are no blend mode.
+    val offscreen =
+      RcGraphicsLayerModifier(
+        listOf(
+          RcGraphicsLayerAttribute.IntValue(
+            RcGraphicsLayerModifier.COMPOSITING_STRATEGY,
+            RcGraphicsLayerModifier.COMPOSITING_STRATEGY_OFFSCREEN,
+          ),
+        ),
+      )
+    val faded = layer(tilt, RcGraphicsLayerModifier.ALPHA to word(0.5f))
+    for (grouped in listOf(offscreen, faded)) {
+      val source = nested(grouped, content = listOf(RcPaintData(clear)))
+      assertEquals(listOf(2), source.captured().images)
+    }
+    val shaded = nested(layer(tilt), content = listOf(RcPaintData(gradient + (18 or (3 shl 16)))))
+    assertEquals(listOf(2), shaded.captured().images)
     for ((why, source) in left) {
       val result = source.captured()
       assertEquals(source, result.document, why)
