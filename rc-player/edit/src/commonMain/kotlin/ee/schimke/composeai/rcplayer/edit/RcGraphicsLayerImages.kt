@@ -262,9 +262,9 @@ private class LayerCapture(
     val layerFrom = minOf(layerAt, drawnFrom)
     if (modifiers.any { it.start > layerFrom && it.operation is RcOffsetModifier }) return null
     // The layer moves where a tap lands too, and the image alone would move away from its taps.
-    if (!layer.onlyFades && modifiers.any { it.takesTouch() }) return null
+    if (!layer.onlyFades && modifiers.any { it.showsTouch() }) return null
     // Padding ahead of a tap is outside where it lands, and the image's component has none.
-    val lastTap = modifiers.indexOfLast { it.takesTouch() }
+    val lastTap = modifiers.indexOfLast { it.showsTouch() }
     if (modifiers.take(lastTap.coerceAtLeast(0)).any { settled[it.start].insets() }) return null
     if (losesDefinitions()) return null
     // One left as it was, inside this one, would leave a hole in the image.
@@ -343,7 +343,7 @@ private class LayerCapture(
     }
     add(RcBoxLayout(id, -1, START, TOP))
     addAll(exactly(size))
-    val lastTap = modifiers.indexOfLast { it.takesTouch() }
+    val lastTap = modifiers.indexOfLast { it.showsTouch() }
     modifiers.forEachIndexed { index, it ->
       val op = it.operation
       // A clip ahead of a tap cuts where it lands as well as what is drawn.
@@ -709,6 +709,10 @@ private fun RcOperationNode.holdsLayer(): Boolean =
 
 private fun RcOperationNode.takesTouch(): Boolean =
   operation.opcode in TOUCH_OPCODES || children.any { it.takesTouch() }
+
+/** Whether this takes taps, or draws where one landed. */
+private fun RcOperationNode.showsTouch(): Boolean =
+  takesTouch() || operation.opcode == RcOpcodes.MODIFIER_RIPPLE
 
 private val TOUCH_OPCODES: Set<Int> =
   setOf(

@@ -27,6 +27,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
+import ee.schimke.composeai.rcplayer.protocol.RcRippleModifier
 import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
@@ -311,6 +312,7 @@ class RcGraphicsLayerImagesTest {
             content = listOf(square(reference(62))),
             before = listOf(RcComponentValue(RcComponentValue.HEIGHT, 9, 62)),
           ),
+        "a ripple its layer moves" to nested(RcRippleModifier, layer(tilt), background),
         "padding between its layer and what it draws" to
           nested(
             layer(tilt),
