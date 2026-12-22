@@ -13,6 +13,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
+import ee.schimke.composeai.rcplayer.protocol.RcDrawToBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFitBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
@@ -289,6 +290,9 @@ class RcGraphicsLayerImagesTest {
   @Test
   fun whatAnImageCannotStandInForIsLeft() {
     val tilt = RcGraphicsLayerModifier.ROTATION_X to word(30f)
+    val bitmap = RcBitmapData(90, 4, 4, 0, 0, byteArrayOf(1))
+    val drawnTo = listOf(RcDrawToBitmap(90, 0, 0), square(word(2f)), RcDrawToBitmap(0, 0, 0))
+    val shown = RcDrawBitmap(90, word(0f), word(0f), word(4f), word(4f), 0)
     val clear = listOf(18)
     // Two colours, the second written as a blend mode is, no stops, and a line.
     val gradient = listOf(11, 2, -1, 18, 0, 0, 0, 0, 0, 0)
@@ -417,6 +421,18 @@ class RcGraphicsLayerImagesTest {
         "clearing what is behind it" to nested(layer(tilt), content = listOf(RcPaintData(clear))),
         "clearing after a gradient" to
           nested(layer(tilt), content = listOf(RcPaintData(gradient + clear))),
+        "a bitmap it draws into, drawn outside it" to
+          nested(layer(tilt), before = listOf(bitmap), content = drawnTo).let {
+            it.copy(operations = it.operations + shown)
+          },
+        "a bitmap drawn into outside it" to
+          nested(layer(tilt), before = listOf(bitmap) + drawnTo, content = listOf(shown)),
+        "a component inside it drawn into a bitmap outside it" to
+          nested(
+            layer(tilt),
+            before = listOf(bitmap, RcDrawToBitmap(90, RcDrawToBitmap.MODE_COMPONENT_ID, 3)),
+            content = listOf(RcBoxLayout(3, -1, 0, 0), RcLayoutContent(-30), END, END),
+          ),
         "taps inside it" to
           nested(
             layer(tilt),
@@ -448,6 +464,9 @@ class RcGraphicsLayerImagesTest {
     }
     val shaded = nested(layer(tilt), content = listOf(RcPaintData(gradient + (18 or (3 shl 16)))))
     assertEquals(listOf(2), shaded.captured().images)
+    // One it both draws into and shows goes into its image.
+    val buffered = nested(layer(tilt), before = listOf(bitmap), content = drawnTo + shown)
+    assertEquals(listOf(2), buffered.captured().images)
     for ((why, source) in left) {
       val result = source.captured()
       assertEquals(source, result.document, why)
