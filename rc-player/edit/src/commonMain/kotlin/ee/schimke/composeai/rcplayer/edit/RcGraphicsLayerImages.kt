@@ -25,6 +25,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
 import ee.schimke.composeai.rcplayer.protocol.RcMacroForEach
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
@@ -241,6 +242,8 @@ private class LayerCapture(
     // Nor are they the layer's, which is inside any padding ahead of it.
     val paddedLayer = modifiers.any { it.start < layerAt && settled[it.start].insets() }
     if (!layer.onlyFades && paddedLayer) return null
+    // An offset after the layer moves only part of what the layer draws.
+    if (modifiers.any { it.start > layerAt && it.operation is RcOffsetModifier }) return null
     // The layer moves where a tap lands too, and the image alone would move away from its taps.
     if (!layer.onlyFades && modifiers.any { it.takesTouch() }) return null
     if (losesDefinitions()) return null
@@ -389,7 +392,7 @@ private class LayerCapture(
     modifiers.forEach {
       val op = it.operation
       if (
-        op.isPlainValue() ||
+        op.isKeptDefinition() ||
           op is RcPaddingModifier ||
           op.isDrawn() && op !is RcGraphicsLayerModifier
       ) {

@@ -14,9 +14,12 @@ import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerModifier
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
+import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import kotlin.math.abs
 import kotlin.test.Test
@@ -283,6 +286,8 @@ class RcGraphicsLayerImagesTest {
             layer(tilt),
             background,
           ),
+        "an offset inside its layer" to
+          nested(layer(tilt), background, RcOffsetModifier(word(4f), word(4f))),
         "a size inside it read from outside" to
           nested(
             layer(tilt),
@@ -341,6 +346,19 @@ class RcGraphicsLayerImagesTest {
         .captured()
     assertEquals(listOf(2), result.images)
     assertTrue(font in result.document.operations)
+
+    // One beside the component's modifiers is drawn with, too.
+    pictures.clear()
+    val text =
+      RcTextLayout(3, -1, 61, -1, word(20f), 0, word(400f), font.fontId, 1, 1, Int.MAX_VALUE)
+    nested(
+        font,
+        layer(RcGraphicsLayerModifier.ROTATION_X to word(30f)),
+        before = listOf(RcTextData(61, "Door")),
+        content = listOf(text, RcLayoutContent(-30), END, END),
+      )
+      .captured()
+    assertTrue(font in pictures.single().document.operations)
   }
 
   @Test
