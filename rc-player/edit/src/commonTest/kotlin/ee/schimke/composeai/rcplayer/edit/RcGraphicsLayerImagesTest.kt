@@ -6,6 +6,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
@@ -15,6 +16,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerModifier
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
@@ -73,6 +75,9 @@ class RcGraphicsLayerImagesTest {
         )
         .toTypedArray(),
     )
+
+  private fun square(side: RcFloatWord) =
+    RcDraw4(RcOpcodes.DRAW_RECT, word(0f), word(0f), side, side)
 
   private fun RcDocument.captured() = graphicsLayersAsImages(rasterizer) { sizes[it] }
 
@@ -285,6 +290,17 @@ class RcGraphicsLayerImagesTest {
             RcPaddingModifier(word(1f), word(1f), word(1f), word(1f)),
             layer(tilt),
             background,
+          ),
+        "drawing by the window's width" to
+          nested(
+            layer(tilt),
+            content = listOf(square(reference(RcSystemVariables.WINDOW_WIDTH))),
+          ),
+        "drawing by an unknown size outside it" to
+          nested(
+            layer(tilt),
+            content = listOf(square(reference(62))),
+            before = listOf(RcComponentValue(RcComponentValue.HEIGHT, 9, 62)),
           ),
         "an offset inside its layer" to
           nested(layer(tilt), background, RcOffsetModifier(word(4f), word(4f))),

@@ -10,9 +10,11 @@ import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerModifier
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
@@ -33,7 +35,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcRemark
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
 import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
+import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
+import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -117,8 +121,9 @@ public data class RcLayerImages(
  * constant; when it has a shadow, blur, shape or modulated alpha; when something inside it takes
  * taps, which an image can't; when the component itself takes taps and the layer moves it, since
  * the taps would stay behind; when its component's size is unknown, or has padding outside it or
- * its layer; when something outside it reads the size or place of a component inside it; or when
- * [rasterizer] declines it. What a component draws outside its own bounds may be cut off.
+ * its layer; when something outside it reads the size or place of a component inside it; when its
+ * drawing reads the window's size, or one outside it that isn't known; or when [rasterizer]
+ * declines it. What a component draws outside its own bounds may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -417,7 +422,14 @@ private class LayerCapture(
               RcHeaderProperty(RcHeader.DOC_WIDTH, RcHeaderValue.IntValue(width)) +
               RcHeaderProperty(RcHeader.DOC_HEIGHT, RcHeaderValue.IntValue(height)),
       )
-    return RcDocument(sized, out).optimize()
+    val picture = RcDocument(sized, out).optimize()
+    // Played alone, the document's window is this component's, and nothing outside it is laid out.
+    val elsewhere =
+      setOf(RcSystemVariables.WINDOW_WIDTH, RcSystemVariables.WINDOW_HEIGHT) +
+        settled.indices
+          .filter { it !in node.start..node.end }
+          .mapNotNull { (settled[it] as? RcComponentValue)?.valueId }
+    return picture.takeIf { it.operations.none { op -> op.readsAnyOf(elsewhere) } }
   }
 
   private fun exactly(size: RcComponentSize): List<RcOperation> =
@@ -606,6 +618,17 @@ private fun RcOperation.isDrawn(): Boolean =
  */
 private fun RcOperation.isKeptDefinition(): Boolean =
   isPlainValue() || definedIds() != null && opcode !in RcOpcodes.CONTAINER_STARTS
+
+/** Whether a float in this names one of [ids]: a NaN with the id in it, wherever it is written. */
+private fun RcOperation.readsAnyOf(ids: Set<Int>): Boolean {
+  if (this is RcBitmapData || this is RcFontData) return false
+  val bytes =
+    RcWireWriter().also { RcDocumentCodec.encodeOperation(it, this@readsAnyOf) }.toByteArray()
+  fun byte(at: Int) = bytes[at].toInt() and 0xff
+  return (0..bytes.size - 4).any { at ->
+    byte(at) == 0xff && byte(at + 1) == 0x80 && ((byte(at + 2) shl 8) or byte(at + 3)) in ids
+  }
+}
 
 private fun RcOperationNode.holdsLayer(): Boolean =
   operation is RcGraphicsLayerModifier || children.any { it.holdsLayer() }
