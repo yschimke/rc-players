@@ -123,8 +123,9 @@ public data class RcLayerImages(
  * the taps would stay behind; when its component's size is unknown, or has padding outside it or
  * its layer; when it draws straight into itself, not in a canvas, scrolls, clips to a path, or is
  * aligned by a baseline; when something outside it reads the size or place of a component inside
- * it; when its drawing reads the window's size, or one outside it that isn't known; or when
- * [rasterizer] declines it. What a component draws outside its own bounds may be cut off.
+ * it; when its drawing reads the window's size, its own place, or a size or place outside it that
+ * isn't known; or when [rasterizer] declines it. What a component draws outside its own bounds may
+ * be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -426,12 +427,15 @@ private class LayerCapture(
               RcHeaderProperty(RcHeader.DOC_HEIGHT, RcHeaderValue.IntValue(height)),
       )
     val picture = RcDocument(sized, out).optimize()
-    // Played alone, the document's window is this component's, and nothing outside it is laid out.
+    // Played alone, the document's window is this component's, nothing outside it is laid out, and
+    // it is at the top left.
     val elsewhere =
       setOf(RcSystemVariables.WINDOW_WIDTH, RcSystemVariables.WINDOW_HEIGHT) +
-        settled.indices
-          .filter { it !in node.start..node.end }
-          .mapNotNull { (settled[it] as? RcComponentValue)?.valueId }
+        settled.indices.mapNotNull { i ->
+          (settled[i] as? RcComponentValue)
+            ?.takeIf { i !in node.start..node.end || it.isMovedWith(id) }
+            ?.valueId
+        }
     return picture.takeIf { it.operations.none { op -> op.readsAnyOf(elsewhere) } }
   }
 
@@ -655,6 +659,16 @@ private val ON_THE_COMPONENT: Set<Int> =
  */
 private fun RcOperation.isKeptDefinition(): Boolean =
   isPlainValue() || definedIds() != null && opcode !in RcOpcodes.CONTAINER_STARTS
+
+/** Whether this is a position that changes when component [moved], this one or around it, moves. */
+private fun RcComponentValue.isMovedWith(moved: Int): Boolean =
+  when (type) {
+    RcComponentValue.ROOT_X,
+    RcComponentValue.ROOT_Y -> true
+    RcComponentValue.LOCAL_X,
+    RcComponentValue.LOCAL_Y -> componentId == moved
+    else -> false
+  }
 
 /** Whether a float in this names one of [ids]: a NaN with the id in it, wherever it is written. */
 private fun RcOperation.readsAnyOf(ids: Set<Int>): Boolean {

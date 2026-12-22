@@ -307,6 +307,15 @@ class RcGraphicsLayerImagesTest {
             content = listOf(square(reference(62))),
             before = listOf(RcComponentValue(RcComponentValue.HEIGHT, 9, 62)),
           ),
+        "drawing by where on the page it is" to
+          nested(
+            layer(tilt),
+            content =
+              listOf(
+                RcComponentValue(RcComponentValue.ROOT_X, 2, 62),
+                square(reference(62)),
+              ),
+          ),
         "drawing straight into its component" to nested(layer(tilt), square(word(10f))),
         "a baseline its row aligns it by" to
           nested(layer(tilt), RcAlignByModifier(reference(RcAlignByModifier.FIRST_BASELINE_ID), 0)),
