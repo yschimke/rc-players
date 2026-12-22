@@ -258,8 +258,9 @@ private class LayerCapture(
     if (!layer.onlyFades && paddedLayer) return null
     // One drawn neither with the layer nor with its component would be drawn as if there were none.
     if (modifiers.any { !it.operation.hasItsPlace() }) return null
-    // An offset after the layer moves only part of what the layer draws.
-    if (modifiers.any { it.start > layerAt && it.operation is RcOffsetModifier }) return null
+    // An offset after the layer, or after the first thing drawn, moves only part of the drawing.
+    val layerFrom = minOf(layerAt, drawnFrom)
+    if (modifiers.any { it.start > layerFrom && it.operation is RcOffsetModifier }) return null
     // The layer moves where a tap lands too, and the image alone would move away from its taps.
     if (!layer.onlyFades && modifiers.any { it.takesTouch() }) return null
     // Padding ahead of a tap is outside where it lands, and the image's component has none.

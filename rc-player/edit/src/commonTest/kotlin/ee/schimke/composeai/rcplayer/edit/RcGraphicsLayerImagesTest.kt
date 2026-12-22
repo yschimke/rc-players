@@ -340,6 +340,8 @@ class RcGraphicsLayerImagesTest {
           nested(layer(tilt), RcAlignByModifier(reference(RcAlignByModifier.FIRST_BASELINE_ID), 0)),
         "an offset inside its layer" to
           nested(layer(tilt), background, RcOffsetModifier(word(4f), word(4f))),
+        "an offset between what it draws and its layer" to
+          nested(background, RcOffsetModifier(word(4f), word(4f)), layer(tilt)),
         "a size inside it read from outside" to
           nested(
             layer(tilt),
