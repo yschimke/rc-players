@@ -307,6 +307,15 @@ class RcGraphicsLayerImagesTest {
             content = listOf(square(reference(62))),
             before = listOf(RcComponentValue(RcComponentValue.HEIGHT, 9, 62)),
           ),
+        "padding outside its taps" to
+          nested(
+            RcPaddingModifier(word(1f), word(1f), word(1f), word(1f)),
+            RcClickModifier,
+            END,
+            layer(RcGraphicsLayerModifier.ALPHA to word(0.5f)),
+            background,
+            content = listOf(RcBoxLayout(3, -1, 0, 0), background, RcLayoutContent(-30), END, END),
+          ),
         "drawing by where on the page it is" to
           nested(
             layer(tilt),

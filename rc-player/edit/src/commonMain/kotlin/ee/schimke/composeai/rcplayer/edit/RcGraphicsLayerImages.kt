@@ -120,12 +120,12 @@ public data class RcLayerImages(
  * A layer is left as it was, and listed in [RcLayerImages.skipped], when an attribute isn't
  * constant; when it has a shadow, blur, shape or modulated alpha; when something inside it takes
  * taps, which an image can't; when the component itself takes taps and the layer moves it, since
- * the taps would stay behind; when its component's size is unknown, or has padding outside it or
- * its layer; when it draws straight into itself, not in a canvas, scrolls, clips to a path, or is
- * aligned by a baseline; when something outside it reads the size or place of a component inside
- * it; when its drawing reads the window's size, its own place, or a size or place outside it that
- * isn't known; or when [rasterizer] declines it. What a component draws outside its own bounds may
- * be cut off.
+ * the taps would stay behind; when its component's size is unknown, or has padding outside it, its
+ * layer or its taps; when it draws straight into itself, not in a canvas, scrolls, clips to a path,
+ * or is aligned by a baseline; when something outside it reads the size or place of a component
+ * inside it; when its drawing reads the window's size, its own place, or a size or place outside it
+ * that isn't known; or when [rasterizer] declines it. What a component draws outside its own bounds
+ * may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -255,6 +255,9 @@ private class LayerCapture(
     if (modifiers.any { it.start > layerAt && it.operation is RcOffsetModifier }) return null
     // The layer moves where a tap lands too, and the image alone would move away from its taps.
     if (!layer.onlyFades && modifiers.any { it.takesTouch() }) return null
+    // Padding ahead of a tap is outside where it lands, and the image's component has none.
+    val lastTap = modifiers.indexOfLast { it.takesTouch() }
+    if (modifiers.take(lastTap.coerceAtLeast(0)).any { settled[it.start].insets() }) return null
     if (losesDefinitions()) return null
     // One left as it was, inside this one, would leave a hole in the image.
     if (content.any { it.holdsLayer() }) return null
