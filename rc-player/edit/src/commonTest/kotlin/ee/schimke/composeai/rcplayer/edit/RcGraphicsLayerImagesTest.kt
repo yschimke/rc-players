@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcplayer.edit
 
+import ee.schimke.composeai.rcplayer.protocol.RcAlignByModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
@@ -307,6 +308,8 @@ class RcGraphicsLayerImagesTest {
             before = listOf(RcComponentValue(RcComponentValue.HEIGHT, 9, 62)),
           ),
         "drawing straight into its component" to nested(layer(tilt), square(word(10f))),
+        "a baseline its row aligns it by" to
+          nested(layer(tilt), RcAlignByModifier(reference(RcAlignByModifier.FIRST_BASELINE_ID), 0)),
         "an offset inside its layer" to
           nested(layer(tilt), background, RcOffsetModifier(word(4f), word(4f))),
         "a size inside it read from outside" to

@@ -121,10 +121,10 @@ public data class RcLayerImages(
  * constant; when it has a shadow, blur, shape or modulated alpha; when something inside it takes
  * taps, which an image can't; when the component itself takes taps and the layer moves it, since
  * the taps would stay behind; when its component's size is unknown, or has padding outside it or
- * its layer; when it draws straight into itself, not in a canvas, scrolls, or clips to a path; when
- * something outside it reads the size or place of a component inside it; when its drawing reads the
- * window's size, or one outside it that isn't known; or when [rasterizer] declines it. What a
- * component draws outside its own bounds may be cut off.
+ * its layer; when it draws straight into itself, not in a canvas, scrolls, clips to a path, or is
+ * aligned by a baseline; when something outside it reads the size or place of a component inside
+ * it; when its drawing reads the window's size, or one outside it that isn't known; or when
+ * [rasterizer] declines it. What a component draws outside its own bounds may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -622,7 +622,7 @@ private fun RcOperation.isDrawn(): Boolean =
 /**
  * Whether [LayerCapture] knows where this belongs: in the picture, or on the component that stands
  * in for the one captured. A drawing operation written straight into the component, a clip to a
- * path or a scroll has no such place.
+ * path or a scroll has no such place, and an image has no baseline to be aligned by.
  */
 private fun RcOperation.hasItsPlace(): Boolean =
   isSize() ||
@@ -643,7 +643,6 @@ private val ON_THE_COMPONENT: Set<Int> =
     RcOpcodes.MODIFIER_OFFSET,
     RcOpcodes.MODIFIER_ZINDEX,
     RcOpcodes.MODIFIER_VISIBILITY,
-    RcOpcodes.MODIFIER_ALIGN_BY,
     RcOpcodes.MODIFIER_COLLAPSIBLE_PRIORITY,
     RcOpcodes.MODIFIER_PROPERTY_BUNDLE,
     RcOpcodes.ACCESSIBILITY_SEMANTICS,
