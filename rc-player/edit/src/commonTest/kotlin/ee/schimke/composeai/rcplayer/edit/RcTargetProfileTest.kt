@@ -93,6 +93,17 @@ class RcTargetProfileTest {
     assertTrue(RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(96f)) in adapted)
     assertTrue(padding(RcFloatWord.literal(3f)) in adapted)
 
+    // A document with its exact sizes in dp keeps the number.
+    val literalsOnly = RcTargetProfiles.ANDROIDX.without(RcPlayerFeature.VARIABLE_FLOAT_FIELDS)
+    val inDp =
+      androidxDocument(*source.operations.toTypedArray()).let {
+        val behavior = RcHeaderValue.IntValue(RcHeader.DENSITY_BEHAVIOR_DP)
+        val property = RcHeaderProperty(RcHeader.DOC_DENSITY_BEHAVIOR, behavior)
+        it.copy(header = it.header.copy(properties = it.header.properties + property))
+      }
+    val kept = inDp.adaptTo(literalsOnly, emptySet(), RcDisplay(3f)).document.operations
+    assertTrue(RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(40f)) in kept)
+
     // Each depends on the display alone, and only where it is written in.
     fun needsDisplay(modifier: RcOperation, target: RcTargetProfile = RcTargetProfiles.WIDGETS_V6) =
       document(*box(1, modifier).toTypedArray()).needsDisplay(target)
