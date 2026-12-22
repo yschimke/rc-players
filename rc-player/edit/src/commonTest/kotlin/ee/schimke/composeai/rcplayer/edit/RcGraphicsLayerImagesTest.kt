@@ -4,6 +4,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcAlignByModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
@@ -11,6 +12,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
@@ -19,6 +21,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
+import ee.schimke.composeai.rcplayer.protocol.RcLoopOperation
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
@@ -342,6 +345,21 @@ class RcGraphicsLayerImagesTest {
             content = listOf(RcBoxLayout(3, -1, 0, 0), RcLayoutContent(-30), END, END),
             before = listOf(RcComponentValue(RcComponentValue.WIDTH, 3, 61)),
           ),
+        "a value a loop inside it works out, read from outside" to
+          nested(
+              layer(tilt),
+              content =
+                listOf(
+                  RcCanvasLayout(3, -1),
+                  RcLayoutContent(-30),
+                  RcLoopOperation(80, word(0f), word(1f), word(4f)),
+                  RcFloatExpression(81, listOf(reference(80), word(2f)), null),
+                  END,
+                  END,
+                  END,
+                ),
+            )
+            .let { it.copy(operations = it.operations + square(reference(81))) },
         "taps inside it" to
           nested(
             layer(tilt),

@@ -364,7 +364,7 @@ private class LayerCapture(
 
   /**
    * Whether something outside the component reads what goes with its content: a value a container
-   * inside it works out, or where a component inside it is.
+   * inside it works out, one that follows from it, or where a component inside it is.
    */
   private fun losesDefinitions(): Boolean {
     val inside = node.start..node.end
@@ -372,12 +372,19 @@ private class LayerCapture(
     components -= id
     val measuresLost = { op: RcOperation -> op is RcComponentValue && op.componentId in components }
     if (operations.indices.any { it !in inside && measuresLost(operations[it]) }) return true
+    // A loop or a condition goes too, and with it when what it holds is worked out.
+    val unconditional = unconditionalOperations(operations) ?: return true
     // One measured inside is a constant by now, unless its size is unknown.
-    val lost =
-      inside
-        .filter { !operations[it].isKeptDefinition() || measuresLost(settled[it]) }
-        .flatMapTo(HashSet()) { operations[it].definedIds().orEmpty() }
+    val (kept, gone) =
+      inside.partition {
+        operations[it].isKeptDefinition() && unconditional[it] && !measuresLost(settled[it])
+      }
+    val lost = gone.flatMapTo(HashSet()) { operations[it].definedIds().orEmpty() }
     if (lost.isEmpty()) return false
+    // Nor does one that is kept hold its value without what it is worked out from.
+    do {
+      val more = kept.filter { i -> operations[i].mentionedValues()?.any { it in lost } ?: true }
+    } while (lost.addAll(more.flatMap { operations[it].definedIds().orEmpty() }))
     return operations.indices.any { i ->
       i !in node.start..node.end &&
         operations[i].mentionedValues().let { read -> read == null || read.any { it in lost } }
