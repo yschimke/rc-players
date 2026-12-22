@@ -412,15 +412,6 @@ private class LayerCapture(
     val unconditional = unconditionalOperations(operations) ?: return null
     val outside = operations.indices.filter { it !in node.start..node.end }
     if (callsFunctionOf(callers = node.start..node.end, definers = outside)) return null
-    // Nor is a value there that only a loop, a condition or a theme outside gives.
-    val gated =
-      outside
-        .filter { !unconditional[it] }
-        .flatMapTo(HashSet()) { settled[it].definedIds().orEmpty() }
-    if (gated.isNotEmpty()) {
-      val reads = settled.subList(node.start, node.end + 1).map { it.mentionedValues() }
-      if (reads.any { it == null || it.any { id -> id in gated } }) return null
-    }
     val out = ArrayList<RcOperation>()
     fun isDefinition(i: Int): Boolean {
       val op = settled[i]
@@ -480,7 +471,17 @@ private class LayerCapture(
             ?.takeIf { i !in node.start..node.end || it.isMovedWith(id) }
             ?.valueId
         }
-    return picture.takeIf { it.operations.none { op -> op.readsAnyOf(elsewhere) } }
+    if (picture.operations.any { it.readsAnyOf(elsewhere) }) return null
+    // Nor does it have a value that only a loop, a condition or a theme outside gives, whether the
+    // drawing reads it or a definition that came along does.
+    val gated =
+      outside
+        .filter { !unconditional[it] }
+        .flatMapTo(HashSet()) { settled[it].definedIds().orEmpty() }
+    if (gated.isEmpty()) return picture
+    return picture.takeIf {
+      it.operations.none { op -> op.mentionedValues()?.any { id -> id in gated } ?: true }
+    }
   }
 
   /** [size] as this document writes one: in dp where it is written in dp, otherwise in pixels. */

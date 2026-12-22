@@ -385,6 +385,18 @@ class RcGraphicsLayerImagesTest {
                 END,
               ),
           ),
+        "a value worked out from one a condition outside it sets" to
+          nested(
+            layer(tilt),
+            content = listOf(square(reference(73))),
+            before =
+              listOf(
+                RcConditionalOperations(0, word(1f), word(2f)),
+                RcFloatExpression(72, listOf(reference(RcSystemVariables.CONTINUOUS_SEC)), null),
+                END,
+                RcFloatExpression(73, listOf(reference(72), word(2f)), null),
+              ),
+          ),
         "taps inside it" to
           nested(
             layer(tilt),
