@@ -92,6 +92,15 @@ class RcTargetProfileTest {
     assertTrue(RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(120f)) in adapted)
     assertTrue(RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(96f)) in adapted)
     assertTrue(padding(RcFloatWord.literal(3f)) in adapted)
+
+    // Each depends on the display alone, and only where it is written in.
+    fun needsDisplay(modifier: RcOperation, target: RcTargetProfile = RcTargetProfiles.WIDGETS_V6) =
+      document(*box(1, modifier).toTypedArray()).needsDisplay(target)
+    val dp = RcWidthModifier(RcDimensionType.EXACT_DP, RcFloatWord.literal(40f))
+    assertTrue(needsDisplay(dp))
+    assertTrue(needsDisplay(padding(density)))
+    assertFalse(needsDisplay(dp, RcTargetProfiles.WIDGETS_V7))
+    assertFalse(needsDisplay(RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(40f))))
   }
 
   /**

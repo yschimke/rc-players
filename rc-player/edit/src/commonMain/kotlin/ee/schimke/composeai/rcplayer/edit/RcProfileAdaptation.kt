@@ -300,6 +300,9 @@ public fun RcDocument.needsDisplay(target: RcTargetProfile): Boolean {
       operation.expression.any { it.referencedId in DISPLAY_VARIABLES }
   }
   if (target.readsLiteralFloatFieldsOnly && readsDensity) return true
+  // A dp size, or a field that is the density itself.
+  val onOneDisplay = expanded.foldLiteralFields(target, RcDisplay(density = 1f))
+  if (onOneDisplay != expanded.foldLiteralFields(target, RcDisplay(density = 2f))) return true
   val converted =
     if (target.apiLevel >= 7) !header.modern && modernHeader(header, target, operations).modern
     else legacyHeader(header) != header
