@@ -114,9 +114,9 @@ public data class RcLayerImages(
  *
  * A layer is left as it was, and listed in [RcLayerImages.skipped], when an attribute isn't
  * constant; when it has a shadow, blur, shape or modulated alpha; when something inside it takes
- * taps, which an image can't (a tap on the component itself is kept); when its component's size is
- * unknown, or has padding outside it; or when [rasterizer] declines it. What a component draws
- * outside its own bounds may be cut off.
+ * taps, which an image can't; when the component itself takes taps and the layer moves it, since
+ * the taps would stay behind; when its component's size is unknown, or has padding outside it; or
+ * when [rasterizer] declines it. What a component draws outside its own bounds may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -225,7 +225,7 @@ private class LayerCapture(
         image = false,
       )
     }
-    flattened(layer)?.let {
+    flattened(layer, layerAt)?.let {
       return Replaced(it, image = false)
     }
 
@@ -237,6 +237,9 @@ private class LayerCapture(
     }
     val content = node.children.drop(modifiers.size)
     if (content.any { it.takesTouch() }) return null
+    // The layer moves where a tap lands too, and the image alone would move away from its taps.
+    if (!layer.onlyFades && modifiers.any { it.takesTouch() }) return null
+    if (losesDefinitions()) return null
     // One left as it was, inside this one, would leave a hole in the image.
     if (content.any { it.holdsLayer() }) return null
 
@@ -288,12 +291,10 @@ private class LayerCapture(
   }
 
   /** This component with an opacity carried by what it draws, where that is exact. */
-  private fun flattened(layer: Layer): List<RcOperation>? {
+  private fun flattened(layer: Layer, layerAt: Int): List<RcOperation>? {
     if (!layer.onlyFades || layer.isolated || layer.alpha <= FLATTENED_AWAY) return null
     val component =
-      operations.subList(node.start, node.end + 1).map {
-        if (it is RcGraphicsLayerModifier) layer.asAlpha() else it
-      }
+      (node.start..node.end).map { if (it == layerAt) layer.asAlpha() else operations[it] }
     val colors = settled.filterIsInstance<RcColorConstant>()
     val flat = RcDocument(document.header, colors + component).flattenGraphicsLayers().operations
     if (flat.any { it is RcGraphicsLayerModifier } || flat.size == colors.size) return null
@@ -310,14 +311,14 @@ private class LayerCapture(
     drawing: List<RcOperation>,
   ): List<RcOperation> = buildList {
     for (i in node.start..node.end) {
-      if (operations[i].isPlainValue())
+      if (operations[i].isKeptDefinition())
         add(if (operations[i] is RcComponentValue) settled[i] else operations[i])
     }
     add(RcBoxLayout(id, -1, START, TOP))
     addAll(exactly(size))
     modifiers.forEach {
       val op = it.operation
-      if (!op.isSize() && op !is RcPaddingModifier && !op.isDrawn() && !op.isPlainValue()) {
+      if (!op.isSize() && op !is RcPaddingModifier && !op.isDrawn() && !op.isKeptDefinition()) {
         addAll(operations.subList(it.start, it.end + 1))
       }
     }
@@ -333,6 +334,19 @@ private class LayerCapture(
     }
     add(END)
     add(END)
+  }
+
+  /** Whether something outside the component reads a value only a container inside it works out. */
+  private fun losesDefinitions(): Boolean {
+    val lost =
+      (node.start..node.end)
+        .filter { !operations[it].isKeptDefinition() }
+        .flatMapTo(HashSet()) { operations[it].definedIds().orEmpty() }
+    if (lost.isEmpty()) return false
+    return operations.indices.any { i ->
+      i !in node.start..node.end &&
+        operations[i].mentionedValues().let { read -> read == null || read.any { it in lost } }
+    }
   }
 
   /** The component alone, at its size, with the definitions the rest of the document gives it. */
@@ -565,6 +579,13 @@ private fun RcOperation.isDrawn(): Boolean =
     this === RcClipRectModifier ||
     opcode == RcOpcodes.MODIFIER_DRAW_CONTENT ||
     opcode == RcOpcodes.CANVAS_OPERATIONS
+
+/**
+ * A definition that stays when the drawing around it goes, since ids are document-wide: a value, a
+ * font, a list. One that is a container goes with its content.
+ */
+private fun RcOperation.isKeptDefinition(): Boolean =
+  isPlainValue() || definedIds() != null && opcode !in RcOpcodes.CONTAINER_STARTS
 
 private fun RcOperationNode.holdsLayer(): Boolean =
   operation is RcGraphicsLayerModifier || children.any { it.holdsLayer() }

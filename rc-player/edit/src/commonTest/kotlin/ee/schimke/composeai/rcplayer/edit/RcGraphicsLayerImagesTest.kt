@@ -9,6 +9,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcFontData
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerModifier
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
@@ -301,18 +302,45 @@ class RcGraphicsLayerImagesTest {
   }
 
   @Test
-  fun aTapOnTheComponentIsKept() {
-    val result =
+  fun aTapOnTheComponentIsKeptUnlessTheLayerMovesIt() {
+    fun tapped(attribute: Pair<Int, RcFloatWord>) =
       nested(
-          RcClickModifier,
-          END,
-          layer(RcGraphicsLayerModifier.ROTATION_X to word(30f)),
-          background,
-        )
+        RcClickModifier,
+        END,
+        layer(attribute),
+        background,
+        content = listOf(RcBoxLayout(3, -1, 0, 0), background, RcLayoutContent(-30), END, END),
+      )
+    val faded = tapped(RcGraphicsLayerModifier.ALPHA to word(0.5f)).captured()
+    assertEquals(listOf(2), faded.images)
+    assertEquals(1, faded.document.operations.count { it === RcClickModifier })
+    assertFalse(pictures.single().document.operations.any { it === RcClickModifier })
+
+    val tilted = tapped(RcGraphicsLayerModifier.ROTATION_X to word(30f))
+    assertEquals(listOf(2), tilted.captured().skipped)
+    assertEquals(tilted, tilted.captured().document)
+  }
+
+  @Test
+  fun aFontDefinedInTheDrawingStaysForTheRest() {
+    val font = RcFontData(60, 0, byteArrayOf(1, 2, 3))
+    val result =
+      nested(layer(RcGraphicsLayerModifier.ROTATION_X to word(30f)), content = listOf(font))
         .captured()
     assertEquals(listOf(2), result.images)
-    assertEquals(1, result.document.operations.count { it === RcClickModifier })
-    assertFalse(pictures.single().document.operations.any { it === RcClickModifier })
+    assertTrue(font in result.document.operations)
+  }
+
+  @Test
+  fun aLayerLeftInsideAFaintFadeKeepsItsShadow() {
+    val shadow = layer(RcGraphicsLayerModifier.SHADOW_ELEVATION to word(4f))
+    val source =
+      nested(
+        layer(RcGraphicsLayerModifier.ALPHA to word(0.999f)),
+        content =
+          listOf(RcBoxLayout(3, -1, 0, 0), shadow, background, RcLayoutContent(-30), END, END),
+      )
+    assertTrue(shadow in source.captured().document.operations)
   }
 
   @Test
