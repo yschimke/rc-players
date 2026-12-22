@@ -431,10 +431,13 @@ private fun RcDocument.foldLiteralFields(
     }
     return values.float(id, at = index)?.also { changed = true } ?: this
   }
-  // A dp size read from an id, which Android 16 has no way to scale: its pixels on this display.
+  // A dp size, a kind Android 16 doesn't have: it leaves the component unmeasured, and what reads
+  // its size fails the document. Its pixels on this display.
   fun size(type: Int, value: RcFloatWord, index: Int): Pair<Int, RcFloatWord>? {
-    if (type != RcDimensionType.EXACT_DP) return null
-    val literal = value.literalAt(index).takeIf { it != value } ?: return null
+    if (!floats || type != RcDimensionType.EXACT_DP) return null
+    val literal = value.literalAt(index)
+    if (literal.isNaNEncoded) return null
+    changed = true
     return RcDimensionType.EXACT to RcFloatWord.literal(literal.value * display.density)
   }
   // A colour reference Android 16 would read as a rectangle, inlined as the literal RGBA it reads.

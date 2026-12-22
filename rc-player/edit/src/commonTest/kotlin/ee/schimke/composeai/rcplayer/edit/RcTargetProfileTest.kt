@@ -74,7 +74,7 @@ class RcTargetProfileTest {
   }
 
   @Test
-  fun aSizeOrPaddingReadFromAConstantOrTheDensityIsWrittenInForAndroid16() {
+  fun aDpSizeAndAPaddingOfTheDensityAreWrittenInForAndroid16() {
     val density = ref(ee.schimke.composeai.rcplayer.protocol.RcSystemVariables.DENSITY)
     val source =
       document(
@@ -82,7 +82,7 @@ class RcTargetProfileTest {
         *box(
             1,
             RcWidthModifier(RcDimensionType.EXACT_DP, ref(70)),
-            RcHeightModifier(RcDimensionType.EXACT_DP, ref(70)),
+            RcHeightModifier(RcDimensionType.EXACT_DP, RcFloatWord.literal(32f)),
             padding(density),
           )
           .toTypedArray(),
@@ -90,7 +90,7 @@ class RcTargetProfileTest {
     val adapted =
       source.adaptTo(RcTargetProfiles.WIDGETS_V6, emptySet(), RcDisplay(3f)).document.operations
     assertTrue(RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(120f)) in adapted)
-    assertTrue(RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(120f)) in adapted)
+    assertTrue(RcHeightModifier(RcDimensionType.EXACT, RcFloatWord.literal(96f)) in adapted)
     assertTrue(padding(RcFloatWord.literal(3f)) in adapted)
   }
 
