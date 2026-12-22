@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcplayer.edit
 
+import ee.schimke.composeai.rcplayer.protocol.RcAccessibilitySemantics
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBorderModifier
@@ -7,12 +8,16 @@ import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasContent
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClipRectModifier
+import ee.schimke.composeai.rcplayer.protocol.RcCollapsibleColumnLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCollapsibleRowLayout
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
+import ee.schimke.composeai.rcplayer.protocol.RcCoreText
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
+import ee.schimke.composeai.rcplayer.protocol.RcFitBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatFunctionCall
 import ee.schimke.composeai.rcplayer.protocol.RcFloatFunctionDefine
@@ -40,7 +45,10 @@ import ee.schimke.composeai.rcplayer.protocol.RcReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcRemark
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
 import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
+import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
+import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
+import ee.schimke.composeai.rcplayer.protocol.RcVisibilityModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
 import kotlin.math.PI
@@ -120,7 +128,8 @@ public data class RcLayerImages(
  * - An opacity [flattenGraphicsLayers] can carry exactly is flattened, with no image.
  * - Any other scale, turn, move or opacity becomes an image, in a component of the same id, size
  *   and place. A layer draws outside its component without changing its layout, and so does the
- *   image.
+ *   image. A screen reader still finds the text and labels that were inside it, each as large as
+ *   the component.
  *
  * A layer is left as it was, and listed in [RcLayerImages.skipped], when an attribute isn't
  * constant; when it has a shadow, blur, shape or modulated alpha; when something inside it takes
@@ -129,9 +138,10 @@ public data class RcLayerImages(
  * layer or its taps; when it draws straight into itself, not in a canvas, scrolls, clips to a path,
  * or is aligned by a baseline; when something outside it reads the size or place of a component
  * inside it; when its drawing reads the window's size, its own place, or a size or place outside it
- * that isn't known; when it needs a function or a conditional value defined outside it; when it is
- * on the document's root; when the document has macros or referenced operations; or when
- * [rasterizer] declines it. What a component draws outside its own bounds may be cut off.
+ * that isn't known; when it needs a function or a conditional value defined outside it; when a text
+ * or label inside it may not be showing; when it is on the document's root; when the document has
+ * macros or referenced operations; or when [rasterizer] declines it. What a component draws outside
+ * its own bounds may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -284,11 +294,15 @@ private class LayerCapture(
     // Padding ahead of a tap is outside where it lands, and the image's component has none.
     val lastTap = modifiers.indexOfLast { it.showsTouch() }
     if (modifiers.take(lastTap.coerceAtLeast(0)).any { settled[it.start].insets() }) return null
-    if (losesDefinitions()) return null
+    val lost = lostValues() ?: return null
     // One left as it was, inside this one, would leave a hole in the image.
     if (content.any { it.holdsLayer() }) return null
 
+    // Nothing in a component that can't be seen is read out either.
     if (layer.isInvisible) return Replaced(component(modifiers, size, emptyList()), image = false)
+    val own = ownText(node, modifiers)
+    val labels = labelsInside(node, modifiers) ?: return null
+    if ((own + labels).any { op -> op.mentionedValues()?.any { it in lost } ?: true }) return null
     val bounds = layer.bounds(size) ?: return null
     val image =
       rasterizer.rasterize(
@@ -325,7 +339,7 @@ private class LayerCapture(
           0,
         ),
       )
-    return Replaced(component(modifiers, size, drawing), image = true)
+    return Replaced(component(modifiers, size, drawing, own, labels), image = true)
   }
 
   private val ids by lazy {
@@ -347,13 +361,16 @@ private class LayerCapture(
   }
 
   /**
-   * What stands in for the component: its id, size and place, its taps, and [drawing]. The values
-   * its content defined stay, since ids are document-wide.
+   * What stands in for the component: its id, size and place, its taps, [drawing], and what a
+   * screen reader reads: [own] text and the [labels] inside it. The values its content defined
+   * stay, since ids are document-wide.
    */
   private fun component(
     modifiers: List<RcOperationNode>,
     size: RcComponentSize,
     drawing: List<RcOperation>,
+    own: List<RcOperation> = emptyList(),
+    labels: List<RcOperation> = emptyList(),
   ): List<RcOperation> = buildList {
     for (i in node.start..node.end) {
       if (operations[i].isKeptDefinition())
@@ -370,50 +387,122 @@ private class LayerCapture(
         addAll(operations.subList(it.start, it.end + 1))
       }
     }
+    addAll(own)
     add(RcLayoutContent(ids.nextComponent()))
     if (drawing.isNotEmpty()) {
       add(RcCanvasLayout(ids.nextComponent(), -1))
-      add(RcWidthModifier(RcDimensionType.FILL, RcFloatWord.literal(1f)))
-      add(RcHeightModifier(RcDimensionType.FILL, RcFloatWord.literal(1f)))
+      addAll(filling())
       add(RcLayoutContent(ids.nextComponent()))
       addAll(drawing)
       add(END)
       add(END)
     }
+    addAll(labels)
     add(END)
     add(END)
   }
 
   /**
-   * Whether something outside the component reads what goes with its content: a value a container
-   * inside it works out, one that follows from it, or where a component inside it is.
+   * The values that go with the component's content: those a container inside it works out, and
+   * those that follow from them. Null when something outside the component reads one, or where a
+   * component inside it is.
    */
-  private fun losesDefinitions(): Boolean {
+  private fun lostValues(): Set<Int>? {
     val inside = node.start..node.end
     val components = inside.mapNotNullTo(HashSet()) { operations[it].declaredComponentId() }
     components -= id
     val measuresLost = { op: RcOperation -> op is RcComponentValue && op.componentId in components }
     val outside = operations.indices.filter { it !in inside }
-    if (outside.any { measuresLost(operations[it]) }) return true
-    if (callsFunctionOf(callers = outside, definers = inside)) return true
+    if (outside.any { measuresLost(operations[it]) }) return null
+    if (callsFunctionOf(callers = outside, definers = inside)) return null
     // A loop or a condition goes too, and with it when what it holds is worked out.
-    val unconditional = unconditionalOperations(operations) ?: return true
+    val unconditional = unconditionalOperations(operations) ?: return null
     // One measured inside is a constant by now, unless its size is unknown.
     val (kept, gone) =
       inside.partition {
         operations[it].isKeptDefinition() && unconditional[it] && !measuresLost(settled[it])
       }
     val lost = gone.flatMapTo(HashSet()) { operations[it].definedIds().orEmpty() }
-    if (lost.isEmpty()) return false
+    if (lost.isEmpty()) return lost
     // Nor does one that is kept hold its value without what it is worked out from.
     do {
       val more = kept.filter { i -> operations[i].mentionedValues()?.any { it in lost } ?: true }
     } while (lost.addAll(more.flatMap { operations[it].definedIds().orEmpty() }))
-    return operations.indices.any { i ->
-      i !in node.start..node.end &&
-        operations[i].mentionedValues().let { read -> read == null || read.any { it in lost } }
+    val read = outside.any { i -> operations[i].mentionedValues()?.any { it in lost } ?: true }
+    return lost.takeUnless { read }
+  }
+
+  /** What a text says to a screen reader without being told to, which an image of it doesn't. */
+  private fun ownText(
+    node: RcOperationNode,
+    modifiers: List<RcOperationNode>,
+  ): List<RcAccessibilitySemantics> {
+    if (modifiers.any { it.operation is RcAccessibilitySemantics }) return emptyList()
+    val textId =
+      when (val text = node.operation) {
+        is RcTextLayout -> text.textId
+        is RcCoreText -> text.textId
+        else -> return emptyList()
+      }
+    return listOf(
+      RcAccessibilitySemantics(
+        contentDescriptionId = 0,
+        role = -1,
+        textId = textId,
+        stateDescriptionId = 0,
+        mode = RcAccessibilitySemantics.MODE_SET,
+        enabled = true,
+        clickable = false,
+      ),
+    )
+  }
+
+  /**
+   * What a screen reader finds inside [node], as components that draw nothing: each fills the
+   * image, since where it was isn't known. Null when only the player can tell which of it is shown.
+   */
+  private fun labelsInside(
+    node: RcOperationNode,
+    modifiers: List<RcOperationNode>,
+  ): List<RcOperation>? {
+    val clears = modifiers.any {
+      (it.operation as? RcAccessibilitySemantics)?.mode ==
+        RcAccessibilitySemantics.MODE_CLEAR_AND_SET
+    }
+    if (clears) return emptyList()
+    val labels = node.children.drop(modifiers.size).flatMap { labels(it) ?: return null }
+    return labels.takeUnless { it.isNotEmpty() && node.operation.showsSomeOfItsContent() }
+  }
+
+  private fun labels(node: RcOperationNode): List<RcOperation>? {
+    if (node.operation.declaredComponentId() == null && !node.operation.isLayoutComponent()) {
+      return node.children.flatMap { labels(it) ?: return null }.takeIf { it.isEmpty() }
+    }
+    val modifiers = node.modifierNodes()
+    val inside = labelsInside(node, modifiers) ?: return null
+    val own =
+      modifiers.map { it.operation }.filterIsInstance<RcAccessibilitySemantics>() +
+        ownText(node, modifiers)
+    if (own.isEmpty() && inside.isEmpty()) return emptyList()
+    val visibility = modifiers.map { it.operation }.filterIsInstance<RcVisibilityModifier>()
+    if (own.isEmpty() && visibility.isEmpty()) return inside
+    return buildList {
+      add(RcBoxLayout(ids.nextComponent(), -1, START, TOP))
+      addAll(filling())
+      addAll(visibility)
+      addAll(own)
+      add(RcLayoutContent(ids.nextComponent()))
+      addAll(inside)
+      add(END)
+      add(END)
     }
   }
+
+  private fun filling(): List<RcOperation> =
+    listOf(
+      RcWidthModifier(RcDimensionType.FILL, RcFloatWord.literal(1f)),
+      RcHeightModifier(RcDimensionType.FILL, RcFloatWord.literal(1f)),
+    )
 
   /** Whether an operation of [callers] calls a function that is defined among [definers]. */
   private fun callsFunctionOf(callers: Iterable<Int>, definers: Iterable<Int>): Boolean {
@@ -663,6 +752,13 @@ private class Layer(
 }
 
 private val DOCUMENT_SIZE: Set<Int> = setOf(RcHeader.DOC_WIDTH, RcHeader.DOC_HEIGHT)
+
+/** Whether a player lays out only some of what this holds, by a state or by the room there is. */
+private fun RcOperation.showsSomeOfItsContent(): Boolean =
+  this is RcStateLayout ||
+    this is RcFitBoxLayout ||
+    this is RcCollapsibleRowLayout ||
+    this is RcCollapsibleColumnLayout
 
 private fun RcOperation.isSize(): Boolean =
   this is RcWidthModifier ||

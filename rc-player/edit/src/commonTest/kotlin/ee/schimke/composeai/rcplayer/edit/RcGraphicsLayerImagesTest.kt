@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcplayer.edit
 
+import ee.schimke.composeai.rcplayer.protocol.RcAccessibilitySemantics
 import ee.schimke.composeai.rcplayer.protocol.RcAlignByModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
@@ -12,6 +13,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
+import ee.schimke.composeai.rcplayer.protocol.RcFitBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatFunctionCall
@@ -38,12 +40,14 @@ import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
+import ee.schimke.composeai.rcplayer.protocol.RcVisibilityModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -496,6 +500,52 @@ class RcGraphicsLayerImagesTest {
       )
       .captured()
     assertTrue(font in pictures.single().document.operations)
+  }
+
+  @Test
+  fun whatAScreenReaderReadsInsideStays() {
+    fun label(id: Int, mode: Int = RcAccessibilitySemantics.MODE_SET) =
+      RcAccessibilitySemantics(id, RcAccessibilitySemantics.ROLE_IMAGE, 0, 0, mode, true, false)
+    fun text(id: Int) =
+      RcTextLayout(id, -1, 61, -1, word(20f), 0, word(400f), -1, 1, 1, Int.MAX_VALUE)
+    val tilt = layer(RcGraphicsLayerModifier.ROTATION_X to word(30f))
+    val texts = listOf(RcTextData(60, "Garage"), RcTextData(61, "Open"))
+    fun RcDocument.labels() =
+      captured().let { result ->
+        assertEquals(listOf(2), result.images)
+        result.document.operations.filterIsInstance<RcAccessibilitySemantics>()
+      }
+    fun labelled(vararg modifiers: RcOperation, container: RcOperation = RcBoxLayout(3, -1, 0, 0)) =
+      nested(
+        tilt,
+        before = texts,
+        content =
+          listOf(container, *modifiers, RcLayoutContent(-30)) +
+            listOf(text(4), RcLayoutContent(-40), END, END, END, END),
+      )
+
+    val hidden = RcVisibilityModifier(50)
+    val both = labelled(label(60), hidden)
+    val (outer, inner) = both.labels()
+    assertEquals(label(60), outer)
+    assertEquals(61, inner.textId)
+    // One that comes and goes still does, and the text inside it with it.
+    val kept = both.captured().document.operations
+    assertTrue(kept.indexOf(hidden) in 0 until kept.indexOf(outer))
+    val tree = assertNotNull(operationTree(kept))
+    fun RcOperationNode.holds(op: RcOperation): Boolean =
+      operation == op || children.any { it.holds(op) }
+    fun RcOperationNode.innermost(test: (RcOperationNode) -> Boolean): RcOperationNode? =
+      children.firstNotNullOfOrNull { it.innermost(test) } ?: takeIf(test)
+    val box = tree.firstNotNullOf { root -> root.innermost { it.holds(outer) && it.holds(inner) } }
+    assertTrue(box.children.any { it.operation == hidden })
+
+    // A label that replaces what is inside it still does.
+    val clear = label(60, RcAccessibilitySemantics.MODE_CLEAR_AND_SET)
+    assertEquals(listOf(clear), labelled(clear).labels())
+    // Which of these shows is the player's to say.
+    val fitted = labelled(container = RcFitBoxLayout(3, -1, 0, 0))
+    assertEquals(listOf(2), fitted.captured().skipped)
   }
 
   @Test
