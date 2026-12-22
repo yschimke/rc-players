@@ -23,6 +23,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerModifier
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
+import ee.schimke.composeai.rcplayer.protocol.RcIncludeReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcLoopOperation
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
@@ -30,7 +31,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
+import ee.schimke.composeai.rcplayer.protocol.RcReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcRippleModifier
+import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
 import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
@@ -397,6 +400,12 @@ class RcGraphicsLayerImagesTest {
                 RcFloatExpression(73, listOf(reference(72), word(2f)), null),
               ),
           ),
+        "drawing operations defined outside it" to
+          nested(
+            layer(tilt),
+            content = listOf(RcIncludeReferencedOperations(70)),
+            before = listOf(RcReferencedOperations(70), square(word(10f)), END),
+          ),
         "taps inside it" to
           nested(
             layer(tilt),
@@ -416,6 +425,19 @@ class RcGraphicsLayerImagesTest {
       assertEquals(source, result.document, why)
       assertEquals(listOf(2), result.skipped, why)
     }
+    val whole =
+      nested(layer(tilt)).let { source ->
+        source.copy(
+          operations =
+            source.operations.flatMap {
+              if (it is RcRootLayout) listOf(it, layer(tilt)) else listOf(it)
+            },
+        )
+      }
+    val root = whole.operations.filterIsInstance<RcRootLayout>().single()
+    val rootLeft = whole.graphicsLayersAsImages(rasterizer) { RcComponentSize(200f, 100f) }
+    assertEquals(listOf(root.componentId), rootLeft.skipped)
+    assertTrue(root in rootLeft.document.operations)
     val source = nested(layer(tilt))
     assertEquals(listOf(2), source.graphicsLayersAsImages(rasterizer) { null }.skipped)
     assertEquals(listOf(2), source.graphicsLayersAsImages({ null }) { sizes[it] }.skipped)

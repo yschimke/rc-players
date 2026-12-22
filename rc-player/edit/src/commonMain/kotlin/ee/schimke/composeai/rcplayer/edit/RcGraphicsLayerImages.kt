@@ -4,6 +4,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBorderModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasContent
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
@@ -23,6 +24,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
+import ee.schimke.composeai.rcplayer.protocol.RcIncludeReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
 import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
@@ -34,6 +36,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
+import ee.schimke.composeai.rcplayer.protocol.RcReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcRemark
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
 import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
@@ -126,7 +129,8 @@ public data class RcLayerImages(
  * layer or its taps; when it draws straight into itself, not in a canvas, scrolls, clips to a path,
  * or is aligned by a baseline; when something outside it reads the size or place of a component
  * inside it; when its drawing reads the window's size, its own place, or a size or place outside it
- * that isn't known; when it needs a function or a conditional value defined outside it; or when
+ * that isn't known; when it needs a function or a conditional value defined outside it; when it is
+ * on the document's root; when the document has macros or referenced operations; or when
  * [rasterizer] declines it. What a component draws outside its own bounds may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
@@ -141,9 +145,13 @@ public fun RcDocument.graphicsLayersAsImages(
 ): RcLayerImages {
   val unchanged = RcLayerImages(this, emptyList(), emptyList())
   if (operations.none { it is RcGraphicsLayerModifier }) return unchanged
-  // An expanded macro can write any id and any component.
-  if (operations.any { it is RcMacroDefine || it is RcMacroCall || it is RcMacroForEach }) {
-    return unchanged
+  // What a macro or an include expands to can write any id and any component.
+  val expands = operations.any {
+    it is RcMacroDefine ||
+      it is RcMacroCall ||
+      it is RcMacroForEach ||
+      it is RcReferencedOperations ||
+      it is RcIncludeReferencedOperations
   }
   var document = this
   val images = mutableListOf<Int>()
@@ -152,7 +160,9 @@ public fun RcDocument.graphicsLayersAsImages(
     val tree = operationTree(document.operations) ?: return unchanged
     val node = tree.firstNotNullOfOrNull { it.innermostLayer(skipped) } ?: break
     val id = node.operation.declaredComponentId() ?: break
-    val replaced = LayerCapture(document, node, id, display, componentSize).replace(rasterizer)
+    val replaced =
+      if (expands) null
+      else LayerCapture(document, node, id, display, componentSize).replace(rasterizer)
     if (replaced == null) {
       skipped += id
       continue
@@ -240,6 +250,12 @@ private class LayerCapture(
       return Replaced(it, image = false)
     }
 
+    // A document without its root has no layout, nor a component without its content.
+    val replaceable =
+      node.operation !is RcRootLayout &&
+        node.operation !is RcLayoutContent &&
+        node.operation !is RcCanvasContent
+    if (!replaceable) return null
     val size = componentSize(id)?.takeIf { it.width >= 1f && it.height >= 1f } ?: return null
     // Padding ahead of a size is outside it: the component's bounds aren't its size then.
     val lastSize = modifiers.indexOfLast { it.operation.isSize() }
