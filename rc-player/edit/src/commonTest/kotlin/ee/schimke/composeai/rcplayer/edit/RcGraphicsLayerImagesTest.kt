@@ -277,6 +277,18 @@ class RcGraphicsLayerImagesTest {
             RcWidthModifier(0, word(200f)),
             layer(tilt),
           ),
+        "padding outside its layer" to
+          nested(
+            RcPaddingModifier(word(1f), word(1f), word(1f), word(1f)),
+            layer(tilt),
+            background,
+          ),
+        "a size inside it read from outside" to
+          nested(
+            layer(tilt),
+            content = listOf(RcBoxLayout(3, -1, 0, 0), RcLayoutContent(-30), END, END),
+            before = listOf(RcComponentValue(RcComponentValue.WIDTH, 3, 61)),
+          ),
         "taps inside it" to
           nested(
             layer(tilt),

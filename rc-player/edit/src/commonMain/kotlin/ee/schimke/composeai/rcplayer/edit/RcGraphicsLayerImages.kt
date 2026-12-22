@@ -115,8 +115,9 @@ public data class RcLayerImages(
  * A layer is left as it was, and listed in [RcLayerImages.skipped], when an attribute isn't
  * constant; when it has a shadow, blur, shape or modulated alpha; when something inside it takes
  * taps, which an image can't; when the component itself takes taps and the layer moves it, since
- * the taps would stay behind; when its component's size is unknown, or has padding outside it; or
- * when [rasterizer] declines it. What a component draws outside its own bounds may be cut off.
+ * the taps would stay behind; when its component's size is unknown, or has padding outside it or
+ * its layer; when something outside it reads the size or place of a component inside it; or when
+ * [rasterizer] declines it. What a component draws outside its own bounds may be cut off.
  *
  * [componentSize] is the size of a component in pixels as the document is laid out on [display],
  * from a player or from [hardcodeComponentSizes]'s rules, or null when unknown. The result is for
@@ -237,6 +238,9 @@ private class LayerCapture(
     }
     val content = node.children.drop(modifiers.size)
     if (content.any { it.takesTouch() }) return null
+    // Nor are they the layer's, which is inside any padding ahead of it.
+    val paddedLayer = modifiers.any { it.start < layerAt && settled[it.start].insets() }
+    if (!layer.onlyFades && paddedLayer) return null
     // The layer moves where a tap lands too, and the image alone would move away from its taps.
     if (!layer.onlyFades && modifiers.any { it.takesTouch() }) return null
     if (losesDefinitions()) return null
@@ -336,11 +340,20 @@ private class LayerCapture(
     add(END)
   }
 
-  /** Whether something outside the component reads a value only a container inside it works out. */
+  /**
+   * Whether something outside the component reads what goes with its content: a value a container
+   * inside it works out, or where a component inside it is.
+   */
   private fun losesDefinitions(): Boolean {
+    val inside = node.start..node.end
+    val components = inside.mapNotNullTo(HashSet()) { operations[it].declaredComponentId() }
+    components -= id
+    val measuresLost = { op: RcOperation -> op is RcComponentValue && op.componentId in components }
+    if (operations.indices.any { it !in inside && measuresLost(operations[it]) }) return true
+    // One measured inside is a constant by now, unless its size is unknown.
     val lost =
-      (node.start..node.end)
-        .filter { !operations[it].isKeptDefinition() }
+      inside
+        .filter { !operations[it].isKeptDefinition() || measuresLost(settled[it]) }
         .flatMapTo(HashSet()) { operations[it].definedIds().orEmpty() }
     if (lost.isEmpty()) return false
     return operations.indices.any { i ->
@@ -569,6 +582,10 @@ private fun RcOperation.isSize(): Boolean =
     this is RcHeightModifier ||
     opcode == RcOpcodes.MODIFIER_WIDTH_IN ||
     opcode == RcOpcodes.MODIFIER_HEIGHT_IN
+
+private fun RcOperation.insets(): Boolean =
+  this is RcPaddingModifier &&
+    listOf(left, top, right, bottom).any { it.isNaNEncoded || it.value != 0f }
 
 /** A modifier that is part of what the layer draws, rather than of where its component is. */
 private fun RcOperation.isDrawn(): Boolean =
