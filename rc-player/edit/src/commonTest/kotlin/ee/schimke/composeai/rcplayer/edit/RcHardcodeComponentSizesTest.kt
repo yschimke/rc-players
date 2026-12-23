@@ -17,7 +17,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
+import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
+import ee.schimke.composeai.rcplayer.protocol.RcTextMeasure
 import ee.schimke.composeai.rcplayer.protocol.RcVisibilityModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthInModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
@@ -83,6 +85,13 @@ class RcHardcodeComponentSizesTest {
     assertEquals(null to null, laidOut(drawn(width, height)))
     val inset = RcFloatExpression(300, listOf(width, word(2f)), null)
     assertEquals(null to null, laidOut(inset, drawn(ref(300), height)))
+  }
+
+  @Test
+  fun aSizeAPaintReadsIsFixedWhenTextIsMeasured() {
+    val paint = RcPaintData(listOf(1, width.bits)) // its text size
+    assertEquals(null to null, laidOut(paint, drawn(width, height)))
+    assertEquals(400f to null, laidOut(paint, RcTextMeasure(300, 301, 0), drawn(width, height)))
   }
 
   @Test

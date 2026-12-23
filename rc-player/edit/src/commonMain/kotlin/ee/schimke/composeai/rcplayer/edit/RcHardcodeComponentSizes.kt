@@ -30,7 +30,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
 import ee.schimke.composeai.rcplayer.protocol.RcRoundedClipRectModifier
 import ee.schimke.composeai.rcplayer.protocol.RcRowLayout
 import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
+import ee.schimke.composeai.rcplayer.protocol.RcTextAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcTextInputLayout
+import ee.schimke.composeai.rcplayer.protocol.RcTextMeasure
 import ee.schimke.composeai.rcplayer.protocol.RcVisibilityModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.protocol.RcZIndexModifier
@@ -89,8 +91,8 @@ public fun RcDocument.hardcodeComponentSizes(widthPx: Float, heightPx: Float): R
  *
  * Drawing is a canvas's draw, clip, transform and paint operations, and the float expressions and
  * paths made for them. A size read by anything else (a modifier, a state layout's index, a
- * visibility, a text, an integer or animated expression, a condition, a matrix) is fixed as
- * [hardcodeComponentSizes] fixes it.
+ * visibility, a text, an integer or animated expression, a condition, a matrix, or the paint of a
+ * document that measures text) is fixed as [hardcodeComponentSizes] fixes it.
  */
 public fun RcDocument.hardcodeLayoutSizes(widthPx: Float, heightPx: Float): RcDocument =
   hardcodeSizes(widthPx, heightPx, keepDrawn = true)
@@ -229,13 +231,17 @@ private fun RcDocument.onlyDrawnSizes(): Set<Int> {
     val read = operation.readValues() ?: return emptySet()
     read.forEach { readers.getOrPut(it) { mutableListOf() } += operation }
   }
+  // A text is measured in the paint in force, which no id says: its size may then lay out.
+  val measuresText = operations.any { it is RcTextMeasure || it is RcTextAttribute }
+  fun draws(reader: RcOperation) =
+    reader.isDrawing() && !(measuresText && reader.opcode == RcOpcodes.PAINT_VALUES)
   fun onlyDrawn(size: Int): Boolean {
     if (size !in readers) return false // Nothing reads it: fixed, it can be dropped.
     val seen = mutableSetOf(size)
     val pending = ArrayDeque(seen)
     while (pending.isNotEmpty()) {
       for (reader in readers[pending.removeFirst()].orEmpty()) {
-        if (!reader.isDrawing()) return false
+        if (!draws(reader)) return false
         reader.definedIds().orEmpty().forEach { if (seen.add(it)) pending += it }
       }
     }
