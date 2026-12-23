@@ -4,12 +4,15 @@ import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
 import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
@@ -55,6 +58,43 @@ class RcHardcodeComponentSizesTest {
     fun value(valueId: Int) =
       operations.filterIsInstance<RcFloatConstant>().firstOrNull { it.id == valueId }?.value?.value
     return value(id + 1) to value(id + 2)
+  }
+
+  /**
+   * The sizes box 100 publishes, once [hardcodeLayoutSizes] has fixed those [readers] lay out by.
+   */
+  private fun laidOut(vararg readers: RcOperation): Pair<Float?, Float?> =
+    document(*rootLayout(*measured(100, fill, *readers).toTypedArray()).toTypedArray())
+      .hardcodeLayoutSizes(400f, 200f)
+      .sizeOf(100)
+
+  private fun ref(id: Int) = RcFloatWord(0x7fc00000 or id)
+
+  private val width = ref(101)
+  private val height = ref(102)
+
+  private fun drawn(right: RcFloatWord, bottom: RcFloatWord) =
+    RcDraw4(RcOpcodes.DRAW_RECT, word(0f), word(0f), right, bottom)
+
+  @Test
+  fun aSizeOnlyDrawingReadsStaysMeasured() {
+    assertEquals(null to null, laidOut(drawn(width, height)))
+    val inset = RcFloatExpression(300, listOf(width, word(2f)), null)
+    assertEquals(null to null, laidOut(inset, drawn(ref(300), height)))
+  }
+
+  @Test
+  fun aSizeTheLayoutReadsIsFixedThoughItIsDrawnToo() {
+    val state = RcStateLayout(110, -1, 0, 0, 300)
+    val index = RcFloatExpression(300, listOf(width, word(2f)), null)
+    assertEquals(400f to null, laidOut(drawn(width, height), index, state, END))
+    val hidden = measured(120, fill + RcVisibilityModifier(300)).toTypedArray()
+    assertEquals(400f to 200f, laidOut(index, *hidden), "nothing reads the height")
+    val spacing = RcPaddingModifier(word(0f), height, word(0f), word(0f))
+    assertEquals(null to 200f, laidOut(drawn(width, height), spacing))
+    // From zero to its size on the first frames, if the player measured it.
+    val animated = RcFloatExpression(300, listOf(width), listOf(word(1f)))
+    assertEquals(400f to null, laidOut(animated, drawn(ref(300), height)))
   }
 
   @Test
