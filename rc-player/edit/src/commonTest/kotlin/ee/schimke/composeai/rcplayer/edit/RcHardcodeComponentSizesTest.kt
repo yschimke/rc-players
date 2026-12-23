@@ -2,6 +2,7 @@ package ee.schimke.composeai.rcplayer.edit
 
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
+import ee.schimke.composeai.rcplayer.protocol.RcDataMapEntry
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
@@ -9,6 +10,10 @@ import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
+import ee.schimke.composeai.rcplayer.protocol.RcHostNamedAction
+import ee.schimke.composeai.rcplayer.protocol.RcHostNamedActionValue
+import ee.schimke.composeai.rcplayer.protocol.RcIdList
+import ee.schimke.composeai.rcplayer.protocol.RcIdMap
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcMatrixConstant
@@ -20,6 +25,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextMeasure
+import ee.schimke.composeai.rcplayer.protocol.RcValueFloatExpressionChangeAction
 import ee.schimke.composeai.rcplayer.protocol.RcVisibilityModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthInModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
@@ -92,6 +98,21 @@ class RcHardcodeComponentSizesTest {
     val paint = RcPaintData(listOf(1, width.bits)) // its text size
     assertEquals(null to null, laidOut(paint, drawn(width, height)))
     assertEquals(400f to null, laidOut(paint, RcTextMeasure(300, 301, 0), drawn(width, height)))
+  }
+
+  @Test
+  fun aSizeReadByItsIdAloneIsFixed() {
+    val readers =
+      listOf(
+        RcIdMap(300, listOf(RcDataMapEntry("w", RcIdMap.TYPE_FLOAT, 101))),
+        RcIdList(300, listOf(101)),
+        RcNamedVariable(101, RcNamedVariable.FLOAT_TYPE, "USER:w"),
+        RcHostNamedAction(300, RcHostNamedActionValue.FloatValue(101)),
+        RcValueFloatExpressionChangeAction(300, 101),
+      )
+    for (reader in readers) {
+      assertEquals(400f to null, laidOut(reader, drawn(width, height)), "$reader")
+    }
   }
 
   @Test

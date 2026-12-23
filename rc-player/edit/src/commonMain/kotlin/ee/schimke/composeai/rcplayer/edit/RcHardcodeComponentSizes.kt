@@ -17,11 +17,15 @@ import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcGraphicsLayerModifier
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
+import ee.schimke.composeai.rcplayer.protocol.RcHostNamedAction
+import ee.schimke.composeai.rcplayer.protocol.RcIdList
+import ee.schimke.composeai.rcplayer.protocol.RcIdMap
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
 import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
 import ee.schimke.composeai.rcplayer.protocol.RcMacroForEach
 import ee.schimke.composeai.rcplayer.protocol.RcMultiClickModifier
+import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOffsetModifier
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
@@ -33,6 +37,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcTextInputLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextMeasure
+import ee.schimke.composeai.rcplayer.protocol.RcValueFloatExpressionChangeAction
 import ee.schimke.composeai.rcplayer.protocol.RcVisibilityModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.protocol.RcZIndexModifier
@@ -256,15 +261,23 @@ private fun RcDocument.onlyDrawnSizes(): Set<Int> {
 
 /**
  * The floats this operation reads, as far as a layout can depend on them. A float is read by a word
- * that names it, but a state layout's index, a visibility and an integer's operands name theirs by
- * the id alone, among other numbers, so all an integer expression or lookup mentions counts.
+ * that names it, except by the operations here, which name theirs by the id alone. An integer
+ * expression or lookup does so among other numbers, so all that it mentions counts.
  */
 private fun RcOperation.readValues(): Set<Int>? =
-  when {
-    this is RcStateLayout -> setOf(indexId)
-    this is RcVisibilityModifier -> setOf(visibilityId)
-    opcode in READS_BY_ID_OPCODES -> mentionedValues()?.minus(definedIds().orEmpty().toSet())
-    else -> namedFloats()
+  when (this) {
+    is RcStateLayout -> setOf(indexId)
+    is RcVisibilityModifier -> setOf(visibilityId)
+    // What a lookup finds in one of these is the value itself.
+    is RcIdMap -> entries.mapTo(mutableSetOf()) { it.id }
+    is RcIdList -> ids.toSet()
+    // The host reads these.
+    is RcNamedVariable -> setOf(id)
+    is RcHostNamedAction -> setOf(value.valueId)
+    is RcValueFloatExpressionChangeAction -> setOf(expressionId)
+    else ->
+      if (opcode in READS_BY_ID_OPCODES) mentionedValues()?.minus(definedIds().orEmpty().toSet())
+      else namedFloats()
   }
 
 private val READS_BY_ID_OPCODES: Set<Int> =
@@ -274,6 +287,7 @@ private val READS_BY_ID_OPCODES: Set<Int> =
     RcOpcodes.TEXT_LOOKUP,
     RcOpcodes.TEXT_LOOKUP_INT,
     RcOpcodes.DATA_MAP_LOOKUP,
+    RcOpcodes.VALUE_INTEGER_EXPRESSION_CHANGE_ACTION,
   )
 
 /** Whether this operation only draws, or only computes a value for what reads it. */
