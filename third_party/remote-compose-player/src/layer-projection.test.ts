@@ -50,3 +50,9 @@ assert.equal(draws({ ...flat, rotationX: Number.NaN }).image, null, 'no number, 
 // Taller than the camera is far: only what is in front of the camera, and a bounded image.
 const close = draws({ ...flat, rotationX: 60 }, 100, 5000);
 assert.ok(close.image!.canvas.height <= 15000 && close.list.every((d) => d.target.every(Number.isFinite)));
+
+// Moved far from where it was laid out, a layer is the same picture in another place.
+const still = draws({ ...flat, rotationX: 10 });
+const moved = draws({ ...flat, rotationX: 10, translationX: 250, translationY: -300.5 });
+assert.deepEqual(moved.list, still.list, 'all of a moved layer is drawn');
+near([moved.image!.left, moved.image!.top], [still.image!.left + 250, still.image!.top - 300.5], 'and moved');

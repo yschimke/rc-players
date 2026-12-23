@@ -143,7 +143,9 @@ var RC = (() => {
     ]);
   }
   function projectLayer(source, width, height, turn, createCanvas) {
-    const m = layerMatrix(turn);
+    const { translationX, translationY } = turn;
+    if (!Number.isFinite(translationX) || !Number.isFinite(translationY)) return null;
+    const m = layerMatrix({ ...turn, translationX: 0, translationY: 0 });
     if (!m.every(Number.isFinite)) return null;
     const points = outline(m, width, height);
     if (points.length < 3) return null;
@@ -167,7 +169,7 @@ var RC = (() => {
     } else {
       resample(ctx, source, width, height, m, left, top, right - left, bottom - top);
     }
-    return { canvas: ctx.canvas, left, top };
+    return { canvas: ctx.canvas, left: left + translationX, top: top + translationY };
   }
   function strip(at, length, scale2, move, tilt, depth) {
     const layerAt = (s) => (move - s * depth) / (s * tilt - scale2);

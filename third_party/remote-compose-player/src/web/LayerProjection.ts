@@ -79,7 +79,7 @@ function outline(m: number[], width: number, height: number): Array<[number, num
 
 /**
  * [source] ([width] × [height]) as [turn] shows it, or null when none of it is seen: turned edge on,
- * or behind the camera. No more is drawn than a layer's size beyond each edge.
+ * or behind the camera. No more is drawn than a layer's size beyond each edge, before it is moved.
  */
 export function projectLayer(
     source: any,
@@ -88,7 +88,10 @@ export function projectLayer(
     turn: LayerTurn,
     createCanvas: (w: number, h: number) => CanvasRenderingContext2D,
 ): ProjectedLayer | null {
-    const m = layerMatrix(turn);
+    const { translationX, translationY } = turn;
+    if (!Number.isFinite(translationX) || !Number.isFinite(translationY)) return null;
+    // Moved only once it is drawn: a layer moved far is still seen whole.
+    const m = layerMatrix({ ...turn, translationX: 0, translationY: 0 });
     if (!m.every(Number.isFinite)) return null;
     const points = outline(m, width, height);
     if (points.length < 3) return null;
@@ -114,7 +117,7 @@ export function projectLayer(
     } else {
         resample(ctx, source, width, height, m, left, top, right - left, bottom - top);
     }
-    return { canvas: ctx.canvas, left, top };
+    return { canvas: ctx.canvas, left: left + translationX, top: top + translationY };
 }
 
 /** The part of a row (or column) of pixels at [at] that the layer covers, and what it shows there. */
