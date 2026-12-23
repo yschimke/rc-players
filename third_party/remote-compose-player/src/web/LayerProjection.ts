@@ -29,6 +29,8 @@ const CAMERA_PIXELS = 72;
 const MIN_CAMERA_DISTANCE = 0.01;
 /** How near the camera, as a part of its distance, a point may be and still be drawn. */
 const NEAREST = 0.05;
+/** The most pixels a layer is drawn from its pivot, each way. */
+const MAX_REACH = 4096;
 
 /**
  * Row-major homography from the layer's pixels to where they are seen: scaled about the pivot,
@@ -57,6 +59,16 @@ export function layerMatrix(turn: LayerTurn): number[] {
     ];
 }
 
+/**
+ * How far from its pivot a layer is drawn: twice as far as it reaches when turned flat, whichever way
+ * that is, so only what the camera enlarges more than that is cut off.
+ */
+function reach(width: number, height: number, turn: LayerTurn): number {
+    const across = Math.max(Math.abs(turn.pivotX), Math.abs(width - turn.pivotX)) * Math.abs(turn.scaleX);
+    const down = Math.max(Math.abs(turn.pivotY), Math.abs(height - turn.pivotY)) * Math.abs(turn.scaleY);
+    return Math.min(2 * Math.hypot(across, down), MAX_REACH);
+}
+
 /** The layer's outline as seen, cut off where it would reach the camera. */
 function outline(m: number[], width: number, height: number): Array<[number, number]> {
     const corners: Array<[number, number]> = [[0, 0], [width, 0], [width, height], [0, height]];
@@ -79,7 +91,7 @@ function outline(m: number[], width: number, height: number): Array<[number, num
 
 /**
  * [source] ([width] × [height]) as [turn] shows it, or null when none of it is seen: turned edge on,
- * or behind the camera. No more is drawn than a layer's size beyond each edge, before it is moved.
+ * or behind the camera. Near the camera it can be seen huge: no more is drawn than [reach] each way.
  */
 export function projectLayer(
     source: any,
@@ -97,10 +109,11 @@ export function projectLayer(
     if (points.length < 3) return null;
     const xs = points.map((p) => p[0]);
     const ys = points.map((p) => p[1]);
-    const left = Math.floor(Math.max(Math.min(...xs), -width));
-    const top = Math.floor(Math.max(Math.min(...ys), -height));
-    const right = Math.ceil(Math.min(Math.max(...xs), 2 * width));
-    const bottom = Math.ceil(Math.min(Math.max(...ys), 2 * height));
+    const limit = reach(width, height, turn);
+    const left = Math.floor(Math.max(Math.min(...xs), turn.pivotX - limit));
+    const top = Math.floor(Math.max(Math.min(...ys), turn.pivotY - limit));
+    const right = Math.ceil(Math.min(Math.max(...xs), turn.pivotX + limit));
+    const bottom = Math.ceil(Math.min(Math.max(...ys), turn.pivotY + limit));
     // Seen edge on, it is a line.
     const area = points.reduce((sum, p, i) => {
         const q = points[(i + 1) % points.length];

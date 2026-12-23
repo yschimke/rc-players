@@ -56,3 +56,17 @@ const still = draws({ ...flat, rotationX: 10 });
 const moved = draws({ ...flat, rotationX: 10, translationX: 250, translationY: -300.5 });
 assert.deepEqual(moved.list, still.list, 'all of a moved layer is drawn');
 near([moved.image!.left, moved.image!.top], [still.image!.left + 250, still.image!.top - 300.5], 'and moved');
+
+// Turned in its own plane too, a wide layer stands tall: none of it is cut off.
+let pixels = [0, 0];
+const upended: LayerTurn = { ...flat, pivotX: 100, pivotY: 10, rotationZ: 90, rotationX: 10 };
+const tall = projectLayer(
+    { getContext: () => ({ getImageData: () => ({ data: new Uint8ClampedArray(200 * 20 * 4) }) }) }, 200, 20, upended,
+    ((cw: number, ch: number) => ({
+        canvas: { width: cw, height: ch },
+        createImageData: (iw: number, ih: number) => ({ data: new Uint8ClampedArray(iw * ih * 4) }),
+        putImageData: () => { pixels = [cw, ch]; },
+    })) as any,
+)!;
+const ends = [seen(upended, 0, 10)[1], seen(upended, 200, 10)[1]];
+assert.ok(tall.top <= Math.min(...ends) && tall.top + pixels[1] >= Math.max(...ends), `${tall.top} + ${pixels} for ${ends}`);

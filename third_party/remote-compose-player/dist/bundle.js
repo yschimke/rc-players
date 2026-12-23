@@ -97,6 +97,7 @@ var RC = (() => {
   var CAMERA_PIXELS = 72;
   var MIN_CAMERA_DISTANCE = 0.01;
   var NEAREST = 0.05;
+  var MAX_REACH = 4096;
   function layerMatrix(turn) {
     const radians = (degrees) => degrees * Math.PI / 180;
     const [x, y, z] = [radians(turn.rotationX), radians(turn.rotationY), radians(turn.rotationZ)];
@@ -123,6 +124,11 @@ var RC = (() => {
       b[2],
       w
     ];
+  }
+  function reach(width, height, turn) {
+    const across = Math.max(Math.abs(turn.pivotX), Math.abs(width - turn.pivotX)) * Math.abs(turn.scaleX);
+    const down = Math.max(Math.abs(turn.pivotY), Math.abs(height - turn.pivotY)) * Math.abs(turn.scaleY);
+    return Math.min(2 * Math.hypot(across, down), MAX_REACH);
   }
   function outline(m, width, height) {
     const corners = [[0, 0], [width, 0], [width, height], [0, height]];
@@ -151,10 +157,11 @@ var RC = (() => {
     if (points.length < 3) return null;
     const xs = points.map((p) => p[0]);
     const ys = points.map((p) => p[1]);
-    const left = Math.floor(Math.max(Math.min(...xs), -width));
-    const top = Math.floor(Math.max(Math.min(...ys), -height));
-    const right = Math.ceil(Math.min(Math.max(...xs), 2 * width));
-    const bottom = Math.ceil(Math.min(Math.max(...ys), 2 * height));
+    const limit = reach(width, height, turn);
+    const left = Math.floor(Math.max(Math.min(...xs), turn.pivotX - limit));
+    const top = Math.floor(Math.max(Math.min(...ys), turn.pivotY - limit));
+    const right = Math.ceil(Math.min(Math.max(...xs), turn.pivotX + limit));
+    const bottom = Math.ceil(Math.min(Math.max(...ys), turn.pivotY + limit));
     const area = points.reduce((sum, p, i) => {
       const q = points[(i + 1) % points.length];
       return sum + p[0] * q[1] - q[0] * p[1];
