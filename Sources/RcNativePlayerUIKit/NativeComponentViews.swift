@@ -1130,8 +1130,9 @@
 
     /// Declines a click a component inside this one takes: the innermost handler consumes it, as in
     /// the reference players. Recognizers on a view and its ancestors otherwise all see the touch,
-    /// and `shouldRecognizeSimultaneouslyWith` lets them all fire. Raw touch handlers still see
-    /// every touch.
+    /// and `shouldRecognizeSimultaneouslyWith` lets them all fire. A disabled component takes no
+    /// click (`NativeSwiftDocumentSession.gesture`), so it leaves this one's alone. Raw touch
+    /// handlers still see every touch.
     func gestureRecognizer(
       _ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch
     ) -> Bool {
@@ -1139,7 +1140,7 @@
       var view = touch.view
       while let current = view, current !== self {
         if let component = current as? NativeComponentView,
-          component.node.gestureTypes.contains(kind)
+          component.node.semanticClickActionTypes.contains(kind)
         {
           return false
         }
