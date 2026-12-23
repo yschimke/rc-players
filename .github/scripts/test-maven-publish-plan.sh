@@ -223,6 +223,20 @@ check "other code beside the artifact ids publishes everything" "${all}" \
 check "a moved project directory publishes everything" "${all}" \
   sh -c 'git mv other moved && sed -i "s/file(\"other\")/file(\"moved\")/" settings.gradle.kts'
 
+# `:plain` uses its default directory; giving it one that already existed redirects its inputs.
+redirect() {
+  mkdir -p plain elsewhere
+  echo 'include(":plain")' >>settings.gradle.kts
+  echo '// plain' | tee plain/build.gradle.kts >elsewhere/build.gradle.kts
+  git add -A && git -c user.name=f -c user.email=f@example.invalid commit -q -m plain && git tag -f v1.0.1 >/dev/null
+  echo 'project(":plain").projectDir = file("elsewhere")' >>settings.gradle.kts
+}
+sed 's/1\.0\.0/1.0.1/g' "${fixture}/manifest.json" >"${fixture}/manifest-1.0.1.json"
+mv "${fixture}/manifest.json" "${fixture}/manifest-1.0.0.json"
+cp "${fixture}/manifest-1.0.1.json" "${fixture}/manifest.json"
+check "a directory given to an existing project publishes everything" "${all}" redirect
+cp "${fixture}/manifest-1.0.0.json" "${fixture}/manifest.json"
+
 # A test-only change publishes nothing: no artifact carries a test source set. Covers the JVM
 # `src/test` and the KMP `…Test` source sets, in published and unpublished projects alike.
 check "a test-source-only change publishes nothing" "" \
