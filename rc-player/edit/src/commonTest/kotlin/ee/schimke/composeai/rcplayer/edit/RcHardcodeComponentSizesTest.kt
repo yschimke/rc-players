@@ -11,6 +11,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
+import ee.schimke.composeai.rcplayer.protocol.RcMatrixConstant
+import ee.schimke.composeai.rcplayer.protocol.RcMatrixVectorMath
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
@@ -92,6 +94,10 @@ class RcHardcodeComponentSizesTest {
     assertEquals(400f to 200f, laidOut(index, *hidden), "nothing reads the height")
     val spacing = RcPaddingModifier(word(0f), height, word(0f), word(0f))
     assertEquals(null to 200f, laidOut(drawn(width, height), spacing))
+    val matrix = RcMatrixConstant(400, 0, listOf(width, word(0f), word(0f), word(1f)))
+    val product = RcMatrixVectorMath(0, listOf(300), 400, listOf(word(1f), word(0f)))
+    val padded = RcPaddingModifier(ref(300), word(0f), word(0f), word(0f))
+    assertEquals(400f to null, laidOut(drawn(width, height), matrix, product, padded))
     // From zero to its size on the first frames, if the player measured it.
     val animated = RcFloatExpression(300, listOf(width), listOf(word(1f)))
     assertEquals(400f to null, laidOut(animated, drawn(ref(300), height)))

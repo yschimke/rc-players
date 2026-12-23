@@ -87,9 +87,9 @@ public fun RcDocument.hardcodeComponentSizes(widthPx: Float, heightPx: Float): R
  * decided once, here: a player may draw a state layout, or a branch picked from a size that is zero
  * until it is measured, blank.
  *
- * Drawing is a canvas's draw, clip, transform and paint operations, and the float expressions,
- * paths and matrices made for them. A size read by anything else (a modifier, a state layout's
- * index, a visibility, a text, an integer or animated expression, a condition) is fixed as
+ * Drawing is a canvas's draw, clip, transform and paint operations, and the float expressions and
+ * paths made for them. A size read by anything else (a modifier, a state layout's index, a
+ * visibility, a text, an integer or animated expression, a condition, a matrix) is fixed as
  * [hardcodeComponentSizes] fixes it.
  */
 public fun RcDocument.hardcodeLayoutSizes(widthPx: Float, heightPx: Float): RcDocument =
@@ -274,6 +274,7 @@ private val READS_BY_ID_OPCODES: Set<Int> =
 private fun RcOperation.isDrawing(): Boolean =
   if (this is RcFloatExpression) animation == null else opcode in DRAWING_OPCODES
 
+// Not a matrix: matrix math reads one by its plain id, and what it computes may lay out.
 private val DRAWING_OPCODES: Set<Int> =
   setOf(
     RcOpcodes.PAINT_VALUES,
@@ -307,7 +308,6 @@ private val DRAWING_OPCODES: Set<Int> =
     RcOpcodes.PATH_CREATE,
     RcOpcodes.PATH_ADD,
     RcOpcodes.PATH_COMBINE,
-    RcOpcodes.MATRIX_CONSTANT,
   )
 
 private class Measured(
