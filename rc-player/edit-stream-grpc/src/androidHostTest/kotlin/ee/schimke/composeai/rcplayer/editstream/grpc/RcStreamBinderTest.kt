@@ -86,6 +86,7 @@ class RcStreamBinderTest {
               creator.publish(screen(3, "10:$minute"))
             }
             while (player.current?.bytes?.contentEquals(screen(3, "10:44")) != true) delay(5)
+            creator.awaitAcknowledged(screen(3, "10:44"))
             creator.close()
             playing.join()
           }
