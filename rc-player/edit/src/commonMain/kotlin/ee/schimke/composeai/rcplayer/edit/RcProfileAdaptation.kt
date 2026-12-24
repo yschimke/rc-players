@@ -301,7 +301,7 @@ public data class RcDisplay(
 public fun RcDocument.needsDisplay(target: RcTargetProfile): Boolean {
   // Check the same expanded operations that adaptTo bakes for the display.
   val expanded = inlineStructuralOperations(target)
-  if (expanded.spacingReadsDisplay(target)) return true
+  if (expanded.literalsReadDisplay(target)) return true
   val operations = expanded.operations
   val readsDensity = operations.any { operation ->
     operation is RcFloatExpression &&
@@ -370,22 +370,26 @@ internal val RcTargetProfile.isLauncherWidget: Boolean
   get() = apiLevel <= 6 || profiles and RcProfiles.WIDGETS != 0
 
 /**
- * Whether a layout's spacing in this document, on a player that reads spacing only as a literal,
+ * Whether a field [adaptTo] makes a literal for [target], a layout's spacing or a fill fraction,
  * comes out differently on different displays: a variable no display-free reading fixes, which one
  * display's density does.
  */
-private fun RcDocument.spacingReadsDisplay(target: RcTargetProfile): Boolean {
-  if (!target.readsLiteralLayoutSpacingOnly) return false
-  if (operations.none { it.layoutSpacing?.isNaNEncoded == true }) return false
+private fun RcDocument.literalsReadDisplay(target: RcTargetProfile): Boolean {
+  fun RcOperation.variables(): List<Int> =
+    listOfNotNull(
+        layoutSpacing.takeIf { target.readsLiteralLayoutSpacingOnly },
+        fillFraction.takeIf { target.readsLiteralFillFractionsOnly },
+      )
+      .filter { it.isNaNEncoded }
+      .mapNotNull { it.referencedId }
+  if (operations.none { it.variables().isNotEmpty() }) return false
   val fixed = RcValueAnalysis(operations)
   val display = RcDisplay.DEFAULT
-  val baked =
-    RcValueAnalysis(
-      hardcodeDensity(display.density, display.fontScale).operations,
-    )
+  val baked = RcValueAnalysis(hardcodeDensity(display.density, display.fontScale).operations)
   return operations.withIndex().any { (index, operation) ->
-    val id = operation.layoutSpacing?.takeIf { it.isNaNEncoded }?.referencedId
-    id != null && fixed.float(id, at = index) == null && baked.float(id, at = index) != null
+    operation.variables().any { id ->
+      fixed.float(id, at = index) == null && baked.float(id, at = index) != null
+    }
   }
 }
 

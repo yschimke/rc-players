@@ -29,6 +29,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
 import ee.schimke.composeai.rcplayer.protocol.RcRemark
 import ee.schimke.composeai.rcplayer.protocol.RcSkip
+import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyleProperty
@@ -520,6 +521,22 @@ class RcTargetProfileTest {
       )
     }
     assertEquals(constant, constant.adaptTo(RcTargetProfiles.ANDROIDX).document)
+  }
+
+  /** A fraction worked out from the display is right on one display only. */
+  @Test
+  fun aFillFractionFromTheDisplayNeedsTheDisplay() {
+    val share = RcFloatWord(0x7f800000 or 61)
+    fun document(definition: RcOperation) =
+      androidxDocument(definition, RcWidthModifier(RcDimensionType.FILL, share))
+    val constant = document(RcFloatConstant(61, RcFloatWord.literal(0.25f)))
+    for (variable in listOf(RcSystemVariables.DENSITY, RcSystemVariables.FONT_SIZE)) {
+      val scaled =
+        document(RcFloatExpression(61, listOf(RcFloatWord(0x7f800000 or variable)), null))
+      assertTrue(scaled.needsDisplay(RcTargetProfiles.WIDGETS_V7))
+      assertFalse(scaled.needsDisplay(RcTargetProfiles.ANDROIDX))
+    }
+    assertFalse(constant.needsDisplay(RcTargetProfiles.WIDGETS_V7))
   }
 
   @Test
