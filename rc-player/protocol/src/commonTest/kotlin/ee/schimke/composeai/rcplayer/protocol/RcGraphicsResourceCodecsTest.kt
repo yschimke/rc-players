@@ -1,13 +1,12 @@
 package ee.schimke.composeai.rcplayer.protocol
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-class RcGraphicsResourceCodecsTest {
-  @Test
-  fun shaderAndDrawTargetRoundTripWithAndroidxWireLayout() {
+val RcGraphicsResourceCodecsTest by testSuite {
+  test("shaderAndDrawTargetRoundTripWithAndroidxWireLayout") {
     val shader =
       RcShaderData(
         shaderId = 42,
@@ -31,8 +30,7 @@ class RcGraphicsResourceCodecsTest {
     assertContentEquals(encoded, RcDocumentCodec.encode(decoded))
   }
 
-  @Test
-  fun operationPayloadsMatchTheCurrentAndroidxContract() {
+  test("operationPayloadsMatchTheCurrentAndroidxContract") {
     val shader = RcWireWriter()
     RcDocumentCodec.encodeOperation(
       shader,
@@ -59,8 +57,7 @@ class RcGraphicsResourceCodecsTest {
     assertContentEquals(hex("be 00000003 00000001 ff112233"), target.toByteArray())
   }
 
-  @Test
-  fun rejectsOversizedUniformVectorsBeforeReadingTheirPayload() {
+  test("rejectsOversizedUniformVectorsBeforeReadingTheirPayload") {
     val header =
       RcDocumentCodec.encode(RcDocument(RcHeader(RcVersion(1, 0, 0), modern = false), emptyList()))
     val malformed = header + hex("2d 00000001 00000002 00000001 " + "00000001 78 00000401")
@@ -70,8 +67,7 @@ class RcGraphicsResourceCodecsTest {
     assertEquals("floatUniforms[0].values.length", failure.fieldName)
   }
 
-  @Test
-  fun rejectsReservedPackedSizeBits() {
+  test("rejectsReservedPackedSizeBits") {
     val header =
       RcDocumentCodec.encode(RcDocument(RcHeader(RcVersion(1, 0, 0), modern = false), emptyList()))
     val failure =
@@ -88,8 +84,7 @@ class RcGraphicsResourceCodecsTest {
    * active component) or the component id big-endian; `drawComponentToBitmap(componentId,
    * bitmapId)` writes a `DrawToBitmap` whose colour word is the component id.
    */
-  @Test
-  fun componentOffscreenBuffersRoundTripWithAndroidxWireLayout() {
+  test("componentOffscreenBuffersRoundTripWithAndroidxWireLayout") {
     val active =
       RcBitmapData(
         820,
@@ -126,7 +121,7 @@ class RcGraphicsResourceCodecsTest {
     RcDocumentCodec.encodeOperation(target, capture)
     assertContentEquals(hex("be 00000335 00000002 0000000f"), target.toByteArray())
   }
-
-  private fun hex(value: String): ByteArray =
-    value.filterNot(Char::isWhitespace).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }
+
+private fun hex(value: String): ByteArray =
+  value.filterNot(Char::isWhitespace).chunked(2).map { it.toInt(16).toByte() }.toByteArray()

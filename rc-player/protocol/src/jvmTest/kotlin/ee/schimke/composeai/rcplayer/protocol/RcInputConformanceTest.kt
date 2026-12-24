@@ -1,16 +1,20 @@
 package ee.schimke.composeai.rcplayer.protocol
 
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.*
 
-class RcInputConformanceTest {
-  @Test
-  fun sharedContractValidationVectors() {
-    val fixture = requireNotNull(javaClass.getResourceAsStream("/input-controls-v1.tsv"))
-    fixture
-      .bufferedReader()
-      .readLines()
-      .filter { !it.startsWith("#") && it.isNotEmpty() }
-      .forEach { line ->
+val RcInputConformanceTest by testSuite {
+  // One reported test per row of the fixture the native Swift core reads too.
+  testSuite("sharedContractValidationVectors") {
+    val rows =
+      requireNotNull(javaClass.getResourceAsStream("/input-controls-v1.tsv"))
+        .bufferedReader()
+        .use { it.readLines() }
+        .filter { !it.startsWith("#") && it.isNotEmpty() }
+    // An empty fixture would otherwise register no tests and pass.
+    require(rows.isNotEmpty()) { "input-controls-v1.tsv has no rows" }
+    rows.forEach { line ->
+      test(line) {
         val f = line.split('|')
         assertEquals(
           f[6].toBoolean(),
@@ -22,13 +26,12 @@ class RcInputConformanceTest {
             f[4].takeIf { it.isNotEmpty() }?.toDouble(),
             f[5].takeIf { it.isNotEmpty() }?.toDouble(),
           ),
-          line,
         )
       }
+    }
   }
 
-  @Test
-  fun typedFactoriesAndEmbeddedFragmentsUseTheSameContract() {
+  test("typedFactoriesAndEmbeddedFragmentsUseTheSameContract") {
     val fields =
       listOf(
         RcInputs.text("message", "Message"),

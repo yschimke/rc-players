@@ -1,14 +1,13 @@
 package ee.schimke.composeai.rcplayer.protocol
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class RcPropertyBundleCodecTest {
-  @Test
-  fun propertyBundleModifierAndLookupRoundTrip() {
+val RcPropertyBundleCodecTest by testSuite {
+  test("propertyBundleModifierAndLookupRoundTrip") {
     val modifier =
       RcPropertyBundleModifier(
         bundleId = 7,
@@ -54,8 +53,7 @@ class RcPropertyBundleCodecTest {
     assertEquals(document, decoded)
   }
 
-  @Test
-  fun propertyBundleRejectsUnsupportedVersionAndExcessEntries() {
+  test("propertyBundleRejectsUnsupportedVersionAndExcessEntries") {
     val headerBytes =
       RcDocumentCodec.encode(
         RcDocument(
@@ -102,8 +100,7 @@ class RcPropertyBundleCodecTest {
     }
   }
 
-  @Test
-  fun opcodesRegisteredInExperimentalProfileOnly() {
+  test("opcodesRegisteredInExperimentalProfileOnly") {
     assertTrue(
       RcOpcodes.MODIFIER_PROPERTY_BUNDLE in
         RcOperationProfiles.ANDROIDX_EMBEDDED_EXPERIMENTAL_ALPHA18.opcodes,

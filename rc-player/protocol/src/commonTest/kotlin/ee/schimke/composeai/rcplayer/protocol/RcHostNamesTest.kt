@@ -1,12 +1,11 @@
 package ee.schimke.composeai.rcplayer.protocol
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 
 /** How a host name resolves: `RcPlayerState.namedVariable` and the Apple controller both use it. */
-class RcHostNamesTest {
-  @Test
-  fun aNamespacedNameIsTakenAsWrittenEvenWhenItsUserFormIsDeclared() {
+val RcHostNamesTest by testSuite {
+  test("aNamespacedNameIsTakenAsWrittenEvenWhenItsUserFormIsDeclared") {
     val declared = setOf(RcHostNames.userName(SYSTEM_SCALE))
 
     assertEquals(
@@ -15,8 +14,7 @@ class RcHostNamesTest {
     )
   }
 
-  @Test
-  fun aBareNameResolvesToItsUserDeclarationFirst() {
+  test("aBareNameResolvesToItsUserDeclarationFirst") {
     val declared = setOf(COUNT, RcHostNames.userName(COUNT))
 
     assertEquals(
@@ -25,8 +23,7 @@ class RcHostNamesTest {
     )
   }
 
-  @Test
-  fun aBareNameWithoutAUserDeclarationStaysBare() {
+  test("aBareNameWithoutAUserDeclarationStaysBare") {
     assertEquals(
       expected = COUNT,
       actual = RcHostNames.resolve(name = COUNT, declaredNames = setOf(COUNT)),
@@ -37,17 +34,14 @@ class RcHostNamesTest {
     )
   }
 
-  @Test
-  fun qualifiedPutsOnlyABareNameInTheUserNamespace() {
+  test("qualifiedPutsOnlyABareNameInTheUserNamespace") {
     assertEquals(expected = USER_COUNT, actual = RcHostNames.qualified(COUNT))
     assertEquals(expected = SYSTEM_SCALE, actual = RcHostNames.qualified(SYSTEM_SCALE))
   }
-
-  private companion object {
-    const val COUNT = "count"
-
-    /** As a document declares it: the user namespace, `:`, the name. */
-    const val USER_COUNT = "USER:count"
-    const val SYSTEM_SCALE = "SYSTEM:scale"
-  }
 }
+
+private const val COUNT = "count"
+
+/** As a document declares it: the user namespace, `:`, the name. */
+private const val USER_COUNT = "USER:count"
+private const val SYSTEM_SCALE = "SYSTEM:scale"

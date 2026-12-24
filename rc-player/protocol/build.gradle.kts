@@ -5,6 +5,7 @@ plugins {
   id("com.android.kotlin.multiplatform.library")
   id("composeai.maven-publishing")
   alias(libs.plugins.androidx.baselineprofile)
+  alias(libs.plugins.testBalloon)
 }
 
 abstract class GenerateRcOperationManifest : org.gradle.api.DefaultTask() {
@@ -166,7 +167,13 @@ kotlin {
     getByName("jvmTest")
       .resources
       .srcDir(rootProject.layout.projectDirectory.dir("Tests/RcNativePlayerCoreTests/Fixtures"))
-    commonTest.dependencies { implementation(kotlin("test")) }
+    // TestBalloon runs the tests on every target; `kotlin("test")` is only for its assertions.
+    commonTest.dependencies {
+      implementation(libs.testBalloon.core)
+      implementation(kotlin("test"))
+    }
+    // The runner TestBalloon uses for Android host tests.
+    getByName("androidHostTest").dependencies { implementation(libs.junit) }
   }
 }
 

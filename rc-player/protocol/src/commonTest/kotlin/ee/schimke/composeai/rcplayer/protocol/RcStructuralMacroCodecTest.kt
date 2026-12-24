@@ -1,15 +1,12 @@
 package ee.schimke.composeai.rcplayer.protocol
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-class RcStructuralMacroCodecTest {
-  private val header = RcHeader(RcVersion(0, 1, 0))
-
-  @Test
-  fun componentAndReferencedOperationHeadersRoundTrip() {
+val RcStructuralMacroCodecTest by testSuite {
+  test("componentAndReferencedOperationHeadersRoundTrip") {
     val operations =
       listOf<RcOperation>(
         RcComponentStart(2, 41, RcFloatWord.literal(120f), RcFloatWord.literal(80f)),
@@ -24,8 +21,7 @@ class RcStructuralMacroCodecTest {
     assertEquals(document, RcDocumentCodec.decode(RcDocumentCodec.encode(document)))
   }
 
-  @Test
-  fun macroFamilyRoundTripsAndRejectsBadDefinitionLengths() {
+  test("macroFamilyRoundTripsAndRejectsBadDefinitionLengths") {
     val body = byteArrayOf(RcOpcodes.THEME.toByte(), 0, 0, 0, RcTheme.LIGHT.toByte())
     val operation = RcMacroDefine(9, listOf(21, 22), body)
     val output = RcWireWriter()
@@ -66,8 +62,7 @@ class RcStructuralMacroCodecTest {
     }
   }
 
-  @Test
-  fun skipConditionallyAdvancesAndIsNotRetained() {
+  test("skipConditionallyAdvancesAndIsNotRetained") {
     val tail =
       RcWireWriter()
         .apply { RcDocumentCodec.encodeOperation(this, RcTheme(RcTheme.LIGHT)) }
@@ -104,8 +99,7 @@ class RcStructuralMacroCodecTest {
     assertFailsWith<RcWireException> { RcDocumentCodec.decodeOperations(invalid) }
   }
 
-  @Test
-  fun allSkipConditionKindsUseReaderSystemInfo() {
+  test("allSkipConditionKindsUseReaderSystemInfo") {
     fun decode(
       condition: Int,
       value: Int,
@@ -143,3 +137,5 @@ class RcStructuralMacroCodecTest {
     )
   }
 }
+
+private val header = RcHeader(RcVersion(0, 1, 0))
