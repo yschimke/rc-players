@@ -216,8 +216,7 @@ struct FloatParity: Sendable, CustomTestStringConvertible {
   /// The operation on literals in the expression, which AndroidX does not store; a unary one
   /// reads `lhs`.
   var expression: RemoteFloat {
-    let left = RemoteFloat.Node.constant(BitExactFloat(lhs))
-    let right = RemoteFloat.Node.constant(BitExactFloat(rhs))
+    let (left, right) = (RemoteFloat.Node.constant(lhs), RemoteFloat.Node.constant(rhs))
     return switch operation {
     case .absolute, .sign: RemoteFloat(node: .unary(operation, left))
     default: RemoteFloat(node: .binary(operation, left, right))

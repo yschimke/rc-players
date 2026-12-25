@@ -152,8 +152,6 @@ extension RemoteWriter {
         integerDigits: integerDigits, decimals: decimals, zeroPadded: zeroPadded)
       return [.float(number)]
     case .string(.concatenation(let lhs, let rhs)): return [.string(lhs), .string(rhs)]
-    case .string(.select(let condition, let ifTrue, let ifFalse)):
-      return [.string(ifFalse), .string(ifTrue), .integer(condition)]
     case .integer, .float, .string: return []
     }
   }
@@ -183,7 +181,7 @@ extension RemoteWriter {
         return .integer(nil)
       }
       return .integer(operation.valueAtLoad(left, right))
-    case .float(.constant(let literal)): return .float(try Self.finite(literal.number))
+    case .float(.constant(let number)): return .float(try Self.finite(number))
     case .float(.variable(let name, let number)):
       return .float(Self.stored(try floatDefault(name, number)))
     case .float(.state(let slot)):
@@ -198,14 +196,11 @@ extension RemoteWriter {
     case .float(.binary(let operation, _, _)):
       guard let left = operands[0].float, let right = operands[1].float else { return .float(nil) }
       return .float(operation.valueAtLoad(left, right))
-    case .string(.constant(let text)): return .string(text.text)
+    case .string(.constant(let text)): return .string(text)
     case .string(.variable(let name, let text)): return .string(try textDefault(name, text))
     case .string(.state(let slot)):
       _ = try stateID(slot)
       return .string(slot.initial.string)
-    case .string(.select):
-      guard let condition = operands[2].integer else { return .string(nil) }
-      return condition != 0 ? operands[1] : operands[0]
     case .string(.number(_, let integerDigits, let decimals, let zeroPadded)):
       let format = try RemoteNumberFormat(
         integerDigits: integerDigits, decimals: decimals, zeroPadded: zeroPadded)

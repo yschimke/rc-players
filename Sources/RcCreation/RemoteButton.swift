@@ -47,7 +47,7 @@ public struct RemoteButton<Label: RemoteView>: RemoteView {
         .accessibilityElement(children: .combine)
         .accessibilityRole(.button)
       if environment.isEnabled {
-        RemoteModifiedContent(content: styled, modifier: .tap(button.actions, isButton: true))
+        styled.onTapGesture(button.actions)
       } else {
         styled
       }
