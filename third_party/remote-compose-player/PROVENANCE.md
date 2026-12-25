@@ -365,6 +365,9 @@ player.repaint();
   with `settle.ts` and `theme.ts` split out of `main.ts` and `writeNamed` out of `HostApi.ts`).
   Guarded by `scripts/prepared-card/prepared-card.browser.test.mjs`.
 
+- **Animated float expressions take their target when animation is off** (`FloatExpression.apply`):
+  cards drawn from one prepared document showed values on the way from the card before. Guarded by
+  `src/measured-size.test.ts`.
 - **A GIF's decoder is waited for** (`src/web/CanvasPaintContext.ts`, `loadBitmap`) with its still:
   nothing repainted when it was ready after the first frame. Guarded by `scripts/prepared-card`.
 - **Text ignores the page's direction** (`src/web/CanvasPaintContext.ts`, `setFont` and

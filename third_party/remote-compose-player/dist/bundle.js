@@ -9872,7 +9872,11 @@ void main() {
       if (Number.isNaN(this.mLastChange)) {
         this.mLastChange = t;
       }
-      if (this.mFloatAnimation) {
+      if (!context.isAnimationEnabled() && (this.mFloatAnimation || this.mSpring)) {
+        const target = this.evaluate(context);
+        this.mLastCalculatedValue = this.mLastAnimatedValue = target;
+        context.loadFloat(this.mId, target);
+      } else if (this.mFloatAnimation) {
         if (Number.isNaN(this.mLastCalculatedValue)) {
           this.mLastCalculatedValue = this.evaluate(context);
           this.mFloatAnimation.setTargetValue(this.mLastCalculatedValue);

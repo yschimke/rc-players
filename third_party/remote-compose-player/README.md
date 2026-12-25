@@ -85,7 +85,8 @@ prepared.destroy();
 ```
 
 A card gets a `RcdPlayer` of its own (`card.player`) when it is pressed, when its document moves and
-the card is on screen, or when the document holds an embed, an input, a sound or a GIF. Cards should set the
+the card is on screen, or when the document holds an embed, an input, a sound or a GIF. Until then a
+value that animates to its place is drawn there at once. Cards should set the
 same names: each other set of names is another parsed document, and four are kept. On a player,
 `player.setBitmaps(bitmaps)` supplies the same pictures.
 
