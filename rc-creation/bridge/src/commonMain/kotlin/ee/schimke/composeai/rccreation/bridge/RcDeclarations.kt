@@ -2,9 +2,8 @@ package ee.schimke.composeai.rccreation.bridge
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.Snapshot
 
 /**
  * What remote content declares through an [RcHostBridge], by name, for exactly as long as the
@@ -20,12 +19,20 @@ import androidx.compose.runtime.setValue
  */
 @ExperimentalRcCreationApi
 public class RcDeclarations<T : Any>(private val gate: RcDeclarationGate = RcDeclarationGate()) {
-  // Only the composition's thread uses this; readers see [current].
+  // Only the composition's thread uses these two; readers see [current].
   private val byName = HashMap<String, List<T>>()
+  private val changed = LinkedHashSet<String>()
 
-  /** The latest declaration of each name, as of the last change the gate let through. */
-  public var current: Map<String, T> by mutableStateOf(emptyMap())
-    private set
+  // Changed name by name: content declares its names one at a time as it enters, and a copy of the
+  // whole map for each made that quadratic.
+  private val published = mutableStateMapOf<String, T>()
+
+  /**
+   * The latest declaration of each name, as of the last change the gate let through: a live view,
+   * snapshot state as a whole.
+   */
+  public val current: Map<String, T>
+    get() = published
 
   init {
     gate.add(this)
@@ -35,9 +42,9 @@ public class RcDeclarations<T : Any>(private val gate: RcDeclarationGate = RcDec
   @Composable
   public fun Declare(name: String, item: T) {
     DisposableEffect(this, name, item) {
-      change { byName[name] = byName[name].orEmpty() + item }
+      change(name) { byName[name] = byName[name].orEmpty() + item }
       onDispose {
-        change {
+        change(name) {
           val rest = byName[name].orEmpty() - item
           if (rest.isEmpty()) byName.remove(name) else byName[name] = rest
         }
@@ -45,14 +52,26 @@ public class RcDeclarations<T : Any>(private val gate: RcDeclarationGate = RcDec
     }
   }
 
-  private inline fun change(block: () -> Unit) {
+  private inline fun change(name: String, block: () -> Unit) {
     if (gate.frozen) return
     block()
+    changed += name
     if (!gate.held) publish()
   }
 
   internal fun publish() {
-    current = byName.mapValues { it.value.last() }
+    when (changed.size) {
+      0 -> return
+      1 -> publish(changed.first())
+      // Held changes land together: no reader sees some of them.
+      else -> Snapshot.withMutableSnapshot { changed.forEach { publish(it) } }
+    }
+    changed.clear()
+  }
+
+  private fun publish(name: String) {
+    val latest = byName[name]?.last()
+    if (latest == null) published.remove(name) else published[name] = latest
   }
 }
 

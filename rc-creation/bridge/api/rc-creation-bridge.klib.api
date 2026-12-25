@@ -44,7 +44,7 @@ final class <#A: kotlin/Any> ee.schimke.composeai.rccreation.bridge/RcComponentI
 final class <#A: kotlin/Any> ee.schimke.composeai.rccreation.bridge/RcDeclarations { // ee.schimke.composeai.rccreation.bridge/RcDeclarations|null[0]
     constructor <init>(ee.schimke.composeai.rccreation.bridge/RcDeclarationGate = ...) // ee.schimke.composeai.rccreation.bridge/RcDeclarations.<init>|<init>(ee.schimke.composeai.rccreation.bridge.RcDeclarationGate){}[0]
 
-    final var current // ee.schimke.composeai.rccreation.bridge/RcDeclarations.current|{}current[0]
+    final val current // ee.schimke.composeai.rccreation.bridge/RcDeclarations.current|{}current[0]
         final fun <get-current>(): kotlin.collections/Map<kotlin/String, #A> // ee.schimke.composeai.rccreation.bridge/RcDeclarations.current.<get-current>|<get-current>(){}[0]
 
     final fun Declare(kotlin/String, #A, androidx.compose.runtime/Composer?, kotlin/Int) // ee.schimke.composeai.rccreation.bridge/RcDeclarations.Declare|Declare(kotlin.String;1:0;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
