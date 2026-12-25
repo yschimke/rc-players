@@ -57,6 +57,49 @@ val RcInputComponentsTest by testSuite {
     }
   }
 
+  for (density in listOf(1f, 2.625f, 4f)) {
+    test("a message form is drawn whole at density $density") {
+      val size = Size(392f * density, 400f * density)
+      runSkikoComposeUiTest(size = size, density = Density(density)) {
+        val submissions = mutableListOf<String>()
+        setContent {
+          RcComposePlayer(
+            rcInputDocument(
+              listOf(
+                RcInputField("room", "Room", "Kitchen", listOf("Kitchen", "Living room")),
+                RcInputField(
+                  "message",
+                  "Message",
+                  "Dinner is ready\nCome down",
+                  multiline = true,
+                  submit = "send",
+                ),
+              ),
+            ),
+            customComponents =
+              rcInputComponents(
+                RcInputDrafts(),
+                editable = true,
+                onSubmit = { action, _ -> submissions += action },
+              ),
+          )
+        }
+        for (node in
+          listOf(
+            onNode(hasContentDescription("Room")),
+            onNode(hasSetTextAction()),
+            onNodeWithText("Send"),
+          )) {
+          val semantics = node.fetchSemanticsNode()
+          // boundsInRoot is what is left after clipping: shorter than size when cut off.
+          assertEquals(semantics.size.height.toFloat(), semantics.boundsInRoot.height, 1f)
+        }
+        onNodeWithText("Send").performClick()
+        runOnIdle { assertEquals(listOf("send"), submissions) }
+      }
+    }
+  }
+
   test("submit omits removed fields but retains remaining drafts") {
     runSkikoComposeUiTest(size = Size(360f, 360f), density = Density(1f)) {
       val drafts = RcInputDrafts()
