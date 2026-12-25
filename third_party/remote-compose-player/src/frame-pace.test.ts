@@ -20,8 +20,8 @@ function run(pace: FramePace, seconds: number, cost: (apart: number) => number, 
 }
 {
     const pace = new FramePace();
-    run(pace, 20, (apart) => 10 + 50 / apart);
-    assert.equal(pace.framesApart(), 4, 'a late page draws them as seldom as every fourth frame');
+    const { seen } = run(pace, 60, (apart) => 10 + 50 / apart);
+    assert(seen.get(4)! > 5 * (seen.get(3) ?? 0), 'a late page draws them as seldom as every fourth frame');
 }
 {
     const pace = new FramePace();
@@ -34,6 +34,13 @@ function run(pace: FramePace, seconds: number, cost: (apart: number) => number, 
     const { now } = run(pace, 20, (apart) => 10 + 50 / apart);
     run(pace, 30, () => 16.7, now);
     assert.equal(pace.framesApart(), 1, 'every frame again once the page keeps up');
+}
+{
+    const pace = new FramePace();
+    const { now } = run(pace, 20, (apart) => 33.3 + 50 / apart);
+    assert(pace.framesApart() > 1);
+    run(pace, 60, () => 33.3, now);
+    assert.equal(pace.framesApart(), 1, 'on a 30 Hz screen too');
 }
 {
     const pace = new FramePace();

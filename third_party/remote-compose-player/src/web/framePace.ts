@@ -2,13 +2,11 @@
 
 /** A page slower than this many milliseconds a frame is late. */
 const LATE = 22;
-/** A page this fast can try drawing its moving cards more often again. */
-const ON_TIME = 18;
 /** At most every fourth frame: slower no longer reads as movement. */
 const SLOWEST = 4;
 /** Frames averaged into one reading. */
 const READING = 20;
-/** Readings on time before a page tries drawing more often again, at first and at most. */
+/** Readings before a page tries drawing more often again, at first and at most. */
 const RECOVERY = 6;
 const LONGEST_RECOVERY = 96;
 /** A longer gap is a page that was hidden, not a slow one. */
@@ -24,10 +22,10 @@ export class FramePace {
     private total = 0;
     private frames = 0;
     private late = 0;
-    private onTime = 0;
+    private steady = 0;
     private recovery = RECOVERY;
-    /** The reading that led to the last slowing, until it is judged. */
-    private before: number | null = null;
+    /** The last change and the reading that led to it, until the next reading judges it. */
+    private change: { by: number; reading: number } | null = null;
     /** What a frame takes however few cards are drawn: a 30 Hz screen, or the page's other work. */
     private floor = 0;
 
@@ -48,30 +46,40 @@ export class FramePace {
     }
 
     private judge(reading: number): void {
-        const before = this.before;
-        this.before = null;
-        if (before !== null && reading > before * 0.95) {
+        const change = this.change;
+        this.change = null;
+        if (change && change.by > 0 && reading > change.reading * 0.95) {
+            // Drawing less often did not help.
             this.floor = reading;
-            this.pace(this.apart - 1);
+            this.pace(-1);
             return;
         }
+        if (change && change.by < 0) {
+            if (reading > LATE && reading > change.reading * 1.05) {
+                // Drawing more often cost frames. Each try waits longer, so a page that can't
+                // keep up doesn't go back and forth.
+                this.recovery = Math.min(this.recovery * 2, LONGEST_RECOVERY);
+                this.pace(1);
+                return;
+            }
+            this.recovery = RECOVERY;
+            this.floor = reading;
+        }
+        this.steady++;
         this.late = reading > Math.max(LATE, this.floor * 1.2) ? this.late + 1 : 0;
-        this.onTime = reading < ON_TIME ? this.onTime + 1 : 0;
-        if (this.onTime) this.floor = 0;
         // Late twice, so the second reading is all of a late page and fit to compare with.
         if (this.late >= 2 && this.apart < SLOWEST) {
-            this.pace(this.apart + 1);
-            this.before = reading;
-        } else if (this.onTime >= this.recovery && this.apart > 1) {
-            // Each try waits longer, so a page that can't keep up doesn't go back and forth.
-            this.recovery = Math.min(this.recovery * 2, LONGEST_RECOVERY);
-            this.pace(this.apart - 1);
+            this.pace(1);
+            this.change = { by: 1, reading };
+        } else if (this.steady >= this.recovery && this.apart > 1) {
+            this.pace(-1);
+            this.change = { by: -1, reading };
         }
     }
 
-    private pace(apart: number): void {
-        this.apart = apart;
-        this.late = this.onTime = 0;
+    private pace(by: number): void {
+        this.apart += by;
+        this.late = this.steady = 0;
     }
 }
 
