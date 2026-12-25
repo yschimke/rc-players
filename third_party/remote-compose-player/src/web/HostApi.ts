@@ -53,6 +53,30 @@ function floats(v: HostValue): number[] | null {
     return xs.length && xs.every(Number.isFinite) ? xs : null;
 }
 
+/** Sets a named variable; false when there is none of that name or the value does not fit its type. */
+export function writeNamed(c: WebRemoteContext, name: string, value: HostValue): boolean {
+    const v = c.getNamedVariables().get(name);
+    if (!v) return false;
+    switch (TYPES[v.type]) {
+        case 'float': { const f = Number(value); if (!Number.isFinite(f)) return false; c.setNamedFloatOverride(name, f); return true; }
+        case 'int': { const n = Number(value); if (!Number.isFinite(n)) return false; c.setNamedIntegerOverride(name, Math.trunc(n)); return true; }
+        // LOCAL (rc-players): a LongConstant is re-applied from the document every frame and has
+        // no override slot, so a long write cannot take effect; refuse it rather than claim it did.
+        case 'long': return false;
+        case 'color': { const col = parseColor(value); if (col === null) return false; c.setNamedColorOverride(name, col); return true; }
+        case 'string': c.setNamedStringOverride(name, String(value)); return true;
+        case 'float_array': { const xs = floats(value); if (!xs) return false; c.setNamedFloatArrayOverride(name, xs); return true; }
+        default: return false;
+    }
+}
+
+/** The document's named variables and their types. */
+export function namedTypes(c: WebRemoteContext | null): Record<string, HostType> {
+    const out: Record<string, HostType> = {};
+    for (const [name, v] of c?.getNamedVariables() ?? []) out[name] = TYPES[v.type] ?? 'string';
+    return out;
+}
+
 type Listener<T> = { name: string; handler: (value: T, name: string) => void };
 
 /** Polls the player this often for a new document and for changed values. */
@@ -89,22 +113,10 @@ export function createHostApi(player: RcdPlayer): HostApi {
         }
     }
 
-    function write(name: string, value: HostValue): boolean {
+    const write = (name: string, value: HostValue): boolean => {
         const c = ctx();
-        const v = named().get(name);
-        if (!c || !v) return false;
-        switch (TYPES[v.type]) {
-            case 'float': { const f = Number(value); if (!Number.isFinite(f)) return false; c.setNamedFloatOverride(name, f); return true; }
-            case 'int': { const n = Number(value); if (!Number.isFinite(n)) return false; c.setNamedIntegerOverride(name, Math.trunc(n)); return true; }
-            // LOCAL (rc-players): a LongConstant is re-applied from the document every frame and has
-            // no override slot, so a long write cannot take effect; refuse it rather than claim it did.
-            case 'long': return false;
-            case 'color': { const col = parseColor(value); if (col === null) return false; c.setNamedColorOverride(name, col); return true; }
-            case 'string': c.setNamedStringOverride(name, String(value)); return true;
-            case 'float_array': { const xs = floats(value); if (!xs) return false; c.setNamedFloatArrayOverride(name, xs); return true; }
-            default: return false;
-        }
-    }
+        return c !== null && writeNamed(c, name, value);
+    };
 
     function attach(d: CoreDocument) {
         doc = d;
@@ -165,11 +177,7 @@ export function createHostApi(player: RcdPlayer): HostApi {
     };
 
     return {
-        variables() {
-            const out: Record<string, HostType> = {};
-            for (const [name, v] of named()) out[name] = TYPES[v.type] ?? 'string';
-            return out;
-        },
+        variables: () => namedTypes(ctx()),
         get: read,
         set(name, value) {
             const ok = write(name, value);

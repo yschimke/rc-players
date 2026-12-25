@@ -1,0 +1,141 @@
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
+
+const bundle = readFileSync(new URL('../../third_party/remote-compose-player/dist/bundle.js', import.meta.url), 'utf8');
+const speaker = readFileSync(new URL('speaker.rc', import.meta.url)).toString('base64');
+
+let browser, page;
+before(async () => { browser = await chromium.launch({ headless: true }); });
+after(() => browser.close());
+
+beforeEach(async () => {
+  await page?.close();
+  page = await browser.newPage({ deviceScaleFactor: 2, viewport: { width: 1200, height: 600 } });
+  page.on('pageerror', (error) => console.error(error.message));
+  await page.route(/^https?:/, (route) => route.abort());
+  await page.setContent('<style>body{margin:0}canvas{position:absolute;top:0}</style>');
+  await page.addScriptTag({ content: bundle });
+  await page.evaluate(async (data) => {
+    window.bytes = RC.base64ToArrayBuffer(data);
+    window.actions = [];
+    window.newCanvas = (x) => {
+      const canvas = document.createElement('canvas');
+      canvas.style.left = `${x}px`;
+      document.body.append(canvas);
+      return canvas;
+    };
+    const picture = async (color) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 96;
+      const g = canvas.getContext('2d');
+      g.fillStyle = color; g.fillRect(0, 0, 96, 96);
+      g.fillStyle = 'white'; g.fillRect(8, 20, 30, 50);
+      const image = new Image();
+      image.src = canvas.toDataURL();
+      await image.decode();
+      return image;
+    };
+    window.photos = [await picture('crimson'), await picture('teal')];
+    window.prepared = RC.prepareDocument(bytes);
+    // A name as the document declares it, and the document's one photo.
+    window.named = (values) => Object.fromEntries(Object.entries(values).map(([k, v]) => [`USER:${k}` in prepared.variables() ? `USER:${k}` : k, v]));
+    window.photoUrl = new TextDecoder().decode(new Uint8Array(bytes)).match(/livery:value\/\w+/)[0];
+    window.frame = (values, photo, more = {}) => ({
+      values: named(values), bitmaps: photo ? { [photoUrl]: photo } : {},
+      width: 720, height: 400, density: 2, fitHeight: true, theme: 'light', ...more,
+    });
+    window.sharedCard = async (x, f) => {
+      const card = prepared.createCard(newCanvas(x), { onAction: (name, value) => actions.push([x, name, value]) });
+      await card.show(f);
+      return card;
+    };
+    // The same frame with a player of its own.
+    window.ownPlayer = async (x, f) => {
+      const canvas = newCanvas(x);
+      canvas.width = f.width; canvas.height = f.height;
+      const player = new RC.RcdPlayer(canvas);
+      const release = player.holdFrames();
+      player.setDensity(f.density); player.setTheme(f.theme); player.setBitmaps(f.bitmaps);
+      await player.loadFromArrayBuffer(bytes);
+      const host = RC.createHostApi(player);
+      for (const [name, value] of Object.entries(f.values)) host.set(name, value);
+      release();
+      player.resize(f.width, Math.round(player.measureSize().height));
+      host.dispose();
+      return canvas;
+    };
+  }, speaker);
+});
+
+test('cards of one document draw what a player each draws', async () => {
+  const result = await page.evaluate(async () => {
+    const frames = [
+      frame({ name: 'Jane Doe', tagline: 'Android', sessions: '2 sessions' }, photos[0]),
+      frame({ name: 'A speaker name that runs to sixty characters, just to check!', tagline: 'A job title and a company name that wraps over two lines and keeps on going on.', sessions: 'Keynote' }, photos[1]),
+      frame({ name: 'Sam', tagline: 'No photo', sessions: '1' }, null),
+      frame({ name: 'Ana' }, photos[0]),
+      frame({ name: 'Jane Doe', tagline: 'Android', sessions: '2 sessions' }, photos[0]),
+    ];
+    const cards = await Promise.all(frames.map((f) => sharedCard(0, f)));
+    const shared = cards.map((c) => c.canvas.toDataURL());
+    const own = [];
+    for (const f of frames) own.push((await ownPlayer(0, f)).toDataURL());
+    return { same: shared.map((s, i) => s === own[i]), distinct: new Set(shared).size, players: cards.filter((c) => c.player).length };
+  });
+  assert.deepEqual(result, { same: [true, true, true, true, true], distinct: 4, players: 0 });
+});
+
+test('a card shown again changes only itself', async () => {
+  const result = await page.evaluate(async () => {
+    const a = await sharedCard(0, frame({ name: 'Ana' }, photos[0]));
+    const b = await sharedCard(400, frame({ name: 'Bea' }, photos[1]));
+    const before = [a.canvas.toDataURL(), b.canvas.toDataURL()];
+    await b.show(frame({ name: 'Bo' }, photos[1]));
+    const bo = b.canvas.toDataURL();
+    await b.show(frame({ name: 'Bea' }, photos[1]));
+    return [a.canvas.toDataURL() === before[0], bo !== before[1], b.canvas.toDataURL() === before[1]];
+  });
+  assert.deepEqual(result, [true, true, true]);
+});
+
+test('a pressed card gets its own player, sends its action once and keeps up with new values', async () => {
+  await page.evaluate(async () => {
+    window.a = await sharedCard(0, frame({ name: 'Ana', tagline: 'Tag', sessions: '1' }, photos[0]));
+    window.b = await sharedCard(400, frame({ name: 'Bea', tagline: 'Tag', sessions: '1' }, photos[1]));
+  });
+  await page.mouse.click(560, 20);
+  assert.deepEqual(await page.evaluate(() => [actions.length, actions[0]?.[0], !!a.player, !!b.player]), [1, 400, false, true]);
+  await page.mouse.click(560, 20);
+  assert.equal(await page.evaluate(() => actions.length), 2, 'the second press goes to the player already there');
+
+  assert.equal(await page.evaluate(async () => {
+    const next = frame({ name: 'Bo', tagline: 'Tag', sessions: '1' }, photos[0]);
+    const player = b.player;
+    await b.show(next);
+    const own = await ownPlayer(800, next);
+    return b.player === player && b.canvas.height === own.height;
+  }), true, 'new values go to the same player');
+
+  assert.equal(await page.evaluate(async () => {
+    await b.show(frame({ name: 'Bo' }, photos[0]));
+    return b.player === null && b.canvas.toDataURL() === (await ownPlayer(800, frame({ name: 'Bo' }, photos[0]))).toDataURL();
+  }), true, 'a value left out starts the document over, so its default is drawn');
+});
+
+test('destroyed cards and documents take no more frames or presses', async () => {
+  const shown = await page.evaluate(async () => {
+    window.a = await sharedCard(0, frame({ name: 'Ana' }, photos[0]));
+    const early = a.show(frame({ name: 'Bo' }, photos[0]));
+    a.destroy();
+    const late = await a.show(frame({ name: 'Cy' }, photos[0]));
+    prepared.destroy();
+    let refused = false;
+    try { prepared.createCard(newCanvas(0)); } catch { refused = true; }
+    return [await early, late, refused];
+  });
+  assert.deepEqual(shown, [true, false, true], 'drawn before it was destroyed, refused after');
+  await page.mouse.click(100, 20);
+  assert.deepEqual(await page.evaluate(() => [actions.length, a.player]), [0, null]);
+});

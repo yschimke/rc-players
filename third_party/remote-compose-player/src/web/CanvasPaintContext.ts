@@ -18,6 +18,7 @@ import { transpileAgslToGlsl } from '../core/shader/AgslTranspiler';
 import { WebGLShaderRenderer } from './shader/WebGLShaderRenderer';
 import { RemoteComposeState } from '../core/RemoteComposeState';
 import { ensureWebFont, onWebFontsChanged, parseFamily, cssQuoted, registerEmbeddedFont, releaseEmbeddedFont } from './WebFonts';
+import { BitmapData } from '../core/operations/DataOperations';
 import type { ShaderData } from '../core/operations/ShaderData';
 import { BLEND_MODULATE as MESH_BLEND_MODULATE, sampleFrame as meshSampleFrame,
          buildMatrix as meshBuildMatrix } from '../core/operations/Mesh2DGenerator';
@@ -282,6 +283,12 @@ interface AnimatedBitmap {
     failed: boolean;
 }
 
+/** BitmapData's encoding whose bytes are the picture's URL. */
+const ENCODING_URL = 1;
+
+/** A decoded picture a host supplies. The host keeps it: the player never closes it. */
+export type HostBitmap = HTMLImageElement | ImageBitmap;
+
 export class CanvasPaintContext extends PaintContext {
     private ctx: CanvasRenderingContext2D;
 
@@ -446,7 +453,11 @@ export class CanvasPaintContext extends PaintContext {
     getCanvas(): CanvasRenderingContext2D { return this.ctx; }
     // An embedded document paints on whatever canvas its host is painting on, which can
     // change between frames (a resize, a new host document on the same page).
-    setCanvas(canvas: CanvasRenderingContext2D): void { this.ctx = canvas; }
+    // LOCAL (rc-players): and a document drawing to a buffer returns to the new canvas, not the old.
+    setCanvas(canvas: CanvasRenderingContext2D): void { this.ctx = canvas; this.mainCanvas = null; }
+
+    /** LOCAL (rc-players): drops what the document drew into buffers, which is one card's picture. */
+    forgetBuffers(): void { this.bitmapCanvasCache.clear(); }
 
     // --- Text cache ---
 
@@ -548,6 +559,20 @@ export class CanvasPaintContext extends PaintContext {
             if (encoding === 3) this.emptyBitmapSizes.set(imageId, { width, height });
             return;
         }
+        // LOCAL (rc-players): the host draws a URL bitmap by handing over the picture.
+        if (encoding === ENCODING_URL) {
+            const urlBitmap = this.urlBitmaps.get(imageId);
+            if (!urlBitmap) this.urlBitmaps.set(imageId, { url: new TextDecoder().decode(bitmap), width, height });
+            if (this.showUrlBitmap(imageId)) return;
+            if (this.hostBitmaps) return;
+        }
+        // LOCAL (rc-players): the same document's bitmaps, already decoded for another card.
+        const decoded = this.decodedBitmaps?.get(imageId);
+        if (decoded) {
+            this.bitmapCache.set(imageId, decoded);
+            this.bitmapPromises.set(imageId, Promise.resolve());
+            return;
+        }
         // A GIF: an <img> would draw its first frame forever, so its frames are decoded
         // separately where the browser can (WebCodecs' ImageDecoder), and the <img> below
         // stays as the still to show until they are, or on a browser that cannot.
@@ -565,6 +590,7 @@ export class CanvasPaintContext extends PaintContext {
             img.onload = () => {
                 URL.revokeObjectURL(url);
                 this.bitmapCache.set(imageId, img);
+                this.decodedBitmaps?.set(imageId, img);
                 resolve();
             };
             img.onerror = (e) => {
@@ -575,6 +601,43 @@ export class CanvasPaintContext extends PaintContext {
             img.src = url;
         });
         this.bitmapPromises.set(imageId, promise);
+    }
+
+    // LOCAL (rc-players): pictures a host supplies for the document's URL bitmaps, by URL, and the
+    // decoded bitmaps shared by every paint context of one prepared document.
+    private hostBitmaps: Readonly<Record<string, HostBitmap>> | null = null;
+    private readonly urlBitmaps = new Map<number, { url: string; width: number; height: number }>();
+    decodedBitmaps: Map<number, HTMLImageElement> | null = null;
+
+    /** Draws the document's URL bitmaps from [bitmaps]; one that isn't there draws nothing. True when a picture changed. */
+    setHostBitmaps(bitmaps: Readonly<Record<string, HostBitmap>> | null): boolean {
+        this.hostBitmaps = bitmaps;
+        let changed = false;
+        for (const id of this.urlBitmaps.keys()) {
+            const before = this.bitmapCache.get(id);
+            this.showUrlBitmap(id);
+            if (this.bitmapCache.get(id) !== before) changed = true;
+        }
+        return changed;
+    }
+
+    /** Whether the host has a picture for URL bitmap [imageId], now the one drawn. */
+    private showUrlBitmap(imageId: number): boolean {
+        const declared = this.urlBitmaps.get(imageId)!;
+        const bitmap = this.hostBitmaps && Object.prototype.hasOwnProperty.call(this.hostBitmaps, declared.url)
+            ? this.hostBitmaps[declared.url] : undefined;
+        if (bitmap === this.bitmapCache.get(imageId)) return bitmap !== undefined;
+        this.texturePixels.delete(imageId);
+        if (bitmap) this.bitmapCache.set(imageId, bitmap); else this.bitmapCache.delete(imageId);
+        // Layout crops and scales by the operation's size, which a URL bitmap doesn't know.
+        const data = this.getContext()?.getObject(imageId);
+        if (data instanceof BitmapData) {
+            data.setSize(
+                bitmap ? (bitmap as HTMLImageElement).naturalWidth || bitmap.width : declared.width,
+                bitmap ? (bitmap as HTMLImageElement).naturalHeight || bitmap.height : declared.height,
+            );
+        }
+        return bitmap !== undefined;
     }
 
     /** Wait until every bitmap loaded by the document's data pass is paintable. */
@@ -695,8 +758,9 @@ export class CanvasPaintContext extends PaintContext {
             if (anim.frame) anim.frame.close();
         }
         this.animatedBitmaps.clear();
+        const supplied = new Set<unknown>(Object.values(this.hostBitmaps ?? {}));
         for (const img of this.bitmapCache.values()) {
-            if (typeof (img as ImageBitmap).close === 'function') (img as ImageBitmap).close();
+            if (!supplied.has(img) && typeof (img as ImageBitmap).close === 'function') (img as ImageBitmap).close();
         }
         this.bitmapCache.clear();
     }

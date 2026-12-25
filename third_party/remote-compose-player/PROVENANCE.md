@@ -361,6 +361,14 @@ player.repaint();
 - **`RcdPlayer.holdFrames()`** (`src/web/main.ts`). A host that loads a document, sizes it and sets
   its values drew once per step. Held, it draws once, with the layout settled, on release.
 
+- **`prepareDocument()`: one parsed document that draws many cards** (`src/web/PreparedDocument.ts`,
+  with `settle.ts` and `theme.ts` split out of `main.ts` and `writeNamed` out of `HostApi.ts`).
+  Guarded by `scripts/prepared-card/prepared-card.browser.test.mjs`.
+
+- **Pictures for URL bitmaps** (`RcdPlayer.setBitmaps`, `src/web/CanvasPaintContext.ts`,
+  `BitmapData.setSize`). The player fetches no URL, so such a bitmap drew nothing. A host can now hand
+  the pictures over by URL. Without any, the player does what it did before.
+
 - **Text metrics shared by the page** (`src/web/CanvasPaintContext.ts`, `src/web/WebFonts.ts`). Keyed
   by font and text rather than read back from `ctx.font`, and dropped when a font face arrives.
 
