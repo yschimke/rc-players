@@ -1150,6 +1150,12 @@ export class CanvasPaintContext extends PaintContext {
         const style = italic ? 'italic ' : '';
         const weight = effectiveWeight !== 400 ? `${effectiveWeight} ` : '';
         this.ctx.font = `${style}${weight}${this.textSize}px ${this.fontFamily}`;
+        // The page's direction is not the document's. On a right-to-left page the canvas default put
+        // text to the left of its place, and moved spaces and punctuation; and what it measured,
+        // which players share, was wrong for a player on a left-to-right part of the page. Android's
+        // Paint also draws left to right by default.
+        this.ctx.textAlign = 'left';
+        this.ctx.direction = 'ltr';
         // After `font`, not before: assigning the shorthand resets `fontStretch` to the shorthand's
         // own (absent, so `normal`) value, which would undo this.
         const stretchable = this.ctx as CanvasRenderingContext2D & { fontStretch?: FontStretchKeyword };
@@ -2006,7 +2012,11 @@ export class CanvasPaintContext extends PaintContext {
         let res = cache.get(key);
         if (!res) {
             this.setFont();
+            // Heights are from the baseline, which drawComplexText moves.
+            const baseline = this.ctx.textBaseline;
+            this.ctx.textBaseline = 'alphabetic';
             res = this.ctx.measureText(text);
+            this.ctx.textBaseline = baseline;
             if (cache.size >= 2000) cache.clear();
             cache.set(key, res);
         }

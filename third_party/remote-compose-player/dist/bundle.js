@@ -6909,6 +6909,8 @@ void main() {
       const style = italic ? "italic " : "";
       const weight = effectiveWeight !== 400 ? `${effectiveWeight} ` : "";
       this.ctx.font = `${style}${weight}${this.textSize}px ${this.fontFamily}`;
+      this.ctx.textAlign = "left";
+      this.ctx.direction = "ltr";
       const stretchable = this.ctx;
       if ("fontStretch" in stretchable) {
         const wdth = this.axisValue("wdth");
@@ -7733,7 +7735,10 @@ void main() {
       let res = cache.get(key);
       if (!res) {
         this.setFont();
+        const baseline = this.ctx.textBaseline;
+        this.ctx.textBaseline = "alphabetic";
         res = this.ctx.measureText(text);
+        this.ctx.textBaseline = baseline;
         if (cache.size >= 2e3) cache.clear();
         cache.set(key, res);
       }
@@ -33160,9 +33165,9 @@ ${inner}`;
       this.dropPlayer();
       this.onDestroy();
     }
-    /** @internal Draws the last frame again; a player does so itself. */
+    /** @internal Draws the last frame again, fitting its height again; a player does so itself. */
     redraw() {
-      if (this.drawn && !this.live && this.frame) this.draw({ ...this.frame, height: this.canvas.height, fitHeight: false });
+      if (this.drawn && !this.live && this.frame) this.draw(this.frame);
     }
     draw(frame) {
       if (!this.prepared.needsPlayer) {

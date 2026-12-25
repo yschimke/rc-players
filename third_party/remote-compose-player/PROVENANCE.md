@@ -365,6 +365,10 @@ player.repaint();
   with `settle.ts` and `theme.ts` split out of `main.ts` and `writeNamed` out of `HostApi.ts`).
   Guarded by `scripts/prepared-card/prepared-card.browser.test.mjs`.
 
+- **Text ignores the page's direction** (`src/web/CanvasPaintContext.ts`, `setFont` and
+  `measureTextCached`), as Android's Paint does by default. On a right-to-left page lines were drawn
+  to the left of their place. Metrics, shared by the players of a page, are always taken from the alphabetic baseline.
+  Guarded by `scripts/prepared-card`.
 - **`ANIMATION_TIME` draws frames** (`src/core/CoreDocument.ts`, `GraphicsLayerModifier.registerListening`,
   `src/web/onScreen.ts`). Only the clock variables asked for another frame, so a pulsing badge stood
   still. A document now draws every frame while something on show reads `ANIMATION_TIME`. Frames that

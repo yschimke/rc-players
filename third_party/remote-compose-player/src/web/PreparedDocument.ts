@@ -212,9 +212,9 @@ export class PreparedCard {
         this.onDestroy();
     }
 
-    /** @internal Draws the last frame again; a player does so itself. */
+    /** @internal Draws the last frame again, fitting its height again; a player does so itself. */
     redraw(): void {
-        if (this.drawn && !this.live && this.frame) this.draw({ ...this.frame, height: this.canvas.height, fitHeight: false });
+        if (this.drawn && !this.live && this.frame) this.draw(this.frame);
     }
 
     private draw(frame: CardFrame): void {

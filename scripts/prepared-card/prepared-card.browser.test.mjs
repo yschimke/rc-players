@@ -180,3 +180,33 @@ test('only a card with an animation on show moves, and only while it is on scree
   await pause();
   assert.ok(await page.evaluate(() => away()) > 3, 'back on screen, it moves again');
 });
+
+test('a card draws the same on a right-to-left page', async () => {
+  const [ltr, rtl] = await page.evaluate(async (data) => {
+    bytes = RC.base64ToArrayBuffer(data);
+    const draw = async (dir) => {
+      document.documentElement.dir = dir;
+      const f = { values: {}, bitmaps: {}, width: 720, height: 400, density: 2, theme: 'light' };
+      return (await ownPlayer(0, f)).toDataURL();
+    };
+    return [await draw('ltr'), await draw('rtl')];
+  }, session);
+  assert.equal(rtl, ltr);
+});
+
+test('a card that fits its height fits it again when a font arrives', async () => {
+  const [before, after] = await page.evaluate(async (data) => {
+    prepared = RC.prepareDocument(RC.base64ToArrayBuffer(data));
+    const card = await sharedCard(0, frame({ title: 'Adaptive apps with Compose' }));
+    const height = card.canvas.height;
+    // The arriving face is wider: lines wrap that did not.
+    const width = Object.getOwnPropertyDescriptor(TextMetrics.prototype, 'width').get;
+    Object.defineProperty(TextMetrics.prototype, 'width', { get() { return width.call(this) * 3; } });
+    document.fonts.add(new FontFace('wider', 'local("wider")'));
+    document.fonts.dispatchEvent(new Event('loadingdone'));
+    prepared.fontsChanged();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return [height, card.canvas.height];
+  }, session);
+  assert.ok(after > before, `${before} then ${after}`);
+});
