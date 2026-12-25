@@ -16,7 +16,9 @@ beforeEach(async () => {
   page = await browser.newPage({ deviceScaleFactor: 2, viewport: { width: 1200, height: 600 } });
   page.on('pageerror', (error) => console.error(error.message));
   await page.route(/^https?:/, (route) => route.abort());
-  await page.setContent('<style>body{margin:0}canvas{position:absolute;top:0}</style>');
+  // An https page: browsers have ImageDecoder, which plays GIFs, only there.
+  await page.route('https://cards.test/', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><style>body{margin:0}canvas{position:absolute;top:0}</style>' }));
+  await page.goto('https://cards.test/');
   await page.addScriptTag({ content: bundle });
   await page.evaluate(async (data) => {
     window.bytes = RC.base64ToArrayBuffer(data);
@@ -38,11 +40,16 @@ beforeEach(async () => {
       await image.decode();
       return image;
     };
+    window.has = (canvas, [r, g, b]) => {
+      const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < data.length; i += 4) if (data[i] === r && data[i + 1] === g && data[i + 2] === b) return true;
+      return false;
+    };
     window.photos = [await picture('crimson'), await picture('teal')];
     window.prepared = RC.prepareDocument(bytes);
     // A name as the document declares it, and the document's one photo.
     window.named = (values) => Object.fromEntries(Object.entries(values).map(([k, v]) => [`USER:${k}` in prepared.variables() ? `USER:${k}` : k, v]));
-    window.photoUrl = new TextDecoder().decode(new Uint8Array(bytes)).match(/livery:value\/\w+/)[0];
+    window.photoUrl = 'livery:value/photo';
     window.frame = (values, photo, more = {}) => ({
       values: named(values), bitmaps: photo ? { [photoUrl]: photo } : {},
       width: 720, height: 400, density: 2, fitHeight: true, theme: 'light', ...more,
@@ -96,9 +103,10 @@ test('a card shown again changes only itself', async () => {
     await b.show(frame({ name: 'Bo' }, photos[1]));
     const bo = b.canvas.toDataURL();
     await b.show(frame({ name: 'Bea' }, photos[1]));
-    return [a.canvas.toDataURL() === before[0], bo !== before[1], b.canvas.toDataURL() === before[1]];
+    return [a.canvas.toDataURL() === before[0], bo !== before[1], b.canvas.toDataURL() === before[1],
+      has(a.canvas, [220, 20, 60]), has(b.canvas, [0, 128, 128])]; // crimson and teal photos
   });
-  assert.deepEqual(result, [true, true, true]);
+  assert.deepEqual(result, [true, true, true, true, true]);
 });
 
 test('a pressed card gets its own player, sends its action once and keeps up with new values', async () => {
@@ -209,4 +217,30 @@ test('a card that fits its height fits it again when a font arrives', async () =
     return [height, card.canvas.height];
   }, session);
   assert.ok(after > before, `${before} then ${after}`);
+});
+
+// Two 8 by 8 frames, red and blue, 100 ms each.
+const gif = 'R0lGODlhCAAIAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAACAAIAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBCgABACwAAAAACAAIAIEAAP8AAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAA7';
+
+test('a card of a document with a GIF plays it', async () => {
+  const pictures = await page.evaluate(async (gifData) => {
+    // The document with its photo, [101, id, width, height, length, url], replaced by the GIF.
+    const source = new Uint8Array(bytes), picture = new Uint8Array(RC.base64ToArrayBuffer(gifData));
+    const url = new TextDecoder('latin1').decode(source).indexOf(photoUrl);
+    const data = new Uint8Array(source.length - photoUrl.length + picture.length);
+    data.set(source.subarray(0, url));
+    data.set(picture, url);
+    data.set(source.subarray(url + photoUrl.length), url + picture.length);
+    const view = new DataView(data.buffer);
+    view.setInt32(url - 12, 8); view.setInt32(url - 8, 8); view.setInt32(url - 4, picture.length);
+    prepared = RC.prepareDocument(data.buffer);
+    const card = await sharedCard(0, frame({ name: 'Ada' }));
+    const seen = new Set();
+    for (let i = 0; i < 20; i++) {
+      seen.add(card.canvas.toDataURL());
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    return seen.size;
+  }, gif);
+  assert.ok(pictures > 1, 'the GIF stood still');
 });

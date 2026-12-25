@@ -6337,15 +6337,16 @@ void main() {
         if (this.showUrlBitmap(imageId)) return;
         if (this.hostBitmaps) return;
       }
+      const isGif = bitmap.length > 6 && bitmap[0] === 71 && bitmap[1] === 73 && bitmap[2] === 70 && bitmap[3] === 56;
+      let animated = Promise.resolve();
+      if (isGif && !this.bitmapVideos.has(imageId) && typeof globalThis.ImageDecoder !== "undefined") {
+        animated = this.loadAnimatedBitmap(imageId, bitmap);
+      }
       const decoded = this.decodedBitmaps?.get(imageId);
       if (decoded) {
         this.bitmapCache.set(imageId, decoded);
-        this.bitmapPromises.set(imageId, Promise.resolve());
+        this.bitmapPromises.set(imageId, animated);
         return;
-      }
-      const isGif = bitmap.length > 6 && bitmap[0] === 71 && bitmap[1] === 73 && bitmap[2] === 70 && bitmap[3] === 56;
-      if (isGif && !this.bitmapVideos.has(imageId) && typeof globalThis.ImageDecoder !== "undefined") {
-        this.loadAnimatedBitmap(imageId, bitmap);
       }
       const blob = new Blob([bitmap.buffer], { type: "image/png" });
       const url = URL.createObjectURL(blob);
@@ -6364,7 +6365,8 @@ void main() {
         };
         img.src = url;
       });
-      this.bitmapPromises.set(imageId, promise);
+      this.bitmapPromises.set(imageId, Promise.all([promise, animated]).then(() => {
+      }));
     }
     /** Draws the document's URL bitmaps from [bitmaps]; one that isn't there draws nothing. True when a picture changed. */
     setHostBitmaps(bitmaps) {

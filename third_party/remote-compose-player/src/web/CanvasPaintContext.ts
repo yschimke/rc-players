@@ -566,21 +566,24 @@ export class CanvasPaintContext extends PaintContext {
             if (this.showUrlBitmap(imageId)) return;
             if (this.hostBitmaps) return;
         }
-        // LOCAL (rc-players): the same document's bitmaps, already decoded for another card.
-        const decoded = this.decodedBitmaps?.get(imageId);
-        if (decoded) {
-            this.bitmapCache.set(imageId, decoded);
-            this.bitmapPromises.set(imageId, Promise.resolve());
-            return;
-        }
         // A GIF: an <img> would draw its first frame forever, so its frames are decoded
         // separately where the browser can (WebCodecs' ImageDecoder), and the <img> below
         // stays as the still to show until they are, or on a browser that cannot.
         const isGif = bitmap.length > 6 && bitmap[0] === 0x47 && bitmap[1] === 0x49
                       && bitmap[2] === 0x46 && bitmap[3] === 0x38;
+        // LOCAL (rc-players): waited for with the still, since nothing repaints once it is ready.
+        let animated = Promise.resolve();
         if (isGif && !this.bitmapVideos.has(imageId)
             && typeof (globalThis as any).ImageDecoder !== 'undefined') {
-            this.loadAnimatedBitmap(imageId, bitmap);
+            animated = this.loadAnimatedBitmap(imageId, bitmap);
+        }
+        // LOCAL (rc-players): the same document's bitmaps, already decoded for another card. A GIF's
+        // frames, above, stay each card's own.
+        const decoded = this.decodedBitmaps?.get(imageId);
+        if (decoded) {
+            this.bitmapCache.set(imageId, decoded);
+            this.bitmapPromises.set(imageId, animated);
+            return;
         }
         // Decode bitmap asynchronously and cache
         const blob = new Blob([bitmap.buffer as ArrayBuffer], { type: 'image/png' });
@@ -600,7 +603,7 @@ export class CanvasPaintContext extends PaintContext {
             };
             img.src = url;
         });
-        this.bitmapPromises.set(imageId, promise);
+        this.bitmapPromises.set(imageId, Promise.all([promise, animated]).then(() => {}));
     }
 
     // LOCAL (rc-players): pictures a host supplies for the document's URL bitmaps, by URL, and the
