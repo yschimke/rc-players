@@ -57,43 +57,26 @@ val RcInputComponentsTest by testSuite {
     }
   }
 
-  for (density in listOf(1f, 2.625f, 4f)) {
-    test("a message form is drawn whole at density $density") {
-      val size = Size(392f * density, 400f * density)
-      runSkikoComposeUiTest(size = size, density = Density(density)) {
-        val submissions = mutableListOf<String>()
-        setContent {
-          RcComposePlayer(
-            rcInputDocument(
-              listOf(
-                RcInputField("room", "Room", "Kitchen", listOf("Kitchen", "Living room")),
-                RcInputField(
-                  "message",
-                  "Message",
-                  "Dinner is ready\nCome down",
-                  multiline = true,
-                  submit = "send",
-                ),
-              ),
-            ),
-            customComponents =
-              rcInputComponents(
-                RcInputDrafts(),
-                editable = true,
-                onSubmit = { action, _ -> submissions += action },
-              ),
-          )
-        }
-        for (node in
-          listOf(
-            onNode(hasContentDescription("Room")),
-            onNode(hasSetTextAction()),
-            onNodeWithText("Send"),
-          )) {
-          val semantics = node.fetchSemanticsNode()
-          // boundsInRoot is what is left after clipping: shorter than size when cut off.
-          assertEquals(semantics.size.height.toFloat(), semantics.boundsInRoot.height, 1f)
-        }
+  for (density in listOf(2.625f, 4f)) {
+    for ((control, matcher) in
+      listOf(
+        "choice" to hasContentDescription("Room"),
+        "text field" to hasSetTextAction(),
+        "Send button" to hasText("Send"),
+      )) {
+      test("a message form's $control has its full height at density $density") {
+        // A field that is too short squeezes its controls, so compare with density 1.
+        assertEquals(
+          messageFormControlHeight(matcher, 1f),
+          messageFormControlHeight(matcher, density),
+          1f,
+        )
+      }
+    }
+
+    test("a message form can be sent at density $density") {
+      val submissions = mutableListOf<String>()
+      messageFormTest(density, onSubmit = { submissions += it }) {
         onNodeWithText("Send").performClick()
         runOnIdle { assertEquals(listOf("send"), submissions) }
       }
@@ -278,3 +261,49 @@ val RcInputComponentsTest by testSuite {
     )
   }
 }
+
+/** The drawn height, in dp, of the message form's control that [matcher] finds. */
+@OptIn(ExperimentalTestApi::class)
+private fun messageFormControlHeight(matcher: SemanticsMatcher, density: Float): Float {
+  var height = 0f
+  messageFormTest(density) {
+    height = onNode(matcher).fetchSemanticsNode().boundsInRoot.height / density
+  }
+  return height
+}
+
+/** Runs [block] on a message form, a choice and a multiline message, on a 392 x 400 dp screen. */
+@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+private fun messageFormTest(
+  density: Float,
+  onSubmit: (String) -> Unit = {},
+  block: suspend SkikoComposeUiTest.() -> Unit,
+) =
+  runSkikoComposeUiTest(
+    size = Size(392f * density, 400f * density),
+    density = Density(density),
+  ) {
+    setContent {
+      RcComposePlayer(
+        rcInputDocument(
+          listOf(
+            RcInputField("room", "Room", "Kitchen", listOf("Kitchen", "Living room")),
+            RcInputField(
+              "message",
+              "Message",
+              "Dinner is ready\nCome down",
+              multiline = true,
+              submit = "send",
+            ),
+          ),
+        ),
+        customComponents =
+          rcInputComponents(
+            RcInputDrafts(),
+            editable = true,
+            onSubmit = { action, _ -> onSubmit(action) },
+          ),
+      )
+    }
+    block()
+  }
