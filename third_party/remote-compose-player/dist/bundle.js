@@ -32842,41 +32842,53 @@ ${inner}`;
     const xs = Array.isArray(v) ? v.map(Number) : String(v).split(/[\s,;[\]]+/).filter((t) => t !== "").map(Number);
     return xs.length && xs.every(Number.isFinite) ? xs : null;
   }
-  function writeNamed(c, name, value) {
-    const v = c.getNamedVariables().get(name);
-    if (!v) return false;
-    switch (TYPES[v.type]) {
+  function parseNamed(type, value) {
+    switch (type) {
       case "float": {
         const f = Number(value);
-        if (!Number.isFinite(f)) return false;
-        c.setNamedFloatOverride(name, f);
-        return true;
+        return Number.isFinite(f) ? f : null;
       }
       case "int": {
         const n = Number(value);
-        if (!Number.isFinite(n)) return false;
-        c.setNamedIntegerOverride(name, Math.trunc(n));
-        return true;
+        return Number.isFinite(n) ? Math.trunc(n) : null;
       }
       // LOCAL (rc-players): a LongConstant is re-applied from the document every frame and has
       // no override slot, so a long write cannot take effect; refuse it rather than claim it did.
       case "long":
-        return false;
-      case "color": {
-        const col = parseColor(value);
-        if (col === null) return false;
-        c.setNamedColorOverride(name, col);
-        return true;
-      }
+        return null;
+      case "color":
+        return parseColor(value);
       case "string":
-        c.setNamedStringOverride(name, String(value));
+        return String(value);
+      case "float_array":
+        return floats(value);
+      default:
+        return null;
+    }
+  }
+  var acceptsNamed = (type, value) => parseNamed(type, value) !== null;
+  function writeNamed(c, name, value) {
+    const v = c.getNamedVariables().get(name);
+    if (!v) return false;
+    const type = TYPES[v.type];
+    const parsed = parseNamed(type, value);
+    if (parsed === null) return false;
+    switch (type) {
+      case "float":
+        c.setNamedFloatOverride(name, parsed);
         return true;
-      case "float_array": {
-        const xs = floats(value);
-        if (!xs) return false;
-        c.setNamedFloatArrayOverride(name, xs);
+      case "int":
+        c.setNamedIntegerOverride(name, parsed);
         return true;
-      }
+      case "color":
+        c.setNamedColorOverride(name, parsed);
+        return true;
+      case "string":
+        c.setNamedStringOverride(name, parsed);
+        return true;
+      case "float_array":
+        c.setNamedFloatArrayOverride(name, parsed);
+        return true;
       default:
         return false;
     }
@@ -33071,12 +33083,17 @@ ${inner}`;
     whenReady() {
       return this.isReady ? null : this.ready;
     }
+    /** @internal Which live document [frame] can be drawn from: its density, theme and the names it sets. */
+    stageKey(frame) {
+      const set = Object.keys(frame.values).filter((name) => acceptsNamed(this.types[name], frame.values[name]));
+      return JSON.stringify([frame.density, frame.theme ?? "auto", ...set.sort()]);
+    }
     /**
      * @internal The live document for cards with [frame]'s set of names. A name one card sets and
      * the next leaves out would keep the first card's value, so each set of names has its own.
      */
     stageFor(frame) {
-      const key = stageKey(frame);
+      const key = this.stageKey(frame);
       let stage = this.stages.get(key);
       if (stage) {
         this.stages.delete(key);
@@ -33142,7 +33159,7 @@ ${inner}`;
      */
     async show(frame) {
       if (this.destroyed) return false;
-      if (this.live && this.frame && stageKey(this.frame) !== stageKey(frame)) this.dropPlayer();
+      if (this.live && this.frame && this.prepared.stageKey(this.frame) !== this.prepared.stageKey(frame)) this.dropPlayer();
       this.frame = frame;
       if (!this.live) {
         const waiting2 = this.prepared.whenReady();
@@ -33336,7 +33353,6 @@ ${inner}`;
       this.document.paint(this.context, theme);
     }
   };
-  var stageKey = (frame) => JSON.stringify([frame.density, frame.theme ?? "auto", ...Object.keys(frame.values).sort()]);
   var fittedHeight = (frame, measured) => measured ? Math.max(frame.minHeight ?? 1, Math.round(measured.height)) : frame.height;
   function sizeCanvas(canvas, width, height, density) {
     if (canvas.width !== width) canvas.width = width;

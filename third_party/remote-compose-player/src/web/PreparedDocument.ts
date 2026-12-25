@@ -19,7 +19,7 @@ import { PlaySound } from '../core/operations/SoundOperations';
 import { Custom } from '../core/operations/layout/managers/Custom';
 import { CanvasPaintContext } from './CanvasPaintContext';
 import type { HostBitmap } from './CanvasPaintContext';
-import { namedTypes, writeNamed } from './HostApi';
+import { acceptsNamed, namedTypes, writeNamed } from './HostApi';
 import type { HostType, HostValue } from './HostApi';
 import { RcdPlayer } from './main';
 import { watchOnScreen } from './onScreen';
@@ -110,12 +110,18 @@ export class PreparedDocument {
     /** @internal */
     whenReady(): Promise<void> | null { return this.isReady ? null : this.ready; }
 
+    /** @internal Which live document [frame] can be drawn from: its density, theme and the names it sets. */
+    stageKey(frame: CardFrame): string {
+        const set = Object.keys(frame.values).filter((name) => acceptsNamed(this.types[name], frame.values[name]));
+        return JSON.stringify([frame.density, frame.theme ?? 'auto', ...set.sort()]);
+    }
+
     /**
      * @internal The live document for cards with [frame]'s set of names. A name one card sets and
      * the next leaves out would keep the first card's value, so each set of names has its own.
      */
     stageFor(frame: CardFrame): Stage {
-        const key = stageKey(frame);
+        const key = this.stageKey(frame);
         let stage = this.stages.get(key);
         if (stage) {
             this.stages.delete(key);
@@ -184,7 +190,7 @@ export class PreparedCard {
     async show(frame: CardFrame): Promise<boolean> {
         if (this.destroyed) return false;
         // Another set of names, density or theme is another document state: start over from it.
-        if (this.live && this.frame && stageKey(this.frame) !== stageKey(frame)) this.dropPlayer();
+        if (this.live && this.frame && this.prepared.stageKey(this.frame) !== this.prepared.stageKey(frame)) this.dropPlayer();
         this.frame = frame;
         if (!this.live) {
             const waiting = this.prepared.whenReady();
@@ -415,9 +421,6 @@ class Stage {
         this.document.paint(this.context, theme);
     }
 }
-
-const stageKey = (frame: CardFrame): string =>
-    JSON.stringify([frame.density, frame.theme ?? 'auto', ...Object.keys(frame.values).sort()]);
 
 const fittedHeight = (frame: CardFrame, measured: { height: number } | null): number =>
     measured ? Math.max(frame.minHeight ?? 1, Math.round(measured.height)) : frame.height;

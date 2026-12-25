@@ -53,19 +53,37 @@ function floats(v: HostValue): number[] | null {
     return xs.length && xs.every(Number.isFinite) ? xs : null;
 }
 
+/** [value] as a variable of [type] holds it; null when it does not fit. */
+function parseNamed(type: HostType | undefined, value: HostValue): number | string | number[] | null {
+    switch (type) {
+        case 'float': { const f = Number(value); return Number.isFinite(f) ? f : null; }
+        case 'int': { const n = Number(value); return Number.isFinite(n) ? Math.trunc(n) : null; }
+        // LOCAL (rc-players): a LongConstant is re-applied from the document every frame and has
+        // no override slot, so a long write cannot take effect; refuse it rather than claim it did.
+        case 'long': return null;
+        case 'color': return parseColor(value);
+        case 'string': return String(value);
+        case 'float_array': return floats(value);
+        default: return null;
+    }
+}
+
+/** Whether [writeNamed] takes [value] for a variable of [type]. */
+export const acceptsNamed = (type: HostType | undefined, value: HostValue): boolean => parseNamed(type, value) !== null;
+
 /** Sets a named variable; false when there is none of that name or the value does not fit its type. */
 export function writeNamed(c: WebRemoteContext, name: string, value: HostValue): boolean {
     const v = c.getNamedVariables().get(name);
     if (!v) return false;
-    switch (TYPES[v.type]) {
-        case 'float': { const f = Number(value); if (!Number.isFinite(f)) return false; c.setNamedFloatOverride(name, f); return true; }
-        case 'int': { const n = Number(value); if (!Number.isFinite(n)) return false; c.setNamedIntegerOverride(name, Math.trunc(n)); return true; }
-        // LOCAL (rc-players): a LongConstant is re-applied from the document every frame and has
-        // no override slot, so a long write cannot take effect; refuse it rather than claim it did.
-        case 'long': return false;
-        case 'color': { const col = parseColor(value); if (col === null) return false; c.setNamedColorOverride(name, col); return true; }
-        case 'string': c.setNamedStringOverride(name, String(value)); return true;
-        case 'float_array': { const xs = floats(value); if (!xs) return false; c.setNamedFloatArrayOverride(name, xs); return true; }
+    const type = TYPES[v.type];
+    const parsed = parseNamed(type, value);
+    if (parsed === null) return false;
+    switch (type) {
+        case 'float': c.setNamedFloatOverride(name, parsed as number); return true;
+        case 'int': c.setNamedIntegerOverride(name, parsed as number); return true;
+        case 'color': c.setNamedColorOverride(name, parsed as number); return true;
+        case 'string': c.setNamedStringOverride(name, parsed as string); return true;
+        case 'float_array': c.setNamedFloatArrayOverride(name, parsed as number[]); return true;
         default: return false;
     }
 }

@@ -109,6 +109,19 @@ test('a card shown again changes only itself', async () => {
   assert.deepEqual(result, [true, true, true, true, true]);
 });
 
+test('a value the document refuses leaves its default, not the last card\'s value', async () => {
+  const [refused, unset] = await page.evaluate(async () => {
+    const card = async (values) => (await sharedCard(0, { ...frame({}), values })).canvas.toDataURL();
+    const ink = 'USER:theme.onSurface';
+    await card({ 'USER:name': 'Ana', [ink]: '#ff0000' });
+    const refused = await card({ 'USER:name': 'Ana', [ink]: 'not a color' });
+    const alone = RC.prepareDocument(bytes).createCard(newCanvas(0));
+    await alone.show({ ...frame({}), values: { 'USER:name': 'Ana' } });
+    return [refused, alone.canvas.toDataURL()];
+  });
+  assert.equal(refused, unset);
+});
+
 test('a pressed card gets its own player, sends its action once and keeps up with new values', async () => {
   await page.evaluate(async () => {
     window.a = await sharedCard(0, frame({ name: 'Ana', tagline: 'Tag', sessions: '1' }, photos[0]));
