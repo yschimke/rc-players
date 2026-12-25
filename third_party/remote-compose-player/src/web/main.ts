@@ -11,6 +11,7 @@ import { configureWebFonts, webFontsReady } from './WebFonts';
 import { WebRemoteContext } from './WebRemoteContext';
 import { ContextMode, RemoteContext } from '../core/RemoteContext';
 import { Header } from '../core/operations/Header';
+import { watchOnScreen } from './onScreen';
 import { resolveTheme } from './theme';
 import type { MeasurementSink } from '../core/OperationMeasurement';
 import { WebCustomHost, type EmbedResolver } from './CustomHosts';
@@ -433,6 +434,26 @@ export class RcdPlayer {
         settleLayout(() => this.document, () => this.repaint());
     }
 
+    // LOCAL (rc-players): whether the canvas is on screen; until the browser says, it counts as seen.
+    private seen = true;
+    private frameUnseen = false;
+    private stopWatching: (() => void) | null | undefined;
+
+    /** Whether the canvas is laid out in the page but scrolled out of sight. */
+    private scrolledAway(): boolean {
+        // Asked only by a document that moves with time. A canvas outside the page, or not laid
+        // out, is one a host copies from: it is never out of sight.
+        if (this.stopWatching === undefined) {
+            this.stopWatching = watchOnScreen(this.canvas, (seen) => {
+                this.seen = seen;
+                if (!seen || !this.frameUnseen) return;
+                this.frameUnseen = false;
+                this.scheduleRepaint();
+            });
+        }
+        return !this.seen && this.canvas.getClientRects().length > 0;
+    }
+
     private renderFrame = (timestamp: number): void => {
         this.animationFrameId = null;
         if (this.holds > 0) { this.frameHeld = true; return; }
@@ -481,6 +502,11 @@ export class RcdPlayer {
         if (!this.document.needsMeasure()) this.settling = 0;
         const repaintDelay = unsettled ? 0 : this.document.needsRepaint();
         if (repaintDelay >= 0) {
+            // LOCAL (rc-players): time going by is worth a frame only where someone can see it.
+            if (!unsettled && this.scrolledAway() && this.document.repaintsOnlyForTime()) {
+                this.frameUnseen = true;
+                return;
+            }
             if (repaintDelay <= 1) {
                 this.animationFrameId = requestAnimationFrame(this.renderFrame);
             } else {
@@ -523,6 +549,7 @@ export class RcdPlayer {
      */
     destroy(): void {
         this.destroyed = true;
+        this.stopWatching?.();
         this.customHost.inputs?.dispose();
         this.stop();
         this.canvas.removeEventListener('pointerdown', this.onPointerDown);

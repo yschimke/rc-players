@@ -8,8 +8,8 @@
 //
 // A player parses, lays out and keeps a document of its own, which is most of what a grid of cards
 // costs. Cards of one document differ only in their values and pictures, so here one live document
-// takes each card's values in turn and draws it on that card's canvas. A card whose document has to
-// move, or that is pressed, gets a player of its own on the same canvas, and keeps it.
+// takes each card's values in turn and draws it on that card's canvas. A card that is pressed, or that
+// moves and is on screen, gets a player of its own on the same canvas, and keeps it.
 
 import { CoreDocument } from '../core/CoreDocument';
 import type { Operation } from '../core/Operation';
@@ -22,6 +22,7 @@ import type { HostBitmap } from './CanvasPaintContext';
 import { namedTypes, writeNamed } from './HostApi';
 import type { HostType, HostValue } from './HostApi';
 import { RcdPlayer } from './main';
+import { watchOnScreen } from './onScreen';
 import { measuredSize, settleLayout } from './settle';
 import { resolveTheme } from './theme';
 import type { ThemeChoice } from './theme';
@@ -153,6 +154,8 @@ export class PreparedCard {
     private measured: { width: number; height: number } | null = null;
     private drawn = false;
     private destroyed = false;
+    /** Set while a card that moves waits to be seen. */
+    private stopWatching: (() => void) | null = null;
     /** The press that asked for a player, until it can take it. */
     private press: PointerEvent[] | null = null;
 
@@ -166,7 +169,7 @@ export class PreparedCard {
         canvas.addEventListener('pointerdown', this.onPointerDown);
     }
 
-    /** The card's own player, once it is pressed or its document moves; null while it is only drawn. */
+    /** The card's own player, once it is pressed or moves on screen; null while it is only drawn. */
     get player(): RcdPlayer | null { return this.live; }
 
     /** The content's own size in physical pixels, as `RcdPlayer.measureSize`. */
@@ -204,6 +207,7 @@ export class PreparedCard {
         if (this.destroyed) return;
         this.destroyed = true;
         this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+        this.stopWatching?.();
         this.dropPlayer();
         this.onDestroy();
     }
@@ -218,7 +222,12 @@ export class PreparedCard {
             const result = this.prepared.stageFor(frame).draw(this.canvas, frame);
             this.measured = result.measured;
             this.drawn = true;
+            this.stopWatching?.();
+            this.stopWatching = null;
             if (result.still) return;
+            // The picture is up; a player that moves it can wait until the card is seen.
+            this.stopWatching = watchOnScreen(this.canvas, (seen) => { if (seen) this.startPlayer(); });
+            if (this.stopWatching) return;
         } else {
             sizeCanvas(this.canvas, frame.width, frame.height, frame.density);
         }
@@ -228,6 +237,8 @@ export class PreparedCard {
     /** Gives the card a player of its own, showing the same frame. */
     private startPlayer(): void {
         if (this.live || !this.frame) return;
+        this.stopWatching?.();
+        this.stopWatching = null;
         this.canvas.removeEventListener('pointerdown', this.onPointerDown);
         const player = new RcdPlayer(this.canvas);
         this.live = player;
@@ -244,12 +255,13 @@ export class PreparedCard {
                     if (this.live === player) this.options.onAction?.(name, value);
                 },
             });
-            this.loading = null;
-            this.updatePlayer(this.frame!);
+            this.bindPlayer(player, this.frame!);
         }).finally(() => {
             release();
             if (this.live !== player) return;
             this.loading = null;
+            // Only now, drawn once with its values, does the content have its height.
+            if (this.frame) this.fitPlayer(player, this.frame);
             const press = this.press;
             this.endPress();
             if (press) player.replayPress(press);
@@ -261,9 +273,14 @@ export class PreparedCard {
 
     /** Moves the player to [frame], drawing once. */
     private updatePlayer(frame: CardFrame): void {
-        const player = this.live;
-        const context = player?.getRemoteContext();
-        if (!player || !context || this.loading) return;
+        if (!this.live || this.loading) return;
+        this.bindPlayer(this.live, frame);
+        this.fitPlayer(this.live, frame);
+    }
+
+    private bindPlayer(player: RcdPlayer, frame: CardFrame): void {
+        const context = player.getRemoteContext();
+        if (!context) return;
         const release = player.holdFrames();
         try {
             let changed = false;
@@ -283,6 +300,10 @@ export class PreparedCard {
         } finally {
             release();
         }
+    }
+
+    /** Takes the height the content has in the last layout. */
+    private fitPlayer(player: RcdPlayer, frame: CardFrame): void {
         if (!frame.fitHeight) return;
         const height = fittedHeight(frame, player.measureSize());
         if (height !== this.canvas.height) player.resize(frame.width, height);

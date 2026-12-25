@@ -4239,9 +4239,9 @@ void main() {
   function notify(key) {
     done.add(key);
     fontListeners.forEach((fn) => fn());
-    const listeners = waiting.get(key);
+    const listeners2 = waiting.get(key);
     waiting.delete(key);
-    listeners?.forEach((fn) => fn());
+    listeners2?.forEach((fn) => fn());
   }
   var failed = /* @__PURE__ */ new Set();
   function unquote(family) {
@@ -4434,9 +4434,9 @@ void main() {
   }
   function releaseEmbeddedFont(fontId, data, onLoaded) {
     const key = `embedded|${embeddedFamily(fontId, data)}`;
-    const listeners = waiting.get(key);
-    if (onLoaded) listeners?.delete(onLoaded);
-    if (listeners?.size === 0) waiting.delete(key);
+    const listeners2 = waiting.get(key);
+    if (onLoaded) listeners2?.delete(onLoaded);
+    if (listeners2?.size === 0) waiting.delete(key);
     const retained = embeddedFaces.get(key);
     if (!retained) return;
     retained.references -= 1;
@@ -13656,6 +13656,15 @@ void main() {
       }
     }
     write(_buffer) {
+    }
+    // LOCAL (rc-players): the values are read at paint; listening tells the document whether a clock
+    // or an animation is on show here.
+    registerListening(context) {
+      for (const { bits } of this.mAttributes.values()) {
+        if (bits !== null && isNaNBits(bits)) context.listensTo(idFromBits(bits), this);
+      }
+    }
+    updateVariables(_context) {
     }
     apply(_context) {
     }
@@ -30594,6 +30603,9 @@ ${inner}`;
        * Mirrors `CoreDocument.mFloatExpressions` / `evaluateFloatExpression`.
        */
       this.mFloatExpressions = /* @__PURE__ */ new Map();
+      // LOCAL (rc-players): what reads ANIMATION_TIME, and the components it is drawn in.
+      this.mAnimationTimeReaders = null;
+      this.mRepaintsForTime = false;
       /** Components with touch-up / cancel modifiers that took a touch down (U70 in C++). */
       this.mModifierTouchTargets = /* @__PURE__ */ new Set();
       this.mModifierRan = /* @__PURE__ */ new Set();
@@ -30992,6 +31004,7 @@ ${inner}`;
       this.seedPlatformTextSize(context);
       this.mTimeVariables.updateTime(context);
       this.registerVariables(context, this.mOperations);
+      this.mAnimationTimeReaders = null;
       this.applyOperations(context, this.mOperations);
       context.setMode("UNSET" /* UNSET */);
     }
@@ -31144,9 +31157,68 @@ ${inner}`;
       const pc2 = context.getPaintContext();
       if (pc2 && pc2.doesNeedsRepaint() || this.mRootLayoutComponent && (this.mRootLayoutComponent.needsRepaint() || this.mRootLayoutComponent.needsBoundsAnimation())) {
         this.mNeedsRepaintFlag = 1;
+        this.mRepaintsForTime = false;
       } else {
         this.mNeedsRepaintFlag = this.mRemoteComposeState.getOpsToUpdate(context, this.mClock.millis());
+        if (this.mNeedsRepaintFlag !== 1 && this.showsAnimationTime()) this.mNeedsRepaintFlag = 1;
+        this.mRepaintsForTime = true;
       }
+    }
+    /**
+     * LOCAL (rc-players): whether the last paint asked for another only because time passes, so a
+     * host may put it off while nobody sees the document.
+     */
+    repaintsOnlyForTime() {
+      return this.mRepaintsForTime;
+    }
+    /**
+     * LOCAL (rc-players): whether something on show reads ANIMATION_TIME, which changes with every
+     * frame. The reference checks the clock variables only, so a pulsing badge never moved. What is
+     * hidden doesn't count: one template often holds a badge few of its cards show.
+     */
+    showsAnimationTime() {
+      this.mAnimationTimeReaders ?? (this.mAnimationTimeReaders = this.findAnimationTimeReaders());
+      return this.mAnimationTimeReaders.some(({ hides, components }) => hides || components.every(
+        (c) => !Visibility.isGone(c.mVisibility) && !Visibility.isInvisible(c.mVisibility)
+      ));
+    }
+    /** What finally draws or lays out with ANIMATION_TIME, through any expressions in between. */
+    findAnimationTimeReaders() {
+      const state = this.mRemoteComposeState;
+      if (!state.getListeners(RemoteContext.ID_ANIMATION_TIME)?.length) return [];
+      const within = /* @__PURE__ */ new Map();
+      const place = (ops, components) => {
+        for (const op of ops) {
+          const inside = op instanceof Component ? [...components, op] : components;
+          within.set(op, inside);
+          const children = op.getList?.();
+          if (Array.isArray(children)) place(children, inside);
+        }
+      };
+      place(this.mOperations, []);
+      const found = [];
+      const seen = /* @__PURE__ */ new Set();
+      const follow = (id) => {
+        for (const op of state.getListeners(id) ?? []) {
+          if (seen.has(op)) continue;
+          seen.add(op);
+          const result = _CoreDocument.resultId(op);
+          if (result !== null && state.hasListener(result)) {
+            follow(result);
+            continue;
+          }
+          found.push({ hides: typeof op.evaluateInLayout === "function", components: within.get(op) ?? [] });
+        }
+      };
+      follow(RemoteContext.ID_ANIMATION_TIME);
+      return found;
+    }
+    /** The variable an expression writes, or null for an operation that uses values itself. */
+    static resultId(op) {
+      if (op instanceof FloatExpression || op instanceof ColorExpression) return op.mId;
+      if (op instanceof IntegerExpression) return op.getId();
+      if (op instanceof TextFromFloat || op instanceof TextMerge) return op.mTextId;
+      return null;
     }
     needsRepaint() {
       return this.mNeedsRepaintFlag;
@@ -32010,6 +32082,25 @@ ${inner}`;
       return this.mRemoteComposeState.getOpsToUpdate(this, Date.now());
     }
   };
+
+  // third_party/remote-compose-player/src/web/onScreen.ts
+  var MARGIN = "100px";
+  var listeners = /* @__PURE__ */ new Map();
+  var observer = null;
+  function watchOnScreen(canvas, onChange) {
+    if (typeof IntersectionObserver === "undefined") return null;
+    observer ?? (observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) listeners.get(entry.target)?.(entry.isIntersecting);
+    }, { rootMargin: MARGIN }));
+    listeners.set(canvas, onChange);
+    observer.unobserve(canvas);
+    observer.observe(canvas);
+    return () => {
+      if (listeners.get(canvas) !== onChange) return;
+      listeners.delete(canvas);
+      observer.unobserve(canvas);
+    };
+  }
 
   // third_party/remote-compose-player/src/web/theme.ts
   function resolveTheme(choice) {
@@ -33013,6 +33104,8 @@ ${inner}`;
       this.measured = null;
       this.drawn = false;
       this.destroyed = false;
+      /** Set while a card that moves waits to be seen. */
+      this.stopWatching = null;
       /** The press that asked for a player, until it can take it. */
       this.press = null;
       this.onPointerDown = (event) => {
@@ -33028,7 +33121,7 @@ ${inner}`;
       };
       canvas.addEventListener("pointerdown", this.onPointerDown);
     }
-    /** The card's own player, once it is pressed or its document moves; null while it is only drawn. */
+    /** The card's own player, once it is pressed or moves on screen; null while it is only drawn. */
     get player() {
       return this.live;
     }
@@ -33063,6 +33156,7 @@ ${inner}`;
       if (this.destroyed) return;
       this.destroyed = true;
       this.canvas.removeEventListener("pointerdown", this.onPointerDown);
+      this.stopWatching?.();
       this.dropPlayer();
       this.onDestroy();
     }
@@ -33075,7 +33169,13 @@ ${inner}`;
         const result = this.prepared.stageFor(frame).draw(this.canvas, frame);
         this.measured = result.measured;
         this.drawn = true;
+        this.stopWatching?.();
+        this.stopWatching = null;
         if (result.still) return;
+        this.stopWatching = watchOnScreen(this.canvas, (seen) => {
+          if (seen) this.startPlayer();
+        });
+        if (this.stopWatching) return;
       } else {
         sizeCanvas(this.canvas, frame.width, frame.height, frame.density);
       }
@@ -33084,6 +33184,8 @@ ${inner}`;
     /** Gives the card a player of its own, showing the same frame. */
     startPlayer() {
       if (this.live || !this.frame) return;
+      this.stopWatching?.();
+      this.stopWatching = null;
       this.canvas.removeEventListener("pointerdown", this.onPointerDown);
       const player = new RcdPlayer(this.canvas);
       this.live = player;
@@ -33100,12 +33202,12 @@ ${inner}`;
             if (this.live === player) this.options.onAction?.(name, value);
           }
         });
-        this.loading = null;
-        this.updatePlayer(this.frame);
+        this.bindPlayer(player, this.frame);
       }).finally(() => {
         release();
         if (this.live !== player) return;
         this.loading = null;
+        if (this.frame) this.fitPlayer(player, this.frame);
         const press = this.press;
         this.endPress();
         if (press) player.replayPress(press);
@@ -33115,9 +33217,13 @@ ${inner}`;
     }
     /** Moves the player to [frame], drawing once. */
     updatePlayer(frame) {
-      const player = this.live;
-      const context = player?.getRemoteContext();
-      if (!player || !context || this.loading) return;
+      if (!this.live || this.loading) return;
+      this.bindPlayer(this.live, frame);
+      this.fitPlayer(this.live, frame);
+    }
+    bindPlayer(player, frame) {
+      const context = player.getRemoteContext();
+      if (!context) return;
       const release = player.holdFrames();
       try {
         let changed = false;
@@ -33137,6 +33243,9 @@ ${inner}`;
       } finally {
         release();
       }
+    }
+    /** Takes the height the content has in the last layout. */
+    fitPlayer(player, frame) {
       if (!frame.fitHeight) return;
       const height = fittedHeight(frame, player.measureSize());
       if (height !== this.canvas.height) player.resize(frame.width, height);
@@ -33424,6 +33533,9 @@ ${inner}`;
       this.frameHeld = false;
       this.settling = 0;
       this.destroyed = false;
+      // LOCAL (rc-players): whether the canvas is on screen; until the browser says, it counts as seen.
+      this.seen = true;
+      this.frameUnseen = false;
       this.renderFrame = (timestamp) => {
         this.animationFrameId = null;
         if (this.holds > 0) {
@@ -33453,6 +33565,10 @@ ${inner}`;
         if (!this.document.needsMeasure()) this.settling = 0;
         const repaintDelay = unsettled ? 0 : this.document.needsRepaint();
         if (repaintDelay >= 0) {
+          if (!unsettled && this.scrolledAway() && this.document.repaintsOnlyForTime()) {
+            this.frameUnseen = true;
+            return;
+          }
           if (repaintDelay <= 1) {
             this.animationFrameId = requestAnimationFrame(this.renderFrame);
           } else {
@@ -33657,6 +33773,18 @@ ${inner}`;
     settle() {
       settleLayout(() => this.document, () => this.repaint());
     }
+    /** Whether the canvas is laid out in the page but scrolled out of sight. */
+    scrolledAway() {
+      if (this.stopWatching === void 0) {
+        this.stopWatching = watchOnScreen(this.canvas, (seen) => {
+          this.seen = seen;
+          if (!seen || !this.frameUnseen) return;
+          this.frameUnseen = false;
+          this.scheduleRepaint();
+        });
+      }
+      return !this.seen && this.canvas.getClientRects().length > 0;
+    }
     stop() {
       this.cancelRepaint();
       if (this.pointerIsDown) {
@@ -33686,6 +33814,7 @@ ${inner}`;
      */
     destroy() {
       this.destroyed = true;
+      this.stopWatching?.();
       this.customHost.inputs?.dispose();
       this.stop();
       this.canvas.removeEventListener("pointerdown", this.onPointerDown);

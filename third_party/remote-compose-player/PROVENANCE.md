@@ -365,6 +365,11 @@ player.repaint();
   with `settle.ts` and `theme.ts` split out of `main.ts` and `writeNamed` out of `HostApi.ts`).
   Guarded by `scripts/prepared-card/prepared-card.browser.test.mjs`.
 
+- **`ANIMATION_TIME` draws frames** (`src/core/CoreDocument.ts`, `GraphicsLayerModifier.registerListening`,
+  `src/web/onScreen.ts`). Only the clock variables asked for another frame, so a pulsing badge stood
+  still. A document now draws every frame while something on show reads `ANIMATION_TIME`. Frames that
+  are only for time passing wait while the canvas is scrolled off screen. Guarded by the same test.
+
 - **Pictures for URL bitmaps** (`RcdPlayer.setBitmaps`, `src/web/CanvasPaintContext.ts`,
   `BitmapData.setSize`). The player fetches no URL, so such a bitmap drew nothing. A host can now hand
   the pictures over by URL. Without any, the player does what it did before.

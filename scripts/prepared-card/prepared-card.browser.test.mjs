@@ -5,6 +5,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 
 const bundle = readFileSync(new URL('../../third_party/remote-compose-player/dist/bundle.js', import.meta.url), 'utf8');
 const speaker = readFileSync(new URL('speaker.rc', import.meta.url)).toString('base64');
+const session = readFileSync(new URL('session.rc', import.meta.url)).toString('base64');
 
 let browser, page;
 before(async () => { browser = await chromium.launch({ headless: true }); });
@@ -138,4 +139,44 @@ test('destroyed cards and documents take no more frames or presses', async () =>
   assert.deepEqual(shown, [true, false, true], 'drawn before it was destroyed, refused after');
   await page.mouse.click(100, 20);
   assert.deepEqual(await page.evaluate(() => [actions.length, a.player]), [0, null]);
+});
+
+test('only a card with an animation on show moves, and only while it is on screen', async () => {
+  await page.evaluate(async (data) => {
+    document.body.style.height = '4000px';
+    prepared.destroy();
+    window.bytes = RC.base64ToArrayBuffer(data);
+    window.prepared = RC.prepareDocument(bytes);
+    const card = (x, live) => sharedCard(x, frame({ title: 'Compose', time: '10:30', room: 'Hall 1', live, bookmarked: 0 }, null));
+    window.live = await card(0, 1);
+    window.still = await card(400, 0);
+    window.below = await card(800, 1);
+    window.heights = [live, still, below].map((c) => c.canvas.height);
+    below.canvas.style.top = '2000px';
+    window.framesOf = (c) => {
+      const doc = c.player.getDocument(), paint = doc.paint;
+      let n = 0;
+      doc.paint = function (...args) { n++; return paint.apply(this, args); };
+      return () => n;
+    };
+  }, session);
+  const pause = () => page.waitForTimeout(300);
+  await pause();
+  assert.deepEqual(await page.evaluate(() => [!!live.player, !!still.player, !!below.player]), [true, false, false]);
+  assert.deepEqual(await page.evaluate(() => [live, still, below].map((c) => c.canvas.height)), await page.evaluate(() => heights), 'a player keeps the height');
+
+  const pictures = new Set();
+  for (let i = 0; i < 6; i++) { pictures.add(await page.evaluate(() => live.canvas.toDataURL())); await page.waitForTimeout(90); }
+  assert.ok(pictures.size > 2, `the LIVE badge pulses: ${pictures.size} pictures`);
+
+  await page.evaluate(() => scrollTo(0, 1900));
+  await pause();
+  assert.equal(await page.evaluate(() => !!below.player), true, 'a card that scrolls in starts to move');
+  await page.evaluate(() => { window.away = framesOf(live); window.here = framesOf(below); });
+  await pause();
+  assert.deepEqual(await page.evaluate(() => [away(), here() > 3]), [0, true], 'out of sight, it draws nothing');
+
+  await page.evaluate(() => scrollTo(0, 0));
+  await pause();
+  assert.ok(await page.evaluate(() => away()) > 3, 'back on screen, it moves again');
 });
