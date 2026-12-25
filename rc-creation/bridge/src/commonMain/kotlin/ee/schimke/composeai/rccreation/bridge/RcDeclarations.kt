@@ -28,11 +28,11 @@ public class RcDeclarations<T : Any>(private val gate: RcDeclarationGate = RcDec
   private val published = mutableStateMapOf<String, T>()
 
   /**
-   * The latest declaration of each name, as of the last change the gate let through: a live view,
-   * snapshot state as a whole.
+   * The latest declaration of each name, as of the last change the gate let through. Immutable, and
+   * the same instance until something changes, so what is built from it can be cached against it.
    */
   public val current: Map<String, T>
-    get() = published
+    get() = published.toMap()
 
   init {
     gate.add(this)
