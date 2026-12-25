@@ -33818,6 +33818,7 @@ ${inner}`;
       }
     }
     cancelRepaint() {
+      this.frameUnseen = false;
       if (this.repaintTimeoutId !== null) {
         clearTimeout(this.repaintTimeoutId);
         this.repaintTimeoutId = null;

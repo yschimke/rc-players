@@ -529,6 +529,8 @@ export class RcdPlayer {
     }
 
     private cancelRepaint(): void {
+        // LOCAL (rc-players): nor does coming back on screen draw the frame that waits for it.
+        this.frameUnseen = false;
         if (this.repaintTimeoutId !== null) {
             clearTimeout(this.repaintTimeoutId);
             this.repaintTimeoutId = null;

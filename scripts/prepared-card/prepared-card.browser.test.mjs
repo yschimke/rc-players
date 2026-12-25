@@ -257,3 +257,26 @@ test('a card of a document with a GIF plays it', async () => {
   }, gif);
   assert.ok(pictures > 1, 'the GIF stood still');
 });
+
+test('a player stopped while off screen stays stopped when it comes back', async () => {
+  const frames = await page.evaluate(async (data) => {
+    document.body.style.height = '4000px';
+    prepared = RC.prepareDocument(RC.base64ToArrayBuffer(data));
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+    const card = await sharedCard(0, frame({ title: 'Compose', time: '10:30', live: 1 }));
+    await wait();
+    scrollTo(0, 1900);
+    await wait();
+    const doc = card.player.getDocument(), paint = doc.paint;
+    let n = 0;
+    doc.paint = function (...args) { n++; return paint.apply(this, args); };
+    card.player.stop();
+    scrollTo(0, 0);
+    await wait();
+    const stopped = n;
+    card.player.play();
+    await wait();
+    return [stopped, n > 3];
+  }, session);
+  assert.deepEqual(frames, [0, true]);
+});
