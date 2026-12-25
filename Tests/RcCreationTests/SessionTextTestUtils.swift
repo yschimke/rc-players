@@ -2,6 +2,12 @@
 import Testing
 
 extension NativeSwiftDocumentSession {
+  /// The texts of every node in the snapshot, parents before children, nodes that are gone
+  /// (not shown) included.
+  func allNodeTexts() throws -> [String] {
+    try flatten(snapshot().root).compactMap(\.text?.value)
+  }
+
   /// The texts the player shows at the host's `timeSeconds` and `wallClock`: those not under a gone
   /// node.
   func shownTexts(timeSeconds: Double = 0, wallClock: NativeSwiftWallClock? = nil) throws
