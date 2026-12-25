@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalRcPlayerApi::class)
+
 package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,7 +27,6 @@ import org.jetbrains.skia.Image
  * encodes every frame: it says hello and reports its display, follows each version by changesets,
  * acknowledges what it drew, and draws what a full reload of the same version draws.
  */
-@OptIn(ExperimentalRcPlayerApi::class)
 val RcStreamPlayerTest by testSuite {
   for (name in listOf("toggle", "insert-row", "typing")) {
     test("a stream player follows the creator and draws what a reload draws: $name") {
@@ -141,7 +142,6 @@ val RcStreamPlayerTest by testSuite {
   }
 }
 
-@OptIn(ExperimentalRcPlayerApi::class)
 private class Creator {
   val source = RcStreamSource(RcStreamOptions(maxInFlight = 2))
   val sender = source.connect()

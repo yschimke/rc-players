@@ -5,8 +5,10 @@ import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.kotlin.dsl.getByType
 
+// Device tests are here because the compiler plugin runs on them too, and stops the build if it can't
+// find the framework.
 private val frameworkConfigurations =
-  setOf("testImplementation", "commonTestImplementation")
+  setOf("testImplementation", "commonTestImplementation", "androidDeviceTestImplementation")
 
 /**
  * TestBalloon for a module's own tests, on every target it has, beside any JUnit classes.

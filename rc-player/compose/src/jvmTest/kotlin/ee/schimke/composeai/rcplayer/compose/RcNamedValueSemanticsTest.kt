@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+
 package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,7 +34,6 @@ import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
  * the new one. Silent, and invisible to a pixel test, which is why this one asserts through the
  * semantics tree instead.
  */
-@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 val RcNamedValueSemanticsTest by testSuite {
   test("a named text change updates the root content description") {
     runSkikoComposeUiTest(size = Size(40f, 40f), density = Density(1f)) {
@@ -100,7 +101,6 @@ val RcNamedValueSemanticsTest by testSuite {
   }
 }
 
-@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 private fun document(): RcDocument =
   RcDocument(
     RcHeader(RcVersion(1, 0, 0), legacyWidth = 40, legacyHeight = 40, modern = false),

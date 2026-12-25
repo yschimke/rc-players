@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+
 package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,7 +48,6 @@ import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import kotlin.test.assertTrue
 
-@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 val RcAnimationRenderTest by testSuite {
   test("bounds and sibling placement approach the AndroidX target together") {
     runSkikoComposeUiTest(size = Size(60f, 20f), density = Density(1f)) {
@@ -283,7 +284,6 @@ val RcAnimationRenderTest by testSuite {
   }
 }
 
-@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 private fun visibilityDocument(
   initialVisibility: Int,
   enter: RcLayoutAnimation,

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalRcCreationApi::class)
+
 package ee.schimke.composeai.rccreation.bridge
 
 import androidx.compose.runtime.key
@@ -44,7 +46,6 @@ import kotlinx.coroutines.withTimeout
  * lambdas run in the creator when the player's user taps them, and a creator that restarts and
  * carries on the same stream.
  */
-@OptIn(ExperimentalRcCreationApi::class)
 val RcStreamScenarioTest by testSuite {
   /**
    * A responsive screen: one column below 600px wide and two above, labels in the player's locale,
@@ -244,7 +245,6 @@ val RcStreamScenarioTest by testSuite {
   }
 }
 
-@OptIn(ExperimentalRcCreationApi::class)
 /** A player following [stream], answering on [upstream]. */
 private class FollowedScenario(
   val stream: Flow<RcStreamMessage.Downstream>,

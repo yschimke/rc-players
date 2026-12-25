@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalRcPlayerApi::class)
+
 package ee.schimke.composeai.rcplayer.compose.perf
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -31,7 +33,6 @@ import kotlin.test.assertTrue
  * Each run also writes its timeline to `build/rc-idle/<name>.json` (Chrome trace format), which
  * `ui.perfetto.dev` opens.
  */
-@OptIn(ExperimentalRcPlayerApi::class)
 val RcIdleBudgetTest by testSuite {
   /**
    * The single frame a tick draws shows that tick's second: the bar is as wide as the second, in
@@ -257,7 +258,6 @@ val RcIdleBudgetTest by testSuite {
   }
 }
 
-@OptIn(ExperimentalRcPlayerApi::class)
 private fun record(name: String, run: RcIdleRun): RcIdleRun {
   File("build/rc-idle").apply { mkdirs() }.resolve("$name.json").writeText(run.chromeTrace)
   println("rc-idle $name: ${run.summary()}")

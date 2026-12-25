@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalTestApi::class)
+
 package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.runtime.mutableStateMapOf
@@ -37,7 +39,6 @@ import kotlin.test.assertTrue
  * `lean_depth3_collapsible_column` hung the conformance run once its clicks reached their trigger
  * cells.
  */
-@OptIn(ExperimentalTestApi::class)
 val RcCollapsibleAnimationTest by testSuite {
   test("a collapsible animating to nothing settles") {
     runSkikoComposeUiTest(size = Size(100f, 200f), density = Density(1f)) {
@@ -71,7 +72,6 @@ val RcCollapsibleAnimationTest by testSuite {
 
 @OptIn(ExperimentalTestApi::class) private const val WRITE_LIMIT = 100_000
 
-@OptIn(ExperimentalTestApi::class)
 /** A 50px-wide collapsible column, as tall as `USER:height` (100), holding two 60px boxes. */
 private fun document(): RcDocument {
   val end = RcNoArg(RcOpcodes.CONTAINER_END)

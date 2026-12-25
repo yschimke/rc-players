@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+
 package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.foundation.clickable
@@ -28,7 +30,6 @@ import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 
-@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 val RcCustomComponentRenderTest by testSuite {
   test("host can render remote children and read an unregistered slot") {
     runSkikoComposeUiTest(size = Size(200f, 40f), density = Density(1f)) {
@@ -158,7 +159,6 @@ val RcCustomComponentRenderTest by testSuite {
 
 @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class) private const val LABEL_ID = 41
 
-@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 private fun document(): RcDocument {
   val reference = RcFloatWord(0x7fc00000 or VALUE_ID)
   val end = RcNoArg(RcOpcodes.CONTAINER_END)
