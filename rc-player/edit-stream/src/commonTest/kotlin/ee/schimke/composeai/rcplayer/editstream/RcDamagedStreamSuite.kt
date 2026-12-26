@@ -76,7 +76,7 @@ val RcDamagedStreamSuite by testSuite {
     // this far, because most of it is literal bytes.
     for ((operation, name) in OPERATIONS.withIndex()) {
       test("with a senseless $name") {
-        repeat(ATTEMPTS) { attempt ->
+        acceptsAll((0 until ATTEMPTS).asSequence()) { attempt ->
           val random = Random(operation * ATTEMPTS + attempt)
           val out = RcByteBuffer(64)
           out.u8(RcChangeset.CHANGESET)
@@ -87,7 +87,7 @@ val RcDamagedStreamSuite by testSuite {
           repeat(random.nextInt(4)) { out.varint((1 shl 3) or random.nextInt(2)) }
           out.varint((random.operand() shl 3) or operation)
           repeat(random.nextInt(4)) { out.varint(random.operand()) }
-          accepts(attempt) { RcChangeset.apply(previous, out.toByteArray()) }
+          RcChangeset.apply(previous, out.toByteArray())
         }
       }
     }
@@ -151,31 +151,41 @@ private fun Random.operand(): Int =
 
 /** [read] given every prefix of [bytes], and copies with one to four bytes changed. */
 private fun forEachDamaged(bytes: ByteArray, read: (ByteArray) -> Unit) {
-  for (size in bytes.indices) accepts("cut to $size bytes") { read(bytes.copyOf(size)) }
-  repeat(ATTEMPTS) { attempt ->
-    val random = Random(attempt)
-    val copy = bytes.copyOf()
-    repeat(1 + random.nextInt(4)) {
-      // The start, where the counts and lengths are, as often as the rest.
-      val at = random.nextInt(if (random.nextBoolean()) minOf(16, copy.size) else copy.size)
-      copy[at] = if (random.nextInt(3) == 0) -1 else random.nextInt(256).toByte()
+  val cuts = bytes.indices.asSequence().map { "cut to $it bytes" to bytes.copyOf(it) }
+  val copies =
+    (0 until ATTEMPTS).asSequence().map { attempt ->
+      val random = Random(attempt)
+      val copy = bytes.copyOf()
+      repeat(1 + random.nextInt(4)) {
+        // The start, where the counts and lengths are, as often as the rest.
+        val at = random.nextInt(if (random.nextBoolean()) minOf(16, copy.size) else copy.size)
+        copy[at] = if (random.nextInt(3) == 0) -1 else random.nextInt(256).toByte()
+      }
+      "copy $attempt" to copy
     }
-    accepts(attempt) { read(copy) }
-  }
+  acceptsAll(cuts + copies) { (_, damaged) -> read(damaged) }
 }
 
-private fun accepts(attempt: Any, read: () -> Unit) {
-  try {
-    read()
-  } catch (_: IllegalArgumentException) {
-    // Refused, as a caller expects.
-  } catch (_: RcWireException) {
-    // Refused by the document's own decoder.
-  } catch (failure: AssertionError) {
-    throw AssertionError("attempt $attempt: ${failure.message}", failure)
-  } catch (failure: Throwable) {
-    throw AssertionError("attempt $attempt failed with $failure", failure)
+/**
+ * [read] on every attempt, failing at the end with all of those that ended in anything but a
+ * refusal: thousands of generated inputs are no use as tests of their own, but none hides another.
+ */
+private fun <T> acceptsAll(attempts: Sequence<T>, read: (T) -> Unit) {
+  val failures = ArrayList<Pair<String, Throwable>>()
+  for (attempt in attempts) {
+    try {
+      read(attempt)
+    } catch (_: IllegalArgumentException) {
+      // Refused, as a caller expects.
+    } catch (_: RcWireException) {
+      // Refused by the document's own decoder.
+    } catch (failure: Throwable) {
+      failures += "${if (attempt is Pair<*, *>) attempt.first else attempt}" to failure
+    }
   }
+  if (failures.isEmpty()) return
+  val list = failures.joinToString("\n") { (attempt, failure) -> "attempt $attempt: $failure" }
+  throw AssertionError("${failures.size} attempts failed:\n$list", failures.first().second)
 }
 
 private fun screen(rows: List<Int>, label: String = "Row"): ByteArray {
