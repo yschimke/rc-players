@@ -120,6 +120,33 @@ val OrderCardTest by testSuite {
     }
   }
 
+  test("a loop inside another can be over a list of its own") {
+    val bytes =
+      captureRemoteDataDocument(RemoteCreationDisplayInfo(360, 260, 160)) {
+        val order = dataSource<Order>("order", OrderFormats[0].format, MoshiNames)
+        RemoteColumn(RemoteModifier.fillMaxSize()) {
+          RemoteForEach(order[Order::items], key = Item::sku) { outer, _ ->
+            RemoteColumn {
+              RemoteForEach(order[Order::items], key = Item::sku) { inner, _ ->
+                RemoteColumn {
+                  RemoteText(outer[Item::title].value)
+                  RemoteText(inner[Item::title].value)
+                  RemoteText(outer[Item::title].value + inner[Item::title].value)
+                }
+              }
+            }
+          }
+        }
+      }
+    val card = RcDataDocument(bytes, mapOf("order" to OrderFormats[0].encode(order)))
+    play(card) {
+      assertEquals(
+        listOf("Apples", "Apples", "Bread", "Bread", "Apples", "Bread"),
+        card.texts(),
+      )
+    }
+  }
+
   test("new data leaves what the document itself holds as it was") {
     val bytes =
       captureRemoteDataDocument(RemoteCreationDisplayInfo(360, 260, 160)) {

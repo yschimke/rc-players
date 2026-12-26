@@ -41,10 +41,6 @@ public class RcDataRecorder {
 
   internal class Loop(val list: Part, val key: List<RcDataStep>, val componentId: Int) : Base {
     override val loop: Loop = this
-    val parent: Loop? = list.base.loop
-    val depth: Int = (parent?.depth ?: 0) + 1
-
-    fun isIn(other: Loop?): Boolean = other == null || other === this || parent?.isIn(other) == true
   }
 
   private sealed interface Named {
@@ -122,6 +118,9 @@ public class RcDataRecorder {
     private val values = HashMap<Int, Named>()
     private val actionNames = HashMap<Int, Named>()
     private val scopes = HashMap<Loop?, Scope>()
+
+    /** Where each loop's component is: what a loop is inside of, whatever its list is a part of. */
+    private val bodies = loops.associateWith(::bodyOf)
     private val partIds = HashMap<Pair<Base, List<RcDataStep>>, Int>()
     private var nextId = maxOf(FirstDataId, 1 + (templates.maxOfOrNull { it.ids.max(0) } ?: 0))
 
@@ -138,6 +137,15 @@ public class RcDataRecorder {
           else -> Unit
         }
       }
+    }
+
+    private val Loop.depth: Int
+      get() = loops.count { isIn(it) }
+
+    private fun Loop.isIn(other: Loop): Boolean {
+      val body = bodies.getValue(this)
+      val around = bodies.getValue(other)
+      return body.first in around && body.last in around
     }
 
     private fun scope(loop: Loop?) = scopes.getOrPut(loop, ::Scope)
@@ -179,22 +187,31 @@ public class RcDataRecorder {
           else -> error("${byName.size} names, and $id is an action's")
         }
       }
-      val bodies = loops.associateBy { bodyOf(it) }
+      for (loop in loops) {
+        val around = loop.list.base.loop ?: continue
+        check(loop !== around && loop.isIn(around)) {
+          "The loop in component ${loop.componentId} is over a list of another loop's item, outside it"
+        }
+      }
       val body = ArrayList<RcOperation>()
       val open = ArrayList<Pair<Loop, Int>>()
       val placed = HashMap<Loop, Int>()
       val seen = HashSet<Int>()
       templates.forEachIndexed { index, template ->
         bodies.entries
-          .filter { it.key.first == index }
-          .forEach { (range, loop) ->
+          .filter { it.value.first == index }
+          .forEach { (loop, range) ->
             open += loop to range.last
             // Where the loop's own operations go, once everything they are made of is known.
             placed[loop] = body.size
           }
         val inside = open.lastOrNull()?.first
         rewritten(template)?.let { operation ->
-          val needed = template.ids.mapNotNull { idLoops[it] }.maxByOrNull { it.depth }
+          val used = template.ids.mapNotNull { idLoops[it] }
+          val needed = used.maxByOrNull { it.depth }
+          check(used.all { needed!!.isIn(it) }) {
+            "$operation uses the items of loops that are not one inside the other"
+          }
           if (needed == null || inside?.isIn(needed) == true) {
             body += operation
           } else {
