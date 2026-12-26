@@ -254,6 +254,7 @@ private const val STEP_NUMBER = 1
 private const val STEP_INDEX = 2
 private const val STEP_KEY = 3
 private const val STEP_ATTRIBUTE = 4
+private const val STEP_ATTRIBUTE_KEY = 5
 
 private fun RcWireReader.readType(field: String): RcDataType {
   val wire = readU8(field)
@@ -282,13 +283,10 @@ private fun RcWireReader.readStep(field: String): RcDataStep {
     STEP_ATTRIBUTE -> RcDataStep.Attribute(name)
     STEP_KEY ->
       RcDataStep.Key(
-        when {
-          number != 0 -> RcDataStep.Number(number, encoding)
-          name.startsWith('@') -> RcDataStep.Attribute(name.drop(1))
-          else -> RcDataStep.Field(name)
-        },
+        if (number != 0) RcDataStep.Number(number, encoding) else RcDataStep.Field(name),
         value,
       )
+    STEP_ATTRIBUTE_KEY -> RcDataStep.Key(RcDataStep.Attribute(name), value)
     else -> fail(field, "Unknown step kind $kind")
   }
 }
@@ -305,7 +303,8 @@ private fun RcWireWriter.writeSteps(steps: List<RcDataStep>) {
       is RcDataStep.Key ->
         when (val by = step.by) {
           is RcDataStep.Number -> writeStep(STEP_KEY, by.encoding, by.number, value = step.value)
-          is RcDataStep.Attribute -> writeStep(STEP_KEY, name = "@${by.name}", value = step.value)
+          is RcDataStep.Attribute ->
+            writeStep(STEP_ATTRIBUTE_KEY, name = by.name, value = step.value)
           else -> writeStep(STEP_KEY, name = (by as RcDataStep.Field).name, value = step.value)
         }
     }

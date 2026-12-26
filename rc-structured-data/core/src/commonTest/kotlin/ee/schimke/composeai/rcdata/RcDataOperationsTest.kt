@@ -49,6 +49,23 @@ val RcDataOperationsTest by testSuite {
     assertEquals(document.operations, RcDataBinder.decode(bytes).operations)
   }
 
+  for (step in
+    listOf(
+      RcDataStep.Field("@id"),
+      RcDataStep.Number(3, RcDataNumberEncoding.Double),
+      RcDataStep.Attribute("id"),
+      RcDataStep.Index(2),
+      RcDataStep.Key(RcDataStep.Field("@id"), "a"),
+      RcDataStep.Key(RcDataStep.Attribute("id"), "a"),
+      RcDataStep.Key(RcDataStep.Number(3, RcDataNumberEncoding.ZigZag), "a"),
+    )) {
+    test("$step is the same step after decoding") {
+      val operations = listOf(RcDataRef(43, 42, listOf(step)))
+      val bytes = RcDataBinder.encode(RcDocument(testHeader, operations))
+      assertEquals(operations, RcDataBinder.decode(bytes).operations)
+    }
+  }
+
   test("a player that does not opt in refuses the document") {
     val bytes =
       RcDataBinder.encode(

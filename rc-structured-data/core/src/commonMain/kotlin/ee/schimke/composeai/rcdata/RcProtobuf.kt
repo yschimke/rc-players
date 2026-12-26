@@ -107,6 +107,8 @@ private class RcProtoValues(val step: RcDataStep.Number, val fields: List<RcProt
       when {
         field.wireType == BITS32 && !fixed -> Float.fromBits(field.bits.toInt())
         field.wireType == BITS64 && !fixed -> kotlin.Double.fromBits(field.bits)
+        // Sign extended, as fixed64 is by its width.
+        field.wireType == BITS32 -> field.bits.toInt().toLong()
         step.encoding == ZigZag -> (field.bits ushr 1) xor -(field.bits and 1)
         else -> field.bits
       }

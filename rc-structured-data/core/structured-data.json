@@ -6,11 +6,11 @@
   "structs": {
     "DataStep": {
       "fields": [
-        {"name": "kind", "type": "byte", "description": "0 name, 1 number, 2 index, 3 key, 4 attribute"},
+        {"name": "kind", "type": "byte", "description": "0 name, 1 number, 2 index, 3 key (by a field), 4 attribute, 5 key by an attribute"},
         {"name": "encoding", "type": "byte", "description": "How a numbered field's number is encoded: 0 as it is found, 1 zigzag, 2 fixed32, 3 fixed64, 4 double"},
         {"name": "number", "type": "int", "description": "A field number (number, key) or a position (index)"},
-        {"name": "name", "type": "string", "description": "A field name (name, key; an attribute key starts with @) or an attribute name"},
-        {"name": "value", "type": "string", "description": "The text an element's key field has (key)"}
+        {"name": "name", "type": "string", "description": "A field name (name, key) or an attribute name (attribute, key by an attribute)"},
+        {"name": "value", "type": "string", "description": "The text an element's key field or attribute has (key, key by an attribute)"}
       ]
     }
   },

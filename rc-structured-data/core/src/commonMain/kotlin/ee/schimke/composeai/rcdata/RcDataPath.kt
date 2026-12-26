@@ -31,7 +31,8 @@ public sealed interface RcDataStep {
 
 /**
  * How a protobuf field encodes its number. The bytes alone say most of it; this says what they do
- * not (zigzag), and what to write for a field that is not there.
+ * not (zigzag, and whether a fixed number is a float), and what to write for a field that is not
+ * there. Fixed numbers are signed.
  */
 @ExperimentalRcStructuredData
 public enum class RcDataNumberEncoding(internal val wire: Int) {

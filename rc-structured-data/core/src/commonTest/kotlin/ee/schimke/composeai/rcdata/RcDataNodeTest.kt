@@ -165,6 +165,22 @@ val RcDataNodeTest by testSuite {
     assertEquals("1a020805", data.encode().toHexString())
   }
 
+  for ((path, bytes) in
+    listOf(
+      ".#1f" to "0dfeffffff",
+      ".#1F" to "09feffffffffffffff",
+      ".#1z" to "0803",
+      ".#1" to "08feffffffffffffffff01",
+    )) {
+    test("protobuf reads the -2 it writes at $path") {
+      val value = RcDataScalar.Integer(-2)
+      val data = RcProtobuf.parse(byteArrayOf()).set(rcDataPath(path), value)!!
+      assertEquals(bytes, data.encode().toHexString())
+      assertEquals(value, data.read(rcDataPath(path), RcDataType.Integer))
+      assertEquals(RcDataScalar.Text("-2"), data.read(rcDataPath(path), RcDataType.Text))
+    }
+  }
+
   test("JSON's big numbers are read as text, not rounded") {
     val data = RcJson.parse("""{"id":9007199254740993}""")
     assertEquals(
