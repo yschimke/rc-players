@@ -197,8 +197,9 @@ private fun runMainThread() {
   repeat(MAIN_THREAD_TASKS) { looper.runOneTask() }
 }
 
+private fun exactly(px: Int) = View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY)
+
 private fun draw(view: View): Bitmap {
-  fun exactly(px: Int) = View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY)
   view.measure(exactly(WIDTH), exactly(HEIGHT))
   view.layout(0, 0, WIDTH, HEIGHT)
   val image = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)

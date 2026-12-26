@@ -61,9 +61,10 @@ public fun RcDocument.innermostClicks(): RcDocument {
       added.getOrPut(node.start) { mutableListOf() } += passed
       passed = emptyList()
     }
-    if (clicks.isNotEmpty() && parts.any { it.holdsClick() }) {
-      clicks.forEach { removed += it.start..it.end }
-      passed = clicks.map { operations.subList(it.start, it.end + 1) }
+    val click = clicks.singleOrNull()
+    if (click != null && parts.any { it.holdsClick() }) {
+      removed += click.start..click.end
+      passed = listOf(operations.subList(click.start, click.end + 1))
     }
     parts.forEach { visit(it, passed) }
   }
@@ -104,30 +105,32 @@ private fun RcOperationNode.holdsClick(): Boolean =
  * It draws the same: a rounded rectangle whose radii don't fit is drawn with all four scaled down
  * until they do, which is half the shorter side when the four are equal. That is also why only a
  * clip with one radius for all four corners is rewritten. A radius computed from the size in any
- * other way is left as it is.
+ * other way, or from another component's size, is left as it is.
  */
 internal fun RcDocument.pillClipsAsLiterals(): RcDocument {
   if (operations.none { it is RcRoundedClipRectModifier && it.topStart.isNaNEncoded }) return this
   val sizes = operations.filterIsInstance<RcComponentValue>().associateBy { it.valueId }
   val expressions = operations.filterIsInstance<RcFloatExpression>().groupBy { it.id }
-  fun isHalfOfShorterSide(radius: RcFloatWord): Boolean {
+  fun isHalfOfShorterSide(radius: RcFloatWord, component: Int?): Boolean {
     val expression =
       expressions[radius.referencedId]?.singleOrNull()?.takeIf { it.animation == null }?.expression
         ?: return false
     if (expression.size != 5) return false
     val (first, second, min, half, operator) = expression
     val sides = listOf(first, second).map { sizes[it.referencedId] ?: return false }
-    return sides[0].componentId == sides[1].componentId &&
+    return sides.all { it.componentId == component } &&
       sides.map { it.type }.toSet() == setOf(RcComponentValue.WIDTH, RcComponentValue.HEIGHT) &&
       min.operatorId == MIN &&
       ((half.value == 2f && operator.operatorId == DIV) ||
         (half.value == 0.5f && operator.operatorId == MUL))
   }
   var changed = false
+  var component: Int? = null
   val rewritten = operations.map { operation ->
+    if (operation.isLayoutComponent()) component = operation.declaredComponentId()
     if (operation !is RcRoundedClipRectModifier) return@map operation
     val corners = with(operation) { listOf(topStart, topEnd, bottomStart, bottomEnd) }
-    if (corners.distinct().size != 1 || !isHalfOfShorterSide(operation.topStart)) {
+    if (corners.distinct().size != 1 || !isHalfOfShorterSide(operation.topStart, component)) {
       return@map operation
     }
     changed = true

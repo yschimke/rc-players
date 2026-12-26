@@ -55,6 +55,13 @@ val RcAndroid16FormsTest by testSuite {
       assertEquals(mapOf(20 to OPEN, 12 to TOGGLE), card.innermostClicks().clicks())
     }
 
+    test("a component with two clicks keeps both where they are") {
+      val single = clickable(10, OPEN, box(11), clickable(12, TOGGLE))
+      val second = listOf(RcClickModifier, RcHostAction(STEP), END)
+      val card = document(*(single.take(1) + second + single.drop(1)).root())
+      assertSame(card, card.innermostClicks())
+    }
+
     test("clicks that hold no other are left alone") {
       val card = document(*(clickable(10, OPEN, box(11)) + clickable(12, TOGGLE)).root())
       assertSame(card, card.innermostClicks())
@@ -91,6 +98,11 @@ val RcAndroid16FormsTest by testSuite {
       assertEquals(ref(202), document.adapted().topStart)
     }
 
+    test("half of another component's side is kept") {
+      val document = pill(RcFloatWord.literal(2f), 4, measured = 12)
+      assertEquals(ref(202), document.adapted().topStart)
+    }
+
     test("Android 17 keeps the radius") {
       val document = pill(RcFloatWord.literal(2f), 4)
       assertEquals(ref(202), document.adapted(RcTargetProfiles.WIDGETS_V7).topStart)
@@ -117,13 +129,6 @@ val RcAndroid16FormsTest by testSuite {
   }
 
   testSuite("weights") {
-    fun heights(
-      vararg modifiers: RcOperation,
-      target: RcTargetProfile = RcTargetProfiles.WIDGETS_V6,
-    ) =
-      document(*box(*modifiers).root()).adaptTo(target).document.let { adapted ->
-        assertRoundTrips(adapted).operations.filterIsInstance<RcHeightInModifier>()
-      }
     val weight = RcHeightModifier(RcDimensionType.WEIGHT, RcFloatWord.literal(1f))
     val fromZero = RcHeightInModifier(RcFloatWord.literal(0f), RcFloatWord.literal(16384f))
 
@@ -228,7 +233,13 @@ private fun RcDocument.clicks(): Map<Int, Int> = buildMap {
 
 private fun ref(id: Int) = RcFloatWord(0x7fc00000 or id)
 
-private fun pill(half: RcFloatWord, operator: Int, others: RcFloatWord = ref(202)): RcDocument {
+/** Box 10, clipped by a radius worked out from the sides of the component [measured]. */
+private fun pill(
+  half: RcFloatWord,
+  operator: Int,
+  others: RcFloatWord = ref(202),
+  measured: Int = 10,
+): RcDocument {
   fun code(id: Int) =
     RcFloatExpressionEvaluator.operatorWord(RcFloatExpressionEvaluator.OFFSET + id)
   return document(
@@ -236,9 +247,13 @@ private fun pill(half: RcFloatWord, operator: Int, others: RcFloatWord = ref(202
         RcFloatExpression(202, listOf(ref(200), ref(201), code(6), half, code(operator)), null),
         RcBoxLayout(10, -1, 0, 0),
         RcRoundedClipRectModifier(ref(202), others, others, others),
-        RcComponentValue(RcComponentValue.WIDTH, 10, 200),
-        RcComponentValue(RcComponentValue.HEIGHT, 10, 201),
+        RcComponentValue(RcComponentValue.WIDTH, measured, 200),
+        RcComponentValue(RcComponentValue.HEIGHT, measured, 201),
         RcLayoutContent(11),
+        END,
+        END,
+        RcBoxLayout(12, -1, 0, 0),
+        RcLayoutContent(13),
         END,
         END,
       )
@@ -250,6 +265,14 @@ private fun RcDocument.adapted(
   target: RcTargetProfile = RcTargetProfiles.WIDGETS_V6,
 ): RcRoundedClipRectModifier =
   adaptTo(target).document.operations.filterIsInstance<RcRoundedClipRectModifier>().single()
+
+private fun heights(
+  vararg modifiers: RcOperation,
+  target: RcTargetProfile = RcTargetProfiles.WIDGETS_V6,
+): List<RcHeightInModifier> =
+  assertRoundTrips(document(*box(*modifiers).root()).adaptTo(target).document)
+    .operations
+    .filterIsInstance<RcHeightInModifier>()
 
 private fun offset(x: RcFloatWord, y: RcFloatWord): List<RcOperation> = box(RcOffsetModifier(x, y))
 
