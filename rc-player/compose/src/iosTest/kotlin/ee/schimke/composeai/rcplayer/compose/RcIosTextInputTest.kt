@@ -79,10 +79,17 @@ val RcIosTextInputTest by
       }
   }
 
+/**
+ * One window for every test, which is never let go: iOS closes the scene of the last window
+ * released the next time the main run loop turns, and in a test process that crashes, in whatever
+ * test it is.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private val window by lazy { UIWindow(frame = CGRectMake(0.0, 0.0, 400.0, 800.0)) }
+
 /** What is covered, in pixels at two a point, of a view ending at [bottom] of a window of 800. */
 @OptIn(ExperimentalForeignApi::class)
 private fun covered(keyboardTop: MutableState<Double?>, bottom: Double, ime: Int): Int {
-  val window = UIWindow(frame = CGRectMake(0.0, 0.0, 400.0, 800.0))
   val view = UIView(frame = CGRectMake(0.0, 50.0, 400.0, bottom - 50.0))
   window.addSubview(view)
   return RcKeyboardOverlap(WindowInsets(bottom = ime), view, keyboardTop).getBottom(Density(2f))
