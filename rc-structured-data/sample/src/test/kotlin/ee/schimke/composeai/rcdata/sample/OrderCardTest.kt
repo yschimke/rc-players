@@ -166,15 +166,14 @@ val OrderCardTest by testSuite {
       }
     val card = RcDataDocument(bytes, mapOf("order" to OrderFormats[0].encode(order)))
     play(card) {
-      fun color() = onRoot().captureToImage().toPixelMap()[100, 100]
-      assertEquals(Color.Blue, color())
+      assertEquals(Color.Blue, boxColor())
       onNode(hasClickAction()).performTouchInput { click() }
       waitForIdle()
-      assertEquals(Color.Red, color())
+      assertEquals(Color.Red, boxColor())
       card.update("order", OrderFormats[0].encode(order.copy(items = listOf(cheese, bread))))
       waitForIdle()
       assertEquals(listOf("Cheese", "Bread"), card.texts())
-      assertEquals(Color.Red, color())
+      assertEquals(Color.Red, boxColor())
     }
   }
 
@@ -183,6 +182,9 @@ val OrderCardTest by testSuite {
     assertFailsWith<RcWireException> { RcDocumentCodec.decode(bytes) }
   }
 }
+
+/** The colour inside the box at the top. */
+private fun ComposeUiTest.boxColor() = onRoot().captureToImage().toPixelMap()[100, 100]
 
 /** The texts the data gives the card. */
 private fun RcDataDocument.texts() =

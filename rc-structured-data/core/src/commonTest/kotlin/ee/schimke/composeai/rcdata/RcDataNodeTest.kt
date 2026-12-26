@@ -71,14 +71,16 @@ private val samples =
     ),
   )
 
+private fun Sample.data() = format.parse(bytes)
+
+/** The step to the item whose id is [id]. */
+private fun Sample.key(id: String) = "[${this.id.drop(1)}=$id]"
+
 val RcDataNodeTest by testSuite {
   for (sample in samples) {
     testSuite(sample.format.id) {
-      fun data() = sample.format.parse(sample.bytes)
-      fun key(id: String) = "[${sample.id.drop(1)}=$id]"
-
       test("reads scalars, counts and elements") {
-        val data = data()
+        val data = sample.data()
         assertEquals(RcDataScalar.Text("Ada"), data.read(rcDataPath(sample.name), RcDataType.Text))
         val items = rcDataPath(sample.items)
         assertEquals(RcDataScalar.Integer(2), data.read(items, RcDataType.Count))
@@ -95,23 +97,23 @@ val RcDataNodeTest by testSuite {
           RcDataScalar.Boolean(true),
           first.read(rcDataPath(sample.done), RcDataType.Boolean),
         )
-        val second = data.get(rcDataPath(sample.items + key("b")))!!
+        val second = data.get(rcDataPath(sample.items + sample.key("b")))!!
         assertEquals(
           RcDataScalar.Integer(7),
           second.read(rcDataPath(sample.count), RcDataType.Integer),
         )
         assertEquals(
           RcDataScalar.Integer(0),
-          data.read(rcDataPath(sample.items + key("c")), RcDataType.Presence),
+          data.read(rcDataPath(sample.items + sample.key("c")), RcDataType.Presence),
         )
       }
 
       val writes =
         listOf(
           sample.name to RcDataScalar.Text("Grace & <Co> \"é\""),
-          sample.items + key("b") + sample.count to RcDataScalar.Integer(-300),
+          sample.items + sample.key("b") + sample.count to RcDataScalar.Integer(-300),
           sample.items + "[0]" + sample.ratio to RcDataScalar.Float(2.75f),
-          sample.items + key("a") + sample.done to RcDataScalar.Boolean(false),
+          sample.items + sample.key("a") + sample.done to RcDataScalar.Boolean(false),
         )
       for ((path, value) in writes) {
         test("a write at $path is what is read, and nothing else moves") {
@@ -123,28 +125,31 @@ val RcDataNodeTest by testSuite {
               is RcDataScalar.Float -> RcDataType.Float
               is RcDataScalar.Boolean -> RcDataType.Boolean
             }
-          val before = data().read(steps, type)!!
-          val written = data().set(steps, value)!!
+          val before = sample.data().read(steps, type)!!
+          val written = sample.data().set(steps, value)!!
           assertEquals(value, written.read(steps, type))
           // What it wrote is what a reader of the bytes sees, and putting it back undoes it.
           val read = sample.format.parse(written.encode())
           assertEquals(value, read.read(steps, type))
-          assertContentEquals(data().encode(), read.set(steps, before)!!.encode())
+          assertContentEquals(sample.data().encode(), read.set(steps, before)!!.encode())
         }
       }
 
       test("a write of what is there changes nothing") {
-        val steps = rcDataPath(sample.items + key("b") + sample.count)
-        assertContentEquals(data().encode(), data().set(steps, RcDataScalar.Integer(7))!!.encode())
+        val steps = rcDataPath(sample.items + sample.key("b") + sample.count)
+        assertContentEquals(
+          sample.data().encode(),
+          sample.data().set(steps, RcDataScalar.Integer(7))!!.encode(),
+        )
       }
 
       test("a write to an element that is gone is refused") {
-        val steps = rcDataPath(sample.items + key("gone") + sample.count)
-        assertNull(data().set(steps, RcDataScalar.Integer(7)))
+        val steps = rcDataPath(sample.items + sample.key("gone") + sample.count)
+        assertNull(sample.data().set(steps, RcDataScalar.Integer(7)))
       }
 
       test("a part is encoded by itself") {
-        val item = data().get(rcDataPath(sample.items + key("b")))!!
+        val item = sample.data().get(rcDataPath(sample.items + sample.key("b")))!!
         val alone = sample.format.parse(item.encode())
         assertEquals(RcDataScalar.Text("b"), alone.read(rcDataPath(sample.id), RcDataType.Text))
         assertEquals(
