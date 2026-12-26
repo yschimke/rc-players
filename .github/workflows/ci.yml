@@ -677,7 +677,7 @@ jobs:
           python3 scripts/test-assert-suites-ran.py
           python3 scripts/assert-suites-ran.py \
             --all-modules-except rc-player/xr-sample,third_party/remote-creation-compose/expression/upstream/remote-creation-expression,prototypes/remote-apple-components \
-            --not-expected RcConformanceHarness,rc-player/compose:testAndroidHostTest:commonTest
+            --not-expected rc-player/compose:testAndroidHostTest:commonTest
 
       # The Linux desktop viewer's release assets, built and opened exactly as release.yml's
       # `attach-linux-viewer` does, so a packaging break shows up on the PR rather than on a tag. A pull request runs it
