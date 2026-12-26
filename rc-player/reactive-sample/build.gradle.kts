@@ -11,6 +11,7 @@ plugins {
 
 dependencies {
   implementation(project(":rc-creation-bridge"))
+  implementation(project(":rc-creation-compose-ui"))
   implementation(project(":rc-player-compose"))
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)

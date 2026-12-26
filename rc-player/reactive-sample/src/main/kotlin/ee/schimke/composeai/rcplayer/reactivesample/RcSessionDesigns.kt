@@ -72,7 +72,7 @@ suspend fun sessionCardDocument(widthPx: Int, accentOverride: Color? = null): By
       bridge.text("title") { "" },
       bridge.text("detail") { "" },
       bridge.float("votes") { 0f },
-      accentOverride?.let { RemoteColor(it.toArgb()) } ?: bridge.color("accent") { Color.Gray },
+      accentOverride?.let { RemoteColor(it.toArgb()) } ?: bridge.argb("accent") { Color.Gray.toArgb() },
       bridge.action(VOTE) {},
     )
   }
