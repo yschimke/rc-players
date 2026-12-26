@@ -74,12 +74,14 @@ private class RcProtoValues(val step: RcDataStep.Number, val fields: List<RcProt
   override val elements: List<RcDataNode>
     get() = fields.map { RcProtoValues(step, listOf(it)) }
 
-  // Of a plain field written twice the last one counts, as protobuf says.
+  /**
+   * The message a plain field holds. One written in parts is their merge, as protobuf says, which
+   * their bytes one after the other are. (Of a scalar written twice the last one counts.)
+   */
   private fun message(): RcProtoMessage? {
-    val field = fields.lastOrNull() ?: return RcProtoMessage(emptyList())
-    if (field.wireType != BYTES) return null
+    if (fields.any { it.wireType != BYTES }) return null
     return try {
-      RcProtoMessage(readProtoFields(field.bytes))
+      RcProtoMessage(fields.flatMap { readProtoFields(it.bytes) })
     } catch (_: RcDataException) {
       null // A string or bytes, not a message.
     }
@@ -191,10 +193,8 @@ private class RcProtoValues(val step: RcDataStep.Number, val fields: List<RcProt
       }
       else ->
         message()?.withChild(step, child)?.let {
-          RcProtoValues(
-            this.step,
-            fields.dropLast(1) + RcProtoField(this.step.number, BYTES, bytes = it.encode()),
-          )
+          val merged = RcProtoField(this.step.number, BYTES, bytes = it.encode())
+          RcProtoValues(this.step, listOf(merged))
         }
     }
 

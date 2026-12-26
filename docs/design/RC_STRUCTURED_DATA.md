@@ -105,7 +105,9 @@ list its elements, replace a part and encode itself. A host can add its own.
 - **JSON** keeps a number's text, so a 64-bit id read as text is exact.
 - **Protobuf** has no descriptors on the player. A step carries the field's number and, where the
   bytes are ambiguous, how it is encoded (zigzag, fixed, double). Groups and packed repeated numbers
-  are not read.
+  are not read. A message that comes in parts reads as their merge, and a write inside it joins them.
+  So a path into one element of a repeated field has to say which: `.#2[0].#1`, not `.#2.#1`. Such a
+  message handed to a host whole looks like a repeated field, and arrives as one.
 - **XML** reads elements, attributes and text. Names are matched as written, without namespaces. A
   document type declaration is refused, so no entity can expand and nothing external loads.
   Comments are dropped by a write.

@@ -186,6 +186,15 @@ val RcDataNodeTest by testSuite {
     }
   }
 
+  test("a protobuf message in parts is their merge") {
+    val data = RcProtobuf.parse("0a020801180112001a000a021002".hexToByteArray())
+    assertEquals(RcDataScalar.Integer(1), data.read(rcDataPath(".#1.#1"), RcDataType.Integer))
+    assertEquals(RcDataScalar.Integer(2), data.read(rcDataPath(".#1.#2"), RcDataType.Integer))
+    assertNull(data.read(rcDataPath(".#1[1].#1"), RcDataType.Integer))
+    val written = data.set(rcDataPath(".#1.#1"), RcDataScalar.Integer(3))!!
+    assertEquals("0a0408031002180112001a00", written.encode().toHexString())
+  }
+
   test("JSON's big numbers are read as text, not rounded") {
     val data = RcJson.parse("""{"id":9007199254740993}""")
     assertEquals(
