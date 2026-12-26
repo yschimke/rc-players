@@ -1479,8 +1479,8 @@ private object ValueIntegerExpressionChangeActionCodec :
 
   override fun decode(input: RcWireReader) =
     RcValueIntegerExpressionChangeAction(
-      input.readLong("targetValueId"),
-      input.readLong("expressionId"),
+      input.readRemappedLong("targetValueId"),
+      input.readRemappedLong("expressionId"),
     )
 
   override fun encode(output: RcWireWriter, value: RcValueIntegerExpressionChangeAction) {
