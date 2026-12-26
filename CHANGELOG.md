@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.23.0](https://github.com/yschimke/rc-players/compare/v4.22.0...v4.23.0) (2026-12-26)
+
+
+### Features
+
+* **conformance:** publish the conformance corpus as a TestBalloon suite ([#1393](https://github.com/yschimke/rc-players/issues/1393)) ([0baefa9](https://github.com/yschimke/rc-players/commit/0baefa9e3ad9b84e8e594650b5cbcdbfaece4f38))
+
+
+### Bug Fixes
+
+* **conformance:** keep the record of golds the runner skipped ([#1399](https://github.com/yschimke/rc-players/issues/1399)) ([b2144ab](https://github.com/yschimke/rc-players/commit/b2144ab9e72f941a13ed0a128e63166e6a2ac6cb))
+* **creation:** deliver the end of a stream whose content fails ([#1396](https://github.com/yschimke/rc-players/issues/1396)) ([61ddd20](https://github.com/yschimke/rc-players/commit/61ddd20d5099ecf38744844f41ab1a2aaa965189))
+* **edit-stream:** refuse a damaged changeset the same way on every target ([#1395](https://github.com/yschimke/rc-players/issues/1395)) ([02675d0](https://github.com/yschimke/rc-players/commit/02675d0a04eeac3dac667caf8df3feb7ddd66d24))
+
 ## [4.22.0](https://github.com/yschimke/rc-players/compare/v4.21.3...v4.22.0) (2026-12-26)
 
 
