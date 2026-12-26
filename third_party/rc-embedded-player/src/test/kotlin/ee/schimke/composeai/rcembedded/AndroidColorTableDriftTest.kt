@@ -39,38 +39,44 @@ import kotlin.test.assertTrue
  * is not on this one's classpath.
  */
 val AndroidColorTableDriftTest by testSuite {
-    test("both players read an index as the same resource") {
-        val colorNames = android.R.color::class.java.fields.associate { it.getInt(null) to it.name }
-        val embedded =
-            (0 until AndroidSystemColorMap.size).map { index ->
-                val id = AndroidSystemColorMap.getResourceId(index)
-                colorNames[id] ?: error("index $index maps to $id, which is no android.R.color")
-            }
-        val cmp =
-            names(
-                repoFile(
-                    "rc-player/protocol/src/commonMain/kotlin/ee/schimke/composeai/rcplayer/protocol/" +
-                        "RcAndroidSystemColors.kt",
-                ),
-                marker = "public val NAMES",
-                opener = "listOf(",
-                entry = Regex("\"([a-z0-9_]+)\""),
-            )
+    val embedded = testFixture { embeddedNames() }
+    val cmp = testFixture { cmpNames() }
 
+    test("the two tables are as long as each other") {
         assertTrue(
-            embedded.size > 100,
+            embedded().size > 100,
             "AndroidX table looks empty — did AndroidSystemColorMap move?",
         )
-        assertEquals(embedded.size, cmp.size, "the two tables disagree on their length")
-        embedded.indices.forEach { index ->
-            assertEquals(
-                embedded[index],
-                cmp[index],
-                "index $index names a different resource in each player",
-            )
+        assertEquals(embedded().size, cmp().size)
+    }
+
+    for (index in 0 until AndroidSystemColorMap.size) {
+        test("both players read index $index as the same resource") {
+            assertEquals(embedded()[index], cmp().getOrNull(index))
         }
     }
 }
+
+/** AndroidX's table: the name of the resource that each index means. */
+private fun embeddedNames(): List<String> {
+    val colorNames = android.R.color::class.java.fields.associate { it.getInt(null) to it.name }
+    return (0 until AndroidSystemColorMap.size).map { index ->
+        val id = AndroidSystemColorMap.getResourceId(index)
+        colorNames[id] ?: error("index $index maps to $id, which is no android.R.color")
+    }
+}
+
+/** The CMP player's table, read from its source. */
+private fun cmpNames(): List<String> =
+    names(
+        repoFile(
+            "rc-player/protocol/src/commonMain/kotlin/ee/schimke/composeai/rcplayer/protocol/" +
+                "RcAndroidSystemColors.kt",
+        ),
+        marker = "public val NAMES",
+        opener = "listOf(",
+        entry = Regex("\"([a-z0-9_]+)\""),
+    )
 
 /**
  * The [entry] matches inside the `[opener]...)` that follows [marker]. Deliberately dumb: it reads
