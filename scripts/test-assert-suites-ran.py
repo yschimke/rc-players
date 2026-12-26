@@ -96,6 +96,16 @@ class AssertSuitesRanTest(unittest.TestCase):
         self.assertComplete("--all-modules-except", "other,lib")
         self.assertMissing("lib has unit tests, but no test task", "--all-modules-except", "other")
 
+    def test_a_source_set_that_one_task_leaves_out(self):
+        self.source("lib/src/commonTest/kotlin/FooTest.kt", SUITE)
+        self.source("lib/src/androidHostTest/kotlin/BarTest.kt", JUNIT)
+        self.report("testAndroidHostTest", "a.b.BarTest")
+        left_out = ("--not-expected", "lib:testAndroidHostTest:commonTest")
+        self.assertMissing("lib:testAndroidHostTest did not run a.b.FooTest")
+        self.assertComplete(*left_out)
+        self.report("jvmTest", "a.b.OtherTest")
+        self.assertMissing("lib:jvmTest did not run a.b.FooTest", *left_out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -662,12 +662,14 @@ jobs:
       #   xr-sample                     has a step of its own above, which a pull request may skip
       #   remote-creation-expression    AndroidX's sources, run by `:rc-creation-expression:jvmTest`
       #   remote-apple-components       a prototype
+      # And what a build file filters out of a task: the conformance harness, and rc-player/compose's
+      # common tests on the Android host, which run on the JVM.
       - name: Check that every suite in the sources ran
         run: |
           python3 scripts/test-assert-suites-ran.py
           python3 scripts/assert-suites-ran.py \
             --all-modules-except rc-player/xr-sample,third_party/remote-creation-compose/expression/upstream/remote-creation-expression,prototypes/remote-apple-components \
-            --not-expected RcConformanceHarness
+            --not-expected RcConformanceHarness,rc-player/compose:testAndroidHostTest:commonTest
 
       # The Linux desktop viewer's release assets, built and opened exactly as release.yml's
       # `attach-linux-viewer` does, so a packaging break shows up on the PR rather than on a tag. A pull request runs it

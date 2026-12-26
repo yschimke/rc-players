@@ -7,14 +7,15 @@ TestBalloon suite and still goes green. A module whose tests no job names is jus
 
 Run it after the tests, from the repository's root:
 
-    scripts/assert-suites-ran.py [--all-modules-except MODULE[,...]] [--not-expected TEST[,...]]
+    scripts/assert-suites-ran.py [--all-modules-except MODULE[,...]] [--not-expected NAME[,...]]
 
 Each `<module>/build/test-results/<task>/` is compared with the `val FooTest by testSuite` suites and
 the `@Test` classes in the source sets that task compiles. On Android host tests a suite's name is
 lost from the report (every suite is listed under TestBalloon's own JUnit 4 class), so there the check
 is that the class reported tests. With `--all-modules-except`, a module that has unit tests but no
-report at all fails too, unless it is named. `--not-expected` names suites and classes that a build
-file leaves out on purpose, such as a harness with a task of its own.
+report at all fails too, unless it is named. `--not-expected` names what a build file leaves out on
+purpose: a suite or class, such as a harness with a task of its own, or a whole source set that one
+task compiles without running, as `MODULE:TASK:SOURCE_SET`.
 """
 
 import argparse
@@ -106,7 +107,7 @@ def main():
     parser.add_argument("--root", type=Path, default=Path("."))
     parser.add_argument("--reports", type=Path, help="where the modules' build directories are")
     parser.add_argument("--all-modules-except", metavar="MODULES")
-    parser.add_argument("--not-expected", metavar="TESTS", default="")
+    parser.add_argument("--not-expected", metavar="NAMES", default="")
     options = parser.parse_args()
     reports = options.reports or options.root
 
@@ -124,6 +125,7 @@ def main():
                 source_set: [[it for it in names if it.split(".")[-1] not in not_expected] for names in tests]
                 for source_set, tests in declared.items()
                 if source_set in compiled
+                and f"{module}:{directory.name}:{source_set}" not in not_expected
             }
             missing = missing_from(directory.name, in_task, reported_classes(directory))
             total = sum(len(suites) + len(classes) for suites, classes in in_task.values())
