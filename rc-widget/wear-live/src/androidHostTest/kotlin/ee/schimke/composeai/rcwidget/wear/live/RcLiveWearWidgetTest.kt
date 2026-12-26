@@ -75,20 +75,6 @@ internal class RcLiveWearWidgetTestContent :
 
           val params = paramsFor(7)
 
-          fun paramsFor(id: Int, small: Boolean = false) =
-            RcWearHost.Default.let { if (small) it.small else it.large }
-              .let { frame ->
-                WearWidgetParams(
-                  WidgetInstanceId("widgets", id),
-                  frame.type.glanceType,
-                  frame.widthDp,
-                  frame.heightDp,
-                  frame.horizontalPaddingDp,
-                  frame.verticalPaddingDp,
-                  frame.cornerRadiusDp,
-                )
-              }
-
           /** Delivers as Glance Wear's push does: by asking the widget for its data again. */
           inner class FakeHost : RcWearLiveHost {
             val delivered = CopyOnWriteArrayList<ByteArray>()
@@ -134,17 +120,6 @@ internal class RcLiveWearWidgetTestContent :
             Dispatchers.resetMain()
             main.close()
             storeDir.deleteRecursively()
-          }
-
-          fun ByteArray.shows(text: String): Boolean =
-            String(this, Charsets.ISO_8859_1).contains(text)
-
-          /**
-           * A `DataStore`'s `data`: each subscription reads the file first, then follows changes.
-           */
-          fun storeLike(backing: MutableStateFlow<String>) = flow {
-            delay(READ_MS)
-            emitAll(backing)
           }
 
           suspend fun awaitParked(runtime: RcWearLiveRuntime) =
@@ -818,3 +793,28 @@ private class TextWidget(
 private const val READ_MS = 1_000L
 
 private val UNPLAYABLE_TEXT = "x".repeat(2_000_000)
+
+private fun paramsFor(id: Int, small: Boolean = false) =
+  RcWearHost.Default.let { if (small) it.small else it.large }
+    .let { frame ->
+      WearWidgetParams(
+        WidgetInstanceId("widgets", id),
+        frame.type.glanceType,
+        frame.widthDp,
+        frame.heightDp,
+        frame.horizontalPaddingDp,
+        frame.verticalPaddingDp,
+        frame.cornerRadiusDp,
+      )
+    }
+
+private fun ByteArray.shows(text: String): Boolean =
+  String(this, Charsets.ISO_8859_1).contains(text)
+
+/**
+ * A `DataStore`'s `data`: each subscription reads the file first, then follows changes.
+ */
+private fun storeLike(backing: MutableStateFlow<String>) = flow {
+  delay(READ_MS)
+  emitAll(backing)
+}

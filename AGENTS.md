@@ -81,8 +81,9 @@ on every target it has:
 - `val RcFooTest by testSuite { test("what it does") { … } }`, asserting with `kotlin.test`.
 - Never loop over cases inside a test, where the first failure hides the rest: loop around `test`,
   so each case is a test with its own name. An expensive setup the cases share is a `testFixture`.
-- Helpers are private top-level functions; only state a test changes goes in a fixture
-  (`testFixture { object { … } } asContextForEach { … }`).
+- Only state a test changes goes in a fixture (`testFixture { object { … } } asContextForEach { … }`),
+  with the helpers that work on that state, such as one that draws with the fixture's Compose rule.
+  Every other helper is a private top-level function.
 - A test has a minute unless its `testConfig` says otherwise, and runs in a `TestScope`: don't call
   `runTest` inside one (on Wasm its failure is lost).
 - Select one with a trailing wildcard: `--tests '*RcFooTest*'`.

@@ -399,68 +399,52 @@ val RcComposeViewControllerTest by testSuite {
    * once through the controller and once straight into an RcPlayerState, and both must land on the
    * same variable — or, for a name the document does not declare, on none.
    */
-  test("apple controller resolves names as the runtime does") {
-    val document =
-      RcDocument(
-        RcHeader(RcVersion(1, 0, 0)),
-        listOf(
-          // Declared both in USER: and bare: a bare host name means the USER: one.
-          RcNamedVariable(60, RcNamedVariable.INT_TYPE, "USER:both"),
-          RcNamedVariable(61, RcNamedVariable.INT_TYPE, "both"),
-          // Declared bare only: reachable bare, not through a USER: spelling.
-          RcNamedVariable(62, RcNamedVariable.INT_TYPE, "light.is_on"),
-          RcNamedVariable(63, RcNamedVariable.INT_TYPE, "USER:count"),
-        ),
-      )
-    val sentinel = 42
-    val declaredNames =
-      document.operations.filterIsInstance<RcNamedVariable>().associate { it.id to it.name }
-    fun landedOn(state: RcPlayerState): Int? =
-      declaredNames.keys.singleOrNull { state.integer(it) == sentinel }
+  for (name in
+    listOf(
+      "both",
+      "USER:both",
+      "light.is_on",
+      "USER:light.is_on",
+      "count",
+      "USER:count",
+      "missing",
+      "theme:missing",
+    )) test("apple controller resolves '$name' as the runtime does") {
+    val document = ambiguouslyNamed()
+    val runtime = RcPlayerState(document)
+    runtime.setNamedValue(name, RcNamedValue.Integer(SENTINEL))
+    val expected = document.landedOn(runtime)
 
-    val names =
-      listOf(
-        "both",
-        "USER:both",
-        "light.is_on",
-        "USER:light.is_on",
-        "count",
-        "USER:count",
-        "missing",
-        "theme:missing",
-      )
-    for (name in names) {
-      val runtime = RcPlayerState(document)
-      runtime.setNamedValue(name, RcNamedValue.Integer(sentinel))
-      val expected = landedOn(runtime)
+    val controller = RcComposePlayerController()
+    controller.attach(document)
+    val accepted = controller.setInteger(name, SENTINEL)
+    val actual = document.landedOn(RcPlayerState(document, namedValues = controller.values))
 
-      val controller = RcComposePlayerController()
-      controller.attach(document)
-      val accepted = controller.setInteger(name, sentinel)
-      val actual = landedOn(RcPlayerState(document, namedValues = controller.values))
+    assertEquals(expected != null, accepted, "accepted '$name'")
+    assertEquals(expected, actual, "variable '$name' addresses")
+    // The key itself, not only where RcPlayerState applies it: the runtime resolves a key again,
+    // which would hide a controller that stored a bare name the runtime then re-routes.
+    assertEquals(
+      setOfNotNull(expected?.let(document.declaredNames()::getValue)),
+      controller.values.keys.toSet(),
+      "key '$name' is stored under",
+    )
+  }
 
-      assertEquals(expected != null, accepted, "accepted '$name'")
-      assertEquals(expected, actual, "variable '$name' addresses")
-      // The key itself, not only where RcPlayerState applies it: the runtime resolves a key again,
-      // which would hide a controller that stored a bare name the runtime then re-routes.
-      assertEquals(
-        setOfNotNull(expected?.let(declaredNames::getValue)),
-        controller.values.keys.toSet(),
-        "key '$name' is stored under",
-      )
-    }
-    // The cases the comparison above relies on, spelled out.
+  /** The cases the comparison above relies on, spelled out. */
+  test("the runtime prefers a USER name and falls back to a bare one") {
+    val document = ambiguouslyNamed()
     assertEquals(
       60,
-      landedOn(
-        RcPlayerState(document).apply { setNamedValue("both", RcNamedValue.Integer(sentinel)) },
+      document.landedOn(
+        RcPlayerState(document).apply { setNamedValue("both", RcNamedValue.Integer(SENTINEL)) },
       ),
     )
     assertEquals(
       62,
-      landedOn(
+      document.landedOn(
         RcPlayerState(document).apply {
-          setNamedValue("light.is_on", RcNamedValue.Integer(sentinel))
+          setNamedValue("light.is_on", RcNamedValue.Integer(SENTINEL))
         },
       ),
     )
@@ -574,3 +558,26 @@ private fun fullFloatListWith(edge: Float, at: Int): FloatArray =
 /** A document with no operations but [variables]. */
 private fun declaring(vararg variables: RcNamedVariable): RcDocument =
   RcDocument(header = RcHeader(version = RcVersion(1, 0, 0)), operations = variables.toList())
+
+private const val SENTINEL = 42
+
+/** A document that declares names in `USER:`, bare, and both. */
+private fun ambiguouslyNamed(): RcDocument =
+  RcDocument(
+    RcHeader(RcVersion(1, 0, 0)),
+    listOf(
+      // Declared both in USER: and bare: a bare host name means the USER: one.
+      RcNamedVariable(60, RcNamedVariable.INT_TYPE, "USER:both"),
+      RcNamedVariable(61, RcNamedVariable.INT_TYPE, "both"),
+      // Declared bare only: reachable bare, not through a USER: spelling.
+      RcNamedVariable(62, RcNamedVariable.INT_TYPE, "light.is_on"),
+      RcNamedVariable(63, RcNamedVariable.INT_TYPE, "USER:count"),
+    ),
+  )
+
+private fun RcDocument.declaredNames(): Map<Int, String> =
+  operations.filterIsInstance<RcNamedVariable>().associate { it.id to it.name }
+
+/** The variable of this document that holds [SENTINEL] in [state]. */
+private fun RcDocument.landedOn(state: RcPlayerState): Int? =
+  declaredNames().keys.singleOrNull { state.integer(it) == SENTINEL }

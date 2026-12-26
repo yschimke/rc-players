@@ -122,12 +122,6 @@ internal class RcAndroidRenderTestContent :
             root.draw(Canvas(it))
           }
         }
-
-        fun document(vararg operations: RcOperation, size: Int = 8) =
-          RcDocument(
-            RcHeader(RcVersion(1, 0, 0), legacyWidth = size, legacyHeight = size, modern = false),
-            operations.toList(),
-          )
       }
     } asContextForEach
       {
@@ -366,4 +360,10 @@ private fun rect(left: Float, top: Float, right: Float, bottom: Float) =
     RcFloatWord.literal(top),
     RcFloatWord.literal(right),
     RcFloatWord.literal(bottom),
+  )
+
+private fun document(vararg operations: RcOperation, size: Int = 8) =
+  RcDocument(
+    RcHeader(RcVersion(1, 0, 0), legacyWidth = size, legacyHeight = size, modern = false),
+    operations.toList(),
   )

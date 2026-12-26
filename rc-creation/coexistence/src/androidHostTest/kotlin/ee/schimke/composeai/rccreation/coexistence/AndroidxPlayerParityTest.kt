@@ -64,6 +64,8 @@ val AndroidxPlayerParityTest by testSuite {
 
 internal class AndroidxPlayerParityTestContent :
   RobolectricTestSuiteContent({
+    val writers = listOf("AndroidX", "rc-players")
+
     test("a slider is written as androidx writes it") {
       val ours = rcDocument { RcContent.Slider() }
       assertEquals(
@@ -79,7 +81,7 @@ internal class AndroidxPlayerParityTestContent :
       assertTrue(text in 0 until canvas && canvas < touch, "$text $canvas $touch")
     }
 
-    for (writer in listOf("AndroidX", "rc-players")) test(
+    for (writer in writers) test(
       "a slider $writer wrote sends where it was dragged to",
     ) {
       val bytes =
@@ -111,23 +113,24 @@ internal class AndroidxPlayerParityTestContent :
      * writes it. Android 16's platform player draws a canvas as nothing when it names the canvas
      * instead (`:rc-widget-launcher`'s `PlatformPlayerComponentValueTest`).
      */
-    test("a canvas size in a level7 document names the canvas content") {
-      val theirs =
-        androidxDocument(context, RcPlatformProfiles.WIDGETS_V7) {
-          AndroidxContent.MeasuredCanvas()
-        }
-      val ours = rcDocument(RcRcPlatformProfiles.WIDGETS_V7) { RcContent.MeasuredCanvas() }
-      for ((writer, bytes) in listOf("AndroidX" to theirs, "rc-players" to ours)) {
-        val operations = wireOperations(bytes)
-        val canvas = operations.indexOfFirst { it is RcCanvasLayout }
-        val content = operations.drop(canvas).filterIsInstance<RcCanvasContent>().first()
-        val values = operations.drop(canvas).filterIsInstance<RcComponentValue>()
-        assertTrue(values.isNotEmpty(), writer)
-        assertEquals(setOf(content.componentId), values.map { it.componentId }.toSet(), writer)
-        val played = Played(context, bytes)
-        played.settle()
-        assertEquals(Width / 2, played.bar(), writer)
-      }
+    for (writer in writers) test(
+      "a canvas size in a level7 document $writer wrote names the canvas content",
+    ) {
+      val bytes =
+        if (writer == "AndroidX")
+          androidxDocument(context, RcPlatformProfiles.WIDGETS_V7) {
+            AndroidxContent.MeasuredCanvas()
+          }
+        else rcDocument(RcRcPlatformProfiles.WIDGETS_V7) { RcContent.MeasuredCanvas() }
+      val operations = wireOperations(bytes)
+      val canvas = operations.indexOfFirst { it is RcCanvasLayout }
+      val content = operations.drop(canvas).filterIsInstance<RcCanvasContent>().first()
+      val values = operations.drop(canvas).filterIsInstance<RcComponentValue>()
+      assertTrue(values.isNotEmpty())
+      assertEquals(setOf(content.componentId), values.map { it.componentId }.toSet())
+      val played = Played(context, bytes)
+      played.settle()
+      assertEquals(Width / 2, played.bar())
     }
 
     test("an animated float of a measured size in a state layout branch is in its branch") {
@@ -144,12 +147,17 @@ internal class AndroidxPlayerParityTestContent :
       assertTrue(animated.animation != null)
       assertTrue(operations.indexOf(animated) > state)
       assertTrue(operations.indexOfFirst { it is RcComponentValue } > state)
+    }
 
-      for ((writer, bytes) in listOf("AndroidX" to theirs, "rc-players" to ours)) {
-        val played = Played(context, bytes)
-        played.settle()
-        assertEquals(Width / 4, played.bar(), writer)
-      }
+    for (writer in writers) test(
+      "an animated float of a measured size $writer wrote in a state layout branch is drawn",
+    ) {
+      val bytes =
+        if (writer == "AndroidX") androidx { AndroidxContent.MeasuredInStateLayout() }
+        else rcDocument { RcContent.MeasuredInStateLayout() }
+      val played = Played(context, bytes)
+      played.settle()
+      assertEquals(Width / 4, played.bar())
     }
 
     /**
@@ -181,18 +189,23 @@ internal class AndroidxPlayerParityTestContent :
         operations.indexOfFirst { it is RcNamedVariable } <
           operations.indexOfFirst { it is RcRootLayout },
       )
+    }
 
-      for ((writer, bytes) in listOf("AndroidX" to theirs, "rc-players" to ours)) {
-        val played = Played(context, bytes)
-        fun bars(): List<Int> {
-          val image = played.frame()
-          return listOf(10, 30).map { y -> (0 until Width).count { image.getPixel(it, y) != 0 } }
-        }
-        assertEquals(listOf(20, 30), bars(), writer)
-        played.player.setUserLocalFloat("level", 40f)
-        repeat(3) { played.frame() }
-        assertEquals(listOf(80, 120), bars(), "$writer, after the host set the value")
+    for (writer in writers) test(
+      "both canvases follow the named value $writer wrote when the host sets it",
+    ) {
+      val bytes =
+        if (writer == "AndroidX") androidx { AndroidxContent.NamedInTwoCanvases() }
+        else rcDocument { RcContent.NamedInTwoCanvases() }
+      val played = Played(context, bytes)
+      fun bars(): List<Int> {
+        val image = played.frame()
+        return listOf(10, 30).map { y -> (0 until Width).count { image.getPixel(it, y) != 0 } }
       }
+      assertEquals(listOf(20, 30), bars())
+      played.player.setUserLocalFloat("level", 40f)
+      repeat(3) { played.frame() }
+      assertEquals(listOf(80, 120), bars(), "after the host set the value")
     }
 
     /**
