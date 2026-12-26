@@ -219,7 +219,7 @@ private constructor(
         if (id !in overriddenIntegers) this@RcPlayerState.setInteger(id, value)
       }
 
-      override fun setColor(id: Int, argb: Int) = this@RcPlayerState.setColor(id, argb)
+      override fun setColor(id: Int, argb: Int) = computeColor(id, argb)
     }
 
   /** The values an extension's action sets: a value change, which stays. */
@@ -245,7 +245,9 @@ private constructor(
     }
 
     override fun setColor(id: Int, argb: Int) {
-      this@RcPlayerState.setColor(id, argb)
+      if (id in colorOverrides) return
+      performedColors.add(id)
+      colors[id] = argb
       changed = true
     }
   }
@@ -297,6 +299,7 @@ private constructor(
       if (integer != null) integers[id] = integer else integers.remove(id)
     }
     absorbValues(before.colors, after.colors) { id, argb ->
+      performedColors.remove(id)
       if (argb != null) setColor(id, argb) else if (id !in colorOverrides) colors.remove(id)
     }
     absorbValues(before.baseTexts, after.baseTexts) { id, text ->
@@ -386,6 +389,13 @@ private constructor(
       if (!declaredAlike(id, next, before.baseTexts, after.baseTexts)) continue
       textOverrides[next] = value
       texts[next] = value
+    }
+    for (id in previous.performedColors) {
+      val next = mapId(id)
+      val value = previous.colors.peek(id) ?: continue
+      if (!declaredAlike(id, next, before.colors, after.colors)) continue
+      performedColors.add(next)
+      colors[next] = value
     }
     // The clock: the document's "time since load" and the frame it was last at, so time-driven
     // values neither jump back to zero nor report a whole frame's delta at the first frame.
@@ -590,6 +600,9 @@ private constructor(
 
   /** Colour ids the host overrides by name; document writes to them are ignored ([setColor]). */
   private val colorOverrides = mutableSetOf<Int>()
+
+  /** Colour ids an extension's action set, which what computes them leaves alone. */
+  private val performedColors = mutableSetOf<Int>()
   private val idMaps = mutableMapOf<Int, RcIdMap>()
   private val bitmaps = mutableMapOf<Int, RcBitmapData>()
   private val propertyBundleIndex: RcPropertyBundleIndex =
@@ -1722,7 +1735,7 @@ private constructor(
           )
         else -> error("Unknown AndroidX color-expression mode ${operation.mode}")
       }
-    setColor(operation.outId, result)
+    computeColor(operation.outId, result)
   }
 
   /**
@@ -1756,7 +1769,7 @@ private constructor(
       } else {
         RcAndroidSystemColors.nameAt(index)?.let(systemColorLookup)
       }
-    setColor(operation.outId, resolved ?: fallback)
+    computeColor(operation.outId, resolved ?: fallback)
   }
 
   /**
@@ -2820,13 +2833,19 @@ private constructor(
     return changed
   }
 
+  /** A colour worked out by an expression, a theme or an extension: under what an action set. */
+  private fun computeColor(id: Int, argb: Int) {
+    if (id !in performedColors) setColor(id, argb)
+  }
+
   /**
-   * A document write to the colour [id]: a colour expression's or a themed colour's output. Ignored
-   * while the host overrides that colour by name, as AndroidX's `RemoteComposeState.updateColor` is
-   * — otherwise an expression-backed named colour would replace the host's value every frame.
+   * A document write to the colour [id], which replaces what an action set. Ignored while the host
+   * overrides that colour by name, as AndroidX's `RemoteComposeState.updateColor` is — otherwise an
+   * expression-backed named colour would replace the host's value every frame.
    */
   public fun setColor(id: Int, argb: Int) {
     if (id in colorOverrides) return
+    performedColors.remove(id)
     colors[id] = argb
   }
 
@@ -2932,6 +2951,7 @@ private constructor(
         // Drop the override before restoring, so the document's own writes (a colour expression
         // naming this id) land again; the remembered value stands until the next one does.
         colorOverrides.remove(variable.id)
+        performedColors.remove(variable.id)
         (documentNamedValues[name] as? RcNamedValue.Color)?.let { colors[variable.id] = it.argb }
       }
       RcNamedVariable.LONG_TYPE -> {
@@ -3028,6 +3048,7 @@ private constructor(
       is RcNamedValue.FloatValue -> overrideFloat(variable.id, value.value)
       is RcNamedValue.Color -> {
         colorOverrides.add(variable.id)
+        performedColors.remove(variable.id)
         colors[variable.id] = value.argb
       }
       is RcNamedValue.Integer -> {

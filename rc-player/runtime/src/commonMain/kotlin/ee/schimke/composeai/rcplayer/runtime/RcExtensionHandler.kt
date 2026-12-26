@@ -34,6 +34,6 @@ public interface RcExtensionValues {
   /** Sets an integer, or a boolean as 0 or 1. */
   public fun setInteger(id: Int, value: Int)
 
-  /** Sets a colour, as ARGB. */
+  /** Sets a colour, as ARGB. One the host sets by name keeps the host's value. */
   public fun setColor(id: Int, argb: Int)
 }

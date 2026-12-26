@@ -49,9 +49,8 @@ import org.jetbrains.skia.Image
 val AcmePlayerTest by testSuite {
   test("the player works out the vendor's values and draws its block and drawing") {
     playing({ Card() }) {
-      SPEAKERS.forEach { assertShown(it) }
-      assertShown("AL")
-      assertShown("GH")
+      val texts = listOf("AL", "GH") + SPEAKERS
+      assertEquals(texts.associateWith { 1 }, texts.associateWith { count(it) })
       assertStar(filled = 0.25f)
       evidence("extension")
     }
@@ -147,8 +146,6 @@ private fun playing(content: @Composable () -> Unit, block: SkikoComposeUiTest.(
 
 private fun SkikoComposeUiTest.count(text: String): Int =
   onAllNodes(hasText(text)).fetchSemanticsNodes().size
-
-private fun SkikoComposeUiTest.assertShown(text: String) = assertEquals(1, count(text), text)
 
 private fun SkikoComposeUiTest.image(): ImageBitmap {
   waitForIdle()
