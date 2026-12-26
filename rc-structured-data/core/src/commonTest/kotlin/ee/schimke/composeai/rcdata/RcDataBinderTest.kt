@@ -170,6 +170,14 @@ val RcDataBinderTest by testSuite {
     assertEquals(bound.merges()[2], next.merges()[0])
   }
 
+  test("what a loop declares is each element's own, whatever its id means elsewhere") {
+    val binder = binder(operations + operations.subList(5, 12) + RcTextMerge(70, 43, 46))
+    val bound = binder.show("""{"items":[{"id":"a","title":"A"},{"id":"b","title":"B"}]}""")
+    val merges = bound.merges().dropLast(1)
+    assertEquals(4, merges.map { it.outId }.toSet().size)
+    assertEquals(listOf("- A", "- B", "- A", "- B"), bound.dropLast(1).titles())
+  }
+
   for ((name, broken) in
     listOf(
       "a loop that does not end" to operations.dropLast(1),

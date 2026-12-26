@@ -124,6 +124,14 @@ that:
 - a loop's operations are written once for each element, with ids of their own;
 - a write or a host action becomes a named host action the binder recognises.
 
+`DataForEach` follows Loom's `MacroForEach`, not `Loop`. A `Loop` runs the same operations again while
+painting, with one set of ids, so it can't hold layouts or a state for each row. `MacroForEach` expands
+its body once for each entry of an id list, and gives each expansion its own copy of every id the body
+declares. `DataForEach` does the same, with two differences: the list is a part of the data, which
+changes while the document plays, and an element is known by its key, so it gets the same ids again.
+An id is an element's own when the body declares it, or when nothing outside the body names it. Any
+other id is shared by all the rows.
+
 An id keeps its meaning from one bind to the next, and an element keeps its ids by key. So new values
 change only constants, which `RcLiveDocument` takes without rebuilding anything, and an added element
 adds only its own operations. State the document holds itself survives both.

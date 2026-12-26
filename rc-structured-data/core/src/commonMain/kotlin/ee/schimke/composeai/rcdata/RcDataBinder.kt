@@ -10,6 +10,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
 import ee.schimke.composeai.rcplayer.protocol.RcHostNamedAction
 import ee.schimke.composeai.rcplayer.protocol.RcHostNamedActionValue
+import ee.schimke.composeai.rcplayer.protocol.RcIdRemapper
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
@@ -380,7 +381,10 @@ internal class Template(
 ) {
   var body: List<Template> = emptyList()
 
-  /** A loop's ids that nothing outside it names, so each element has its own. */
+  /**
+   * A loop's ids that each element has its own of: what the loop declares, as in a Loom macro, and
+   * what nothing outside it names.
+   */
   var localIds: List<Int> = emptyList()
 
   /** The document ids this operation declares or names, a nested body's not included. */
@@ -400,6 +404,21 @@ internal class Template(
             if (isDocumentId(id)) add(id)
           }
         }
+    }
+
+  /** The ones of [ids] this operation declares: those a Loom macro would make its own. */
+  fun declared(): Set<Int> =
+    when (operation) {
+      is RcDataSource -> setOf(operation.id)
+      is RcDataRef -> setOf(operation.id)
+      is RcDataValue -> setOf(operation.id)
+      is RcDataForEach -> setOf(operation.itemId, operation.indexId) - RcDataForEach.NoIndex
+      is RcDataOperation -> emptySet()
+      else -> {
+        val remapper = RcIdRemapper.expanding(reservedIds = ids)
+        RcDocumentCodec.decodeOperations(bytes, idRemapper = remapper)
+        ids.filterTo(HashSet()) { remapper.resolve(it) != it }
+      }
     }
 
   /** The operation with each of its ids through [id]. */
@@ -494,11 +513,8 @@ private class TemplateReader(operations: List<RcOperation>) {
         val inside = HashMap<Int, Int>()
         template.body = body(template, inside)
         inside.forEach { (id, count) -> use(id, count) }
-        // The loop itself names its item and index, which are each element's own.
-        val own =
-          setOf(template.operation.itemId, template.operation.indexId) - RcDataForEach.NoIndex
-        own.forEach { inside[it] = (inside[it] ?: 0) + 1 }
-        template.localIds = inside.keys.filter { inside[it] == uses[it] }.sorted()
+        val declared = template.declared() + template.body.flatMap { it.declared() }
+        template.localIds = (declared + inside.keys.filter { inside[it] == uses[it] }).sorted()
       }
     }
     if (loop != null) throw RcDataException("DataForEach without its DataForEachEnd")
