@@ -2,12 +2,21 @@
 
 Published by the scheduled `Conformance` workflow. This branch carries **only** reports — no source, no corpus — so a score can be linked to and compared over time without the run artifacts, which expire.
 
-**Latest run: [`2026-12-25`](runs/2026-12-25/README.md)**
+**Latest run: [`2026-12-26`](runs/2026-12-26/README.md)**
+
+|  | `cmp` |
+| --- | ---: |
+| Core golds passed | **354 / 403** (87.8%) |
+| Raster disagreements | 151 |
+| …passed by all selected references | **35** |
+
+Frames without a comparable verdict across the selected references: 0.
 
 ## Trend
 
 | run | `androidx-jvm` golds | `cmp` golds | `native-appkit` golds | `typescript` golds | `gpui` golds | commit |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| [`2026-12-26`](runs/2026-12-26/README.md) | — | 354 / 403 | 362 / 403 | 352 / 353 | 393 / 403 | `dcf733b` |
 | [`2026-12-25`](runs/2026-12-25/README.md) | — | — | — | 352 / 353 | — | `3c848e0` |
 | [`2026-12-24`](runs/2026-12-24/README.md) | — | 354 / 403 | 362 / 403 | 352 / 353 | 393 / 403 | `d18af80` |
 | [`2026-12-23`](runs/2026-12-23/README.md) | — | 354 / 403 | 362 / 403 | 352 / 353 | 393 / 403 | `a3aa89d` |
@@ -37,7 +46,6 @@ Published by the scheduled `Conformance` workflow. This branch carries **only** 
 | [`2026-11-29`](runs/2026-11-29/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | — | `888c034` |
 | [`2026-11-28`](runs/2026-11-28/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | — | `8684d9e` |
 | [`2026-11-27`](runs/2026-11-27/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | — | `94b1a25` |
-| [`2026-11-26`](runs/2026-11-26/README.md) | — | 296 / 353 | 311 / 353 | 352 / 353 | — | `8151a98` |
 
 `history.csv` holds every row, including runs older than the table above.
 
