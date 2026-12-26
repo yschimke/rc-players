@@ -150,7 +150,9 @@ actions too; it would need a way to give a loop's box a known component id.
 - **API:** everything is `@ExperimentalRcStructuredData`, an opt-in error.
 
 A vendor's operations have no length in AndroidX's format, so a player that does not know them cannot
-skip them: it refuses the whole document. A sender has to know its player supports them.
+skip them: it refuses the whole document. A sender can put them behind a `Skip` that tests
+`PROFILE_OEM` and has their length, which such a player does pass over; the recorder does not write
+one yet.
 
 ## Checked against AndroidX
 

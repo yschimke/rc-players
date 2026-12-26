@@ -122,6 +122,10 @@ public class RcWireExtensions(extensions: List<RcWireExtension>) {
   public val opcodes: Set<Int>
     get() = codecs.keys
 
+  /** The document profile bits these extensions add to what a decoder supports. */
+  internal val profiles: Int =
+    if (codecs.keys.any(RcExtendedOpcode::isExtended)) RcExtendedOpcode.PROFILE_OEM else 0
+
   public fun codec(opcode: Int): RcOperationCodec<out RcExtensionOperation>? = codecs[opcode]
 
   /** This set and [other] together; an opcode both register is an error. */

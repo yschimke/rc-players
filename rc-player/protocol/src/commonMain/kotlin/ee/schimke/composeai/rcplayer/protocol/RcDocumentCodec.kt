@@ -188,7 +188,8 @@ public object RcDocumentCodec {
   /**
    * Decodes [bytes] with [extensions] consulted for any opcode the built-in table does not know,
    * AndroidX's extended (OEM) opcodes included ([RcExtendedOpcode]). With [RcWireExtensions.None]
-   * this is exactly [decode].
+   * this is exactly [decode]. With a vendor's operations registered, the profile a `Skip` tests has
+   * [RcExtendedOpcode.PROFILE_OEM].
    *
    * Extensions apply to the top-level operation stream. Bodies the runtime decodes later (macro and
    * referenced-operation blobs) see only the built-in table.
@@ -203,7 +204,7 @@ public object RcDocumentCodec {
       bytes,
       limits,
       libraryApiLevel = 8,
-      profile = RcWireProfiles.ANDROIDX_EXPERIMENTAL,
+      profile = RcWireProfiles.ANDROIDX_EXPERIMENTAL or extensions.profiles,
       extensions = extensions,
     )
 

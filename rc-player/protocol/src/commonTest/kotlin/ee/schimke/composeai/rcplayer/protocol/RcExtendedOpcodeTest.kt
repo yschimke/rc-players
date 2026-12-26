@@ -43,6 +43,19 @@ val RcExtendedOpcodeTest by testSuite {
     assertEquals(0x12350001, failure.operationOpcode)
   }
 
+  for ((name, extensions, expected) in
+    listOf(
+      Triple("runs for a player with the vendor", RcWireExtensions(Acme), listOf(AcmePing)),
+      Triple("is skipped by a player without it", RcWireExtensions.None, emptyList()),
+    )) {
+    test("a vendor's operation behind a profile guard $name") {
+      val guard = RcSkip(RcSkip.IF_PROFILE_EXCLUDES, RcExtendedOpcode.PROFILE_OEM, skipLength = 5)
+      val bytes =
+        RcDocumentCodec.encode(RcDocument(header, listOf(guard, AcmePing)), RcWireExtensions(Acme))
+      assertEquals(expected, RcDocumentCodec.decode(bytes, extensions).operations)
+    }
+  }
+
   // Vendor 0 (AndroidX's own), vendor 0x7FFF and local id 0 belong to no vendor's extension.
   for (opcode in listOf(0x00000100, 0x7FFF0001, 0x12340000, -1)) {
     test("the opcode 0x${opcode.toUInt().toString(16)} is refused") {
