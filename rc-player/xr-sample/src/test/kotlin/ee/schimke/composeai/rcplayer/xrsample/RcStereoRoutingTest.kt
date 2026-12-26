@@ -1,30 +1,25 @@
 package ee.schimke.composeai.rcplayer.xrsample
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.threed.Rc3DFrame
 import ee.schimke.composeai.rcplayer.threed.Rc3DMeshDraw
 import ee.schimke.composeai.rcplayer.threed.engine.Rc3DMeshData
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class RcStereoRoutingTest {
-  private val ready = RcStereoState(contentAllowed = true, eyesTracked = true, rendererReady = true)
-
-  @Test
-  fun rigidDrawsAreHandedOffWhateverTheStereoSurfaceCanDo() {
+val RcStereoRoutingTest by testSuite {
+  test("rigid draws are handed off whatever the stereo surface can do") {
     for (stereo in listOf(ready, RcStereoState.OFF, ready.copy(eyesTracked = false))) {
       assertEquals(RcDrawRoute.Entity, RcDrawRouting.route(deforming = false, stereo))
     }
   }
 
-  @Test
-  fun deformingDrawsGoStereoWhenItIsReady() {
+  test("deforming draws go stereo when it is ready") {
     assertEquals(RcDrawRoute.Stereo, RcDrawRouting.route(deforming = true, ready))
   }
 
-  @Test
-  fun deformingDrawsFallBackToThePanelWhenAnyPartIsMissing() {
+  test("deforming draws fall back to the panel when any part is missing") {
     for (missing in
       listOf(
         ready.copy(contentAllowed = false),
@@ -37,8 +32,7 @@ class RcStereoRoutingTest {
     }
   }
 
-  @Test
-  fun aDeformingMeshMovesFromEntityToStereoAndBackToThePanelWhenTrackingIsLost() {
+  test("a deforming mesh moves from entity to stereo and back to the panel when tracking is lost") {
     // The host's sequence: rigid until the tracker calls it deforming, then stereo while the eyes
     // are tracked, then the panel.
     val tracker = RcDeformationTracker()
@@ -61,8 +55,7 @@ class RcStereoRoutingTest {
     )
   }
 
-  @Test
-  fun aComponentsFrameReplacesOnlyItsOwnStereoDraws() {
+  test("a components frame replaces only its own stereo draws") {
     val layer = RcStereoLayer()
     val root = listOf(draw(-1, 0), draw(-1, 1))
     val card = listOf(draw(10, 0))
@@ -82,31 +75,32 @@ class RcStereoRoutingTest {
     assertEquals(listOf("10/0", "-10/0"), layer.current.map { it.key })
   }
 
-  @Test
-  fun aFrameWithNothingStereoForAComponentWithNothingThereChangesNothing() {
+  test("a frame with nothing stereo for a component with nothing there changes nothing") {
     val layer = RcStereoLayer()
     assertFalse(layer.update(Rc3DFrame(-1, listOf(draw(-1, 0))), emptyList()))
     assertTrue(layer.isEmpty)
   }
-
-  private fun draw(component: Int, index: Int) =
-    Rc3DMeshDraw(
-      meshId = 1,
-      mesh =
-        Rc3DMeshData(
-          floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f),
-          FloatArray(0),
-          intArrayOf(0, 1, 2),
-        ),
-      model = RcStereoCameras.identity(),
-      view = RcStereoCameras.identity(),
-      projection = RcStereoCameras.identity(),
-      color = -1,
-      textureBitmapId = 0,
-      mode = 0,
-      viewportWidth = 100f,
-      viewportHeight = 100f,
-      componentId = component,
-      drawIndex = index,
-    )
 }
+
+private val ready = RcStereoState(contentAllowed = true, eyesTracked = true, rendererReady = true)
+
+private fun draw(component: Int, index: Int) =
+  Rc3DMeshDraw(
+    meshId = 1,
+    mesh =
+      Rc3DMeshData(
+        floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f),
+        FloatArray(0),
+        intArrayOf(0, 1, 2),
+      ),
+    model = RcStereoCameras.identity(),
+    view = RcStereoCameras.identity(),
+    projection = RcStereoCameras.identity(),
+    color = -1,
+    textureBitmapId = 0,
+    mode = 0,
+    viewportWidth = 100f,
+    viewportHeight = 100f,
+    componentId = component,
+    drawIndex = index,
+  )

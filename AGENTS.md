@@ -95,13 +95,16 @@ on every target it has:
   registering tests, which would set the file's suites up again inside Robolectric's sandbox: put it
   in an `object`.
 
-### JUnit 6 runs the rest
+### What stays on JUnit
 
-`build-logic`'s `configureJUnit()` puts every test task on the JUnit Platform, where JUnit classes
-and suites run side by side. These stay JUnit: the tests of vendored code, and the render harnesses
-that `scripts/` select by class and method name. A JUnit class that needs a JUnit 4 rule imports
-`org.junit.Test`, not `kotlin.test.Test`, and its module has the vintage engine (the TestBalloon
-conventions add it); with `kotlin.test.Test` the wrong engine picks it up.
+New tests are TestBalloon suites, the render harnesses in `scripts/` included. Only these stay on
+JUnit: the tests copied from upstream in `third_party/`, which keep upstream's text, and the device
+tests and benchmarks, which AndroidX's runner starts. `build-logic`'s `configureJUnit()` puts every
+test task on the JUnit Platform, where both run side by side. A JUnit class that needs a JUnit 4
+rule imports `org.junit.Test`, not `kotlin.test.Test`, which the wrong engine picks up.
+
+A harness that a script runs takes `testConfig = if (staged) TestConfig else TestConfig.disable()`,
+so that an ordinary run reports it as skipped.
 
 ### Never hand-edit `Package.swift`'s `url` or `checksum`
 
