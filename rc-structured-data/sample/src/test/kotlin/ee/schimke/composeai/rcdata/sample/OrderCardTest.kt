@@ -41,6 +41,7 @@ import ee.schimke.composeai.rcdata.compose.RcDataPlayer
 import ee.schimke.composeai.rcdata.creation.RemoteForEach
 import ee.schimke.composeai.rcdata.creation.captureRemoteDataDocument
 import ee.schimke.composeai.rcdata.creation.get
+import ee.schimke.composeai.rcdata.creation.rememberItemState
 import ee.schimke.composeai.rcdata.creation.value
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
@@ -177,14 +178,48 @@ val OrderCardTest by testSuite {
     }
   }
 
+  for (own in listOf(true, false)) {
+    test(if (own) "each item can have a state of its own" else "a remembered state is shared") {
+      val bytes =
+        captureRemoteDataDocument(RemoteCreationDisplayInfo(360, 260, 160)) {
+          val order = dataSource<Order>("order", OrderFormats[0].format, MoshiNames)
+          RemoteColumn(RemoteModifier.fillMaxSize()) {
+            RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
+              val open =
+                if (own) rememberItemState(item) { MutableRemoteBoolean(false) }
+                else remember { MutableRemoteBoolean(false) }
+              RemoteBox(
+                RemoteModifier.fillMaxWidth()
+                  .height(80.rdp)
+                  .background(open.select(Color.Red.rc, Color.Blue.rc))
+                  .clickable(valueChangeAction(open, !open)),
+              )
+            }
+          }
+        }
+      val card = RcDataDocument(bytes, mapOf("order" to OrderFormats[0].encode(order)))
+      play(card) {
+        assertEquals(listOf(Color.Blue, Color.Blue), listOf(boxColor(80), boxColor(240)))
+        onAllNodes(hasClickAction())[1].performTouchInput { click() }
+        waitForIdle()
+        val other = if (own) Color.Blue else Color.Red
+        assertEquals(listOf(other, Color.Red), listOf(boxColor(80), boxColor(240)))
+        // Bread, which was tapped, moves up and stays open.
+        card.update("order", OrderFormats[0].encode(order.copy(items = listOf(bread, apple))))
+        waitForIdle()
+        assertEquals(listOf(Color.Red, other), listOf(boxColor(80), boxColor(240)))
+      }
+    }
+  }
+
   test("a player that does not opt in refuses the card") {
     val bytes = orderCardDocument(OrderFormats[0])
     assertFailsWith<RcWireException> { RcDocumentCodec.decode(bytes) }
   }
 }
 
-/** The colour inside the box at the top. */
-private fun ComposeUiTest.boxColor() = onRoot().captureToImage().toPixelMap()[100, 100]
+/** The colour [y] pixels down the card. */
+private fun ComposeUiTest.boxColor(y: Int = 100) = onRoot().captureToImage().toPixelMap()[100, y]
 
 /** The texts the data gives the card. */
 private fun RcDataDocument.texts() =

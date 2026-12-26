@@ -36,6 +36,9 @@ RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
 that knows its type, and `.value` is an ordinary `RemoteString`, `RemoteInt`, `RemoteFloat` or
 `RemoteBoolean` that every existing API and expression takes.
 
+A loop's content is recorded once, so a state it makes with `remember` is one all the rows share, such
+as which is selected. `rememberItemState(item) { MutableRemoteBoolean(false) }` makes one for each row.
+
 `RcDataNames` says where a serializer keeps a property. The sample has one for Moshi's `@Json`, one
 for kotlinx.serialization's `@ProtoNumber` and `@ProtoType`, and one for XML. The card itself is the
 same function for all three. `order.at<String>(".customer.name")` is the untyped form.

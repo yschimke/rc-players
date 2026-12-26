@@ -60,6 +60,9 @@ public class RcDataRecorder {
   private val loops = ArrayList<Loop>()
   private val names = LinkedHashMap<Named, String>()
 
+  /** The document's own state that each element of a loop has one of. */
+  private val owned = HashMap<Int, Loop>()
+
   /** The source [name], in [format]; [initial] is what it holds until a host supplies it. */
   public fun source(name: String, format: RcDataFormat, initial: ByteArray): Part {
     val held = sources.getOrPut(name) { SourceBase(name, format.id, initial) }
@@ -96,6 +99,15 @@ public class RcDataRecorder {
   public fun index(item: Part): String {
     require(item.base is Loop && item.steps.isEmpty()) { "Only a loop's item has a position" }
     return name(Index(item))
+  }
+
+  /**
+   * Makes the document's own value [id] one that each of a loop's items has, not one they share.
+   * [item] says which loop.
+   */
+  public fun own(item: Part, id: Int) {
+    require(item.base is Loop && item.steps.isEmpty()) { "Only a loop's item has state" }
+    owned[id] = item.base
   }
 
   private fun name(named: Named) = names.getOrPut(named) { "$NamePrefix${names.size}" }
@@ -174,7 +186,7 @@ public class RcDataRecorder {
       // Every source is declared, one that nothing reads yet too: a host may still supply it.
       sources.values.forEach { id(Part(it, emptyList())) }
       val indexIds = HashMap<Loop, Int>()
-      val idLoops = HashMap<Int, Loop>()
+      val idLoops = HashMap<Int, Loop>(owned)
       values.forEach { (id, named) ->
         val loop = named.part.base.loop
         if (loop != null) idLoops[id] = loop
@@ -215,8 +227,9 @@ public class RcDataRecorder {
           if (needed == null || inside?.isIn(needed) == true) {
             body += operation
           } else {
-            // Computed from a loop's item, and written before the loop: it is each element's own.
-            val declared = template.ids.filter { it !in seen && it !in idLoops }
+            // Computed from a loop's item, or its state, and written before the loop: it is each
+            // element's own.
+            val declared = template.ids.filter { it !in seen && (it !in idLoops || it in owned) }
             check(declared.isNotEmpty() && operation.opcode !in RcOpcodes.CONTAINER_STARTS) {
               "$operation uses a loop's item outside the loop"
             }

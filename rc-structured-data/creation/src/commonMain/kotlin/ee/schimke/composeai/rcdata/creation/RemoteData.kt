@@ -7,11 +7,13 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import ee.schimke.composeai.rccreation.compose.action.RemoteAction
 import ee.schimke.composeai.rccreation.compose.action.hostAction
+import ee.schimke.composeai.rccreation.compose.capture.LocalRemoteComposeCreationState
 import ee.schimke.composeai.rccreation.compose.layout.RemoteBox
 import ee.schimke.composeai.rccreation.compose.layout.RemoteBoxScope
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
 import ee.schimke.composeai.rccreation.compose.modifier.componentId
+import ee.schimke.composeai.rccreation.compose.state.MutableRemoteValue
 import ee.schimke.composeai.rccreation.compose.state.RemoteBoolean
 import ee.schimke.composeai.rccreation.compose.state.RemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.RemoteInt
@@ -204,6 +206,9 @@ public fun hostAction(name: String, data: RemoteData<*>): RemoteAction =
  * with [modifier], in the layout around the call.
  *
  * With a [key], an element keeps its box and what it holds when others are added, removed or moved.
+ *
+ * As `content` is recorded once, a state it makes with `remember` is one that every element shares.
+ * [rememberItemState] makes one for each.
  */
 @Composable
 @RemoteComposable
@@ -235,4 +240,25 @@ public fun <E : Any> RemoteForEach(
       }
     }
   RemoteBox(modifier.componentId(id)) { content(item, index.value) }
+}
+
+/**
+ * A state of the document's own that each element of a [RemoteForEach] has one of, such as whether
+ * a row is open. [item] is the loop's.
+ *
+ * ```
+ * val open = rememberItemState(item) { MutableRemoteBoolean(false) }
+ * ```
+ */
+@Composable
+@RemoteComposable
+@ExperimentalRcStructuredData
+public fun <S : MutableRemoteValue<*>> rememberItemState(
+  item: RemoteData<*>,
+  create: () -> S,
+): S {
+  val document = LocalRemoteComposeCreationState.current
+  return remember(item, document) {
+    create().also { item.session.recorder.own(item.part, document.getId(it)) }
+  }
 }
