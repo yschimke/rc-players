@@ -16,6 +16,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDataMapLookup
 import ee.schimke.composeai.rcplayer.protocol.RcDebugMessage
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDynamicFloatList
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatList
@@ -198,6 +199,61 @@ private constructor(
     particleRandomSeed = RcFloatExpressionEvaluator.DEFAULT_RANDOM_SEED,
     particleLimits = RcParticleExecutionLimits(),
   )
+
+  /** What evaluates and runs the operations of the player's extensions; null when it has none. */
+  public var extensionHandler: RcExtensionHandler? = null
+
+  /** The values an extension's operation evaluates: a document's, under any override. */
+  private val evaluatedValues =
+    object : RcExtensionValues {
+      override val state: RcPlayerState
+        get() = this@RcPlayerState
+
+      override fun setText(id: Int, value: String) {
+        if (id !in textOverrides) texts[id] = value
+      }
+
+      override fun setFloat(id: Int, value: Float) = updateFloat(id, value)
+
+      override fun setInteger(id: Int, value: Int) {
+        if (id !in overriddenIntegers) this@RcPlayerState.setInteger(id, value)
+      }
+
+      override fun setColor(id: Int, argb: Int) = this@RcPlayerState.setColor(id, argb)
+    }
+
+  /** The values an extension's action sets: a value change, which stays. */
+  private inner class ActionValues : RcExtensionValues {
+    var changed = false
+
+    override val state: RcPlayerState
+      get() = this@RcPlayerState
+
+    override fun setText(id: Int, value: String) {
+      this@RcPlayerState.setText(id, value)
+      changed = true
+    }
+
+    override fun setFloat(id: Int, value: Float) {
+      overrideFloat(id, value)
+      changed = true
+    }
+
+    override fun setInteger(id: Int, value: Int) {
+      overrideInteger(id, value)
+      changed = true
+    }
+
+    override fun setColor(id: Int, argb: Int) {
+      this@RcPlayerState.setColor(id, argb)
+      changed = true
+    }
+  }
+
+  /** Has [operation]'s extension work out the values it declares, if there is one. */
+  public fun evaluateExtension(operation: RcExtensionOperation) {
+    extensionHandler?.evaluate(operation, evaluatedValues)
+  }
 
   /** The document this state plays: the one it was built for, or the last it [absorb]ed. */
   public var document: RcDocument = document
@@ -1952,6 +2008,7 @@ private constructor(
       is RcTextFromFloat,
       is RcTextLookup,
       is RcTextLookupInt -> applyTextOperation(operation)
+      is RcExtensionOperation -> evaluateExtension(operation)
       else -> Unit
     }
     return currentTheme
@@ -2310,7 +2367,9 @@ private constructor(
         source == ActionSource.Paint &&
           (operation is RcHostAction ||
             operation is RcHostMetadataAction ||
-            operation is RcHostNamedAction)
+            operation is RcHostNamedAction ||
+            // What a vendor's action does outside the document is not known here.
+            operation is RcExtensionOperation)
       )
         return@forEach
       when (operation) {
@@ -2376,6 +2435,14 @@ private constructor(
             runtime.evaluate(frameTimeSeconds, ::resolve),
           )
           changed = true
+        }
+        is RcExtensionOperation -> {
+          val handler =
+            extensionHandler
+              ?: error("No extension \"${operation.extensionId}\" runs inside $containerName")
+          val values = ActionValues()
+          handler.perform(operation, values)
+          if (values.changed) changed = true
         }
         else -> error("Opcode ${operation.opcode} cannot execute inside $containerName")
       }
