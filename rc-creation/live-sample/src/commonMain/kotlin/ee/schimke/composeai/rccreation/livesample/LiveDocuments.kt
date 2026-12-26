@@ -16,10 +16,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -71,10 +73,27 @@ class LiveDocuments<K : Any>(
           Job(context[Job]) +
           CoroutineExceptionHandler { _, error -> onFailure(key, error) },
       )
+    /** Whether the content threw. Set by whoever follows the document, on any thread. */
+    val failed = MutableStateFlow(false)
+
     // [open] gets the entry's scope, not this coroutine's, which would wait for all it starts.
-    val host: Deferred<RcDocumentHost?> = scope.async { scope.open(key) }
+    val host: Deferred<RcDocumentHost?> = scope.async {
+      // Followed for as long as it is kept, so that content which throws with no player is noticed.
+      scope.open(key)?.also { host -> scope.launch { follow(host).collect {} } }
+    }
     var users = 0
     var lingering: Job? = null
+
+    /** [RcDocumentHost.connect], noting that the content threw before a player is told. */
+    fun follow(
+      host: RcDocumentHost,
+      upstream: Flow<RcStreamMessage.Upstream> = emptyFlow(),
+      oneWay: Boolean = true,
+      display: RcStreamMessage.Display? = null,
+    ): Flow<RcStreamMessage.Downstream> =
+      host.connect(upstream, oneWay, display).onEach {
+        if (it is RcStreamMessage.End && it.reason == RcStreamMessage.END_ERROR) failed.value = true
+      }
   }
 
   /**
@@ -85,7 +104,7 @@ class LiveDocuments<K : Any>(
     use(key) { host ->
       if (host == null) return@use null
       val receiver = RcStreamReceiver()
-      host.connect(oneWay = true, display = display).firstOrNull {
+      follow(host, display = display).firstOrNull {
         receiver.receive(it).version != null
       }
       checkNotNull(receiver.current) { "The document of $key stopped before it was rendered" }.bytes
@@ -103,7 +122,7 @@ class LiveDocuments<K : Any>(
   ): Flow<RcStreamMessage.Downstream> = flow {
     use(key) { host ->
       if (host == null) emit(RcStreamMessage.End(RcStreamMessage.END_GONE))
-      else emitAll(host.connect(upstream, oneWay, display))
+      else emitAll(follow(host, upstream, oneWay, display))
     }
   }
 
@@ -112,7 +131,7 @@ class LiveDocuments<K : Any>(
     entries.filterValues { it.scope.isActive }.keys.toSet()
   }
 
-  private suspend fun <T> use(key: K, block: suspend (RcDocumentHost?) -> T): T {
+  private suspend fun <T> use(key: K, block: suspend Entry.(RcDocumentHost?) -> T): T {
     while (true) {
       var opened = false
       val entry = lock.withLock {
@@ -129,11 +148,11 @@ class LiveDocuments<K : Any>(
       try {
         val host = entry.await()
         // Content that threw: a request that finds it later opens the document again.
-        if (host != null && !opened && host.failed()) {
+        if (host != null && !opened && entry.failed.value) {
           lock.withLock { if (entries[key] === entry) entries.remove(key) }
           continue
         }
-        return block(host)
+        return entry.block(host)
       } finally {
         withContext(NonCancellable) { release(entry) }
       }
@@ -171,10 +190,4 @@ class LiveDocuments<K : Any>(
     if (entries[entry.key] === entry) entries.remove(entry.key)
     entry.scope.cancel()
   }
-}
-
-/** Whether the content threw: a player that joins now is told so at once. */
-private suspend fun RcDocumentHost.failed(): Boolean {
-  val first = connect(oneWay = true).firstOrNull()
-  return first is RcStreamMessage.End && first.reason == RcStreamMessage.END_ERROR
 }
