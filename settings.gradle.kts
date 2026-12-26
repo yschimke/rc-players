@@ -444,6 +444,12 @@ include(":rc-player-aot-sample")
 
 project(":rc-player-aot-sample").projectDir = file("rc-player/aot-sample")
 
+// A sample, never published: a server, on the JVM or native Linux, whose documents are composed from
+// a SpacetimeDB database.
+include(":rc-creation-live-sample")
+
+project(":rc-creation-live-sample").projectDir = file("rc-creation/live-sample")
+
 // Snapshot the project paths that carry ktfmt (every project except the root, which applies no
 // convention plugin) for the root build's `ktfmtCheckAll` / `ktfmtFormatAll` aggregate tasks. We
 // gather the paths here in settings — where every project is already known — and hand them to the
@@ -463,9 +469,3 @@ val ktfmtProjectPaths = buildList {
 }
 
 System.setProperty("composeai.ktfmtProjectPaths", ktfmtProjectPaths.joinToString(","))
-
-// A sample, never published: a server, on the JVM or native Linux, whose documents are composed from
-// a SpacetimeDB database.
-include(":rc-creation-live-sample")
-
-project(":rc-creation-live-sample").projectDir = file("rc-creation/live-sample")
