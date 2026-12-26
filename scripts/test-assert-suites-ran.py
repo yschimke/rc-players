@@ -61,6 +61,16 @@ class AssertSuitesRanTest(unittest.TestCase):
         self.report("jvmTest", "a.b.BarTest")
         self.assertMissing("lib:jvmTest did not run a.b.FooTest")
 
+    def test_a_suite_reported_by_the_names_of_the_suites_in_it(self):
+        nested = SUITE.replace("testSuite {", 'testSuite {\n  testSuite("each $kind of it") {', 1)
+        self.assertNotEqual(nested, SUITE)
+        self.source("lib/src/commonTest/kotlin/FooTest.kt", nested)
+        self.report("jvmTest", "each of them")
+        self.assertMissing("lib:jvmTest did not run a.b.FooTest")
+        # TestBalloon writes the spaces as no-break ones.
+        self.report("jvmTest", "each odd kind of it[jvm]".replace(" ", "\N{NO-BREAK SPACE}"))
+        self.assertComplete()
+
     def test_android_lists_every_suite_under_one_class(self):
         self.source("lib/src/androidHostTest/kotlin/FooTest.kt", SUITE)
         self.report("testAndroidHostTest", BALLOON)

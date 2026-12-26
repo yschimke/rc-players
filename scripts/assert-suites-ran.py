@@ -32,6 +32,8 @@ SUITE = re.compile(
     r"^(?:internal |public )?val (\w+)(?:\s*:\s*\w+)?\s+by\s+(?:testSuite|robolectricTestSuite)\b", re.M
 )
 CLASS = re.compile(r"^(?:internal |public )?class (\w+)", re.M)
+NESTED_SUITE = re.compile(r'\btestSuite\(\s*"((?:[^"\\]|\\.)*)"')
+TEMPLATE = re.compile(r"\\?\$(?:\\?\{[^}]*\}|\w+)")
 TEST_ANNOTATION = re.compile(r"^\s+@(?:Test|TestFactory|ParameterizedTest)\b", re.M)
 
 
@@ -49,10 +51,17 @@ def source_sets(task):
 
 
 def tests_in(text):
-    """The suites and the test classes that one source file declares, by qualified name."""
+    """The suites and the test classes that one source file declares, by qualified name.
+
+    A suite comes with the names of the suites nested in it: the JVM reports their tests under those.
+    """
     package = PACKAGE.search(text)
     prefix = package.group(1) + "." if package else ""
-    suites = [prefix + name for name in SUITE.findall(text)]
+    suites = {}
+    starts = list(SUITE.finditer(text))
+    for index, suite in enumerate(starts):
+        end = starts[index + 1].start() if index + 1 < len(starts) else len(text)
+        suites[prefix + suite.group(1)] = NESTED_SUITE.findall(text, suite.end(), end)
     classes = []
     declarations = list(CLASS.finditer(text))
     for index, declaration in enumerate(declarations):
@@ -74,8 +83,8 @@ def sources(root):
             continue
         suites, classes = tests_in((root / path).read_text(encoding="utf-8"))
         if suites or classes:
-            found = modules.setdefault(match.group(1), {}).setdefault(match.group(2), ([], []))
-            found[0].extend(suites)
+            found = modules.setdefault(match.group(1), {}).setdefault(match.group(2), ({}, []))
+            found[0].update(suites)
             found[1].extend(classes)
     return modules
 
@@ -85,20 +94,26 @@ def reported_classes(directory):
     names = set()
     for report in directory.glob("*.xml"):
         for case in ElementTree.parse(report).getroot().iter("testcase"):
-            names.add(re.sub(r"\[.*$", "", case.get("classname", "")).removeprefix("suite_"))
+            name = case.get("classname", "").replace("\N{NO-BREAK SPACE}", " ")
+            names.add(re.sub(r"\[[^\[]*$", "", name).removeprefix("suite_"))
     return names
 
 
 def missing_from(task, declared, reported):
-    suites = [name for source_set in declared for name in declared[source_set][0]]
+    suites = {name: nested for tests in declared.values() for name, nested in tests[0].items()}
     classes = [name for source_set in declared for name in declared[source_set][1]]
 
     def ran(name):
         return any(it == name or it.startswith((name + ".", name + "$")) for it in reported)
 
+    def nested_ran(nested):
+        # A name made from values can be reported as anything that fits around them.
+        patterns = [".*".join(map(re.escape, TEMPLATE.split(name))) for name in nested]
+        return any(re.fullmatch(pattern, it) for pattern in patterns for it in reported)
+
     missing = [name for name in classes if not ran(name)]
     if ANDROID_SUITES not in reported:
-        missing += [name for name in suites if not ran(name)]
+        missing += [name for name, nested in suites.items() if not ran(name) and not nested_ran(nested)]
     return sorted(missing)
 
 
@@ -113,6 +128,9 @@ def main():
 
     not_expected = set(options.not_expected.split(","))
 
+    def is_expected(name):
+        return name.split(".")[-1] not in not_expected
+
     failures = []
     for module, declared in sorted(sources(options.root).items()):
         checked = 0
@@ -122,7 +140,10 @@ def main():
                 continue
             checked += 1
             in_task = {
-                source_set: [[it for it in names if it.split(".")[-1] not in not_expected] for names in tests]
+                source_set: (
+                    {name: nested for name, nested in tests[0].items() if is_expected(name)},
+                    [name for name in tests[1] if is_expected(name)],
+                )
                 for source_set, tests in declared.items()
                 if source_set in compiled
                 and f"{module}:{directory.name}:{source_set}" not in not_expected
