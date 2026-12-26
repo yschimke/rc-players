@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.unit.Density
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.disable
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcCustomComponentRegistry
@@ -92,8 +94,12 @@ val RcDemoRenderTest by testSuite {
     }
   }
 
-  test("write demo renders") {
-    val target = System.getenv("RC_DEMO_RENDERS") ?: return@test
+  // For `scripts/check-native-uikit-custom-components.sh`, which says where to.
+  val target = System.getenv("RC_DEMO_RENDERS")
+  test(
+    "write demo renders",
+    testConfig = if (target != null) TestConfig else TestConfig.disable(),
+  ) {
     File(target).mkdirs()
     capture("$target/spannable-string.png", height = 96f) { RcSpannableStringDemo() }
     capture("$target/editable-text.png", height = 150f) { RcEditableTextDemo() }

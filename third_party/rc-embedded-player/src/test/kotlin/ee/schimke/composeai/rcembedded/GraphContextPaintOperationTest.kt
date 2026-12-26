@@ -55,25 +55,18 @@ val GraphContextPaintOperationTest by testSuite {
 
 internal class GraphContextPaintOperationTestContent :
     RobolectricTestSuiteContent({
-        test("a colour attribute resolves its channel") {
-            val graph = graphOver(ColorAttribute(CHANNEL_ID, SOURCE_ID, ColorAttribute.COLOR_RED))
-
-            assertEquals(0x3f / 255f, graph.getFloat(CHANNEL_ID), TOLERANCE)
-        }
-
-        test("every channel reads off the source colour") {
-            // One assertion per channel because the op switches on the type, and a fix that reached
-            // only the channel a fixture happens to use would look like a fix.
-            val channels =
-                listOf(
-                    ColorAttribute.COLOR_ALPHA to 0xff / 255f,
-                    ColorAttribute.COLOR_RED to 0x3f / 255f,
-                    ColorAttribute.COLOR_GREEN to 0x51 / 255f,
-                    ColorAttribute.COLOR_BLUE to 0xb5 / 255f,
-                )
-            for ((type, expected) in channels) {
+        // A test per channel because the op switches on the type, and a fix that reached only the
+        // channel a fixture happens to use would look like a fix.
+        for ((channel, type, expected) in
+            listOf(
+                Triple("alpha", ColorAttribute.COLOR_ALPHA, 0xff / 255f),
+                Triple("red", ColorAttribute.COLOR_RED, 0x3f / 255f),
+                Triple("green", ColorAttribute.COLOR_GREEN, 0x51 / 255f),
+                Triple("blue", ColorAttribute.COLOR_BLUE, 0xb5 / 255f),
+            )) {
+            test("the $channel channel reads off the source colour") {
                 val graph = graphOver(ColorAttribute(CHANNEL_ID, SOURCE_ID, type))
-                assertEquals(expected, graph.getFloat(CHANNEL_ID), TOLERANCE, "channel $type")
+                assertEquals(expected, graph.getFloat(CHANNEL_ID), TOLERANCE)
             }
         }
 

@@ -11,10 +11,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 val RcStereoCamerasTest by testSuite {
-  test("the windows corners bound every eyes view") {
-    // Head-on, off to one side, and close up: wherever the eye is, the window fills its view.
-    for ((x, y, z) in
-      listOf(Triple(0f, 0.1f, 0.6f), Triple(0.5f, -0.2f, 0.9f), Triple(-0.1f, 0.3f, 0.2f))) {
+  // Wherever the eye is, the window fills its view.
+  for ((place, at) in
+    listOf(
+      "head-on" to Triple(0f, 0.1f, 0.6f),
+      "off to one side" to Triple(0.5f, -0.2f, 0.9f),
+      "close up" to Triple(-0.1f, 0.3f, 0.2f),
+    )) {
+    test("the windows corners bound the view of an eye $place") {
+      val (x, y, z) = at
       val eye = assertNotNull(RcStereoCameras.eye(x, y, z, window))
       val bottomLeft = ndc(eye, window.left, window.bottom, window.z)
       val topRight = ndc(eye, window.right, window.top, window.z)

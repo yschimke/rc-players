@@ -9,8 +9,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 val RcStereoRoutingTest by testSuite {
-  test("rigid draws are handed off whatever the stereo surface can do") {
-    for (stereo in listOf(ready, RcStereoState.OFF, ready.copy(eyesTracked = false))) {
+  for ((state, stereo) in
+    listOf(
+      "ready" to ready,
+      "off" to RcStereoState.OFF,
+      "without eye tracking" to ready.copy(eyesTracked = false),
+    )) {
+    test("rigid draws are handed off with stereo $state") {
       assertEquals(RcDrawRoute.Entity, RcDrawRouting.route(deforming = false, stereo))
     }
   }
@@ -19,16 +24,16 @@ val RcStereoRoutingTest by testSuite {
     assertEquals(RcDrawRoute.Stereo, RcDrawRouting.route(deforming = true, ready))
   }
 
-  test("deforming draws fall back to the panel when any part is missing") {
-    for (missing in
-      listOf(
-        ready.copy(contentAllowed = false),
-        ready.copy(eyesTracked = false),
-        ready.copy(rendererReady = false),
-        RcStereoState.OFF,
-      )) {
+  for ((part, missing) in
+    listOf(
+      "content permission" to ready.copy(contentAllowed = false),
+      "eye tracking" to ready.copy(eyesTracked = false),
+      "a renderer" to ready.copy(rendererReady = false),
+      "stereo" to RcStereoState.OFF,
+    )) {
+    test("deforming draws fall back to the panel without $part") {
       assertFalse(missing.ready)
-      assertEquals(RcDrawRoute.Panel, RcDrawRouting.route(deforming = true, missing), "$missing")
+      assertEquals(RcDrawRoute.Panel, RcDrawRouting.route(deforming = true, missing))
     }
   }
 
