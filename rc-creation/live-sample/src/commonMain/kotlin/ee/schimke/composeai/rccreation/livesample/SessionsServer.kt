@@ -1,6 +1,5 @@
 package ee.schimke.composeai.rccreation.livesample
 
-import ee.schimke.composeai.rccreation.bridge.RcLiveDocuments
 import ee.schimke.composeai.rccreation.bridge.rcDocumentHost
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
@@ -30,8 +29,8 @@ data class Screen(val room: String?)
 fun CoroutineScope.sessionDocuments(
   store: SessionStore,
   lingerMillis: Long = 60_000,
-): RcLiveDocuments<Screen> =
-  RcLiveDocuments(
+): LiveDocuments<Screen> =
+  LiveDocuments(
     this,
     lingerMillis,
     onFailure = { screen, error -> println("$screen: ${error.message}") },
@@ -51,7 +50,7 @@ fun CoroutineScope.sessionDocuments(
  * and a WebSocket follows it, in the messages of `docs/design/RC_STREAM.md`.
  */
 fun sessionsServer(
-  documents: RcLiveDocuments<Screen>,
+  documents: LiveDocuments<Screen>,
   host: String = "127.0.0.1",
   port: Int = 8080,
 ): EmbeddedServer<*, *> =
@@ -63,7 +62,7 @@ fun sessionsServer(
     }
   }
 
-private fun Route.document(path: String, documents: RcLiveDocuments<Screen>) {
+private fun Route.document(path: String, documents: LiveDocuments<Screen>) {
   get(path) {
     val document = documents.whole(Screen(call.parameters["room"]))
     if (document == null) call.respond(HttpStatusCode.NotFound)

@@ -440,7 +440,7 @@ document, and destroying the service drops the call with UNAVAILABLE.
 | `rc-player-edit-stream` | Changesets (`RcChangeset`: derivation, `RcSlotTable`: applying them, `RcIdRemap`), the wire index (`RcWireIndex`), `RcStreamMessage` and its codec, `RcStreamSource` and `RcStreamSender` (the creator's end: the ring, the changeset cache, one sender per player) and `RcStreamReceiver` (the player's end). Common Kotlin, no Compose and no coroutines: plain state machines returning the messages to send, so they port line for line. |
 | `rc-player-edit-stream-js` | The receiver as a browser Wasm module, for a page that plays with the TypeScript player. |
 | `rc-player-compose` | `RcLiveDocument` (a version held as a slot table, each changeset applied in place) and `RcStreamPlayer`, with the in-place updates below. |
-| `rc-creation-bridge` | `rcDocumentStream` and `rcDocumentHost`: the creation API. `RcLiveDocuments` and `RcLiveRows`: a server's documents over a reactive source. |
+| `rc-creation-bridge` | `rcDocumentStream` and `rcDocumentHost`: the creation API. |
 
 ### Creation: a stream of messages
 
@@ -480,18 +480,11 @@ send its player.
 
 ### Documents over a reactive source
 
-A server whose documents show a database's live queries uses two classes of `rc-creation-bridge`,
-on any target, native Linux included:
-
-- **`RcLiveRows`** holds a query's rows as snapshot state. The database's adapter writes it, whole
-  (`replace`) or a transaction at a time (`update`), and the content that reads it composes again.
-- **`RcLiveDocuments`** keeps one `RcDocumentHost` per key (a path, a room, a user), opened when it
-  is first asked for and stopped a while after nobody follows it, its subscription with it. `whole`
-  is the document as it is now, for a plain request; `stream` is one player's `connect`.
-
-When the source's connection is lost, the document's streams complete without `End`: players
-reconnect, and the document is opened again. `rc-creation/live-sample` is such a server over
-SpacetimeDB, with a plain request and a WebSocket for each document.
+A server whose documents show a database's live queries keeps the rows as snapshot state, which its
+content reads, and one `RcDocumentHost` per document. `rc-creation/live-sample` is such a server
+over SpacetimeDB, on the JVM or native Linux, with a plain request and a WebSocket for each document.
+Its `LiveRows` and `LiveDocuments` (a document opened when first asked for, stopped a while after
+nobody follows it) are the sample's own, to copy from: they are not proven as an API yet.
 
 ### Keyed component ids
 

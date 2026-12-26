@@ -1,5 +1,6 @@
-package ee.schimke.composeai.rccreation.bridge
+package ee.schimke.composeai.rccreation.livesample
 
+import ee.schimke.composeai.rccreation.bridge.RcDocumentHost
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
 import kotlin.coroutines.cancellation.CancellationException
@@ -32,11 +33,11 @@ import kotlinx.coroutines.withContext
  *
  * [open] starts the document of a key, or returns null when there is none. It runs when the key is
  * first asked for, in a scope that lasts as long as the document: subscribe to the source there,
- * wait for its first rows ([RcLiveRows.awaitLoaded]), and return `rcDocumentHost(…) { … }`.
+ * wait for its first rows ([LiveRows.awaitLoaded]), and return `rcDocumentHost(…) { … }`.
  *
  * ```
- * val documents = RcLiveDocuments<String>(scope) { room ->
- *   val sessions = RcLiveRows<Int, Session>()
+ * val documents = LiveDocuments<String>(scope) { room ->
+ *   val sessions = LiveRows<Int, Session>()
  *   launch { database.sessions(room).collect { sessions.replace(it) } }
  *   sessions.awaitLoaded()
  *   rcDocumentHost(display) { SessionsScreen(sessions.rows) }
@@ -51,8 +52,7 @@ import kotlinx.coroutines.withContext
  * without `End`, so a player reconnects and the document is opened again. When the content throws,
  * its players get `End(error)`, and the next request opens it again.
  */
-@ExperimentalRcCreationApi
-public class RcLiveDocuments<K : Any>(
+class LiveDocuments<K : Any>(
   scope: CoroutineScope,
   private val lingerMillis: Long = 60_000,
   private val onFailure: (key: K, error: Throwable) -> Unit = { _, _ -> },
@@ -81,7 +81,7 @@ public class RcLiveDocuments<K : Any>(
    * The document of [key] as it is now, for [display] (or the host's own), or null when there is
    * none. Throws when it could not be opened or its content failed.
    */
-  public suspend fun whole(key: K, display: RcStreamMessage.Display? = null): ByteArray? =
+  suspend fun whole(key: K, display: RcStreamMessage.Display? = null): ByteArray? =
     use(key) { host ->
       if (host == null) return@use null
       val receiver = RcStreamReceiver()
@@ -95,7 +95,7 @@ public class RcLiveDocuments<K : Any>(
    * One player's stream of the document of [key], as [RcDocumentHost.connect] gives it. When there
    * is none, the stream is `End(gone)` alone.
    */
-  public fun stream(
+  fun stream(
     key: K,
     upstream: Flow<RcStreamMessage.Upstream> = emptyFlow(),
     oneWay: Boolean = false,
@@ -108,7 +108,7 @@ public class RcLiveDocuments<K : Any>(
   }
 
   /** The keys whose documents are composed now, those that linger included. */
-  public suspend fun composed(): Set<K> = lock.withLock {
+  suspend fun composed(): Set<K> = lock.withLock {
     entries.filterValues { it.scope.isActive }.keys.toSet()
   }
 
@@ -171,4 +171,10 @@ public class RcLiveDocuments<K : Any>(
     if (entries[entry.key] === entry) entries.remove(entry.key)
     entry.scope.cancel()
   }
+}
+
+/** Whether the content threw: a player that joins now is told so at once. */
+private suspend fun RcDocumentHost.failed(): Boolean {
+  val first = connect(oneWay = true).firstOrNull()
+  return first is RcStreamMessage.End && first.reason == RcStreamMessage.END_ERROR
 }

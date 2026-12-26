@@ -1,6 +1,5 @@
 package ee.schimke.composeai.rccreation.livesample
 
-import ee.schimke.composeai.rccreation.bridge.RcLiveRows
 import kotlinx.coroutines.CoroutineScope
 
 /** One session of the conference. */
@@ -22,4 +21,4 @@ interface SessionStore {
 }
 
 /** A subscription's rows, and the write its cards offer. */
-class LiveSessions(val rows: RcLiveRows<Int, Session>, val vote: (id: Int) -> Unit)
+class LiveSessions(val rows: LiveRows<Int, Session>, val vote: (id: Int) -> Unit)

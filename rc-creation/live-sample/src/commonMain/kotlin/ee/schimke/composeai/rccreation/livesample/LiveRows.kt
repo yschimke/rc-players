@@ -1,4 +1,4 @@
-package ee.schimke.composeai.rccreation.bridge
+package ee.schimke.composeai.rccreation.livesample
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -16,20 +16,19 @@ import kotlinx.coroutines.channels.Channel
  * tables, wrap their writes in one `Snapshot.withMutableSnapshot { … }`. One writer at a time: two
  * that overlap conflict, as any two snapshots do.
  */
-@ExperimentalRcCreationApi
-public class RcLiveRows<K : Any, V : Any> {
+class LiveRows<K : Any, V : Any> {
   private val state = mutableStateMapOf<K, V>()
 
   /** The rows by key, in no order: sort them, and give each its `key(…)`, in the content. */
-  public val rows: Map<K, V>
+  val rows: Map<K, V>
     get() = state
 
   /** Whether the source has said what its rows are, so that no rows means none. */
-  public var loaded: Boolean by mutableStateOf(false)
+  var loaded: Boolean by mutableStateOf(false)
     private set
 
   /** Waits until the first write, so that a document's first version is not an empty one. */
-  public suspend fun awaitLoaded() {
+  suspend fun awaitLoaded() {
     // Not `snapshotFlow`, which can miss a write applied while it reads for the first time: it
     // filters what was applied by what it has read.
     val applied = Channel<Unit>(Channel.CONFLATED)
@@ -45,7 +44,7 @@ public class RcLiveRows<K : Any, V : Any> {
    * The rows are now [rows] and no others: a query's first result, one after a reconnection, or
    * every result of a source that sends them whole. A row equal to the one held is left as it is.
    */
-  public fun replace(rows: Map<K, V>) {
+  fun replace(rows: Map<K, V>) {
     write {
       state.keys.filter { it !in rows }.forEach { state.remove(it) }
       put(rows)
@@ -53,7 +52,7 @@ public class RcLiveRows<K : Any, V : Any> {
   }
 
   /** One transaction: [removed] rows go, then [changed] ones are added or take their new value. */
-  public fun update(changed: Map<K, V>, removed: Collection<K> = emptyList()) {
+  fun update(changed: Map<K, V>, removed: Collection<K> = emptyList()) {
     write {
       removed.forEach { state.remove(it) }
       put(changed)

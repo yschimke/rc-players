@@ -410,10 +410,6 @@ internal constructor(
   public suspend fun latest(display: RcStreamMessage.Display? = null): ByteArray? =
     withContext(thread) { variants[display]?.source?.latest?.bytes }
 
-  /** Whether the content threw, so that the document ended with `End(error)`. */
-  internal suspend fun failed(): Boolean =
-    withContext(thread) { closed == RcStreamMessage.END_ERROR }
-
   /** How many displays the content is composed for, the host's own included. */
   public suspend fun displays(): Int = withContext(thread) { variants.size }
 

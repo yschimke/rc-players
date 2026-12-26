@@ -115,28 +115,6 @@ public final class ee/schimke/composeai/rccreation/bridge/RcHostBridgeKt {
 	public static final fun rcHostContentConfig (Ljava/lang/String;)Ljava/lang/String;
 }
 
-public final class ee/schimke/composeai/rccreation/bridge/RcLiveDocuments {
-	public static final field $stable I
-	public fun <init> (Lkotlinx/coroutines/CoroutineScope;JLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;)V
-	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;JLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun composed (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun stream (Ljava/lang/Object;Lkotlinx/coroutines/flow/Flow;ZLee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display;)Lkotlinx/coroutines/flow/Flow;
-	public static synthetic fun stream$default (Lee/schimke/composeai/rccreation/bridge/RcLiveDocuments;Ljava/lang/Object;Lkotlinx/coroutines/flow/Flow;ZLee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
-	public final fun whole (Ljava/lang/Object;Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun whole$default (Lee/schimke/composeai/rccreation/bridge/RcLiveDocuments;Ljava/lang/Object;Lee/schimke/composeai/rcplayer/editstream/RcStreamMessage$Display;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-}
-
-public final class ee/schimke/composeai/rccreation/bridge/RcLiveRows {
-	public static final field $stable I
-	public fun <init> ()V
-	public final fun awaitLoaded (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun getLoaded ()Z
-	public final fun getRows ()Ljava/util/Map;
-	public final fun replace (Ljava/util/Map;)V
-	public final fun update (Ljava/util/Map;Ljava/util/Collection;)V
-	public static synthetic fun update$default (Lee/schimke/composeai/rccreation/bridge/RcLiveRows;Ljava/util/Map;Ljava/util/Collection;ILjava/lang/Object;)V
-}
-
 public final class ee/schimke/composeai/rccreation/bridge/RcRenderedVersion {
 	public static final field $stable I
 	public fun <init> ([BLee/schimke/composeai/rcplayer/editstream/RcCapturedChanges;)V

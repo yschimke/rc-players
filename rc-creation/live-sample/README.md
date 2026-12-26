@@ -9,9 +9,17 @@ A server, on the JVM or native Linux, whose documents are composed from a
 - `/sessions/{room}` is one room's document, with a subscription of its own.
 
 The players hold no credentials for the database and know nothing of its rows.
-`RcLiveDocuments` and `RcLiveRows`, in `rc-creation-bridge`, do the work; what is written here is the
-database's messages (`SpacetimeSessionStore`), the screen (`SessionsScreen`) and the two routes
-(`SessionsServer`). Another database is another `SessionStore`.
+
+| File | What it does |
+| --- | --- |
+| `LiveRows` | A query's rows as snapshot state, for the screen to read |
+| `LiveDocuments` | One composed document per path, opened when asked for and stopped when nobody follows it |
+| `SpacetimeSessionStore` | The database's messages. Another database is another `SessionStore` |
+| `SessionsScreen` | The content |
+| `SessionsServer` | The two routes |
+
+`LiveRows` and `LiveDocuments` know nothing of this database. They are here, not in a published
+module, until other servers have shown what they should be: copy them.
 
 ```sh
 ./gradlew :rc-creation-live-sample:linkReleaseExecutableLinuxX64

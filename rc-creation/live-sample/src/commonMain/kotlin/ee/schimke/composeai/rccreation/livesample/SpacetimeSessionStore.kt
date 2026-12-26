@@ -1,6 +1,5 @@
 package ee.schimke.composeai.rccreation.livesample
 
-import ee.schimke.composeai.rccreation.bridge.RcLiveRows
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.header
@@ -33,7 +32,7 @@ import kotlinx.serialization.json.putJsonObject
 class SpacetimeSessionStore(private val client: HttpClient, private val database: String) :
   SessionStore {
   override fun sessions(scope: CoroutineScope, room: String?): LiveSessions {
-    val rows = RcLiveRows<Int, Session>()
+    val rows = LiveRows<Int, Session>()
     val votes = Channel<Int>(Channel.UNLIMITED)
     scope.launch {
       client.webSocket(
@@ -72,7 +71,7 @@ private fun vote(id: Int): String = buildJsonObject {
   .toString()
 
 /** Applies one message of the server's: the first result, or a transaction. */
-internal fun RcLiveRows<Int, Session>.take(text: String) {
+internal fun LiveRows<Int, Session>.take(text: String) {
   val message = Json.parseToJsonElement(text).jsonObject
   message["SubscriptionError"]?.let { error("SpacetimeDB refused the subscription: $it") }
   val first = message["SubscribeMultiApplied"]?.jsonObject?.get("update")

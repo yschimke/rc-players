@@ -1,7 +1,6 @@
 package ee.schimke.composeai.rccreation.livesample
 
 import de.infix.testBalloon.framework.core.testSuite
-import ee.schimke.composeai.rccreation.bridge.RcLiveRows
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
@@ -88,7 +87,7 @@ val SpacetimeMessagesTest by testSuite {
     """{"SubscribeMultiApplied":{"update":{"tables":[{"table_name":"session","updates":[{"deletes":[],"inserts":["{\"id\":1,\"title\":\"Keynote\",\"room\":\"Main\",\"votes\":0,\"live\":true}","{\"id\":2,\"title\":\"Compose\",\"room\":\"Side\",\"votes\":3,\"live\":false}"]}]}]}}}"""
 
   test("the first result, then a transaction that changes one row and deletes another") {
-    val rows = RcLiveRows<Int, Session>()
+    val rows = LiveRows<Int, Session>()
     rows.take("""{"IdentityToken":{}}""")
     assertEquals(false, rows.loaded)
     rows.take(first)
@@ -101,7 +100,7 @@ val SpacetimeMessagesTest by testSuite {
 
   test("a refused subscription is an error") {
     assertFailsWith<IllegalStateException> {
-      RcLiveRows<Int, Session>().take("""{"SubscriptionError":{"error":"no such table"}}""")
+      LiveRows<Int, Session>().take("""{"SubscriptionError":{"error":"no such table"}}""")
     }
   }
 }
@@ -114,7 +113,7 @@ private class Served : SessionStore {
   val client = HttpClient(CIO) { install(WebSockets) }
 
   override fun sessions(scope: CoroutineScope, room: String?): LiveSessions {
-    val rows = RcLiveRows<Int, Session>()
+    val rows = LiveRows<Int, Session>()
     rows.replace(all.filter { room == null || it.room == room }.associateBy { it.id })
     return LiveSessions(rows) { id ->
       val session = rows.rows.getValue(id)

@@ -1,10 +1,9 @@
-@file:OptIn(ExperimentalRcCreationApi::class)
-
-package ee.schimke.composeai.rccreation.bridge
+package ee.schimke.composeai.rccreation.livesample
 
 import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshots.Snapshot
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rccreation.bridge.rcDocumentHost
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
@@ -30,7 +29,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-val RcLiveDocumentsTest by testSuite {
+val LiveDocumentsTest by testSuite {
   testFixture { Rooms() } closeWith
     {
       scope.cancel()
@@ -120,9 +119,9 @@ val RcLiveDocumentsTest by testSuite {
     }
 }
 
-val RcLiveRowsTest by testSuite {
+val LiveRowsTest by testSuite {
   test("replace keeps, changes, adds and removes rows") {
-    val rows = RcLiveRows<Int, String>()
+    val rows = LiveRows<Int, String>()
     assertEquals(false, rows.loaded)
     rows.replace(mapOf(1 to "a", 2 to "b"))
     rows.replace(mapOf(2 to "c", 3 to "d"))
@@ -131,7 +130,7 @@ val RcLiveRowsTest by testSuite {
   }
 
   test("no rows is loaded too") {
-    val rows = RcLiveRows<Int, String>()
+    val rows = LiveRows<Int, String>()
     rows.replace(emptyMap())
     rows.awaitLoaded()
     assertEquals(emptyMap(), rows.rows.toMap())
@@ -140,7 +139,7 @@ val RcLiveRowsTest by testSuite {
   test("rows written while a reader starts to wait are not missed") {
     withContext(Dispatchers.Default) {
       repeat(5_000) {
-        val rows = RcLiveRows<Int, String>()
+        val rows = LiveRows<Int, String>()
         launch { rows.replace(mapOf(1 to "a")) }
         rows.awaitLoaded()
       }
@@ -148,7 +147,7 @@ val RcLiveRowsTest by testSuite {
   }
 
   test("a row that did not change writes nothing") {
-    val rows = RcLiveRows<Int, String>()
+    val rows = LiveRows<Int, String>()
     rows.replace(mapOf(1 to "a"))
     var writes = 0
     val snapshot = Snapshot.takeMutableSnapshot(writeObserver = { writes++ })
@@ -161,8 +160,8 @@ val RcLiveRowsTest by testSuite {
   }
 
   test("two tables written in one snapshot are seen together") {
-    val rooms = RcLiveRows<Int, String>()
-    val sessions = RcLiveRows<Int, String>()
+    val rooms = LiveRows<Int, String>()
+    val sessions = LiveRows<Int, String>()
     Snapshot.withMutableSnapshot {
       rooms.replace(mapOf(1 to "Main"))
       Snapshot.global { assertEquals(false, rooms.loaded) }
@@ -175,7 +174,7 @@ val RcLiveRowsTest by testSuite {
 /** A source of rooms, and the documents over it. */
 private class Rooms {
   val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-  val rows = HashMap<String, RcLiveRows<Int, String>>()
+  val rows = HashMap<String, LiveRows<Int, String>>()
   val lost = HashMap<String, CompletableDeferred<Unit>>()
   var opened = emptyList<String>()
   var stopped = emptyList<String>()
@@ -184,15 +183,15 @@ private class Rooms {
   val documents = documents()
 
   fun documents(lingerMillis: Long = 60_000) =
-    RcLiveDocuments<String>(
+    LiveDocuments<String>(
       scope,
       lingerMillis,
       onFailure = { room, error -> failures += "$room: ${error.message}" },
     ) { room ->
-      if (room == "nowhere") return@RcLiveDocuments null
+      if (room == "nowhere") return@LiveDocuments null
       require(room != "refused")
       opened += room
-      val sessions = RcLiveRows<Int, String>()
+      val sessions = LiveRows<Int, String>()
       val connection = CompletableDeferred<Unit>()
       rows[room] = sessions
       lost[room] = connection
@@ -228,7 +227,7 @@ private class Player {
   val shown = Channel<List<String>>(Channel.UNLIMITED)
   var last: RcStreamMessage.Downstream? = null
 
-  suspend fun follow(documents: RcLiveDocuments<String>, key: String) {
+  suspend fun follow(documents: LiveDocuments<String>, key: String) {
     documents.stream(key, oneWay = true).collect { message ->
       last = message
       receiver.receive(message).version?.let { shown.send(texts(it.bytes)) }
