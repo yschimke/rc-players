@@ -463,3 +463,9 @@ val ktfmtProjectPaths = buildList {
 }
 
 System.setProperty("composeai.ktfmtProjectPaths", ktfmtProjectPaths.joinToString(","))
+
+// A sample, never published: a server, on the JVM or native Linux, whose documents are composed from
+// a SpacetimeDB database.
+include(":rc-creation-live-sample")
+
+project(":rc-creation-live-sample").projectDir = file("rc-creation/live-sample")
