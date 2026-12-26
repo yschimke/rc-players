@@ -16,7 +16,7 @@ public object RcXml : RcDataFormat {
   override fun parse(bytes: ByteArray): RcDataNode = parse(bytes.decodeToString())
 
   public fun parse(text: String): RcDataNode {
-    val root = RcXmlParser(text).document()
+    val root = RcXmlParser(text.replace("\r\n", "\n").replace('\r', '\n')).document()
     return RcXmlElements(root.name, listOf(root))
   }
 }
@@ -156,7 +156,7 @@ private class RcXmlAttribute(val value: String) : RcDataNode {
 
 private const val MaxXmlDepth = 256
 
-/** The part of XML 1.0 that data uses. */
+/** The part of XML 1.0 that data uses. Each line of [text] ends in a line feed alone. */
 private class RcXmlParser(private val text: String) {
   private var at = 0
 
@@ -238,7 +238,10 @@ private class RcXmlParser(private val text: String) {
           val quote = text.getOrNull(at)
           if (quote != '"' && quote != '\'') fail("expected a quote")
           at++
-          if (attributes.put(attribute, unescaped(until(quote.toString()))) != null) {
+          // Written as itself, a tab or line end in an attribute is a space; as a reference it
+          // stays.
+          val raw = until(quote.toString()).replace('\t', ' ').replace('\n', ' ')
+          if (attributes.put(attribute, unescaped(raw)) != null) {
             fail("$attribute is written twice")
           }
         }

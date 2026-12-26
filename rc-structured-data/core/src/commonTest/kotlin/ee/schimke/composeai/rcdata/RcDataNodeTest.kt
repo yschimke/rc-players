@@ -195,6 +195,16 @@ val RcDataNodeTest by testSuite {
     assertEquals("0a0408031002180112001a00", written.encode().toHexString())
   }
 
+  test("XML's written space is normalized, and its escaped space kept") {
+    val data = RcXml.parse("<a b=\"1\t2\r\n3&#9;4&#10;5\">6\t7\r\n8\r9&#13;</a>")
+    assertEquals(RcDataScalar.Text("1 2 3\t4\n5"), data.read(rcDataPath(".@b"), RcDataType.Text))
+    assertEquals(RcDataScalar.Text("6\t7\n8\n9\r"), data.read(emptyList(), RcDataType.Text))
+    assertEquals(
+      "<a b=\"1 2 3&#9;4&#10;5\">6\t7\n8\n9&#13;</a>",
+      data.encode().decodeToString(),
+    )
+  }
+
   test("JSON's big numbers are read as text, not rounded") {
     val data = RcJson.parse("""{"id":9007199254740993}""")
     assertEquals(
