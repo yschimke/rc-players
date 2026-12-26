@@ -186,8 +186,9 @@ public object RcDocumentCodec {
   public fun isBuiltIn(opcode: Int): Boolean = opcode in codecs
 
   /**
-   * Decodes [bytes] with [extensions] consulted for any opcode the built-in table does not know.
-   * With [RcWireExtensions.None] this is exactly [decode].
+   * Decodes [bytes] with [extensions] consulted for any opcode the built-in table does not know,
+   * AndroidX's extended (OEM) opcodes included ([RcExtendedOpcode]). With [RcWireExtensions.None]
+   * this is exactly [decode].
    *
    * Extensions apply to the top-level operation stream. Bodies the runtime decodes later (macro and
    * referenced-operation blobs) see only the built-in table.
@@ -226,7 +227,12 @@ public object RcDocumentCodec {
       codecs[operation.opcode]
         ?: extensions.codec(operation.opcode)
         ?: error("No codec for opcode ${operation.opcode}")
-    output.writeU8(operation.opcode)
+    if (RcExtendedOpcode.isExtended(operation.opcode)) {
+      output.writeU8(RcExtendedOpcode.ESCAPE)
+      output.writeInt(operation.opcode)
+    } else {
+      output.writeU8(operation.opcode)
+    }
     encodeUnchecked(codec, output, operation)
   }
 
@@ -270,7 +276,7 @@ public object RcDocumentCodec {
       val operationBudget = RcOperationBudget(limits.maxOperations)
       while (input.remaining > 0) {
         val opcodeOffset = input.offset
-        val opcode = input.readU8("opcode")
+        val opcode = extensions.readOpcode(input.readU8("opcode"), input)
         operationBudget.consume(opcodeOffset, opcode, "Document")
         val codec =
           codecs[opcode]
@@ -279,7 +285,12 @@ public object RcDocumentCodec {
               opcodeOffset,
               opcode,
               fieldName = "opcode",
-              message = "Unsupported operation",
+              message =
+                if (RcExtendedOpcode.isExtended(opcode)) {
+                  "Unsupported operation of vendor ${RcExtendedOpcode.vendorId(opcode)}"
+                } else {
+                  "Unsupported operation"
+                },
             )
         val operation = input.inOperation(opcode, codec.spec.name) { decodeUnchecked(codec, this) }
         if (operation !is RcSkip) operations += operation
