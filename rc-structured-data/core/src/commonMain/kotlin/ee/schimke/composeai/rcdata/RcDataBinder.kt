@@ -139,16 +139,25 @@ public class RcDataBinder(
   private inner class BindPass {
     val output = ArrayList<RcOperation>()
     val actions = HashMap<String, BoundAction>()
+    private var elements = 0
+
+    private fun emit(operation: RcOperation) {
+      spend(output.size)
+      output += operation
+    }
+
+    /** Fails if [used] operations, or elements even of an empty loop, are all there may be. */
+    private fun spend(used: Int) {
+      if (used >= limits.maxOperations) {
+        throw RcDataException("The data makes more than ${limits.maxOperations} operations")
+      }
+    }
 
     fun write(templates: List<Template>, instance: Instance, parts: MutableMap<Int, Part>) {
       for (template in templates) {
-        if (output.size > limits.maxOperations) {
-          throw RcDataException("The data makes more than ${limits.maxOperations} operations")
-        }
         when (val operation = template.operation) {
           is RcDataOperation -> write(template, operation, instance, parts)
-          else ->
-            output += instance.operations.getOrPut(template) { template.renamed(instance::id) }
+          else -> emit(instance.operations.getOrPut(template) { template.renamed(instance::id) })
         }
       }
     }
@@ -173,7 +182,7 @@ public class RcDataBinder(
           val value =
             part(operation.refId).data?.read(emptyList(), type)
               ?: textScalar(operation.fallback, type.constant)
-          output += value.constant(instance.id(operation.id), type)
+          emit(value.constant(instance.id(operation.id), type))
         }
         is RcDataForEach -> repeat(template, operation, part(operation.listId), instance, parts)
         is RcDataForEachEnd -> Unit
@@ -204,6 +213,7 @@ public class RcDataBinder(
       val kept = LinkedHashMap<String, Instance>()
       val by = loop.key.firstOrNull()
       list.data?.elements.orEmpty().forEachIndexed { index, element ->
+        spend(elements++)
         val key = by?.let { element.keyAt(it) }
         // An element without a key, or with one an earlier element has, has only its position.
         val step =
@@ -214,7 +224,7 @@ public class RcDataBinder(
             ?: Instance(instance, template.localIds.associateWith { ids.allocate(like = it) })
         kept[name] = item
         if (loop.indexId != RcDataForEach.NoIndex) {
-          output += RcIntegerConstant(item.id(loop.indexId), index)
+          emit(RcIntegerConstant(item.id(loop.indexId), index))
         }
         val scope = HashMap(parts)
         scope[loop.itemId] = Part(list.source, list.path + step, element)
@@ -240,8 +250,8 @@ public class RcDataBinder(
       val name = "$ActionPrefix$nameId"
       actions[name] = action
       // Beside the action, inside its handler, as a host action's constant name is written.
-      output += RcTextData(nameId, name)
-      output += RcHostNamedAction(nameId, value())
+      emit(RcTextData(nameId, name))
+      emit(RcHostNamedAction(nameId, value()))
     }
   }
 

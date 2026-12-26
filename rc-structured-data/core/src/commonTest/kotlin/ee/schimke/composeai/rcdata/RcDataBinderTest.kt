@@ -187,13 +187,21 @@ val RcDataBinderTest by testSuite {
     }
   }
 
-  test("data that makes too many operations is refused") {
-    val binder =
-      RcDataBinder(
-        RcDocument(testHeader, operations),
-        limits = RcWireLimits(maxOperations = 100),
-      )
-    val items = List(50) { """{"id":"$it"}""" }
-    assertFailsWith<RcDataException> { binder.show("""{"items":$items}""") }
+  for ((name, held) in
+    listOf(
+      "a body" to operations,
+      "only an index" to operations.take(6) + RcDataForEachEnd,
+      "nothing at all" to
+        operations.take(5) +
+          RcDataForEach(53, RcDataForEach.NoIndex, 52, emptyList()) +
+          RcDataForEachEnd,
+    )) {
+    test("data that repeats $name too many times is refused") {
+      val limits = RcWireLimits(maxOperations = 100)
+      val binder = RcDataBinder(RcDocument(testHeader, held), limits = limits)
+      val items = List(1000) { """{"id":"$it"}""" }
+      assertTrue(binder.show("""{"items":${items.take(10)}}""").size <= limits.maxOperations)
+      assertFailsWith<RcDataException> { binder.show("""{"items":$items}""") }
+    }
   }
 }
