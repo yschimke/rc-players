@@ -22,6 +22,7 @@ kotlin {
 }
 
 dependencies {
+  implementation(project(":rc-creation-compose-ui"))
   implementation(project(":rc-structured-data-creation"))
   implementation(project(":rc-structured-data-compose"))
   implementation(kotlin("reflect"))
