@@ -2,6 +2,8 @@ package ee.schimke.composeai.rcconformance
 
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcconformance.KnownFailures.Entry
+import ee.schimke.composeai.rcconformance.KnownFailures.Kind
+import ee.schimke.composeai.rcconformance.KnownFailures.Reason
 import ee.schimke.composeai.rcconformance.corpus.parseGold
 import ee.schimke.composeai.rcconformance.runner.GoldResult
 import kotlin.test.assertEquals
@@ -12,10 +14,11 @@ import kotlinx.serialization.json.jsonObject
 val KnownFailuresTest by testSuite {
   val text =
     """
-    box  # pushback §4
+    box  # accepted: whole pixels
       frame_20 tree
       frame_120 tree
     row
+      initial float 101  # disputed: no expressions
       plays
 
     """
@@ -25,8 +28,12 @@ val KnownFailuresTest by testSuite {
   test("reads golds, reasons and checks") {
     val expected =
       mapOf(
-        "box" to Entry(setOf("frame_20 tree", "frame_120 tree"), "pushback §4"),
-        "row" to Entry(setOf("plays")),
+        "box" to Entry(setOf("frame_20 tree", "frame_120 tree"), "accepted: whole pixels"),
+        "row" to
+          Entry(
+            setOf("plays", "initial float 101"),
+            checkReasons = mapOf("initial float 101" to "disputed: no expressions"),
+          ),
       )
     assertEquals(expected, known.golds)
   }
@@ -34,9 +41,31 @@ val KnownFailuresTest by testSuite {
   test("writes what it reads, in timeline order") { assertEquals(text, known.render()) }
 
   test("an update keeps reasons and golds that didn't run") {
-    val updated = known.updated(listOf(result("box", "initial tree")), setOf("box", "row"))
-    assertEquals(Entry(setOf("initial tree"), "pushback §4"), updated.golds["box"])
+    val updated = known.updated(listOf(result("box", "frame_20 tree")), setOf("box", "row"))
+    assertEquals(Entry(setOf("frame_20 tree"), "accepted: whole pixels"), updated.golds["box"])
     assertEquals(known.golds["row"], updated.golds["row"])
+  }
+
+  for ((check, expected) in
+    listOf(
+      ("box" to "frame_20 tree") to Reason(Kind.Accepted, "whole pixels"),
+      ("row" to "initial float 101") to Reason(Kind.Disputed, "no expressions"),
+      ("row" to "plays") to Reason(Kind.Gap, null),
+      ("row" to "initial tree") to null,
+    )) {
+    test("the reason for ${check.first}: ${check.second}") {
+      assertEquals(expected, known.reason(check.first, check.second))
+    }
+  }
+
+  test("an update doesn't excuse a new failure with its gold's reason") {
+    val updated =
+      known.updated(listOf(result("box", "frame_20 tree", "initial tree")), setOf("box", "row"))
+    assertEquals(Kind.Accepted, updated.reason("box", "frame_20 tree")?.kind)
+    assertEquals(
+      Reason(Kind.Gap, KnownFailures.UNEXPLAINED),
+      updated.reason("box", "initial tree"),
+    )
   }
 
   test("an update drops a gold that passes") {

@@ -91,7 +91,7 @@ interface ConformanceSession {
 > is not comparable with anyone else's.
 
 A player in another repository can use the same runner as a library:
-see [the suite](RC_CONFORMANCE_SUITE.md), which is a prototype and not published.
+see [the suite](RC_CONFORMANCE_SUITE.md).
 
 After registration, run the [same command](RC_CONFORMANCE.md#reproduce-a-result) with your lane
 name in `-Prc.player`. Add any worker build steps to the

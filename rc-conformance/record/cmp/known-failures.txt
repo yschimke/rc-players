@@ -1,22 +1,22 @@
 animation_box_offset
   frame_5 tree
   frame_10 tree
-animation_state_3_states  # pushback §20: What a StateLayout reports for panes that are not shown
+animation_state_3_states
   frame_0 tree
   frame_6 tree
   frame_12 tree
-  frame_20 tree
-animation_state_row_to_column  # pushback §20: What a StateLayout reports for panes that are not shown
+  frame_20 tree  # disputed: §20, What a StateLayout reports for panes that are not shown
+animation_state_row_to_column
   frame_6 tree
   frame_12 tree
-  frame_20 tree
-animation_state_transition  # pushback §20: What a StateLayout reports for panes that are not shown
+  frame_20 tree  # disputed: §20, What a StateLayout reports for panes that are not shown
+animation_state_transition
   frame_6 tree
   frame_12 tree
-  frame_20 tree
-canvas_draw_text_run_and_content  # pushback §1: Twenty golds were written by the TypeScript player; pushback §2: `ops:*` names only the TypeScript player uses
+  frame_20 tree  # disputed: §20, What a StateLayout reports for panes that are not shown
+canvas_draw_text_run_and_content  # disputed: §1, Twenty golds were written by the TypeScript player
   initial ops:present
-expr_integer_bitwise_ops  # pushback §4: `expr_integer_bitwise_ops` has no expressions
+expr_integer_bitwise_ops  # disputed: §4, `expr_integer_bitwise_ops` has no expressions
   initial int 201
   initial int 202
   initial int 203
@@ -25,7 +25,7 @@ expr_integer_bitwise_ops  # pushback §4: `expr_integer_bitwise_ops` has no expr
   initial int 206
   initial int 207
   initial int 208
-expr_rpn_comprehensive_float_operators  # pushback §1: Twenty golds were written by the TypeScript player; pushback §2: `ops:*` names only the TypeScript player uses
+expr_rpn_comprehensive_float_operators  # disputed: §1, Twenty golds were written by the TypeScript player
   initial float 210
   initial ops:present
   plays
@@ -36,7 +36,7 @@ interaction_swipe_scroll_decay  # accepted: Touch slop is kept
   step_4 tree
   step_5 tree
   step_6 tree
-interactivity_touch_down_up_cancel  # pushback §1: Twenty golds were written by the TypeScript player; pushback §2: `ops:*` names only the TypeScript player uses
+interactivity_touch_down_up_cancel  # disputed: §1, Twenty golds were written by the TypeScript player
   initial ops:present
 lean_animated_decorators
   t_125 tree
@@ -317,16 +317,16 @@ modifier_marquee_ticker  # accepted: The marquee is Compose's `basicMarquee`
   frame_90 tree
   frame_150 tree
   frame_240 tree
-modifier_multi_click  # accepted: A StateLayout's outgoing pane cross-fades; accepted: A single click waits for the double-tap timeout
-  step_0 tree
-  step_2 tree
-  step_4 tree
+modifier_multi_click
+  step_0 tree  # accepted: A single click waits for the double-tap timeout
+  step_2 tree  # accepted: A StateLayout's outgoing pane cross-fades
+  step_4 tree  # accepted: A StateLayout's outgoing pane cross-fades
 modifier_scroll
   initial tree
   resize_0 tree
-particle_attractor_radial_field  # pushback §1: Twenty golds were written by the TypeScript player; pushback §2: `ops:*` names only the TypeScript player uses
+particle_attractor_radial_field  # disputed: §1, Twenty golds were written by the TypeScript player
   initial ops:present
-particle_boundary_bounce  # pushback §26: Particle golds accumulate where remote-core re-seeds
+particle_boundary_bounce  # disputed: §26, Particle golds accumulate where remote-core re-seeds
   final particles
   frame_1 particles
   frame_2 particles
@@ -336,13 +336,13 @@ particle_boundary_bounce  # pushback §26: Particle golds accumulate where remot
   frame_6 particles
   frame_7 particles
   frame_8 particles
-particle_compare_conditional_respawn  # pushback §1: Twenty golds were written by the TypeScript player; pushback §2: `ops:*` names only the TypeScript player uses
+particle_compare_conditional_respawn  # disputed: §1, Twenty golds were written by the TypeScript player
   initial ops:present
-particle_deterministic_seeding  # pushback §26: Particle golds accumulate where remote-core re-seeds
+particle_deterministic_seeding  # disputed: §26, Particle golds accumulate where remote-core re-seeds
   final particles
   frame_1 particles
   frame_2 particles
-particle_drag_damping  # pushback §26: Particle golds accumulate where remote-core re-seeds
+particle_drag_damping  # disputed: §26, Particle golds accumulate where remote-core re-seeds
   final particles
   frame_1 particles
   frame_2 particles
@@ -351,7 +351,7 @@ particle_drag_damping  # pushback §26: Particle golds accumulate where remote-c
   frame_5 particles
   frame_6 particles
   frame_7 particles
-particle_gravity_fountain  # pushback §26: Particle golds accumulate where remote-core re-seeds
+particle_gravity_fountain  # disputed: §26, Particle golds accumulate where remote-core re-seeds
   final particles
   frame_1 particles
   frame_2 particles
@@ -361,7 +361,7 @@ particle_gravity_fountain  # pushback §26: Particle golds accumulate where remo
   frame_6 particles
   frame_7 particles
   frame_8 particles
-particle_lifetime_decay  # pushback §26: Particle golds accumulate where remote-core re-seeds
+particle_lifetime_decay  # disputed: §26, Particle golds accumulate where remote-core re-seeds
   final particles
   frame_1 particles
   frame_2 particles
@@ -369,14 +369,14 @@ particle_lifetime_decay  # pushback §26: Particle golds accumulate where remote
   frame_4 particles
   frame_5 particles
   frame_6 particles
-particle_linear_drift  # pushback §26: Particle golds accumulate where remote-core re-seeds
+particle_linear_drift  # disputed: §26, Particle golds accumulate where remote-core re-seeds
   final particles
   frame_1 particles
   frame_2 particles
   frame_3 particles
   frame_4 particles
   frame_5 particles
-particle_radial_burst  # pushback §26: Particle golds accumulate where remote-core re-seeds
+particle_radial_burst  # disputed: §26, Particle golds accumulate where remote-core re-seeds
   final particles
   frame_1 particles
   frame_2 particles
@@ -384,7 +384,7 @@ particle_radial_burst  # pushback §26: Particle golds accumulate where remote-c
   frame_4 particles
   frame_5 particles
   frame_6 particles
-particle_restart_threshold  # pushback §26: Particle golds accumulate where remote-core re-seeds
+particle_restart_threshold  # disputed: §26, Particle golds accumulate where remote-core re-seeds
   final particles
   frame_1 particles
   frame_2 particles
@@ -396,13 +396,13 @@ particle_restart_threshold  # pushback §26: Particle golds accumulate where rem
   frame_8 particles
 state_layout_expandable_card  # accepted: A StateLayout's outgoing pane cross-fades
   step_0 tree
-state_layout_same_size_shared_element_switch  # pushback §24: A shared element stamped with another box's geometry
+state_layout_same_size_shared_element_switch  # disputed: §24, A shared element stamped with another box's geometry
   initial tree
   step_0 tree
   step_1 tree
-state_layout_shared_element_across_states  # pushback §20: What a StateLayout reports for panes that are not shown
+state_layout_shared_element_across_states  # disputed: §20, What a StateLayout reports for panes that are not shown
   step_1 tree
-state_layout_shared_element_nested_ids  # pushback §24: A shared element stamped with another box's geometry
+state_layout_shared_element_nested_ids  # disputed: §24, A shared element stamped with another box's geometry
   initial tree
   step_0 tree
   step_1 tree
@@ -410,8 +410,8 @@ state_layout_state_switch  # accepted: A StateLayout's outgoing pane cross-fades
   step_0 tree
   step_2 tree
   step_4 tree
-text_on_circle_stream_alignment  # pushback §22: A text-on-circle that was never drawn
+text_on_circle_stream_alignment  # disputed: §22, A text-on-circle that was never drawn
   initial ops:total_glyphs
   initial records:glyph_runs
-wire_component_value_and_custom_layout  # pushback §1: Twenty golds were written by the TypeScript player; pushback §2: `ops:*` names only the TypeScript player uses
+wire_component_value_and_custom_layout  # disputed: §1, Twenty golds were written by the TypeScript player
   initial ops:present

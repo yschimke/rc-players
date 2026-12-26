@@ -330,7 +330,7 @@ project(":rc-conformance").projectDir = file("rc-conformance")
 
 // The player-agnostic half, which another project can measure its own player with: the runner, the
 // corpus packed as a jar, and the TestBalloon suite over both. See
-// docs/design/RC_CONFORMANCE_SUITE.md. None of them is published yet.
+// docs/design/RC_CONFORMANCE_SUITE.md.
 include(":rc-conformance-runner")
 
 project(":rc-conformance-runner").projectDir = file("rc-conformance/runner")

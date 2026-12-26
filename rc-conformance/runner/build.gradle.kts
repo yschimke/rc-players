@@ -4,7 +4,7 @@ plugins {
   id("composeai.testballoon-conventions")
   alias(libs.plugins.kotlin.jvm)
   alias(libs.plugins.kotlin.serialization)
-  `maven-publish`
+  id("composeai.maven-publishing")
 }
 
 // `:rc-conformance-runner` — what every conformance lane shares: the gold and result formats, the
@@ -15,11 +15,12 @@ plugins {
 //   * `runner/`  — the timeline loop and check evaluation. Talks to a player only through
 //                  `ConformanceEngine`.
 
-group = "ee.schimke.composeai"
+kotlin {
+  explicitApi()
+  @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class) abiValidation()
+}
 
-version = "0.0.0-prototype"
-
-kotlin { explicitApi() }
+tasks.named("check") { dependsOn("checkKotlinAbi") }
 
 dependencies {
   api(libs.kotlinx.serialization.json)
@@ -27,13 +28,11 @@ dependencies {
   testImplementation(kotlin("test"))
 }
 
-java { withSourcesJar() }
-
-// A prototype: only to a directory in the build, never to Maven Central. See
-// docs/design/RC_CONFORMANCE_SUITE.md.
-publishing {
-  publications.register<MavenPublication>("prototype") { from(components["java"]) }
-  repositories.maven(rootProject.layout.buildDirectory.dir("conformance-repo")) {
-    name = "conformancePrototype"
-  }
+composeAiMavenPublishing {
+  coordinates(
+    artifactId = "rc-conformance-runner",
+    displayName = "Remote Compose Conformance — Runner",
+    description =
+      "Scores a Remote Compose player against the AndroidX conformance corpus: the gold format, the timeline loop, the comparators, the known-failures record and the reports. Knows no player and no test framework.",
+  )
 }

@@ -20,12 +20,13 @@ public object Reports {
     engine: ConformanceEngine,
     results: List<GoldResult>,
     corpusLocation: String,
+    known: KnownFailures = KnownFailures.None,
   ) {
     directory.mkdirs()
     val rendered = Results.render(engine.name, engine.version, results, corpusLocation)
     File(directory, "conformance-results.json")
       .writeText(json.encodeToString(JsonObject.serializer(), rendered))
-    File(directory, "scorecard.md").writeText(Scorecard.render(engine.name, results))
+    File(directory, "scorecard.md").writeText(Scorecard.render(engine.name, results, known))
   }
 
   /**

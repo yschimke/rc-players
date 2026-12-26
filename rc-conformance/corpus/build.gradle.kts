@@ -1,73 +1,98 @@
-import java.io.File
+import java.io.ByteArrayOutputStream
+import java.util.Properties
 
 plugins {
   id("composeai.base-conventions")
-  `java-library`
-  `maven-publish`
+  alias(libs.plugins.kotlin.jvm)
+  id("composeai.maven-publishing")
 }
 
-// `:rc-conformance-corpus` — the golds and their font as one jar, so another project can depend on
-// a version of the corpus instead of checking a branch out beside its own.
+// `:rc-conformance-corpus` — AndroidX's golds and their font as one jar, so another project can
+// depend on a version of the corpus instead of checking a branch out beside its own.
 //
-// The corpus still isn't in this repository: the jar is packed from the checkout `rc.specDir` names
-// (see `:rc-conformance`), and building it without one fails.
+// The corpus still isn't on this branch. `corpus.properties` names the commit of
+// `vendor/androidx-rc-conformance` to pack, and the jar is read out of git at that commit, never
+// from a working tree, so what a release publishes is what was reviewed. Changing that file is what
+// makes the next release publish the corpus again.
 
-// The corpus has a version of its own, because upstream revises it on its own schedule.
-group = "ee.schimke.composeai"
+val pinned =
+  providers.fileContents(layout.projectDirectory.file("corpus.properties")).asText.map { text ->
+    Properties().apply { load(text.reader()) }.getProperty("commit")
+  }
 
-version = providers.gradleProperty("rc.corpusVersion").getOrElse("0.0.0-prototype")
+abstract class ExtractCorpus : DefaultTask() {
+  @get:Input abstract val commit: Property<String>
 
-val specDir =
-  providers
-    .gradleProperty("rc.specDir")
-    .orElse(providers.environmentVariable("RC_SPEC_DIR"))
-    .orElse(
-      rootProject.layout.projectDirectory
-        .dir(
-          "../rc-players-conformance-spec/third_party/rc-conformance-spec/compose/remote/specification/conformance",
-        )
-        .asFile
-        .absolutePath,
-    )
+  @get:Internal abstract val repository: DirectoryProperty
 
-abstract class CorpusIndex : DefaultTask() {
-  @get:InputDirectory
-  @get:PathSensitive(PathSensitivity.RELATIVE)
-  abstract val gold: DirectoryProperty
+  @get:OutputDirectory abstract val output: DirectoryProperty
 
-  @get:OutputFile abstract val index: RegularFileProperty
+  @get:Inject abstract val exec: ExecOperations
+
+  @get:Inject abstract val files: FileSystemOperations
+
+  @get:Inject abstract val archives: ArchiveOperations
 
   @TaskAction
-  fun write() {
-    val root = gold.get().asFile
-    val paths =
+  fun extract() {
+    val sha = commit.get()
+    val present =
+      exec
+        .exec {
+          workingDir(repository)
+          commandLine("git", "cat-file", "-e", "$sha^{commit}")
+          isIgnoreExitValue = true
+          errorOutput = ByteArrayOutputStream()
+        }
+        .exitValue == 0
+    if (!present) {
+      exec.exec {
+        workingDir(repository)
+        commandLine("git", "fetch", "--depth=1", "--no-tags", URL, sha)
+      }
+    }
+    val tar = temporaryDir.resolve("corpus.tar")
+    exec.exec {
+      workingDir(repository)
+      commandLine("git", "archive", "--format=tar", "-o", tar.path, "$sha:$SPEC", "gold", "fonts")
+    }
+    files.delete { delete(output) }
+    val root = output.get().asFile.resolve("rc-conformance-corpus")
+    files.sync {
+      from(archives.tarTree(tar)) { include("gold/**/*.gold.json", "fonts/*.ttf") }
+      into(root)
+    }
+    val golds =
       root
         .walkTopDown()
         .filter { it.name.endsWith(".gold.json") }
-        .map { "gold/" + it.relativeTo(root).invariantSeparatorsPath }
+        .map { it.relativeTo(root).invariantSeparatorsPath }
         .sorted()
         .toList()
-    check(paths.isNotEmpty()) { "no golds in $root" }
-    index.get().asFile.writeText(paths.joinToString("\n", postfix = "\n"))
+    check(golds.isNotEmpty()) { "no golds in $sha" }
+    root.resolve("index.txt").writeText(golds.joinToString("\n", postfix = "\n"))
+  }
+
+  private companion object {
+    const val URL = "https://github.com/yschimke/rc-players.git"
+    const val SPEC = "third_party/rc-conformance-spec/compose/remote/specification/conformance"
   }
 }
 
-val corpusIndex =
-  tasks.register<CorpusIndex>("corpusIndex") {
-    gold.set(layout.dir(specDir.map { File(it, "gold") }))
-    index.set(layout.buildDirectory.file("corpus/index.txt"))
+val extractCorpus =
+  tasks.register<ExtractCorpus>("extractCorpus") {
+    commit.set(pinned)
+    repository.set(rootProject.layout.projectDirectory)
+    output.set(layout.buildDirectory.dir("corpus"))
   }
 
-tasks.jar {
-  into("rc-conformance-corpus") {
-    from(corpusIndex)
-    from(specDir) { include("gold/**/*.gold.json", "fonts/**") }
-  }
-}
+sourceSets.main { resources.srcDir(extractCorpus) }
 
-publishing {
-  publications.register<MavenPublication>("prototype") { from(components["java"]) }
-  repositories.maven(rootProject.layout.buildDirectory.dir("conformance-repo")) {
-    name = "conformancePrototype"
-  }
+composeAiMavenPublishing {
+  coordinates(
+    artifactId = "rc-conformance-corpus",
+    displayName = "Remote Compose Conformance — Corpus",
+    description =
+      "The AndroidX Remote Compose conformance golds and their font, byte for byte, as resources for rc-conformance-runner.",
+  )
 }

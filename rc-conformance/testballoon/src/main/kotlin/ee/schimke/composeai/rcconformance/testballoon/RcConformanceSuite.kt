@@ -48,8 +48,8 @@ public enum class OnChange {
  * so a new corpus brings its own tests. A gold is played once, when its first test runs.
  *
  * A test fails when its check does something the record doesn't say: see [KnownFailures]. A
- * recorded failure is reported as skipped, with its reason, and so is an advisory check that
- * disagrees.
+ * recorded failure is reported as skipped, with its reason (accepted, disputed or a gap), and so is
+ * an advisory check that disagrees.
  *
  * @param corpus the golds to play. The suite is disabled when null, so a build without the corpus
  *   shows it as not run.
@@ -156,8 +156,7 @@ private class ConformanceRun(
           "${gold.name}: $checkId passes now, so take it off the known failures${since(gold)}",
         )
       advisory -> throw TestAbortedException("advisory\n${Reports.describe(result, checkId)}")
-      recorded ->
-        throw TestAbortedException("known failure: ${known.reason(gold.name) ?: "no reason"}")
+      recorded -> throw TestAbortedException("${known.reason(gold.name, checkId)}")
       gold.isSuspicious -> throw TestAbortedException("disputed gold: ${gold.suspiciousReason}")
       else -> {
         val images = report?.let { File(it, "images") }
@@ -204,7 +203,7 @@ private class ConformanceRun(
 
   fun finish() {
     val inOrder = corpus.golds.mapNotNull { results[it.name] }
-    report?.let { Reports.write(it, engine, inOrder, corpus.location) }
+    report?.let { Reports.write(it, engine, inOrder, corpus.location, known) }
     if (onChange == OnChange.Record) {
       val directory = checkNotNull(record) { "no directory to record in" }
       directory.mkdirs()
