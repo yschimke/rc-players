@@ -87,37 +87,43 @@ val SpacetimeMessagesTest by testSuite {
     """{"SubscribeMultiApplied":{"update":{"tables":[{"table_name":"session","updates":[{"deletes":[],"inserts":["{\"id\":1,\"title\":\"Keynote\",\"room\":\"Main\",\"votes\":0,\"live\":true}","{\"id\":2,\"title\":\"Compose\",\"room\":\"Side\",\"votes\":3,\"live\":false}"]}]}]}}}"""
 
   test("the first result, then a transaction that changes one row and deletes another") {
-    val rows = LiveRows<Int, Session>()
+    val rows = LiveRows<UInt, Session>()
     rows.take("""{"IdentityToken":{}}""")
     assertEquals(false, rows.loaded)
     rows.take(first)
-    assertEquals(setOf(1, 2), rows.rows.keys.toSet())
+    assertEquals(setOf(1u, 2u), rows.rows.keys.toSet())
     rows.take(
       """{"TransactionUpdate":{"status":{"Committed":{"tables":[{"table_name":"session","updates":[{"deletes":["[1,\"Keynote\",\"Main\",0,true]","[2,\"Compose\",\"Side\",3,false]"],"inserts":["[1,\"Keynote\",\"Main\",1,true]"]}]}]}}}}""",
     )
-    assertEquals(mapOf(1 to Session(1, "Keynote", "Main", 1, true)), rows.rows.toMap())
+    assertEquals(mapOf(1u to Session(1u, "Keynote", "Main", 1u, true)), rows.rows.toMap())
+  }
+
+  test("an id past a signed integer's range") {
+    val rows = LiveRows<UInt, Session>()
+    rows.take(first.replace("\\\"id\\\":1,", "\\\"id\\\":4294967295,"))
+    assertEquals(setOf(UInt.MAX_VALUE, 2u), rows.rows.keys.toSet())
   }
 
   test("a refused subscription is an error") {
     assertFailsWith<IllegalStateException> {
-      LiveRows<Int, Session>().take("""{"SubscriptionError":{"error":"no such table"}}""")
+      LiveRows<UInt, Session>().take("""{"SubscriptionError":{"error":"no such table"}}""")
     }
   }
 }
 
 private class Served : SessionStore {
   private val all =
-    listOf(Session(1, "Keynote", "Main", 0, true), Session(2, "Compose", "Side", 3, false))
+    listOf(Session(1u, "Keynote", "Main", 0u, true), Session(2u, "Compose", "Side", 3u, false))
   private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
   private val server = sessionsServer(scope.sessionDocuments(this), port = 0).start(wait = false)
   val client = HttpClient(CIO) { install(WebSockets) }
 
   override fun sessions(scope: CoroutineScope, room: String?): LiveSessions {
-    val rows = LiveRows<Int, Session>()
+    val rows = LiveRows<UInt, Session>()
     rows.replace(all.filter { room == null || it.room == room }.associateBy { it.id })
     return LiveSessions(rows) { id ->
       val session = rows.rows.getValue(id)
-      rows.update(mapOf(id to session.copy(votes = session.votes + 1)))
+      rows.update(mapOf(id to session.copy(votes = session.votes + 1u)))
     }
   }
 

@@ -25,7 +25,7 @@ import ee.schimke.composeai.rccreation.compose.state.rsp
 /** The sessions as they are now. Tapping one votes for it, in the database. */
 @Composable
 @RemoteComposable
-fun SessionsScreen(sessions: Map<Int, Session>, vote: (id: Int) -> Unit) {
+fun SessionsScreen(sessions: Map<UInt, Session>, vote: (id: UInt) -> Unit) {
   val bridge = LocalRcHostBridge.current
   RemoteColumn(RemoteModifier.fillMaxWidth()) {
     for (session in sessions.values.sortedBy { it.id }) key(session.id) {

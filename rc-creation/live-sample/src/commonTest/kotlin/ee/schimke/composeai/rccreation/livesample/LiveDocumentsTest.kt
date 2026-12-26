@@ -101,6 +101,13 @@ val LiveDocumentsTest by testSuite {
         assertEquals(2, opened.size)
       }
 
+      test("a document whose source fails while nobody follows it is let go at once") {
+        documents.whole("main")
+        assertEquals(setOf("main"), documents.composed())
+        lost.getValue("main").complete(Unit)
+        eventually { documents.composed().isEmpty() }
+      }
+
       test("a document that cannot be opened fails its request, not the caller's scope") {
         assertFailsWith<IllegalArgumentException> { documents.whole("refused") }
         assertFailsWith<IllegalStateException> { documents.whole("unreachable") }

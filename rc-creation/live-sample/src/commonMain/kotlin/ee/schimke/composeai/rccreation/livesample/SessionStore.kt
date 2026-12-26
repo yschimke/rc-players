@@ -4,10 +4,10 @@ import kotlinx.coroutines.CoroutineScope
 
 /** One session of the conference. */
 data class Session(
-  val id: Int,
+  val id: UInt,
   val title: String,
   val room: String,
-  val votes: Int,
+  val votes: UInt,
   val live: Boolean,
 )
 
@@ -21,4 +21,4 @@ interface SessionStore {
 }
 
 /** A subscription's rows, and the write its cards offer. */
-class LiveSessions(val rows: LiveRows<Int, Session>, val vote: (id: Int) -> Unit)
+class LiveSessions(val rows: LiveRows<UInt, Session>, val vote: (id: UInt) -> Unit)

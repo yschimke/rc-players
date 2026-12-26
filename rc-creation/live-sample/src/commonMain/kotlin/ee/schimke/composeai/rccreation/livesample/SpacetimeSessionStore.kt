@@ -17,7 +17,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,8 +31,8 @@ import kotlinx.serialization.json.putJsonObject
 class SpacetimeSessionStore(private val client: HttpClient, private val database: String) :
   SessionStore {
   override fun sessions(scope: CoroutineScope, room: String?): LiveSessions {
-    val rows = LiveRows<Int, Session>()
-    val votes = Channel<Int>(Channel.UNLIMITED)
+    val rows = LiveRows<UInt, Session>()
+    val votes = Channel<UInt>(Channel.UNLIMITED)
     scope.launch {
       client.webSocket(
         "$database/subscribe?compression=None",
@@ -60,7 +59,7 @@ private fun subscribe(room: String?): String = buildJsonObject {
 }
   .toString()
 
-private fun vote(id: Int): String = buildJsonObject {
+private fun vote(id: UInt): String = buildJsonObject {
   putJsonObject("CallReducer") {
     put("reducer", "vote")
     put("args", "[$id]")
@@ -71,7 +70,7 @@ private fun vote(id: Int): String = buildJsonObject {
   .toString()
 
 /** Applies one message of the server's: the first result, or a transaction. */
-internal fun LiveRows<Int, Session>.take(text: String) {
+internal fun LiveRows<UInt, Session>.take(text: String) {
   val message = Json.parseToJsonElement(text).jsonObject
   message["SubscriptionError"]?.let { error("SpacetimeDB refused the subscription: $it") }
   val first = message["SubscribeMultiApplied"]?.jsonObject?.get("update")
@@ -80,8 +79,8 @@ internal fun LiveRows<Int, Session>.take(text: String) {
       ?: message["TransactionUpdate"]?.jsonObject?.get("status")?.jsonObject?.get("Committed")
       ?: message["TransactionUpdateLight"]?.jsonObject?.get("update")
       ?: return
-  val inserted = HashMap<Int, Session>()
-  val deleted = HashSet<Int>()
+  val inserted = HashMap<UInt, Session>()
+  val deleted = HashSet<UInt>()
   for (table in update.jsonObject["tables"]?.jsonArray.orEmpty()) {
     for (change in table.jsonObject.getValue("updates").jsonArray) {
       change.jsonObject.sessions("inserts").associateByTo(inserted) { it.id }
@@ -106,10 +105,10 @@ private fun session(row: JsonElement): Session {
     }
   fun column(name: String) = columns.getValue(name).jsonPrimitive
   return Session(
-    column("id").int,
+    column("id").content.toUInt(),
     column("title").content,
     column("room").content,
-    column("votes").int,
+    column("votes").content.toUInt(),
     column("live").boolean,
   )
 }

@@ -13,7 +13,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,10 +22,12 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The documents a server composes from a reactive source, by key (a path, a room, a user): each
@@ -61,6 +62,7 @@ class LiveDocuments<K : Any>(
   private val open: suspend CoroutineScope.(key: K) -> RcDocumentHost?,
 ) {
   private val context = scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job])
+  private val evictions = CoroutineScope(context)
   private val lock = Mutex()
 
   /** The documents a new request may join. Used under [lock], as an [Entry]'s fields are. */
@@ -126,9 +128,9 @@ class LiveDocuments<K : Any>(
     }
   }
 
-  /** The keys whose documents are composed now, those that linger included. */
+  /** The keys whose documents are kept now, those that linger included. */
   suspend fun composed(): Set<K> = lock.withLock {
-    entries.filterValues { it.scope.isActive }.keys.toSet()
+    entries.keys.toSet()
   }
 
   private suspend fun <T> use(key: K, block: suspend Entry.(RcDocumentHost?) -> T): T {
@@ -175,8 +177,9 @@ class LiveDocuments<K : Any>(
       if (!kept) drop(entry)
       else
         entry.lingering =
-          entry.scope.launch {
-            delay(lingerMillis)
+          // Not the entry's own scope, so that one whose source fails while it lingers goes too.
+          evictions.launch {
+            withTimeoutOrNull(lingerMillis) { entry.scope.coroutineContext.job.join() }
             lock.withLock { if (entry.users == 0) drop(entry) }
           }
     }
