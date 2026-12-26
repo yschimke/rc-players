@@ -458,3 +458,9 @@ val ktfmtProjectPaths = buildList {
 
 System.setProperty("composeai.ktfmtProjectPaths", ktfmtProjectPaths.joinToString(","))
 
+
+// An experiment, never published: rows of a reactive database driving Remote Compose, bound in the
+// client and composed on the server.
+include(":rc-player-reactive-sample")
+
+project(":rc-player-reactive-sample").projectDir = file("rc-player/reactive-sample")
