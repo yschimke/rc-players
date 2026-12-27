@@ -4997,6 +4997,7 @@ final class ee.schimke.composeai.rcplayer.protocol/RcWireExtensions { // ee.schi
             final fun <get-None>(): ee.schimke.composeai.rcplayer.protocol/RcWireExtensions // ee.schimke.composeai.rcplayer.protocol/RcWireExtensions.Companion.None.<get-None>|<get-None>(){}[0]
 
         final fun of(kotlin.collections/Iterable<ee.schimke.composeai.rcplayer.protocol/RcOperation>): ee.schimke.composeai.rcplayer.protocol/RcWireExtensions // ee.schimke.composeai.rcplayer.protocol/RcWireExtensions.Companion.of|of(kotlin.collections.Iterable<ee.schimke.composeai.rcplayer.protocol.RcOperation>){}[0]
+        final fun of(kotlin.collections/Iterable<ee.schimke.composeai.rcplayer.protocol/RcOperation>, ee.schimke.composeai.rcplayer.protocol/RcWireExtensions): ee.schimke.composeai.rcplayer.protocol/RcWireExtensions // ee.schimke.composeai.rcplayer.protocol/RcWireExtensions.Companion.of|of(kotlin.collections.Iterable<ee.schimke.composeai.rcplayer.protocol.RcOperation>;ee.schimke.composeai.rcplayer.protocol.RcWireExtensions){}[0]
     }
 }
 

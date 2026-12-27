@@ -41,21 +41,26 @@ public interface RcExtensionExpansion {
  * So a player that takes one as the next version of the last keeps what the others hold. When the
  * document itself changes, [next] carries that on.
  *
+ * An operation with no codec of its own ([RcExtensionOperation.codec]) needs its extension's among
+ * the `extensions` this is made with.
+ *
  * A container inside a macro's definition is not expanded here. Not thread safe.
  */
 public class RcDocumentExpander
 private constructor(
   private val document: RcDocument,
   private val limits: RcWireLimits,
+  private val extensions: RcWireExtensions,
   previous: RcDocumentExpander?,
   mapId: (Int) -> Int,
 ) {
   public constructor(
     document: RcDocument,
     limits: RcWireLimits = RcWireLimits(),
-  ) : this(document, limits, null, { id: Int -> id })
+    extensions: RcWireExtensions = RcWireExtensions.None,
+  ) : this(document, limits, extensions, null, { id: Int -> id })
 
-  private val documentIds: Set<Int> = usedIds(document.operations)
+  private val documentIds: Set<Int> = usedIds(document.operations, extensions)
   private val ids: IdPool
 
   /**
@@ -131,7 +136,7 @@ private constructor(
    * that declare none. This one is then done with.
    */
   public fun next(document: RcDocument, mapId: (Int) -> Int): RcDocumentExpander =
-    RcDocumentExpander(document, limits, this, mapId)
+    RcDocumentExpander(document, limits, extensions, this, mapId)
 
   /** The copies made before [next] of the container at [start] in [copy], by key. */
   private fun copiesBefore(copy: Copy, start: Int): Map<Any, Copy> {
@@ -269,10 +274,11 @@ private constructor(
   private fun Copy.remapped(body: List<RcOperation>): List<RcOperation> {
     if (body.isEmpty()) return emptyList()
     val output = RcWireWriter()
-    body.forEach { RcDocumentCodec.encodeOperation(output, it) }
+    val wire = RcWireExtensions.of(body, extensions)
+    body.forEach { RcDocumentCodec.encodeOperation(output, it, wire) }
     return RcDocumentCodec.decodeOperations(
       output.toByteArray(),
-      extensions = RcWireExtensions.of(body),
+      extensions = wire,
       limits = limits,
       idRemapper = remapper,
       operationBudget = RcOperationBudget(limits.maxOperations),
@@ -302,9 +308,10 @@ private fun containerEnd(operations: List<RcOperation>, start: Int, until: Int):
 }
 
 /** Every id [operations] name. */
-private fun usedIds(operations: List<RcOperation>): Set<Int> {
+private fun usedIds(operations: List<RcOperation>, extensions: RcWireExtensions): Set<Int> {
+  val wire = RcWireExtensions.of(operations, extensions)
   val output = RcWireWriter()
-  operations.forEach { RcDocumentCodec.encodeOperation(output, it) }
+  operations.forEach { RcDocumentCodec.encodeOperation(output, it, wire) }
   val bytes = output.toByteArray()
   val used = HashSet<Int>()
   RcDocumentCodec.scan(
@@ -316,7 +323,7 @@ private fun usedIds(operations: List<RcOperation>): Set<Int> {
 
       override fun operation(start: Int, end: Int, operation: RcOperation) = Unit
     },
-    RcWireExtensions.of(operations),
+    wire,
   )
   return used
 }

@@ -189,19 +189,7 @@ val AcmePlayerTest by testSuite {
 
   test("each row keeps its state when the host's list and the document change together") {
     val shown = mutableStateOf(listOf(0, 1, 2))
-    fun card(title: String?) = capture {
-      RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
-        if (title != null) RemoteText(title.rs)
-        EachText((SPEAKERS + "Mary Jackson").map { it.rs }) { speaker ->
-          val taps = rememberRemoteItemState { MutableRemoteFloat(0f) }
-          RemoteText(
-            rememberInitials(speaker) + " " + taps.toRemoteInt().toRemoteString(),
-            RemoteModifier.clickable(cycle(taps, step = 1f, last = 9f)),
-          )
-        }
-      }
-    }
-    val versions = listOf(null, "Speakers", null).map { card(it) }
+    val versions = listOf(null, "Speakers", null).map(::tapsCard)
     val changesets =
       versions
         .map { RcWireIndex.of(it, AcmeExtension.wire) }
@@ -249,6 +237,20 @@ private class PickedRows(private val picked: () -> List<Int>) :
         }
       }
     }
+}
+
+/** A row for each speaker with a count of its taps, under [title]. */
+private fun tapsCard(title: String?): ByteArray = capture {
+  RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
+    if (title != null) RemoteText(title.rs)
+    EachText((SPEAKERS + "Mary Jackson").map { it.rs }) { speaker ->
+      val taps = rememberRemoteItemState { MutableRemoteFloat(0f) }
+      RemoteText(
+        rememberInitials(speaker) + " " + taps.toRemoteInt().toRemoteString(),
+        RemoteModifier.clickable(cycle(taps, step = 1f, last = 9f)),
+      )
+    }
+  }
 }
 
 private fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArray = runBlocking {

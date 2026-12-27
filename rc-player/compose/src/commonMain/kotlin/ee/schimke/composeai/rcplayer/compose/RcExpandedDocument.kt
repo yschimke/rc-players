@@ -8,6 +8,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.runtime.RcDocumentExpander
 
 /**
@@ -60,7 +61,7 @@ private class RcExpandedDocument(private val extensions: RcPlayerExtensions) {
         val mapId = remapTo(source)
         if (before == null || mapId == null) {
           moved = null
-          RcDocumentExpander(document)
+          RcDocumentExpander(document, extensions = extensions.wire)
         } else {
           before.next(document, mapId).also { next ->
             val from = next.movedIds.keys.filter { it in DocumentIds }.sorted().toIntArray()
@@ -71,7 +72,9 @@ private class RcExpandedDocument(private val extensions: RcPlayerExtensions) {
     val next = current.expand(expansions)
     val shown = version
     if (shown == null || current !== before || next.operations != operations) {
-      val index = RcWireIndex.of(RcDocumentCodec.encode(next), extensions.wire)
+      // The document may use an extension that is not installed here.
+      val wire = RcWireExtensions.of(next.operations, extensions.wire)
+      val index = RcWireIndex.of(RcDocumentCodec.encode(next, wire), wire)
       version = shown?.next(index, moved) ?: RcDocumentVersion(index)
     }
     expander = current
