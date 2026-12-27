@@ -17,6 +17,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
 import ee.schimke.composeai.rcplayer.protocol.RcWireReader
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
@@ -58,6 +60,30 @@ private object RowsCodec : RcOperationCodec<Rows> {
   override fun decode(input: RcWireReader) = Rows(input.readDeclaredId("itemId"))
 
   override fun encode(output: RcWireWriter, value: Rows) = output.writeInt(value.itemId)
+}
+
+/** An operation that leaves its codec to its extension: it reads [textId]. */
+private data class Bare(val textId: Int) : RcExtensionOperation {
+  override val extensionId
+    get() = BareExtension.id
+
+  override val opcode
+    get() = BareCodec.spec.opcode
+}
+
+private object BareCodec : RcOperationCodec<Bare> {
+  override val spec = RcOperationSpec(RcExtendedOpcode.of(0x5A5C, 1), "Bare")
+
+  override fun decode(input: RcWireReader) = Bare(input.readId("textId"))
+
+  override fun encode(output: RcWireWriter, value: Bare) = output.writeInt(value.textId)
+}
+
+private object BareExtension : RcWireExtension {
+  override val id = "com.example.bare"
+
+  override val codecs
+    get() = listOf(BareCodec)
 }
 
 private fun document(vararg operations: RcOperation) =
@@ -355,6 +381,16 @@ val RcDocumentExpanderTest by testSuite {
     val declared = made.filterIsInstance<RcTextData>().map { it.id }
     assertEquals(2, declared.toSet().size)
     assertEquals(declared, made.merges().map { it.leftId })
+  }
+
+  test("an operation can leave its codec to its extension") {
+    val document = document(RcTextData(42, "- "), Bare(42), Rows(43), Bare(43), End)
+    val expander = RcDocumentExpander(document, extensions = RcWireExtensions(BareExtension))
+    val made = expander.show("a", "b")
+    val rows = made.filterIsInstance<RcTextData>().map { it.id }
+    assertEquals(3, rows.toSet().size)
+    assertEquals(rows, made.filterIsInstance<Bare>().map { it.textId })
+    assertEquals(made, expander.next(document) { it }.show("a", "b"))
   }
 
   test("copies past the operation limit are refused, though their bodies are empty") {

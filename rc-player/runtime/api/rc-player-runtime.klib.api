@@ -985,7 +985,7 @@ final class ee.schimke.composeai.rcplayer.runtime/RcDocumentCapabilities { // ee
 }
 
 final class ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander { // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander|null[0]
-    constructor <init>(ee.schimke.composeai.rcplayer.protocol/RcDocument, ee.schimke.composeai.rcplayer.protocol/RcWireLimits = ...) // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.<init>|<init>(ee.schimke.composeai.rcplayer.protocol.RcDocument;ee.schimke.composeai.rcplayer.protocol.RcWireLimits){}[0]
+    constructor <init>(ee.schimke.composeai.rcplayer.protocol/RcDocument, ee.schimke.composeai.rcplayer.protocol/RcWireLimits = ..., ee.schimke.composeai.rcplayer.protocol/RcWireExtensions = ...) // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.<init>|<init>(ee.schimke.composeai.rcplayer.protocol.RcDocument;ee.schimke.composeai.rcplayer.protocol.RcWireLimits;ee.schimke.composeai.rcplayer.protocol.RcWireExtensions){}[0]
 
     final val movedIds // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.movedIds|{}movedIds[0]
         final fun <get-movedIds>(): kotlin.collections/Map<kotlin/Int, kotlin/Int> // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.movedIds.<get-movedIds>|<get-movedIds>(){}[0]

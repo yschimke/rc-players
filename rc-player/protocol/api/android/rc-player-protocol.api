@@ -4312,6 +4312,7 @@ public final class ee/schimke/composeai/rcplayer/protocol/RcWireExtensions {
 public final class ee/schimke/composeai/rcplayer/protocol/RcWireExtensions$Companion {
 	public final fun getNone ()Lee/schimke/composeai/rcplayer/protocol/RcWireExtensions;
 	public final fun of (Ljava/lang/Iterable;)Lee/schimke/composeai/rcplayer/protocol/RcWireExtensions;
+	public final fun of (Ljava/lang/Iterable;Lee/schimke/composeai/rcplayer/protocol/RcWireExtensions;)Lee/schimke/composeai/rcplayer/protocol/RcWireExtensions;
 }
 
 public final class ee/schimke/composeai/rcplayer/protocol/RcWireExtensionsKt {
