@@ -1,6 +1,7 @@
 package ee.schimke.composeai.rcdata
 
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rcexpansion.RcDocumentExpander
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
@@ -9,7 +10,6 @@ import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
-import ee.schimke.composeai.rcplayer.runtime.RcDocumentExpander
 import ee.schimke.composeai.rcplayer.runtime.RcLinkException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

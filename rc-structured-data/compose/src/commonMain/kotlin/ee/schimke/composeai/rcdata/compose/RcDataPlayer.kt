@@ -27,6 +27,7 @@ import ee.schimke.composeai.rcdata.RcStructuredData
 import ee.schimke.composeai.rcdata.RcXml
 import ee.schimke.composeai.rcdata.readOr
 import ee.schimke.composeai.rcdata.set
+import ee.schimke.composeai.rcexpansion.RcExpansionRewriter
 import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
@@ -38,7 +39,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
-import ee.schimke.composeai.rcplayer.runtime.RcExtensionExpansion
+import ee.schimke.composeai.rcplayer.runtime.RcDocumentRewriter
 import ee.schimke.composeai.rcplayer.runtime.RcExtensionValues
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
@@ -215,7 +216,8 @@ public class RcDataExtension(
   override val wire: RcWireExtension
     get() = RcStructuredData
 
-  override fun createExpansion(): RcExtensionExpansion = RcDataExpansion { data.data(it) }
+  override fun createRewriter(): RcDocumentRewriter =
+    RcExpansionRewriter(wire.id) { RcDataExpansion(data::data) }
 
   override fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession {
     data.declare(document)

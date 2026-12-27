@@ -206,7 +206,7 @@ val AcmePlayerTest by testSuite {
     val player = if (live) "a live document" else "a document"
     test("an extension rewrites $player by what the host holds, and what stays keeps its state") {
       val shown = mutableStateOf(listOf(0, 1))
-      val bytes = capture {
+      val bytes = record {
         RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
           val taps = remember { MutableRemoteFloat(0f) }
           Count("Taps ".rs, taps)
@@ -239,7 +239,7 @@ val AcmePlayerTest by testSuite {
   for ((name, continues) in listOf("continues" to true, "starts afresh" to false)) {
     test("a rewriter that gives every id another one says that its document $name") {
       val shift = mutableStateOf(0)
-      val bytes = capture {
+      val bytes = record {
         RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
           val taps = remember { MutableRemoteFloat(0f) }
           Count("Taps ".rs, taps)
@@ -275,7 +275,7 @@ val AcmePlayerTest by testSuite {
     val shift = mutableStateOf(0)
     val written =
       RcDocumentCodec.decode(
-        capture {
+        record {
           RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
             Count("Taps ".rs, remember { MutableRemoteFloat(0f) })
             EachText(SPEAKERS.map { it.rs }) { speaker -> RemoteText(rememberInitials(speaker)) }
@@ -399,14 +399,14 @@ private fun Count(label: RemoteString, count: MutableRemoteFloat) {
 @Composable
 private fun Played(content: @Composable @RemoteComposable () -> Unit) {
   val bytes = remember {
-    capture { RemoteColumn(RemoteModifier.remoteFillMaxSize()) { content() } }
+    record { RemoteColumn(RemoteModifier.remoteFillMaxSize()) { content() } }
   }
   CompositionLocalProvider(LocalRcPlayerExtensions provides ACME) {
     RcComposePlayer(bytes, Modifier.fillMaxSize())
   }
 }
 
-private fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArray = runBlocking {
+internal fun record(content: @Composable @RemoteComposable () -> Unit): ByteArray = runBlocking {
   captureCommonRemoteDocument(DISPLAY, profile = PROFILE, content = content)
 }
 
@@ -418,7 +418,7 @@ private fun Card(extensions: RcPlayerExtensions = ACME) {
   }
 }
 
-private fun playing(content: @Composable () -> Unit, block: SkikoComposeUiTest.() -> Unit) =
+internal fun playing(content: @Composable () -> Unit, block: SkikoComposeUiTest.() -> Unit) =
   runSkikoComposeUiTest(Size(280f, 220f), Density(1f)) {
     setContent {
       CompositionLocalProvider(LocalRcPlayerExtensions provides ACME, content = content)
@@ -436,7 +436,7 @@ private fun SkikoComposeUiTest.tap(text: String) {
 }
 
 /** The texts shown, in document order. */
-private fun SkikoComposeUiTest.texts(): List<String> =
+internal fun SkikoComposeUiTest.texts(): List<String> =
   onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
     .fetchSemanticsNodes()
     .map { node -> node.config[SemanticsProperties.Text].joinToString("") }

@@ -246,12 +246,8 @@ public fun hostAction(name: String, data: RemoteData<*>): RemoteAction = remoteE
  *
  * With a [key], an element keeps what it holds when others are added, removed or moved.
  *
- * As `content` is recorded once, a state it makes with `remember` is one that every element shares.
- * [rememberRemoteItemState][ee.schimke.composeai.rccreation.compose.layout.rememberRemoteItemState]
- * makes one for each:
- * ```
- * val open = rememberRemoteItemState { MutableRemoteBoolean(false) }
- * ```
+ * A state that `content` makes, such as `remember { MutableRemoteBoolean(false) }`, is one for each
+ * element, and one made outside it is one that every element shares.
  */
 @Composable
 @RemoteComposable

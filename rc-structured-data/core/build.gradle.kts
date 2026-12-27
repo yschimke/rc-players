@@ -25,7 +25,7 @@ kotlin {
 
   sourceSets {
     commonMain.dependencies {
-      api(project(":rc-player-runtime"))
+      api(project(":rc-extension-expansion"))
       implementation(libs.kotlinx.serialization.json)
     }
     commonTest.dependencies { implementation(kotlin("test")) }

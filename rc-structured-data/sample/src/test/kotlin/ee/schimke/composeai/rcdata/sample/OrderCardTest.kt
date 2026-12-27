@@ -40,7 +40,6 @@ import ee.schimke.composeai.rccreation.compose.layout.RemoteBox
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
-import ee.schimke.composeai.rccreation.compose.layout.rememberRemoteItemState
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
 import ee.schimke.composeai.rccreation.compose.modifier.background
 import ee.schimke.composeai.rccreation.compose.modifier.clickable
@@ -217,14 +216,13 @@ val OrderCardTest by testSuite {
   }
 
   for (own in listOf(true, false)) {
-    test(if (own) "each item can have a state of its own" else "a remembered state is shared") {
+    test(if (own) "each item has a state made in it" else "a state made outside is shared") {
       val bytes = capture {
         val order = rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames)
         RemoteColumn(RemoteModifier.fillMaxSize()) {
+          val shared = remember { MutableRemoteBoolean(false) }
           RemoteForEach(order[Order::items], key = Item::sku) { _, _ ->
-            val open =
-              if (own) rememberRemoteItemState { MutableRemoteBoolean(false) }
-              else remember { MutableRemoteBoolean(false) }
+            val open = if (own) remember { MutableRemoteBoolean(false) } else shared
             RemoteBox(
               RemoteModifier.fillMaxWidth()
                 .height(80.rdp)

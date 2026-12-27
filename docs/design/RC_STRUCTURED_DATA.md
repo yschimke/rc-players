@@ -5,10 +5,10 @@ into data it treats as opaque. The host replaces the data, and every value read 
 document can also write back into the data, repeat a layout for each element of a list, and hand the
 host a part of the data.
 
-Nothing here is published, and nothing is on by default. All of the code is in `rc-structured-data/`:
-no other module knows of it, and it uses only what any vendor's extension can
-([`RC_OEM_EXTENSIONS.md`](RC_OEM_EXTENSIONS.md)). `rc-structured-data/sample` plays one card over all
-three formats.
+Nothing here is published, and nothing is on by default. All of the code is in `rc-structured-data/`
+and `rc-extensions/expansion`: nothing in the players or the creation library knows of it, and it uses
+only what any vendor's extension can ([`RC_OEM_EXTENSIONS.md`](RC_OEM_EXTENSIONS.md)).
+`rc-structured-data/sample` plays one card over all three formats.
 
 | A new order from the host | The host adds, renames and keeps items | Three taps in the document |
 | --- | --- | --- |
@@ -38,9 +38,9 @@ RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
 that knows its type, and `.value` is an ordinary `RemoteString`, `RemoteInt`, `RemoteFloat` or
 `RemoteBoolean` that every existing API and expression takes.
 
-A loop's content is recorded once, so a state it makes with `remember` is one all the rows share, such
-as which is selected. The creation library's `rememberRemoteItemState { MutableRemoteBoolean(false) }`
-makes one for each row.
+A state the loop's content makes, `remember { MutableRemoteBoolean(false) }`, is one for each row,
+such as whether it is open. One made outside the loop is shared by all of them, such as which is
+selected.
 
 `RcDataNames` says where a serializer keeps a property. The sample has one for Moshi's `@Json`, one
 for kotlinx.serialization's `@ProtoNumber` and `@ProtoType`, and one for XML. The card itself is the
@@ -131,7 +131,11 @@ place for:
 
 - a `DataValue` is a value the extension evaluates: it follows its part's path in the host's data;
 - a `DataWrite` or a `DataHostAction` is an action it performs;
-- a `DataForEach` is a container it expands, by `RcPlayerExtension.createExpansion`.
+- a `DataForEach` is a container it expands, by `RcPlayerExtension.createRewriter`.
+
+The rows are the work of `:rc-extension-expansion`, a module that any extension with such a container
+can use, and that is itself made of the player's hooks alone. The player only sees one document after
+another.
 
 `DataForEach` follows Loom's `MacroForEach`, not `Loop`. A `Loop` runs the same operations again while
 painting, with one set of ids, so it can't hold layouts or a state for each row. `MacroForEach` expands

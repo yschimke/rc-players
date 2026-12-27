@@ -1,10 +1,10 @@
 package ee.schimke.composeai.rcdata
 
-import ee.schimke.composeai.rcplayer.protocol.RcExtensionBody
+import ee.schimke.composeai.rcexpansion.RcExpansionBody
+import ee.schimke.composeai.rcexpansion.RcExtensionExpansion
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
-import ee.schimke.composeai.rcplayer.runtime.RcExtensionExpansion
 
 /** What a document's action did with structured data. */
 @ExperimentalRcStructuredData
@@ -123,7 +123,7 @@ public class RcDataExpansion(private val data: (source: RcDataSource) -> RcDataN
     parts.add(operation)
   }
 
-  override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) {
+  override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) {
     val loop = operation as? RcDataForEach ?: return body.play()
     val list = parts[loop.listId] ?: return
     val by = loop.key.firstOrNull()
