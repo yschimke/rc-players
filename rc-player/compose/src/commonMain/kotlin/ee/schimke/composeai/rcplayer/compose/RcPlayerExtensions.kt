@@ -10,7 +10,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
-import ee.schimke.composeai.rcplayer.runtime.RcExtensionExpansion
+import ee.schimke.composeai.rcplayer.runtime.RcDocumentRewriter
 import ee.schimke.composeai.rcplayer.runtime.RcExtensionHandler
 import ee.schimke.composeai.rcplayer.runtime.RcExtensionValues
 import ee.schimke.composeai.rcplayer.runtime.RcLinkedDocument
@@ -34,17 +34,18 @@ public interface RcPlayerExtension {
   public fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession
 
   /**
-   * What the extension makes of its containers when they follow something of the host's, such as a
-   * list the host changes while the document plays; null when each container's own
-   * [RcExtensionOperation.expand] says it all.
+   * What makes another document of one that has this extension's operations, for the player to play
+   * in its place; null when they are played as they are. It is how an operation becomes others by
+   * something of the host's, such as a list the host changes while the document plays.
    *
-   * Called in composition for each pass over a document that has such a container, so the
-   * [RcExtensionExpansion] is used once, and what it reads of Compose's state is observed: when
-   * that changes the player expands the document again and plays the result as its next version. A
-   * copy repeated under the same key keeps its ids, its place in the composition and its state, as
-   * does everything outside the container. The session is then made anew, over the new version.
+   * It is made once for the documents played in one place, and rewrites in composition: what it
+   * reads of Compose's state is observed, and when that changes it is asked again. What it returns
+   * is played as the next version of what it returned before, so whatever keeps its ids keeps its
+   * state and its place in the composition. The session is then made anew, over the new version.
+   *
+   * With several extensions, each rewrites what those installed before it made.
    */
-  public fun createExpansion(): RcExtensionExpansion? = null
+  public fun createRewriter(): RcDocumentRewriter? = null
 }
 
 /** The per-document half of an [RcPlayerExtension]. */

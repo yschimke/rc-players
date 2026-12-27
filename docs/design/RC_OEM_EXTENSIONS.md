@@ -53,33 +53,32 @@ fun rememberInitials(text: RemoteString): RemoteString = remember(text) {
   an action nobody handles is an error, reported as any other failed action.
 - **A container** says what becomes of its content: `body.play()` once, `body.repeat(ids)` for a copy
   that reads other ids in place of the container's own, or neither. Each copy gets ids of its own for
-  what it declares, as `MacroForEach`'s copies do; it is the same code. `declarations` are operations
-  written ahead of a copy, for what it reads of the container's own that no id holds yet.
+  what it declares, as `MacroForEach`'s copies do; it is the same code.
 
-What a container's content declares without reading the container's ids is written ahead of it, and is
-one for all the copies: a tap in one row changes every row. `rememberRemoteItemState { … }` makes a
-state each copy has one of.
+What a container's content declares is each copy's own when it reads something of the copy's, directly
+or through other values. Anything else is written ahead of the container, and is one for all the
+copies. A state is the exception, since nothing about it says what it is for: one that the content
+makes, `remember { MutableRemoteBoolean(false) }`, is each copy's own, and one made outside the
+content is one that all of them share, as in a loop of Compose's.
 
-## Containers that follow the host
+## Documents that follow the host
 
-An operation's `expand` sees its own fields, once, as the document is linked. Where the copies depend
-on something of the host's, such as a list it changes, the player's half decides instead:
-`RcPlayerExtension.createExpansion()` returns an `RcExtensionExpansion`, which says what becomes of
-each container in one pass over the document.
+An operation's `expand` sees its own fields, once, as the document is linked. Where what is played
+depends on something of the host's, such as a list it changes, the player's half makes another
+document instead: `RcPlayerExtension.createRewriter()` returns an `RcDocumentRewriter`.
 
 ```kotlin
-override fun createExpansion() = object : RcExtensionExpansion {
-  override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) {
-    for (row in rows) body.repeat(mapOf(operation.itemId to row.textId), key = row.id)
-  }
+override fun createRewriter() = RcDocumentRewriter { document, moved ->
+  RcRewrittenDocument(document.withRows(rows), moved = emptyMap())
 }
 ```
 
-It runs in composition, so when Compose state it read changes, the player expands the document again
-(`RcDocumentExpander`, in `rc-player-runtime`) and plays the result as its next version. A copy with
-the same `key` keeps its ids, and so its state and its place in the composition, wherever it moves
-to, also when a streamed document changes in the same frame. One that goes and comes back starts again. `RcComposePlayer`, `RcStreamPlayer` and
-`RcEmbeddedPlayer` all do this.
+It runs in composition, so when Compose state it read changes, the player asks it again and plays the
+result as its next version. The player knows nothing of what was rewritten or why. All it needs is
+`moved`: what each id of the last version is in this one. What keeps its ids keeps its state and its
+place in the composition. `RcComposePlayer`, `RcStreamPlayer` and `RcEmbeddedPlayer` all do this, also
+when a streamed document changes in the same frame. With several extensions, each rewrites what the
+one before it made.
 
 ## Players without the extension
 
@@ -107,10 +106,8 @@ A changeset treats the operations as any others: a value keeps its state while i
 
 - **Other players.** The Swift, Rust and TypeScript players have no support for a vendor's
   operations; they pass over the ones a `Skip` guards.
-- **Expansion inside a macro.** A container in a macro's definition is expanded by its own `expand`
-  only, not by the host's.
-- **A first container in a stream.** A streamed document that gains its first such container, or
-  loses its last, starts its state afresh.
-- **Part of a document.** A host's change that alters the copies expands the whole document again.
+- **A first rewrite in a stream.** A streamed document that an extension starts to rewrite, or stops
+  rewriting, starts its state afresh.
+- **Part of a document.** A rewriter is given the whole document and makes a whole one.
 - **AndroidX's writer and player** have the format (`remote-generator`) and nothing on top of it yet
   (December 2026). The names here are ours and may move to theirs.

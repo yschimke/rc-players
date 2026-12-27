@@ -1615,7 +1615,7 @@ public fun DeclaredRemoteFloat(value: Float): RemoteFloat =
 @RememberInComposition
 public fun MutableRemoteFloat(initialValue: Float): MutableRemoteFloat =
     MutableRemoteFloatImpl(
-        cacheKey = RemoteStateInstanceKey(),
+        cacheKey = RemoteStateInstanceKey().ofState(),
         idProvider = { creationState -> creationState.document.addMutableFloat(initialValue) },
     )
 
@@ -1628,7 +1628,7 @@ public fun MutableRemoteFloat(initialValue: Float): MutableRemoteFloat =
 @RememberInComposition
 public fun MutableRemoteFloat(initialValue: RemoteFloat): MutableRemoteFloat =
     MutableRemoteFloatImpl(
-        cacheKey = RemoteStateInstanceKey(),
+        cacheKey = RemoteStateInstanceKey().ofState(),
         idProvider = { creationState ->
             creationState.document.addFloatExpression(
                 *initialValue.arrayForCreationState(creationState),

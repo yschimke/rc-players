@@ -9,12 +9,11 @@ import androidx.compose.runtime.annotation.RememberInComposition
 import androidx.compose.runtime.remember
 import ee.schimke.composeai.rccreation.common.RemoteActionData
 import ee.schimke.composeai.rccreation.compose.action.RemoteAction
-import ee.schimke.composeai.rccreation.compose.capture.DeclareInBodyWriterOp
+import ee.schimke.composeai.rccreation.compose.capture.ContainerStates
 import ee.schimke.composeai.rccreation.compose.capture.EndExtensionWriterOp
 import ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCreationState
 import ee.schimke.composeai.rccreation.compose.capture.StartExtensionWriterOp
 import ee.schimke.composeai.rccreation.compose.capture.writer
-import ee.schimke.composeai.rccreation.compose.state.MutableRemoteValue
 import ee.schimke.composeai.rccreation.compose.state.ProvidedRemoteBoolean
 import ee.schimke.composeai.rccreation.compose.state.ProvidedRemoteColor
 import ee.schimke.composeai.rccreation.compose.state.ProvidedRemoteFloat
@@ -188,17 +187,24 @@ public fun RemoteDrawScope.extensionContainer(
     content: () -> Unit,
 ) {
     val canvas = remoteCanvas
-    val body = canvas.buffer.recordInChildSpan(content)
+    val states = ContainerStates()
+    val body =
+        canvas.buffer.recordInChildSpan {
+            states.start()
+            content()
+            states.end()
+        }
     canvas.recordRenderingOp {
         val writer = canvas.creationState.writer
-        StartExtensionWriterOp(operation).write(writer, canvas.creationState)
+        StartExtensionWriterOp(operation, states).write(writer, canvas.creationState)
         body.record(canvas.document, canvas.creationState)
-        writer.endExtension()
+        EndExtensionWriterOp.write(writer, canvas.creationState)
     }
 }
 
 internal class RemoteExtensionContainerNode : RemoteComposeNode() {
     lateinit var operation: RemoteExtensionScope.() -> RcExtensionOperation
+    lateinit var states: ContainerStates
 
     // It is no component: what its content asks for is the size of the component around it.
     override val supportsComponentToken: Boolean
@@ -206,7 +212,7 @@ internal class RemoteExtensionContainerNode : RemoteComposeNode() {
 
     override fun render(creationState: RemoteComposeCreationState, remoteCanvas: RemoteCanvas) {
         componentToken = null
-        remoteCanvas.writeLayout(StartExtensionWriterOp(operation))
+        remoteCanvas.writeLayout(StartExtensionWriterOp(operation, states))
         renderChildren(creationState, remoteCanvas)
         remoteCanvas.writeLayout(EndExtensionWriterOp)
     }
@@ -221,8 +227,9 @@ internal class RemoteExtensionContainerNode : RemoteComposeNode() {
  * RemoteExtensionContainer({ EachContact(declare(name)) }) { RemoteText(name) }
  * ```
  *
- * State the content declares and that reads nothing of the container's is written ahead of the
- * container, and shared by every copy. [rememberRemoteItemState] makes one for each copy.
+ * A state the content makes, such as `remember { MutableRemoteBoolean(false) }`, is one for each
+ * copy, as it would be in a loop of Compose's. One made outside the content is one that every copy
+ * shares, as is anything else the content declares that reads nothing of a copy's own.
  */
 @ExperimentalRcWireExtension
 @Composable
@@ -231,40 +238,17 @@ public fun RemoteExtensionContainer(
     operation: RemoteExtensionScope.() -> RcExtensionOperation,
     content: @Composable @RemoteComposable () -> Unit,
 ) {
+    val states = remember { ContainerStates() }
     RemoteComposeNode(
         factory = ::RemoteExtensionContainerNode,
-        update = { set(operation) { this.operation = it } },
-        content = content,
+        update = {
+            set(operation) { this.operation = it }
+            set(states) { this.states = it }
+        },
+        content = {
+            states.start()
+            content()
+            states.end()
+        },
     )
-}
-
-internal class RemoteItemStateNode : RemoteComposeNode() {
-    lateinit var state: MutableRemoteValue<*>
-
-    override val supportsComponentToken: Boolean
-        get() = false
-
-    override fun render(creationState: RemoteComposeCreationState, remoteCanvas: RemoteCanvas) {
-        remoteCanvas.writeLayout(DeclareInBodyWriterOp(state))
-    }
-}
-
-/**
- * A state that each copy of a [RemoteExtensionContainer]'s content has one of, such as whether a
- * row is open. Call it in that content, ahead of what reads the state:
- * ```
- * val open = rememberRemoteItemState { MutableRemoteBoolean(false) }
- * ```
- */
-@ExperimentalRcWireExtension
-@Composable
-@RemoteComposable
-public fun <T : MutableRemoteValue<*>> rememberRemoteItemState(create: () -> T): T {
-    val state = remember { create() }
-    RemoteComposeNode(
-        factory = ::RemoteItemStateNode,
-        update = { set(state) { this.state = it } },
-        content = {},
-    )
-    return state
 }

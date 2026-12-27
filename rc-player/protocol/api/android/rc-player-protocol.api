@@ -1407,12 +1407,12 @@ public final class ee/schimke/composeai/rcplayer/protocol/RcExtendedOpcode {
 
 public abstract interface class ee/schimke/composeai/rcplayer/protocol/RcExtensionBody {
 	public abstract fun play ()V
-	public abstract fun repeat (Ljava/util/Map;Ljava/util/List;Ljava/lang/Object;)V
-	public static synthetic fun repeat$default (Lee/schimke/composeai/rcplayer/protocol/RcExtensionBody;Ljava/util/Map;Ljava/util/List;Ljava/lang/Object;ILjava/lang/Object;)V
+	public abstract fun repeat (Ljava/util/Map;)V
+	public static synthetic fun repeat$default (Lee/schimke/composeai/rcplayer/protocol/RcExtensionBody;Ljava/util/Map;ILjava/lang/Object;)V
 }
 
 public final class ee/schimke/composeai/rcplayer/protocol/RcExtensionBody$DefaultImpls {
-	public static synthetic fun repeat$default (Lee/schimke/composeai/rcplayer/protocol/RcExtensionBody;Ljava/util/Map;Ljava/util/List;Ljava/lang/Object;ILjava/lang/Object;)V
+	public static synthetic fun repeat$default (Lee/schimke/composeai/rcplayer/protocol/RcExtensionBody;Ljava/util/Map;ILjava/lang/Object;)V
 }
 
 public abstract interface class ee/schimke/composeai/rcplayer/protocol/RcExtensionOperation : ee/schimke/composeai/rcplayer/protocol/RcOperation {

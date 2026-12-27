@@ -260,9 +260,9 @@ public fun RcComposePlayer(
   // and everything below this point — section gating, and every `ColorTheme` selection — needs a
   // concrete answer. See [rcResolveSystemTheme] for why leaving it unresolved is not a neutral
   // default.
-  val expanded = rememberRcExpanded(prepared::document, prepared)
+  val rewritten = rememberRcRewritten(prepared::document, prepared)
   RcComposePlayerResolved(
-    expanded?.shown ?: prepared,
+    rewritten?.shown ?: prepared,
     modifier,
     theme.resolve(),
     namedValues,
@@ -270,7 +270,7 @@ public fun RcComposePlayer(
     typefaces,
     systemColors,
     customComponents,
-    valueChanges = expanded?.values,
+    valueChanges = rewritten?.values,
   )
 }
 

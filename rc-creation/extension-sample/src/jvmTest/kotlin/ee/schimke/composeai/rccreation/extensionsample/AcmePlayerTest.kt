@@ -33,26 +33,36 @@ import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocume
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
-import ee.schimke.composeai.rccreation.compose.layout.rememberRemoteItemState
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
 import ee.schimke.composeai.rccreation.compose.modifier.clickable
 import ee.schimke.composeai.rccreation.compose.modifier.fillMaxSize as remoteFillMaxSize
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteFloat
+import ee.schimke.composeai.rccreation.compose.state.RemoteString
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.compose.ExperimentalRcPlayerApi
 import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
+import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
-import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
-import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.embedded.RcEmbeddedPlayer
-import ee.schimke.composeai.rcplayer.protocol.RcExtensionBody
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
-import ee.schimke.composeai.rcplayer.runtime.RcExtensionExpansion
+import ee.schimke.composeai.rcplayer.protocol.RcIdRemapper
+import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
+import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
+import ee.schimke.composeai.rcplayer.protocol.RcWireReader
+import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
+import ee.schimke.composeai.rcplayer.runtime.RcDocumentRewriter
+import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
+import ee.schimke.composeai.rcplayer.runtime.RcRewrittenDocument
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.assertEquals
@@ -143,23 +153,68 @@ val AcmePlayerTest by testSuite {
     }
   }
 
-  for (live in listOf(false, true)) {
-    val player = if (live) "a live document" else "a document"
-    test("the host picks the rows of $player as it plays, and each row keeps its state") {
-      val shown = mutableStateOf(listOf(0, 1))
-      val bytes = capture {
-        RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
-          EachText((SPEAKERS + "Mary Jackson").map { it.rs }) { speaker ->
-            val taps = rememberRemoteItemState { MutableRemoteFloat(0f) }
-            RemoteText(
-              rememberInitials(speaker) + " " + taps.toRemoteInt().toRemoteString(),
-              RemoteModifier.clickable(cycle(taps, step = 1f, last = 9f)),
-            )
+  test("a state made in a row is that row's, and one made outside is every row's") {
+    playing({
+      Played {
+        val all = remember { MutableRemoteFloat(0f) }
+        EachText(listOf("Ada".rs, "Grace".rs)) { name ->
+          val own = remember { MutableRemoteFloat(0f) }
+          Count(name + " own ", own)
+          Count(name + " all ", all)
+        }
+      }
+    }) {
+      tap("Ada own 0")
+      tap("Ada all 0")
+      assertEquals(listOf("Ada own 1", "Ada all 1", "Grace own 0", "Grace all 1"), texts())
+    }
+  }
+
+  test("a state made in an outer row is one for that row's inner rows, which first read it") {
+    playing({
+      Played {
+        EachText(listOf("Ada".rs, "Grace".rs)) { name ->
+          val outer = remember { MutableRemoteFloat(0f) }
+          EachText(listOf("x".rs, "y".rs)) { inner ->
+            Count(name + inner + " ", outer)
           }
         }
       }
+    }) {
+      tap("Adax 0")
+      assertEquals(listOf("Adax 1", "Aday 1", "Gracex 0", "Gracey 0"), texts())
+    }
+  }
+
+  test("a row's state can start from one that is every row's, which stays theirs") {
+    playing({
+      Played {
+        val all = remember { MutableRemoteFloat(3f) }
+        EachText(listOf("Ada".rs, "Grace".rs)) { name ->
+          val own = remember { MutableRemoteFloat(all + 1f) }
+          Count(name + " own ", own)
+          Count(name + " all ", all)
+        }
+      }
+    }) {
+      tap("Ada all 3")
+      assertEquals("Grace all 4", texts().last())
+    }
+  }
+
+  for (live in listOf(false, true)) {
+    val player = if (live) "a live document" else "a document"
+    test("an extension rewrites $player by what the host holds, and what stays keeps its state") {
+      val shown = mutableStateOf(listOf(0, 1))
+      val bytes = capture {
+        RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
+          val taps = remember { MutableRemoteFloat(0f) }
+          Count("Taps ".rs, taps)
+          EachText(SPEAKERS.map { it.rs }) { speaker -> RemoteText(rememberInitials(speaker)) }
+        }
+      }
       playing({
-        val extensions = remember { RcPlayerExtensions(PickedRows { shown.value }) }
+        val extensions = remember { RcPlayerExtensions(Rewriting { it.picked(shown.value) }) }
         CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
           if (live) {
             val document = remember { RcLiveDocument(bytes, AcmeExtension.wire) }
@@ -169,87 +224,185 @@ val AcmePlayerTest by testSuite {
           }
         }
       }) {
-        assertEquals(listOf("AL 0", "GH 0"), texts())
-        onNode(hasText("GH 0")).performTouchInput { click() }
+        tap("Taps 0")
+        assertEquals(listOf("Taps 1", "AL", "GH"), texts())
+        shown.value = listOf(1)
         waitForIdle()
-        assertEquals(listOf("AL 0", "GH 1"), texts())
-        shown.value = listOf(2, 1)
-        waitForIdle()
-        assertEquals(listOf("MJ 0", "GH 1"), texts())
-        // A row that went starts again.
-        shown.value = listOf(0, 1, 2)
-        waitForIdle()
-        assertEquals(listOf("AL 0", "GH 1", "MJ 0"), texts())
+        assertEquals(listOf("Taps 1", "GH"), texts())
         shown.value = emptyList()
         waitForIdle()
-        assertEquals(emptyList(), texts())
+        assertEquals(listOf("Taps 1"), texts())
       }
     }
   }
 
-  test("each row keeps its state when the host's list and the document change together") {
-    val shown = mutableStateOf(listOf(0, 1, 2))
-    val versions = listOf(null, "Speakers", null).map(::tapsCard)
-    val changesets =
-      versions
-        .map { RcWireIndex.of(it, AcmeExtension.wire) }
-        .zipWithNext { a, b ->
-          RcChangeset.derive(a, b)
+  for ((name, continues) in listOf("continues" to true, "starts afresh" to false)) {
+    test("a rewriter that gives every id another one says that its document $name") {
+      val shift = mutableStateOf(0)
+      val bytes = capture {
+        RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
+          val taps = remember { MutableRemoteFloat(0f) }
+          Count("Taps ".rs, taps)
+          EachText(SPEAKERS.map { it.rs }) { speaker -> RemoteText(rememberInitials(speaker)) }
         }
-    val document = RcLiveDocument(versions[0], AcmeExtension.wire)
-    playing({
-      val extensions = remember { RcPlayerExtensions(PickedRows { shown.value }) }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(document, Modifier.fillMaxSize())
       }
-    }) {
-      onNode(hasText("MJ 0")).performTouchInput { click() }
-      waitForIdle()
-      runOnIdle {
-        shown.value = listOf(2, 0, 1)
-        document.applyChangeset(changesets[0])
+      playing({
+        val extensions = remember {
+          var last = 0
+          RcPlayerExtensions(
+            Rewriting { document ->
+              val moved = (42..200).associate { it + last to it + shift.value }
+              last = shift.value
+              RcRewrittenDocument(document.shifted(shift.value), moved.takeIf { continues })
+            },
+          )
+        }
+        CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+          RcComposePlayer(bytes, Modifier.fillMaxSize())
+        }
+      }) {
+        tap("Taps 0")
+        assertEquals(listOf("Taps 1", "AL", "GH"), texts())
+        shift.value = 500
+        waitForIdle()
+        assertEquals(listOf(if (continues) "Taps 1" else "Taps 0", "AL", "GH"), texts())
       }
-      waitForIdle()
-      assertEquals(listOf("Speakers", "MJ 1", "AL 0", "GH 0"), texts())
-      onNode(hasText("GH 0")).performTouchInput { click() }
-      waitForIdle()
-      runOnIdle {
-        shown.value = listOf(1, 0, 2)
-        document.applyChangeset(changesets[1])
-      }
-      waitForIdle()
-      assertEquals(listOf("GH 1", "AL 0", "MJ 1"), texts())
     }
   }
+
+  test("an extension rewrites what the one before it made, and state outlives a change to either") {
+    val shown = mutableStateOf(listOf(0, 1))
+    val shift = mutableStateOf(0)
+    val written =
+      RcDocumentCodec.decode(
+        capture {
+          RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
+            Count("Taps ".rs, remember { MutableRemoteFloat(0f) })
+            EachText(SPEAKERS.map { it.rs }) { speaker -> RemoteText(rememberInitials(speaker)) }
+          }
+        },
+        AcmeExtension.wire,
+      )
+    val wire = RcWireExtensions(AcmeExtension, ShiftExtension.wire)
+    val bytes =
+      RcDocumentCodec.encode(RcDocument(written.header, listOf(Shift) + written.operations), wire)
+    playing({
+      val extensions = remember {
+        var last = 0
+        RcPlayerExtensions(
+          Rewriting { it.picked(shown.value) },
+          object : RcPlayerExtension by ShiftExtension {
+            override fun createRewriter() = RcDocumentRewriter { document, _ ->
+              val moved = (42..200).associate { it + last to it + shift.value }
+              last = shift.value
+              RcRewrittenDocument(document.shifted(shift.value, wire), moved)
+            }
+          },
+        )
+      }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(bytes, Modifier.fillMaxSize())
+      }
+    }) {
+      tap("Taps 0")
+      shown.value = listOf(1)
+      waitForIdle()
+      assertEquals(listOf("Taps 1", "GH"), texts())
+      shift.value = 500
+      waitForIdle()
+      assertEquals(listOf("Taps 1", "GH"), texts())
+      tap("Taps 1")
+      runOnIdle {
+        shown.value = listOf(0)
+        shift.value = 900
+      }
+      waitForIdle()
+      assertEquals(listOf("Taps 2", "AL"), texts())
+    }
+  }
+}
+
+/** An extension whose one operation does nothing but have its rewriter asked. */
+private object ShiftExtension : RcPlayerExtension {
+  override val wire =
+    object : RcWireExtension {
+      override val id = "com.example.shift"
+      override val codecs = listOf(ShiftCodec)
+    }
+
+  override fun createSession(document: RcDocument, state: RcPlayerState) =
+    object : RcExtensionSession {}
+}
+
+private data object Shift : RcExtensionOperation {
+  override val extensionId = "com.example.shift"
+  override val opcode
+    get() = ShiftCodec.spec.opcode
+
+  override val codec
+    get() = ShiftCodec
+}
+
+private object ShiftCodec : RcOperationCodec<Shift> {
+  override val spec = RcOperationSpec(RcExtendedOpcode.of(0x5A5B, 1), "Shift")
+
+  override fun decode(input: RcWireReader) = Shift
+
+  override fun encode(output: RcWireWriter, value: Shift) = Unit
 }
 
 private val ACME = RcPlayerExtensions(AcmePlayerExtension)
 
-/** Has [RcEachText] play only the texts the host has [picked], by their place in the document. */
-private class PickedRows(private val picked: () -> List<Int>) :
+/** Rewrites each document it plays with [rewrite]. */
+private class Rewriting(private val rewrite: (RcDocument) -> RcRewrittenDocument?) :
   RcPlayerExtension by AcmePlayerExtension {
-  override fun createExpansion() =
-    object : RcExtensionExpansion {
-      override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) {
-        operation as RcEachText
-        for (row in picked()) {
-          body.repeat(mapOf(operation.itemId to operation.textIds[row]), key = row)
-        }
-      }
-    }
+  override fun createRewriter() = RcDocumentRewriter { document, _ -> rewrite(document) }
 }
 
-/** A row for each speaker with a count of its taps, under [title]. */
-private fun tapsCard(title: String?): ByteArray = capture {
-  RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
-    if (title != null) RemoteText(title.rs)
-    EachText((SPEAKERS + "Mary Jackson").map { it.rs }) { speaker ->
-      val taps = rememberRemoteItemState { MutableRemoteFloat(0f) }
-      RemoteText(
-        rememberInitials(speaker) + " " + taps.toRemoteInt().toRemoteString(),
-        RemoteModifier.clickable(cycle(taps, step = 1f, last = 9f)),
-      )
-    }
+/** This document with only the [rows] of each list. */
+private fun RcDocument.picked(rows: List<Int>) =
+  RcRewrittenDocument(
+    RcDocument(
+      header,
+      operations.map { if (it is RcEachText) it.copy(textIds = rows.map(it.textIds::get)) else it },
+    ),
+    emptyMap(),
+  )
+
+/** This document with every id it declares [by] higher. */
+private fun RcDocument.shifted(by: Int, wire: RcWireExtensions = AcmeExtension.wire): RcDocument {
+  val output = RcWireWriter()
+  operations.forEach { RcDocumentCodec.encodeOperation(output, it, wire) }
+  val remapper = RcIdRemapper.allocating { it + by }
+  fun decoded() =
+    RcDocumentCodec.decodeOperations(
+      output.toByteArray(),
+      extensions = wire,
+      idRemapper = remapper,
+    )
+  // Once to learn what is declared: an operation may read an id ahead of that.
+  decoded()
+  return RcDocument(header, decoded())
+}
+
+/** A text of [label] and [count], which a tap adds one to. */
+@Composable
+@RemoteComposable
+private fun Count(label: RemoteString, count: MutableRemoteFloat) {
+  RemoteText(
+    label + count.toRemoteInt().toRemoteString(),
+    RemoteModifier.clickable(cycle(count, step = 1f, last = 9f)),
+  )
+}
+
+/** Plays a column of [content]. */
+@Composable
+private fun Played(content: @Composable @RemoteComposable () -> Unit) {
+  val bytes = remember {
+    capture { RemoteColumn(RemoteModifier.remoteFillMaxSize()) { content() } }
+  }
+  CompositionLocalProvider(LocalRcPlayerExtensions provides ACME) {
+    RcComposePlayer(bytes, Modifier.fillMaxSize())
   }
 }
 
@@ -276,6 +429,11 @@ private fun playing(content: @Composable () -> Unit, block: SkikoComposeUiTest.(
 
 private fun SkikoComposeUiTest.count(text: String): Int =
   onAllNodes(hasText(text)).fetchSemanticsNodes().size
+
+private fun SkikoComposeUiTest.tap(text: String) {
+  onNode(hasText(text)).performTouchInput { click() }
+  waitForIdle()
+}
 
 /** The texts shown, in document order. */
 private fun SkikoComposeUiTest.texts(): List<String> =
