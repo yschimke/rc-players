@@ -230,6 +230,9 @@ internal class Relay(private val io: Io, private val verbose: Boolean, val live:
     events.emit(event)
   }
 
+  /** Until when the last version is shown, once there are no more; versions have the same clock. */
+  var until = 0L
+
   suspend fun end() = passing.emit(null)
 
   /** For `-v`. */
@@ -296,7 +299,7 @@ private suspend fun Io.follow(from: Endpoint, relay: Relay) {
         val input = socket.openReadChannel()
         val chunks = Channel<ByteArray>(16)
         coroutineScope {
-          launch {
+          val reading = launch {
             val buffer = ByteArray(1 shl 16)
             while (true) {
               val count = input.readAvailable(buffer)
@@ -306,6 +309,8 @@ private suspend fun Io.follow(from: Endpoint, relay: Relay) {
             chunks.close()
           }
           followBytes(from, relay, paced = false, chunks)
+          // The stream may end before the connection does.
+          reading.cancel()
         }
       }
     else -> fail("${from.kind} is where a stream goes, not where one comes from")
@@ -350,6 +355,7 @@ private suspend fun followDocuments(
   val last = reader.rest()
   if (relay.latest.value == null) decode(from.where, last)
   relay.version(last)
+  if (from.kind != "FILE") relay.until = relay.now
 }
 
 private const val QUIET_MILLIS = 200L
@@ -379,21 +385,23 @@ private suspend fun followBytes(
   var track = asked
   if (paced) relay.watched.await()
   val start = relay.now
+  fun time(micros: Long) = if (speed > 0) (micros / speed).toLong() else micros
+  suspend fun await(micros: Long) {
+    if (paced && speed > 0) delay(((start + time(micros) - relay.now) / 1000).coerceAtLeast(0))
+  }
   suspend fun take(bytes: ByteArray): Boolean {
     for (record in records.take(bytes)) {
       val message = record.message as? RcStreamMessage.Downstream ?: continue
       if (track == null) track = record.track
       if (record.track != track) continue
-      if (paced && speed > 0) {
-        val due = start + (record.micros / speed).toLong()
-        delay(((due - relay.now) / 1000).coerceAtLeast(0))
-      }
+      await(record.micros)
       val update = receiver.receive(message)
-      update.version?.let {
-        relay.version(it.bytes, if (speed > 0) (record.micros / speed).toLong() else record.micros)
-      }
+      update.version?.let { relay.version(it.bytes, time(record.micros)) }
+      relay.until = time(record.micros)
       if (update.ended) return false
     }
+    relay.until = time(records.micros)
+    if (records.finished) await(records.micros)
     return !records.finished
   }
   if (!take(first)) return
@@ -423,6 +431,7 @@ private suspend fun followSocket(from: Endpoint, relay: Relay) {
         receiver.ack(update)?.let { outgoing.send(Frame.Binary(true, it.encode())) }
         if (update.ended) break
       }
+      relay.until = relay.now
       back.cancelAndJoin()
     }
   } finally {
@@ -441,13 +450,13 @@ private suspend fun Io.serve(
   when (to.kind) {
     "-" -> {
       ready.complete(Unit)
-      record(relay.versions) { write(it) }
+      record(relay) { write(it) }
     }
     "FILE" -> {
       if (to.where.endsWith(".rcrec")) {
         writeFile(to.where, ByteArray(0))
         ready.complete(Unit)
-        record(relay.versions) { appendFile(to.where, it) }
+        record(relay) { appendFile(to.where, it) }
       } else {
         ready.complete(Unit)
         relay.versions.collect { writeFile(to.where, it.index.bytes) }
@@ -520,7 +529,7 @@ private suspend fun send(socket: Socket, relay: Relay, untilLeft: Boolean = fals
       if (relay.live) relay.versions.buffer(64, BufferOverflow.DROP_OLDEST) else relay.versions
     coroutineScope {
       val sending = launch {
-        record(versions) {
+        record(relay, versions) {
           output.writeFully(it)
           output.flush()
         }
@@ -560,7 +569,11 @@ private suspend fun Socket.awaitClosed() {
 }
 
 /** Writes every version as a recording, each as soon as it comes. */
-private suspend fun record(versions: Flow<Version>, write: suspend (ByteArray) -> Unit) {
+private suspend fun record(
+  relay: Relay,
+  versions: Flow<Version> = relay.versions,
+  write: suspend (ByteArray) -> Unit,
+) {
   val pending = ArrayList<ByteArray>()
   val recorder =
     RcStreamRecorder(pending::add, mapOf(RcStreamRecordingFormat.META_SOURCE to "rcsocat"))
@@ -581,7 +594,7 @@ private suspend fun record(versions: Flow<Version>, write: suspend (ByteArray) -
     to.version(last, version.index.bytes)
     flush()
   }
-  recorder.finish(last)
+  recorder.finish(maxOf(last, relay.until - start))
   flush()
 }
 

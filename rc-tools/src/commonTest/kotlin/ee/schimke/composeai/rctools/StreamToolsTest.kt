@@ -4,6 +4,8 @@ import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
+import ee.schimke.composeai.rcplayer.editstream.RcStreamRecorder
+import ee.schimke.composeai.rcplayer.editstream.RcStreamRecording
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.websocket.WebSockets
@@ -11,9 +13,12 @@ import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import io.ktor.network.selector.SelectorManager
+import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.aSocket
 import io.ktor.network.sockets.openReadChannel
+import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.readByte
+import io.ktor.utils.io.writeFully
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readBytes
 import kotlin.test.assertContains
@@ -105,6 +110,39 @@ val StreamToolsTest by testSuite {
       assertEquals(null, reader.settled())
       reader.take(CARD.copyOfRange(CARD.size - 1, CARD.size))
       assertContentEquals(CARD, reader.settled())
+    }
+
+    test("the last version is shown as long as it was") {
+      val chunks = ArrayList<ByteArray>()
+      val recorder = RcStreamRecorder(chunks::add)
+      val track = recorder.track(0)
+      track.version(0, CARD)
+      track.end(10_000_000)
+      recorder.finish(20_000_000)
+      val copy = ok("rcsocat", "-,speed=0", "-", input = joined(chunks)).bytes
+      assertContentEquals(CARD, ok("rctar", "-xO", "-a", "9", input = copy).bytes)
+      assertEquals(2, tool("rctar", "-xO", "-a", "11", input = copy).status)
+      val quick = ok("rcsocat", "-,speed=1000", "-", input = joined(chunks)).bytes
+      assertEquals(10_000, RcStreamRecording.read(quick).durationMicros)
+    }
+
+    test("a stream is done when it ends, though its connection is open") {
+      val client = FakeIo()
+      withContext(blocking) {
+        val selector = SelectorManager(blocking)
+        val server = aSocket(selector).tcp().bind("127.0.0.1", 0)
+        val port = (server.localAddress as InetSocketAddress).port
+        val following = socat(client, "TCP:127.0.0.1:$port", "now.rc")
+        val socket = server.accept()
+        val output = socket.openWriteChannel()
+        output.writeFully(SESSION)
+        output.flush()
+        assertEquals(0, following.await())
+        socket.close()
+        server.close()
+        selector.close()
+      }
+      assertContentEquals(BYE, client.files["now.rc"])
     }
 
     test("a stream goes over TCP whole") {
