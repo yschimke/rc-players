@@ -24,9 +24,9 @@ public fun interface RcDocumentRewriter {
  * What an [RcDocumentRewriter] made of a document.
  *
  * [moved] is how the one it made before continues in [document]: what each of that one's ids is
- * now, those that stayed included, or empty when they all did. A player keeps the state of what an
- * id names, so an id must not be given to something else in the version that drops its meaning. It
- * is null when [document] continues nothing, and is played from its start.
+ * now, where that is another id. A player keeps the state of what an id names, so an id must not be
+ * given to something else in the version that drops its meaning. It is null when [document]
+ * continues nothing, and is played from its start.
  */
 public class RcRewrittenDocument(
   public val document: RcDocument,

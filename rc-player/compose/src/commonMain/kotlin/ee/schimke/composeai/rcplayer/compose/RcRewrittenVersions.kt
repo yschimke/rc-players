@@ -7,7 +7,6 @@ import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
-import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.runtime.RcDocumentRewriter
 
@@ -33,7 +32,8 @@ private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
       extension.createRewriter()?.let { Step(extension.wire.id, it) }
     }
   private var source: RcPreparedDocument? = null
-  private var operations: List<RcOperation> = emptyList()
+  /** What the extensions made last. */
+  private var made: RcDocument? = null
   private var version: RcDocumentVersion? = null
 
   /** A document, and how the one before it continues in it; null when it starts afresh. */
@@ -65,11 +65,7 @@ private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
       }
       // What another extension made is a new document each time, though it may say the same.
       val before = asked?.takeIf { input.map != null }
-      val same =
-        before != null &&
-          before.header == given.header &&
-          (before === given || before.operations == given.operations)
-      val document = if (same) checkNotNull(before) else given
+      val document = if (before != null && before.saysSameAs(given)) before else given
       asked = document
       val made = rewriter.rewrite(document, input.map.takeIf { before != null }) ?: return null
       return Moved(made.document, made.moved?.let { ids -> { id -> ids[id] ?: id } }, made.moved)
@@ -87,19 +83,21 @@ private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
       return null
     }
     val shown = version
-    if (shown == null || !sameSource || next.document.operations != operations) {
+    if (shown == null || !sameSource || made?.saysSameAs(next.document) != true) {
       // The document may use an extension that is not installed here.
       val wire = RcWireExtensions.of(next.document.operations, extensions.wire)
       val index = RcWireIndex.of(RcDocumentCodec.encode(next.document, wire), wire)
       version = shown?.next(index, next.ids?.let(::remapOf)) ?: RcDocumentVersion(index)
     }
-    operations = next.document.operations
+    made = next.document
     return version
   }
 
   private fun remapOf(moved: Map<Int, Int>): RcIdRemap {
-    val from = moved.keys.filter { it in DocumentIds }.sorted().toIntArray()
-    return RcIdRemap.of(from, IntArray(from.size) { moved.getValue(from[it]) })
+    // An id that isn't listed moves with the one below it, so the one after each that moved is.
+    val from =
+      (moved.keys + moved.keys.map { it + 1 }).filter { it in DocumentIds }.sorted().toIntArray()
+    return RcIdRemap.of(from, IntArray(from.size) { moved[from[it]] ?: from[it] })
   }
 
   /** How ids moved from the version last shown to [next]; null when it is not a later one of it. */
@@ -110,3 +108,6 @@ private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
 }
 
 private val DocumentIds = RcIdRemap.FIRST_ID until RcIdRemap.FIRST_OPERATOR
+
+private fun RcDocument.saysSameAs(other: RcDocument): Boolean =
+  this === other || header == other.header && operations == other.operations

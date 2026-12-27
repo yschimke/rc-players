@@ -53,6 +53,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
 import ee.schimke.composeai.rcplayer.protocol.RcIdRemapper
 import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
@@ -320,6 +323,69 @@ val AcmePlayerTest by testSuite {
       assertEquals(listOf("Taps 2", "AL"), texts())
     }
   }
+
+  test("an id a rewriter doesn't say has moved stays, and what it names keeps its state") {
+    val moved = mutableStateOf(false)
+    val bytes = capture {
+      RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
+        Count("a ".rs, remember { MutableRemoteFloat(0f) })
+        Count("b ".rs, remember { MutableRemoteFloat(0f) })
+        EachText(SPEAKERS.map { it.rs }) { speaker -> RemoteText(rememberInitials(speaker)) }
+      }
+    }
+    playing({
+      val extensions = remember {
+        RcPlayerExtensions(
+          Rewriting { document ->
+            val first = document.operations.firstNotNullOf { (it as? RcFloatExpression)?.id }
+            val to = if (moved.value) 500 else first
+            RcRewrittenDocument(
+              document.renumbered { if (it == first) to else it },
+              mapOf(first to to),
+            )
+          },
+        )
+      }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(bytes, Modifier.fillMaxSize())
+      }
+    }) {
+      tap("a 0")
+      tap("b 0")
+      moved.value = true
+      waitForIdle()
+      assertEquals(listOf("a 1", "b 1", "AL", "GH"), texts())
+    }
+  }
+
+  test("a rewriter can change the document's header alone") {
+    val width = mutableStateOf(100)
+    val played = mutableListOf<Int>()
+    playing({
+      val bytes = remember { runBlocking { ratingCard(SPEAKERS) } }
+      val extensions = remember {
+        RcPlayerExtensions(
+          object : RcPlayerExtension by AcmePlayerExtension {
+            override fun createSession(document: RcDocument, state: RcPlayerState) =
+              AcmePlayerExtension.createSession(document, state).also {
+                played += document.header.width
+              }
+
+            override fun createRewriter() = RcDocumentRewriter { document, _ ->
+              RcRewrittenDocument(document.wide(width.value), emptyMap())
+            }
+          },
+        )
+      }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(bytes, Modifier.fillMaxSize())
+      }
+    }) {
+      width.value = 200
+      waitForIdle()
+      assertEquals(listOf(100, 200), played)
+    }
+  }
 }
 
 /** An extension whose one operation does nothing but have its rewriter asked. */
@@ -370,10 +436,28 @@ private fun RcDocument.picked(rows: List<Int>) =
   )
 
 /** This document with every id it declares [by] higher. */
-private fun RcDocument.shifted(by: Int, wire: RcWireExtensions = AcmeExtension.wire): RcDocument {
+private fun RcDocument.shifted(by: Int, wire: RcWireExtensions = AcmeExtension.wire): RcDocument =
+  renumbered(wire) { it + by }
+
+private fun RcDocument.wide(width: Int) =
+  RcDocument(
+    header.copy(
+      properties =
+        header.properties.map {
+          if (it.key == RcHeader.DOC_WIDTH) it.copy(value = RcHeaderValue.IntValue(width)) else it
+        },
+    ),
+    operations,
+  )
+
+/** This document with each id it declares given another. */
+private fun RcDocument.renumbered(
+  wire: RcWireExtensions = AcmeExtension.wire,
+  id: (Int) -> Int,
+): RcDocument {
   val output = RcWireWriter()
   operations.forEach { RcDocumentCodec.encodeOperation(output, it, wire) }
-  val remapper = RcIdRemapper.allocating { it + by }
+  val remapper = RcIdRemapper.allocating(allocate = id)
   fun decoded() =
     RcDocumentCodec.decodeOperations(
       output.toByteArray(),
