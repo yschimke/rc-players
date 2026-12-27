@@ -98,3 +98,26 @@ s/.\{10\}/&\n/;P;D
 /Text/M,/End/Mp
 N;s/^C.*$/<&>/Mgp
 N;s/$/!/Mgp
+3a after⏎3p
+3i before⏎3p
+3c instead⏎4p
+3a one\⏎two⏎4{p;i three⏎}
+2,4{a in a block⏎p⏎}
+3a\⏎⏎4p
+3a\⏎  own line⏎$!d;p
+s/[/]/_/gp
+s/[^/]*[/]/_/p
+s/[\/]/_/gp
+s/[[:digit:]/]/_/gp
+s/[]/]/_/gp
+s/a\[/_/p;s/\[/(/gp
+/[/]/p
+s/a/\x41/p
+s/\x41/a/p
+s/\d065/a/p
+s/[\x41-\o132]/#/gp
+y/a\x65/12/;p
+r /dev/null⏎p
+r /nowhere/at/all⏎p
+2i\  leading
+i\  leading

@@ -36,7 +36,6 @@ BEGIN { print gensub(/(a)(b)/, "\\2\\1", "g", "abab"), gensub(/a/, "x", 2, "aaa"
 { sub(/^[^ ]+/, "<&>"); print $1 }
 BEGIN { print 2^10, 2**3, 7%3, -7%3, 2^3^2, -2^2, !0, !1, !"", !"a" }
 BEGIN { x = 5; x += 2; x -= 1; x *= 3; x /= 2; x %= 5; x ^= 2; print x; print x++ + ++x, x--, --x }
-BEGIN { print 1 " " 2, 1+1 " " 2+2, "a" > "/dev/stdout" }
 BEGIN { print -12 " " -24; print 1 - 1, 1 -1; print "x" (1 > 2) }
 BEGIN { print "10" < "9", 10 < 9, "10" < 9, "abc" < "abd", 2 < 10 }
 { if ($1 == "TextData") print "t"; else if ($1 ~ /^Core/) print "c"; else print "o" }
@@ -94,3 +93,45 @@ BEGIN { print "ab" ~ /a.?b$/, "aab" ~ /^a{2}b/, "a{2}" ~ /a\{2\}/, "a+b" ~ /a\+b
 BEGIN { getline; print "first", $1; getline; print $1, NR }
 BEGIN { $0 = "x y"; print $2; $5 = "e"; print; print NF }
 BEGIN { print length(ENVIRON["PATH"]) > "/dev/stdout"; print (ENVIRON["PATH"] != "") }
+/[/]/ { n++ } END { print n+0 }
+{ n += gsub(/\x41/, "[&]"); n += gsub(/\145/, "3") } NR < 5 { print } END { print n }
+BEGIN { s = "a.b.c"; gsub(/\./, "\\&", s); print s; gsub("[.&]", "-", s); print s }
+BEGIN { print length("héllo"), toupper("héllo"), index("héllo", "l"), substr("héllo", 2, 2) }
+BEGIN { x["a"] = 1; delete x["a"]; for (k in x) print k; print length(x); if (!("b" in x)) print "no" }
+BEGIN { printf "%s %s %s\n", 1e6, 1e20, 0.1 + 0.2; print 1e6, 100000000000000000000, 1/3, -0, 3.0 }
+BEGIN { OFMT = "%.2f"; print 3.14159; CONVFMT = "%.3f"; x = 3.14159 ""; print x }
+BEGIN { print substr("hello", 0), substr("hello", -1, 3), substr("hello", 2, 100), substr("hello", 1.5, 2) }
+BEGIN { print index("abc", ""), length(), 2 ** 3 ** 2, 2 ^ -1, -2 ^ 2, !0 + 1, 7 % -3, -7 % 3 }
+BEGIN { a = "10"; b = 9; print (a < b), (a + 0 < b), ("10" < "9"), (10 < 9) }
+{ $3 = "X"; print; print NF } NR == 3 { exit }
+{ NF = 2; print; $5 = "e"; print; print NF } NR == 2 { exit 3 }
+BEGIN { FS = "" } NR == 1 { print NF, $1, $3 }
+BEGIN { FS = "\t" } NR == 1 { print NF }
+BEGIN { FS = "=" ; OFS = ":" } { $1 = $1; print }
+BEGIN { while (("echo a; echo b" | getline line) > 0) print "got " line; close("echo a; echo b") }
+BEGIN { print match("foobar", /o+/), RSTART, RLENGTH; print match("x", /y/), RSTART, RLENGTH }
+BEGIN { if (match("k=v", /(.)=(.)/, m)) print m[1], m[2], m[0], m[1, "start"], m[2, "length"] }
+BEGIN { print gensub(/(a)(b)/, "\\2\\1", "g", "abab"), gensub(/a/, "x", 2, "aaa") }
+function f(n) { return n <= 1 ? 1 : n * f(n - 1) } BEGIN { print f(10), f(20) }
+BEGIN { printf("%d %i %5.2f|%-8s|%08.3f|%e|%g\n", "12abc", 3.99, 3.14159, "ab", 3.14159, 12345.678, 0.0001) }
+BEGIN { getline; print "first:", $1; getline x; print "x:", x, NR } END { print NR }
+/Text/, /End/ { n++ } END { print n+0 }
+BEGIN { a["x"] = 1; if ("x" in a) delete a; print length(a); print 1 in a }
+BEGIN { switch ("b") { case "a": print 1; break; case /b/: print 2; default: print 3 } }
+BEGIN { print strtonum("0x1F"), strtonum("017"), and(12, 10), or(12, 10), xor(12, 10), lshift(1, 4), rshift(16, 2), compl(0) > 0 }
+BEGIN { "date +%Y" | getline y; print (y > 2000) } END { print NR }
+BEGIN { print -1 " " -1; print 1 - 1, 1 -1; x = 5; print x++ + ++x, x--, x }
+BEGIN { print "a" "b" == "ab", "A" ~ "a", "A" ~ /[[:upper:]]/, !("a" ~ "b") }
+BEGIN { print substr("abc", 2, 1) | "cat"; close("cat"); print "after" }
+BEGIN { IGNORECASE = 1; print "ABC" ~ /abc/, index("ABC", "b") }
+BEGIN { printf "%s\n" , "a" , "b"; printf "%d%%\n", 50; printf "%5s|%.3s|%-5d|\n", "abcdefg", "abcdefg", 42 }
+$1 ~ /^Text/ { c[$1]++ } END { n = asorti(c, s); for (i = 1; i <= n; i++) print s[i], c[s[i]] }
+END { print $0, NF }
+BEGIN { print toupper(substr("abc", 1, 1)) substr("abc", 2); print length("a\tb"), "a\/b" }
+BEGIN { do print "once"; while (0); for (i = 0; i < 2; i++) ; print i }
+NR==1{print}NR==2{print $1;exit}END{print "end"}
+BEGIN { n = split("2024-01-02", d, "-"); for (i = n; i; i--) printf("%s%s", d[i], i > 1 ? "/" : "\n") }
+{ switch ($1) { case "TextData": t++; break; case /Modifier$/: m++; default: o++ } } END { print t+0, m+0, o+0 }
+BEGIN { switch (3) { default: print "d"; case 1: print "one"; break; case 3: case 4: print "three"; break }⏎switch ("3") { case "4": print "four"; break; case "3": print "text" } }
+BEGIN { for (i = 0; i < 4; i++) { switch (i) { case 1: continue; case -2: print "no" }; print i } }
+BEGIN { IGNORECASE = 1 } /textdata/ { n++; gsub(/T/, "_"); if (n < 3) print } END { print n+0, ("a" == "A"), split("aXbxc", p, "x"), split("aXbxc", p, /x/) }

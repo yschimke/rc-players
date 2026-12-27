@@ -368,8 +368,15 @@ private class Sed(
   }
 
   /** A file's lines, or, of a document, its operations. */
+  /** The lines `r` adds; a file that cannot be read has none, as sed has it. */
   private fun linesOf(path: String): List<String> {
-    val bytes = io.input(path)
+    val bytes =
+      try {
+        io.input(path)
+      } catch (_: ToolFailure) {
+        return emptyList()
+      }
+    if (bytes.isEmpty()) return emptyList()
     val document =
       try {
         decode(path, bytes)
@@ -737,7 +744,7 @@ private class SedParser(
       c == '/' || c == '\\' -> {
         at++
         val delimiter = if (c == '/') c else next()
-        val source = delimited(delimiter)
+        val source = delimited(delimiter, brackets = true)
         var ignoreCase = false
         var lines = false
         while (peek() == 'I' || peek() == 'M') if (next() == 'I') ignoreCase = true
@@ -762,7 +769,7 @@ private class SedParser(
   private fun substitution(): Substitution {
     val delimiter = next()
     if (delimiter == '\n' || delimiter == '\\') fail("a character to part s's sides")
-    val source = delimited(delimiter)
+    val source = delimited(delimiter, brackets = true)
     val replacement = replacement(delimited(delimiter, keep = true), delimiter)
     var all = false
     var print = false
@@ -772,8 +779,8 @@ private class SedParser(
     var output: String? = null
     while (output == null) {
       when (peek()) {
-        'g' -> all = true
-        'p' -> print = true
+        'g' -> if (all) fail("one g") else all = true
+        'p' -> if (print) fail("one p") else print = true
         'i',
         'I' -> ignoreCase = true
         'm',
@@ -815,6 +822,12 @@ private class SedParser(
         literal.append(c)
         continue
       }
+      val number = numbered(source, i)
+      if (number != null) {
+        literal.append(number.first)
+        i = number.second
+        continue
+      }
       when (val escaped = source[i++]) {
         delimiter -> literal.append(escaped)
         in '0'..'9' -> add(Replacement.Part.Group(escaped.digitToInt()))
@@ -834,7 +847,11 @@ private class SedParser(
     var i = 0
     while (i < source.length) {
       val c = source[i++]
-      if (c != '\\' || i == source.length) append(c)
+      val number = if (c == '\\') numbered(source, i) else null
+      if (number != null) {
+        append(number.first)
+        i = number.second
+      } else if (c != '\\' || i == source.length) append(c)
       else
         when (val escaped = source[i++]) {
           '\\' -> append('\\')
@@ -843,19 +860,28 @@ private class SedParser(
     }
   }
 
-  /** What `a`, `i` and `c` add: to the end of the line, and past one that ends in a backslash. */
+  /**
+   * What `a`, `i` and `c` add: to the end of the line, and past one that ends in a backslash. The
+   * newline that ends it stays, to end the command.
+   */
   private fun text(): String {
     spaces()
+    var ownLine = false
     if (peek() == '\\') {
       at++
+      // Spaces after the backslash are part of the text, unless it is on a line of its own.
+      val from = at
       spaces()
-      if (peek() == '\n') at++
+      if (peek() == '\n') {
+        at++
+        ownLine = true
+      } else at = from
     }
     val text = StringBuilder()
     while (true) {
       val c = peek() ?: break
-      at++
       if (c == '\n') break
+      at++
       if (c != '\\') text.append(c)
       else {
         val escaped = peek() ?: break
@@ -863,7 +889,7 @@ private class SedParser(
         text.append(if (escaped == 't') '\t' else if (escaped == 'n') '\n' else escaped)
       }
     }
-    if (text.isEmpty()) fail("the text to add")
+    if (text.isEmpty() && (!ownLine || peek() == null)) fail("the text to add")
     return text.toString()
   }
 
@@ -899,9 +925,22 @@ private class SedParser(
     while (peek() == ' ' || peek() == '\t') at++
   }
 
-  /** The text up to [delimiter]; one after a backslash is part of it, and [keep]s the backslash. */
-  private fun delimited(delimiter: Char, keep: Boolean = false): String = buildString {
+  /**
+   * The text up to [delimiter]; one after a backslash is part of it, and [keep]s the backslash.
+   * With [brackets], as in a pattern, one in a bracket is part of it too.
+   */
+  private fun delimited(
+    delimiter: Char,
+    keep: Boolean = false,
+    brackets: Boolean = false,
+  ): String = buildString {
     while (true) {
+      val bracket = if (brackets) BRACKET.matchAt(script, at)?.value else null
+      if (bracket != null) {
+        at += bracket.length
+        append(bracket.replace("\\$delimiter", "$delimiter"))
+        continue
+      }
       val c = script.getOrNull(at++) ?: fail("a closing $delimiter")
       if (c == delimiter) break
       if (c == '\\' && at < script.length) {
@@ -919,6 +958,7 @@ private class SedParser(
 
   private companion object {
     val NAME = Regex("[A-Z][A-Za-z]{3,}")
+    val BRACKET = Regex("""\[\^?]?(?:\[([:.=]).*?\1]|[^]\n])*]""")
     val CONTROLS =
       mapOf(
         'n' to '\n',

@@ -81,6 +81,19 @@ val EditToolsTest by testSuite {
       assertEquals(listOf("Bye", "World, hello"), texts(io.output))
     }
 
+    for (command in listOf("a", "i", "c")) {
+      test("a command follows the line of $command") {
+        val done = tool("rcsed", "-n", "-e", "3$command added", "-e", "4p", input = CARD)
+        assertEquals(0, done.status, done.error)
+        assertEquals(2, done.text.lines().size)
+        assertContains(done.text, "added\n")
+      }
+    }
+
+    test("a file that r cannot read adds nothing") {
+      assertContentEquals(CARD, tool("rcsed", "r nowhere", input = CARD).bytes)
+    }
+
     test("a container's end before its beginning is a mistake") {
       // The box's line takes the place of the last end, and the first of them its.
       val moved = tool("rcsed", "6{s/.*/ContainerEnd/};10s/.*/BoxLayout/", input = CARD)
@@ -154,6 +167,11 @@ val EditToolsTest by testSuite {
       assertEquals(2, run("rcawk", listOf("-i", program, "card.rc"), io))
       assertContains(io.errors.value, "ContainerEnd too many")
       assertContentEquals(CARD, io.files.getValue("card.rc"))
+    }
+
+    test("match says where each group is") {
+      val program = "BEGIN { match(\"k=v\", /(.)=(.)/, m); print m[2], m[2, \"start\"] }"
+      assertEquals("v 3", tool("rcawk", program).text)
     }
 
     test("a separator that matches nothing separates nothing") {

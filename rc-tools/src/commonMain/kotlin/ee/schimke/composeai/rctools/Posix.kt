@@ -1,5 +1,25 @@
 package ee.schimke.composeai.rctools
 
+/**
+ * The character that a number after a backslash at [at] in [source] stands for, and where it ends:
+ * `\x41`, and in sed `\d065` and `\o101`, or in awk `\101`.
+ */
+internal fun numbered(source: String, at: Int, awk: Boolean = false): Pair<Char, Int>? {
+  val kind = source.getOrNull(at) ?: return null
+  val (radix, most) =
+    when {
+      kind == 'x' -> 16 to 2
+      kind == 'd' && !awk -> 10 to 3
+      kind == 'o' && !awk -> 8 to 3
+      kind in '0'..'7' && awk -> 8 to 3
+      else -> return null
+    }
+  val from = if (kind.isDigit()) at else at + 1
+  val digits = source.drop(from).take(most).takeWhile { it.digitToIntOrNull(radix) != null }
+  val code = digits.toIntOrNull(radix) ?: return null
+  return code.toChar() to from + digits.length
+}
+
 /** The patterns sed and awk take, which differ in what a backslash is for. */
 internal enum class Syntax {
   /** POSIX basic, with GNU's `\+`, `\?` and `\|`: what sed takes. */
@@ -52,6 +72,7 @@ private class PosixPattern(
     while (at < source.length) {
       val c = source[at++]
       when {
+        c == '\\' && number(at) != null -> literal(numberHere())
         c == '\\' -> escape(source.getOrNull(at++) ?: fail("bad pattern $source: it ends in \\"))
         c == '[' -> bracket()
         c == '.' -> atom(if (lines) "[^\\n]" else "[\\s\\S]")
@@ -69,6 +90,14 @@ private class PosixPattern(
     }
     if (groups.isNotEmpty()) fail("bad pattern $source: a group is not closed")
     return out.toString()
+  }
+
+  private fun number(at: Int) = numbered(source, at, awk = syntax == Syntax.AWK)
+
+  private fun numberHere(): Char {
+    val (c, end) = number(at)!!
+    at = end
+    return c
   }
 
   private fun escape(c: Char) {
@@ -184,6 +213,7 @@ private class PosixPattern(
             text.append(CLASSES[name] ?: fail("bad pattern $source: no class is called $name"))
           } else name.forEach { text.append(member(it)) }
         }
+        c == '\\' && number(at) != null -> text.append(member(numberHere()))
         c == '\\' && at < source.length -> {
           val next = source[at]
           val control = "ntrfv".indexOf(next)
@@ -229,6 +259,9 @@ private class PosixPattern(
       )
   }
 }
+
+/** Where a group's text is: common Kotlin knows only what it is. */
+internal expect val MatchGroup.start: Int
 
 /** Every match in [text], leaving out an empty one right after another, as sed and awk do. */
 internal fun Regex.matchesIn(text: String): Sequence<MatchResult> = sequence {

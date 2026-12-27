@@ -4,7 +4,9 @@ package ee.schimke.composeai.rctools
 internal sealed interface Expr {
   class Constant(val value: AwkValue) : Expr
 
-  class Pattern(val regex: Regex) : Expr
+  class Pattern(val source: String) : Expr {
+    val regex = posixRegex(source, Syntax.AWK)
+  }
 
   /** What can be set. */
   sealed interface Target : Expr
@@ -62,6 +64,12 @@ internal sealed interface Statement {
     Statement
 
   class ForIn(val into: Expr.Target, val array: Expr, val body: Statement) : Statement
+
+  /** Runs from the first case that matches [value], or the default, on to a break. */
+  class Switch(val value: Expr, val cases: List<Case>) : Statement
+
+  /** [match] is a constant or a pattern, and null for the default. */
+  class Case(val match: Expr?, val body: Block)
 
   class Delete(val array: Expr, val keys: List<Expr>?) : Statement
 
@@ -273,16 +281,21 @@ internal class AwkParser(private val source: String) {
 
   private fun block(): Statement.Block {
     expect("{")
-    val statements = ArrayList<Statement>()
     separators()
-    while (!sees("}")) {
+    val statements = statements { sees("}") }
+    at++
+    return Statement.Block(statements)
+  }
+
+  private inline fun statements(ended: () -> Boolean): List<Statement> {
+    val statements = ArrayList<Statement>()
+    while (!ended()) {
       statements += statement()
       if (!sees("}") && token.kind != Kind.NEWLINE && !sees(";") && !endedBlock())
         unexpected("; or }")
       separators()
     }
-    at++
-    return Statement.Block(statements)
+    return statements
   }
 
   private fun endedBlock(): Boolean =
@@ -307,9 +320,37 @@ internal class AwkParser(private val source: String) {
         Statement.DoWhile(body, parenthesized())
       }
       takeName("for") -> loop()
+      takeName("switch") -> switch()
       else -> simple()
     }
   }
+
+  private fun switch(): Statement {
+    val value = parenthesized()
+    newlines()
+    expect("{")
+    separators()
+    val cases = ArrayList<Statement.Case>()
+    while (!take("}")) {
+      val match =
+        when {
+          takeName("case") -> unary()
+          takeName("default") -> null
+          else -> unexpected("case, default or }")
+        }
+      if (match == null && cases.any { it.match == null })
+        fail("program: a switch has two defaults")
+      expect(":")
+      separators()
+      cases += Statement.Case(match, Statement.Block(statements(::endsCase)))
+    }
+    return Statement.Switch(value, cases)
+  }
+
+  private fun endsCase(): Boolean =
+    sees("}") ||
+      (token.kind == Kind.NAME &&
+        (token.text == "case" || (token.text == "default" && tokens[at + 1].text == ":")))
 
   private fun parenthesized(): Expr {
     expect("(")
@@ -529,7 +570,7 @@ internal class AwkParser(private val source: String) {
     when (start.kind) {
       Kind.NUMBER -> return Expr.Constant(Number(start.value))
       Kind.TEXT -> return Expr.Constant(Text(start.text))
-      Kind.PATTERN -> return Expr.Pattern(posixRegex(start.text, Syntax.AWK))
+      Kind.PATTERN -> return Expr.Pattern(start.text)
       Kind.CALL,
       Kind.NAME -> {
         if (start.text == "getline") {
@@ -622,6 +663,8 @@ internal class AwkParser(private val source: String) {
         "exit",
         "return",
         "delete",
+        "switch",
+        "case",
         "getline",
         "print",
         "printf",

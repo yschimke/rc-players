@@ -463,6 +463,21 @@ internal class Awk(
           if (end == End.BREAK) break
           if (end != null && end != End.CONTINUE) return end
         }
+      is Statement.Switch -> {
+        val value = evaluate(statement.value)
+        val from =
+          statement.cases
+            .indexOfFirst { it.match != null && matches(value, it.match) }
+            .takeIf {
+              it >= 0
+            } ?: statement.cases.indexOfFirst { it.match == null }
+        if (from < 0) return null
+        for (case in statement.cases.drop(from)) {
+          val end = execute(case.body)
+          if (end == End.BREAK) break
+          if (end != null) return end
+        }
+      }
       is Statement.Delete -> {
         if (isFields(statement.array)) fail("a field cannot be deleted: drop deletes the operation")
         val array = array(statement.array)
@@ -492,7 +507,7 @@ internal class Awk(
   private fun evaluate(e: Expr): AwkValue =
     when (e) {
       is Expr.Constant -> e.value
-      is Expr.Pattern -> truth(e.regex.containsMatchIn(record()))
+      is Expr.Pattern -> truth(pattern(e).containsMatchIn(record()))
       is Expr.Local -> locals[e.at].let { if (it.array != null) isArray(e.name) else it.value }
       is Expr.Variable -> read(e.name)
       is Expr.Column -> column(evaluate(e.number).number.toInt())
@@ -536,6 +551,13 @@ internal class Awk(
       is Expr.Call -> call(e)
       is Expr.Getline -> getline(e)
     }
+
+  /** Whether a switch on [value] takes the case [match]. */
+  private fun matches(value: AwkValue, match: Expr): Boolean {
+    if (match is Expr.Pattern) return pattern(match).containsMatchIn(text(value))
+    val constant = evaluate(match)
+    return isNumber(value) == isNumber(constant) && compare(value, constant) == 0
+  }
 
   private fun isArray(name: String): Nothing = fail("$name is an array, not a value")
 
@@ -808,7 +830,8 @@ internal class Awk(
     if (isNumber(left) && isNumber(right)) {
       // Unlike compareTo, which has -0.0 below 0.0.
       if (left.number < right.number) -1 else if (left.number > right.number) 1 else 0
-    } else text(left).compareTo(text(right))
+    } else if (ignoresCase) text(left).lowercase().compareTo(text(right).lowercase())
+    else text(left).compareTo(text(right))
 
   private fun isNumber(value: AwkValue): Boolean =
     value is Number || value == Unset || (value is Text && value.numeric)
@@ -816,7 +839,17 @@ internal class Awk(
   private fun truth(value: Boolean): AwkValue = Number(if (value) 1.0 else 0.0)
 
   private fun pattern(e: Expr): Regex =
-    if (e is Expr.Pattern) e.regex else posixRegex(text(evaluate(e)), Syntax.AWK)
+    when {
+      e !is Expr.Pattern -> regex(text(evaluate(e)))
+      ignoresCase -> regex(e.source)
+      else -> e.regex
+    }
+
+  private fun regex(source: String) = posixRegex(source, Syntax.AWK, ignoresCase)
+
+  /** As gawk's: patterns, comparisons and index() then take a letter for its capital. */
+  private val ignoresCase: Boolean
+    get() = globals["IGNORECASE"]?.value?.truth == true
 
   private fun split(text: String, separator: String): List<String> =
     when {
@@ -824,7 +857,7 @@ internal class Awk(
       separator == " " -> text.trim().split(BLANKS).filter { it.isNotEmpty() }
       separator.isEmpty() -> text.map { it.toString() }
       separator.length == 1 && separator != "\\" -> text.split(separator)
-      else -> posixRegex(separator, Syntax.AWK).let { by -> pieces(text, by) }
+      else -> regex(separator).let { by -> pieces(text, by) }
     }
 
   private fun pieces(text: String, by: Regex): List<String> {
@@ -983,7 +1016,7 @@ internal class Awk(
         val end = to.coerceIn(start, text.length + 1.0)
         Text(text.substring(start.toInt() - 1, end.toInt() - 1))
       }
-      "index" -> Number(words(0).indexOf(words(1)) + 1.0)
+      "index" -> Number(words(0).indexOf(words(1), ignoreCase = ignoresCase) + 1.0)
       "toupper" -> Text(words(0).uppercase())
       "tolower" -> Text(words(0).lowercase())
       "sprintf" -> Text(format(words(0), given.drop(1).map(::evaluate), ::text))
@@ -991,7 +1024,7 @@ internal class Awk(
         val text = words(0)
         val by = given.getOrNull(2)
         val parts =
-          if (by is Expr.Pattern) pieces(text, by.regex)
+          if (by is Expr.Pattern) pieces(text, pattern(by))
           else split(text, if (by == null) variable("FS") else words(2))
         val array = array(given.getOrNull(1) ?: fail("split needs an array"))
         array.clear()
@@ -1029,7 +1062,12 @@ internal class Awk(
           val array = array(into)
           array.clear()
           match?.groups?.forEachIndexed { i, group ->
-            if (group != null) array[i.toString()] = Text(group.value, typed = true)
+            if (group == null) return@forEachIndexed
+            array[i.toString()] = Text(group.value, typed = true)
+            val from = group.start
+            array[i.toString() + variable("SUBSEP") + "start"] = Number(from + 1.0)
+            array[i.toString() + variable("SUBSEP") + "length"] =
+              Number(group.value.length.toDouble())
           }
         }
         Number(start)
