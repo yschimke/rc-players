@@ -90,6 +90,19 @@ val EditToolsTest by testSuite {
       }
     }
 
+    test("each file starts with nothing held") {
+      val io = FakeIo("a" to CARD, "b" to CARD)
+      assertEquals(0, run("rcsed", listOf("-i", "-t", "h;s/.*/Held/;x;\$!d;x", "a", "b"), io))
+      assertContentEquals(io.files.getValue("a"), io.files.getValue("b"))
+    }
+
+    test("q leaves the files after it alone") {
+      val io = FakeIo("a" to CARD, "b" to CARD)
+      assertEquals(5, run("rcsed", listOf("-i", "s/Hello/Hi/;/Hi/q5", "a", "b"), io))
+      assertEquals("Hi", texts(io.files.getValue("a")).first())
+      assertContentEquals(CARD, io.files.getValue("b"))
+    }
+
     test("a file that r cannot read adds nothing") {
       assertContentEquals(CARD, tool("rcsed", "r nowhere", input = CARD).bytes)
     }

@@ -48,7 +48,7 @@ rccat -qa card.rc | sed 's/fontSize=14/fontSize=20/' | rccat -r > large.rc
 **`rcsed` and `rcawk` do that in one step,** and know what a document is besides: an operation that
 goes takes its container with it, and what they write is a document or an error. `rcsed` is GNU sed
 over the lines of `rccat -qa`, all of it but `e`. `rcawk` is POSIX awk with much of gawk's, and an
-operation's fields are variables. [`compare/run.sh`](compare/run.sh) runs 288 scripts with both and
+operation's fields are variables. [`compare/run.sh`](compare/run.sh) runs 301 scripts with both and
 with GNU sed and gawk, on two documents, and wants the same output. Where awks differ, `rcawk`
 takes `010` as ten, as POSIX and mawk do, and not as gawk's eight.
 

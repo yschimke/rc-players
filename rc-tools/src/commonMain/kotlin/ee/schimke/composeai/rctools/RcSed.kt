@@ -65,7 +65,10 @@ internal val RCSED =
         val listing = listing(path)
         sed.start(listOf(path to listing))
         last = sed.run()
-        if (quiet) continue
+        if (quiet) {
+          if (sed.quit) break
+          continue
+        }
         val suffix = options['i'].orEmpty()
         if (inPlace && suffix.isNotEmpty()) {
           val name = path.substringAfterLast('/')
@@ -74,6 +77,7 @@ internal val RCSED =
           writeFile(directory + kept, input(path))
         }
         writeEdited(options, path, sed.document(listing))
+        if (sed.quit) break
       }
       status = last
     } else {
@@ -108,7 +112,10 @@ private class Sed(
   private var hold = ""
   private var line = SedLine(0, "-", "", null) { it }
   private var substituted = false
-  private var quit = false
+  /** Whether the script has ended everything, the files after this one too. */
+  var quit = false
+    private set
+
   private val queue = ArrayList<() -> Unit>()
   private val written = HashSet<String>()
   private val reading = HashMap<String, ArrayDeque<String>>()
@@ -119,6 +126,7 @@ private class Sed(
     next = 0
     quit = false
     pattern = ""
+    hold = ""
     var before = 0
     lines = files.flatMap { (path, listing) ->
       val from = before
@@ -184,6 +192,8 @@ private class Sed(
         continue
       }
       line = taken
+      // What t asks about is since a line was read, by n and N too, but not by D's going again.
+      substituted = false
       return true
     }
     return false
@@ -238,7 +248,6 @@ private class Sed(
   }
 
   private fun cycle(): End {
-    substituted = false
     var at = 0
     while (at < commands.size) {
       val command = commands[at]
@@ -573,8 +582,7 @@ private class SedCommand(
       when (to) {
         is Address.Line -> to.number
         is Address.After -> line.number + to.count
-        is Address.Multiple ->
-          if (to.of <= 0) line.number else (line.number + to.of - 1) / to.of * to.of
+        is Address.Multiple -> if (to.of <= 0) line.number else (line.number / to.of + 1) * to.of
         else -> Int.MAX_VALUE
       }
     active = ends > line.number

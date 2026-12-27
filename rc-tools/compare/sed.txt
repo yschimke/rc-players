@@ -131,3 +131,16 @@ a\⏎text⏎$p
 /a/c\⏎x\⏎y
 s/a/\n/;l
 $a end⏎1i start
+4,~4p
+5,~4p
+8,~0p
+s/^Header/Header/;n;t hit⏎b⏎:hit⏎p
+s/^Header/Header/;N;t hit⏎b⏎:hit⏎p
+t hit⏎N;s/a/a/;D⏎:hit⏎p
+1{N;N};t hit⏎s/a/a/;D⏎:hit⏎p
+s/a/a/;t one⏎b⏎:one⏎t two⏎p⏎b⏎:two⏎s/^/!/p
+s/a/A/;T⏎s/A/a/;T⏎p
+/Text/,/Text/p
+2,/Text/{=;p}
+$!N;/Text.*\n/{P;D};$!{P;D};p
+y/T/t/;/text/{G;h};${x;p}
