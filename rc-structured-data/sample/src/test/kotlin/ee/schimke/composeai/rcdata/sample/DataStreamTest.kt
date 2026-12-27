@@ -52,8 +52,10 @@ import ee.schimke.composeai.rcdata.rcDataPath
 import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
+import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
+import ee.schimke.composeai.rcplayer.editstream.RcStreamValue
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
@@ -241,6 +243,38 @@ val DataStreamTest by testSuite {
           assertEquals(RcStreamMessage.End(RcStreamMessage.END_DONE), late.last())
         }
       }
+    }
+  }
+
+  test("a finished document is flattened for a long-polling player with the extension") {
+    votes { creator ->
+      runBlocking {
+        creator.feeds.change(VOTES, set("b", 9))
+        creator.host.finish()
+        val polled = creator.host.next(held = 0, extensions = reads)
+        assertTrue(polled.document().none { it is RcExtensionOperation })
+        assertEquals(RcStreamMessage.End(RcStreamMessage.END_DONE), polled.last())
+      }
+    }
+  }
+
+  test("a host action that is not about the data is left to the app") {
+    val events = ArrayList<RcDataEvent>()
+    val feeds = RcDataFeeds(listOf(RcDataFeed(VOTES, RcJson, RcJson.parse("{}"))), events::add)
+    val action = RcStreamEvent.HostNamedAction("navigate", RcStreamValue.TextValue(VOTES))
+    assertEquals(false, feeds.onEvent(action))
+    assertTrue(events.isEmpty())
+  }
+
+  for ((value, written) in listOf(1 to "true", 0 to "false")) {
+    test("a flattened document's write of $written to a missing field is a boolean") {
+      val events = ArrayList<RcDataEvent>()
+      val feeds = RcDataFeeds(listOf(RcDataFeed(VOTES, RcJson, RcJson.parse("{}"))), events::add)
+      val action =
+        RcStreamEvent.HostNamedAction("setb $VOTES.done", RcStreamValue.IntegerValue(value))
+      assertTrue(feeds.onEvent(action))
+      val write = events.single() as RcDataEvent.Write
+      assertEquals("""{"done":$written}""", write.data.encode().decodeToString())
     }
   }
 

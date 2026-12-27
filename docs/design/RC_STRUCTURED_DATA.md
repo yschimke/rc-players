@@ -98,10 +98,11 @@ that applies one itself asks its own source (`RcDataFeed.since`), or waits for t
 The document's own version and the data's revision are independent.
 
 **What a player's document did** reaches `onEvent` from either form. In a flattened document a
-`DataHostAction` is a named host action whose value is the place, `talks.rows[id=c]`, and a `DataWrite`
-is the action `set talks.rows[id=c].n` with the value. An action whose own name starts with `set ` or
-`do ` has a `do ` put in front. The feeds read both back. A player with the extension shows its own write at once; one with the flattened document shows it when the creator has
-made the change. A path from a player is a request, not a permission: check it.
+`DataHostAction` is the named host action `do ` and its name, whose value is the place,
+`talks.rows[id=c]`, and a `DataWrite` is the action `set talks.rows[id=c].n` with the value, or `setb …`
+with 1 or 0 for a boolean. The feeds read them back, and leave any other host action to the app. A
+player with the extension shows its own write at once; one with the flattened document shows it when
+the creator has made the change. A path from a player is a request, not a permission: check it.
 
 The document may be drawn a frame or more before the first data arrives, with the source's initial
 value or none.

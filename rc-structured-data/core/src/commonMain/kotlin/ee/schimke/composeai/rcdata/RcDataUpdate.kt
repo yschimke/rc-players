@@ -83,6 +83,7 @@ private fun RcDataNode.with(change: RcDataChange, format: RcDataFormat): RcDataN
       inList(change.path) { _, elements, at ->
         val by = (change.path.last() as? RcDataStep.Key)?.by
         if (at < 0 || by == null) return@inList null
+        if (elements[at].keyAt(by) == change.before) return@inList elements
         val moved = elements.removeAt(at)
         elements.also { it.add(it.place(by, change.before) ?: return@inList null, moved) }
       }

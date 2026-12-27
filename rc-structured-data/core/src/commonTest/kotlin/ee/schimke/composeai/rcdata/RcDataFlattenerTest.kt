@@ -74,9 +74,9 @@ val RcDataFlattenerTest by testSuite {
     assertEquals(listOf(0, 1), made.filterIsInstance<RcIntegerConstant>().map { it.value })
     assertEquals(
       listOf(
-        "open" to "order.items[id=a]",
+        "do open" to "order.items[id=a]",
         "set order.items[id=a].n" to null,
-        "open" to "order.items[id=b]",
+        "do open" to "order.items[id=b]",
         "set order.items[id=b].n" to null,
       ),
       made.actions(),
@@ -118,16 +118,21 @@ val RcDataFlattenerTest by testSuite {
   val sources = listOf("order", "order.old")
   for ((action, message) in
     listOf(
-      ("open" to RcDataScalar.Text("order.items[id=a]")) to
+      ("do open" to RcDataScalar.Text("order.items[id=a]")) to
         RcDataMessage.Action("open", "order", rcDataPath(".items[id=a]")),
-      ("open" to RcDataScalar.Text("order")) to RcDataMessage.Action("open", "order", emptyList()),
+      ("do open" to RcDataScalar.Text("order")) to
+        RcDataMessage.Action("open", "order", emptyList()),
       ("set order.old.n" to RcDataScalar.Integer(3)) to
         RcDataMessage.Write("order", rcDataPath(".old.n"), RcDataScalar.Integer(3)),
       ("set [\"order.old\"].n" to RcDataScalar.Integer(3)) to
         RcDataMessage.Write("order.old", rcDataPath(".n"), RcDataScalar.Integer(3)),
-      ("open" to RcDataScalar.Text("orders.n")) to null,
-      ("open" to RcDataScalar.Text("order.items[")) to null,
-      ("open" to RcDataScalar.Integer(1)) to null,
+      ("setb order.done" to RcDataScalar.Integer(1)) to
+        RcDataMessage.Write("order", rcDataPath(".done"), RcDataScalar.Boolean(true)),
+      ("setb order.done" to RcDataScalar.Text("1")) to null,
+      ("open" to RcDataScalar.Text("order")) to null,
+      ("do open" to RcDataScalar.Text("orders.n")) to null,
+      ("do open" to RcDataScalar.Text("order.items[")) to null,
+      ("do open" to RcDataScalar.Integer(1)) to null,
     )) {
     test("the action $action is read as $message") {
       assertEquals(message, rcDataMessage(action.first, action.second, sources))

@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
@@ -168,7 +169,8 @@ internal constructor(
         val flat = flattener.flatten(document, moved)
         document = flat.document
         stable = stable && flat.moved.all { (from, to) -> from == to }
-        moved = moved?.let { earlier -> { id -> flat.moved[id] ?: earlier(id) } }
+        // The next one is given this one's documents, whose ids are no longer the content's.
+        moved = moved?.let { { id -> flat.moved[id] ?: id } }
       }
       last = version
       // The ids are kept by what they are of, and a remap worked out from two versions could take
@@ -377,12 +379,18 @@ internal constructor(
             return@launch
           }
           val said = HashMap<String, Channel<ByteArray>>()
+          val talks = HashMap<String, Job>()
           upstream.collect { message ->
             when (message) {
               is RcStreamMessage.Event -> dispatch(on, message.event)
               is RcStreamMessage.Display -> deliver { move(Shown(message, flattened)) }
               is RcStreamMessage.Extensions -> {
                 flattened = withContext(thread) { flattenedNow(message.versions) }
+                // What it no longer reads has nothing more to say, or to be told.
+                for (id in flattened) {
+                  talks.remove(id)?.cancelAndJoin()
+                  said.remove(id)
+                }
                 deliver { move(on.shown.copy(flattened = flattened)) }
               }
               is RcStreamMessage.FromExtension -> {
@@ -391,7 +399,7 @@ internal constructor(
                   val player =
                     said.getOrPut(message.id) {
                       Channel<ByteArray>(Channel.BUFFERED).also { player ->
-                        launch {
+                        talks[message.id] = launch {
                           talk(extension, player.receiveAsFlow())
                           // It listens no longer: nothing waits for it to.
                           player.cancel()
@@ -408,6 +416,7 @@ internal constructor(
               else -> deliver { sender.onUpstream(message) }
             }
           }
+          said.values.forEach { it.close() }
         }
         if (deliver { sender.start() }) {
           started.complete(Unit)
@@ -436,7 +445,8 @@ internal constructor(
    * polls. Its display's composition outlives each poll by [lingerMillis], for its next poll.
    *
    * [extensions] is the version the player reads of each extension. What an extension's halves say
-   * to each other is not in the answers: such a player's updates have to reach it another way.
+   * to each other is not in the answers: such a player's updates have to reach it another way. A
+   * finished document it gets flattened, as from [connect].
    */
   public suspend fun next(
     held: Long,
@@ -452,7 +462,7 @@ internal constructor(
     lateinit var sender: RcStreamSender
     val first =
       withContext(thread) {
-        on = variantFor(Shown(display, flattenedFor(extensions)), current = null)
+        on = variantFor(Shown(display, flattenedNow(extensions)), current = null)
         on.lingering?.cancel()
         sender = on.source.connect()
         on.wakes[sender] = wake

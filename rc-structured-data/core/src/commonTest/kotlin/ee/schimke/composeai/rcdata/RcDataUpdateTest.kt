@@ -102,6 +102,13 @@ val RcDataUpdateTest by testSuite {
         )
       }
 
+      test("a row moved before itself stays where it is") {
+        assertEquals(
+          listOf("a" to 1, "b" to 2, "c" to 3),
+          case.read(changed(case, RcDataChange.Move(case.at("b"), "b"))),
+        )
+      }
+
       test("a row is removed, and the last one too") {
         assertEquals(
           listOf("a" to 1, "c" to 3),

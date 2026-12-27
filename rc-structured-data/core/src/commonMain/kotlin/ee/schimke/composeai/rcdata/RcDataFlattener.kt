@@ -23,12 +23,11 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
  * Writes the data a document reads into it, as a plain document any player plays: its loops are
  * written out and each value is a constant.
  *
- * An action on the data is a named host action with the part's place as its value: a path
- * ([asText]) whose first name is the source, without the dot ahead of it. One that wrote to the
- * data is the action `set ` and the place, with the value: the document itself does not change
- * until it is flattened again. A name that starts as one of these does, with `set ` or `do `, has a
- * `do ` in front, so none is taken for a write. [RcDataMessage] is what either says
- * ([rcDataMessage]).
+ * An action on the data is a named host action, `do ` and its name, with the part's place as its
+ * value: a path ([asText]) whose first name is the source, without the dot ahead of it. One that
+ * wrote to the data is the action `set ` and the place, with the value, or `setb ` and the place
+ * for a boolean, whose value is 1 or 0. The document itself does not change until it is flattened
+ * again. [RcDataMessage] is what either says ([rcDataMessage]).
  *
  * One flattener makes the versions of one document: a row keeps its ids by its key from one to the
  * next, so a player keeps what it holds. [data] is a source's value at the time. [extensions] are
@@ -87,7 +86,7 @@ public class RcDataFlattener(
         }
         is RcDataHostAction -> {
           val place = RcHostNamedActionValue.TextValue(text(part(operation.refId).place))
-          body += same(RcHostNamedAction(text(actionName(operation.name)), place))
+          body += same(RcHostNamedAction(text(DO + operation.name), place))
         }
         is RcDataWrite -> {
           val value =
@@ -96,7 +95,8 @@ public class RcDataFlattener(
               RcDataType.Float -> RcHostNamedActionValue.FloatValue(operation.valueId)
               else -> RcHostNamedActionValue.IntegerValue(operation.valueId)
             }
-          body += same(RcHostNamedAction(text(SET + part(operation.refId).place), value))
+          val set = if (operation.type == RcDataType.Boolean) SET_BOOLEAN else SET
+          body += same(RcHostNamedAction(text(set + part(operation.refId).place), value))
         }
         is RcDataForEach ->
           throw IllegalArgumentException("A loop over data in a macro cannot be written out")
@@ -173,18 +173,15 @@ public class RcDataFlattener(
 }
 
 private const val SET = "set "
+private const val SET_BOOLEAN = "setb "
 private const val DO = "do "
-
-/** [name] as a flattened document has it: with [DO] ahead if it could be taken for another. */
-private fun actionName(name: String): String =
-  if (name.startsWith(SET) || name.startsWith(DO)) DO + name else name
 
 private val RcDataPart.place: String
   get() = textOf(listOf(RcDataStep.Field(source)) + path).removePrefix(".")
 
 /**
  * What the named host action [name] of a flattened document says, with its [value]: null for one
- * that is not about [sources], whose names these are.
+ * that is not one of [RcDataFlattener]'s, or not about [sources], whose names these are.
  */
 @ExperimentalRcStructuredData
 public fun rcDataMessage(
@@ -192,9 +189,9 @@ public fun rcDataMessage(
   value: RcDataScalar,
   sources: Collection<String>,
 ): RcDataMessage? {
-  val write = name.startsWith(SET)
-  val place =
-    if (write) name.substring(SET.length) else (value as? RcDataScalar.Text)?.value ?: return null
+  val kind = listOf(SET, SET_BOOLEAN, DO).firstOrNull { name.startsWith(it) } ?: return null
+  val rest = name.substring(kind.length)
+  val place = if (kind == DO) (value as? RcDataScalar.Text)?.value ?: return null else rest
   val steps =
     try {
       rcDataPath(if (place.startsWith('[')) place else ".$place")
@@ -204,8 +201,14 @@ public fun rcDataMessage(
   val source = (steps.firstOrNull() as? RcDataStep.Field)?.name?.takeIf { it in sources }
   if (source == null) return null
   val path = steps.drop(1)
-  return if (write) RcDataMessage.Write(source, path, value)
-  else RcDataMessage.Action(name.removePrefix(DO), source, path)
+  return when (kind) {
+    DO -> RcDataMessage.Action(rest, source, path)
+    SET -> RcDataMessage.Write(source, path, value)
+    else -> {
+      val set = (value as? RcDataScalar.Integer)?.value ?: return null
+      RcDataMessage.Write(source, path, RcDataScalar.Boolean(set != 0))
+    }
+  }
 }
 
 private fun constant(id: Int, type: RcDataType, value: RcDataScalar?): RcOperation =

@@ -15,7 +15,6 @@ import ee.schimke.composeai.rcdata.RcDataNode
 import ee.schimke.composeai.rcdata.RcDataRevision
 import ee.schimke.composeai.rcdata.RcDataScalar
 import ee.schimke.composeai.rcdata.RcDataSource
-import ee.schimke.composeai.rcdata.RcDataType
 import ee.schimke.composeai.rcdata.RcDataUpdate
 import ee.schimke.composeai.rcdata.RcJson
 import ee.schimke.composeai.rcdata.RcProtobuf
@@ -23,7 +22,6 @@ import ee.schimke.composeai.rcdata.RcStructuredData
 import ee.schimke.composeai.rcdata.RcXml
 import ee.schimke.composeai.rcdata.get
 import ee.schimke.composeai.rcdata.rcDataMessage
-import ee.schimke.composeai.rcdata.read
 import ee.schimke.composeai.rcdata.set
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamValue
@@ -174,19 +172,10 @@ public class RcDataFeeds(
       }
       is RcDataMessage.Write -> {
         val data = feeds.value[message.source]?.value ?: return
-        val value = data.likeWhatIsAt(message)
-        val next = data.set(message.path, value) ?: return
-        onEvent(RcDataEvent.Write(message.source, message.path, value, next))
+        val next = data.set(message.path, message.value) ?: return
+        onEvent(RcDataEvent.Write(message.source, message.path, message.value, next))
       }
     }
-  }
-
-  /** A plain document has no booleans, only 1 and 0. */
-  private fun RcDataNode.likeWhatIsAt(write: RcDataMessage.Write): RcDataScalar {
-    val value = write.value
-    if (value !is RcDataScalar.Integer || read(write.path, RcDataType.Integer) != null) return value
-    return if (read(write.path, RcDataType.Boolean) == null) value
-    else RcDataScalar.Boolean(value.value != 0)
   }
 }
 
