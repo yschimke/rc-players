@@ -112,6 +112,15 @@ val StreamToolsTest by testSuite {
       assertContentEquals(CARD, reader.settled())
     }
 
+    test("a recording can be written over itself, and is left alone when there is no source") {
+      val io = FakeIo("s.rcrec" to SESSION)
+      assertEquals(2, run("rcsocat", listOf("missing.rc", "s.rcrec"), io))
+      assertContentEquals(SESSION, io.files["s.rcrec"])
+      assertEquals(0, run("rcsocat", listOf("s.rcrec,speed=100", "s.rcrec"), io))
+      val quick = RcStreamRecording.read(io.files.getValue("s.rcrec"))
+      assertEquals(listOf(0L, 1000L, 2000L), quick.tracks.single().versions().map { it.micros })
+    }
+
     test("the last version is shown as long as it was") {
       val chunks = ArrayList<ByteArray>()
       val recorder = RcStreamRecorder(chunks::add)

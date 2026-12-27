@@ -247,6 +247,9 @@ internal class Relay(private val io: Io, private val verbose: Boolean, val live:
 internal fun Io.connect(from: Endpoint, to: Endpoint, verbose: Boolean, once: Boolean) {
   val io = this
   if (to.kind == "-" && terminal) fail("not writing a stream to a terminal: pipe it into rccat")
+  // Before the other side is opened, which may be the same file, and is emptied.
+  val whole =
+    if (from.kind != "FILE") null else readFile(from.where) ?: fail("${from.where}: cannot be read")
   try {
     runBlocking {
       val relay = Relay(io, verbose, live = from.kind != "FILE")
@@ -254,7 +257,7 @@ internal fun Io.connect(from: Endpoint, to: Endpoint, verbose: Boolean, once: Bo
       val sink = launch { io.serve(to, relay, once, sinkReady) }
       sinkReady.await()
       val source = launch {
-        io.follow(from, relay)
+        if (whole == null) io.follow(from, relay) else followFile(from, relay, whole)
         relay.end()
       }
       // A sink that listens goes on serving the last version; another is done when its source is.
@@ -270,16 +273,16 @@ internal fun Io.connect(from: Endpoint, to: Endpoint, verbose: Boolean, once: Bo
   }
 }
 
+private suspend fun followFile(from: Endpoint, relay: Relay, bytes: ByteArray) {
+  val whole = Channel<ByteArray>(1)
+  whole.send(bytes)
+  whole.close()
+  followBytes(from, relay, paced = isRecording(bytes), whole)
+}
+
 private suspend fun Io.follow(from: Endpoint, relay: Relay) {
   when (from.kind) {
     "-" -> followBytes(from, relay, paced = from["speed"] != null, standardInput())
-    "FILE" -> {
-      val bytes = readFile(from.where) ?: fail("${from.where}: cannot be read")
-      val whole = Channel<ByteArray>(1)
-      whole.send(bytes)
-      whole.close()
-      followBytes(from, relay, paced = isRecording(bytes), whole)
-    }
     "WATCH" -> {
       var last: ByteArray? = null
       if (readFile(from.where) == null) relay.tell("waiting for ${from.where}")
