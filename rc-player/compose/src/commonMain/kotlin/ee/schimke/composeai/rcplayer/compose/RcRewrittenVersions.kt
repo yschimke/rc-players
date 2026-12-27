@@ -1,6 +1,7 @@
 package ee.schimke.composeai.rcplayer.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import ee.schimke.composeai.rcplayer.editstream.RcDocumentIndexer
 import ee.schimke.composeai.rcplayer.editstream.RcIdRemap
@@ -21,7 +22,9 @@ internal fun rememberRcRewritten(
   val extensions = LocalRcPlayerExtensions.current
   if (extensions.extensions.isEmpty()) return null
   val rewritten = remember(extensions) { RcRewrittenVersions(extensions) }
-  return rewritten.show(document(), source)
+  val version = rewritten.show(document(), source)
+  SideEffect { rewritten.played() }
+  return version
 }
 
 private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
@@ -37,11 +40,20 @@ private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
   private var version: RcDocumentVersion? = null
 
   /** A document, and how the one before it continues in it; null when it starts afresh. */
-  private class Moved(val document: RcDocument, val map: ((Int) -> Int)?, val ids: Map<Int, Int>?)
+  private class Moved(
+    val document: RcDocument,
+    val map: ((Int) -> Int)?,
+    val ids: Map<Int, Int>?,
+    /** Whether it continues the one before with every id where it was. */
+    val stays: Boolean = ids?.all { (from, to) -> from == to } == true,
+  )
 
   /** One extension's rewriter, and what it was last asked about. */
   private class Step(private val id: String, private val rewriter: RcDocumentRewriter) {
     private var asked: RcDocument? = null
+    /** What it was last given, asked about it or not, and which of those it was last told of. */
+    private var given: RcDocument? = null
+    private var played: RcDocument? = null
 
     /** Whether it made another document of what it was last given. */
     var rewrote = false
@@ -57,25 +69,46 @@ private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
       return if (continues) output else Moved(output.document, null, null)
     }
 
+    /** Tells the rewriter that what it was last given is played. */
+    fun played() {
+      val document = given ?: return
+      if (document === played) return
+      played = document
+      rewriter.played(document)
+    }
+
     private fun rewrite(input: Moved): Moved? {
       val given = input.document
+      this.given = given
       if (given.operations.none { it is RcExtensionOperation && it.extensionId == id }) {
         asked = null
         return null
       }
-      // What another extension made is a new document each time, though it may say the same.
+      // What another extension made is a new document each time, though it may say the same. One
+      // whose ids moved is another, whatever it says.
       val before = asked?.takeIf { input.map != null }
-      val document = if (before != null && before.saysSameAs(given)) before else given
+      val document =
+        when {
+          before == null -> given
+          !input.stays ->
+            if (given === before) RcDocument(given.header, given.operations) else given
+          before.saysSameAs(given) -> before
+          else -> given
+        }
       asked = document
+      this.given = document
       val made = rewriter.rewrite(document, input.map.takeIf { before != null }) ?: return null
       return Moved(made.document, made.moved?.let { ids -> { id -> ids[id] ?: id } }, made.moved)
     }
   }
 
+  /** What [show] last returned is played. */
+  fun played(): Unit = steps.forEach { it.played() }
+
   fun show(document: RcDocument, source: RcPreparedDocument): RcDocumentVersion? {
     if (steps.isEmpty()) return null
-    val given = Moved(document, remapTo(source), null)
     val sameSource = this.source === source
+    val given = Moved(document, remapTo(source), null, stays = sameSource)
     this.source = source
     val next = steps.fold(given) { input, step -> step.apply(input) }
     if (steps.none { it.rewrote }) {
@@ -84,8 +117,7 @@ private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
     }
     val shown = version
     // The same document is the same version, unless it starts again or its ids change places.
-    val stayed = next.ids?.all { (from, to) -> from == to } == true
-    if (shown == null || !sameSource || !stayed || made?.saysSameAs(next.document) != true) {
+    if (shown == null || !sameSource || !next.stays || made?.saysSameAs(next.document) != true) {
       val index = indexer.index(next.document)
       version = shown?.next(index, next.ids?.let(::remapOf)) ?: RcDocumentVersion(index)
     }

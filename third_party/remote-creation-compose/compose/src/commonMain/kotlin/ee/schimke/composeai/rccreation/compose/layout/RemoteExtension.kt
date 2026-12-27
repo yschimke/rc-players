@@ -11,6 +11,8 @@ import ee.schimke.composeai.rccreation.common.RemoteActionData
 import ee.schimke.composeai.rccreation.compose.action.RemoteAction
 import ee.schimke.composeai.rccreation.compose.capture.ContainerStates
 import ee.schimke.composeai.rccreation.compose.capture.EndExtensionWriterOp
+import ee.schimke.composeai.rccreation.compose.capture.LocalRemoteComposeCreationState
+import ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCaptureState
 import ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCreationState
 import ee.schimke.composeai.rccreation.compose.capture.StartExtensionWriterOp
 import ee.schimke.composeai.rccreation.compose.capture.writer
@@ -239,6 +241,8 @@ public fun RemoteExtensionContainer(
     content: @Composable @RemoteComposable () -> Unit,
 ) {
     val states = remember { ContainerStates() }
+    val scopes =
+        (LocalRemoteComposeCreationState.current as RemoteComposeCaptureState).containerScopes
     RemoteComposeNode(
         factory = ::RemoteExtensionContainerNode,
         update = {
@@ -246,9 +250,9 @@ public fun RemoteExtensionContainer(
             set(states) { this.states = it }
         },
         content = {
-            states.start()
+            scopes.start(states)
             content()
-            states.end()
+            scopes.end()
         },
     )
 }
