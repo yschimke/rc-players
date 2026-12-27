@@ -261,6 +261,7 @@ val OrderCardTest by testSuite {
         version(order, note = null),
         version(order, note = "other"),
         version(order.copy(items = listOf(bread)), note = "other"),
+        version(order, note = "other"),
       )
     val document = RcLiveDocument(versions[0], wire)
     val sources = RcDataSources(mapOf("other" to order.json()))
@@ -284,9 +285,13 @@ val OrderCardTest by testSuite {
       runOnIdle { show(2) }
       waitForIdle()
       assertEquals(listOf("1", "Apples", "Bread"), texts())
-      runOnIdle { sources.update("order", order.json()) }
+      runOnIdle { show(3) }
       waitForIdle()
+      // The first value is back, and the write that a version replaced is not.
       assertEquals(listOf("2", "1", "Apples", "Bread"), texts())
+      runOnIdle { sources.update("order", order.copy(items = listOf(bread)).json()) }
+      waitForIdle()
+      assertEquals(listOf("1", "Apples", "Bread"), texts())
     }
   }
 

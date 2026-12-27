@@ -120,11 +120,15 @@ public class RcDataSources(
     held[source.name] = Held(data, writtenOver = source.initial.takeIf { fromInitial })
   }
 
-  /** Notes the sources [document] declares. */
+  /** Notes the sources [document] declares, and drops the writes made to values it changed. */
   internal fun declare(document: RcDocument) {
     val sources = document.operations.filterIsInstance<RcDataSource>().associateBy { it.name }
     for ((name, source) in sources) if (declared[name] != source) declared[name] = source
     for (name in declared.keys.toList()) if (name !in sources) declared.remove(name)
+    for ((name, value) in held.entries.toList()) {
+      val writtenOver = value.writtenOver ?: continue
+      if (!writtenOver.contentEquals(sources[name]?.initial)) held.remove(name)
+    }
   }
 
   internal fun format(source: RcDataSource): RcDataFormat? = formats.firstOrNull {
