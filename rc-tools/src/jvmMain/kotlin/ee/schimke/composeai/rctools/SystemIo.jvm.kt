@@ -53,6 +53,26 @@ internal actual object SystemIo : Io {
     }
   }
 
+  override fun start(command: String): Running {
+    val process =
+      ProcessBuilder("sh", "-c", command)
+        .redirectInput(ProcessBuilder.Redirect.INHERIT)
+        .redirectError(ProcessBuilder.Redirect.INHERIT)
+        .start()
+    return object : Running {
+      override fun read(): ByteArray? {
+        val buffer = ByteArray(1 shl 16)
+        val count = process.inputStream.read(buffer)
+        return if (count < 0) null else buffer.copyOf(count)
+      }
+
+      override fun stop(): Int {
+        process.inputStream.close()
+        return process.waitFor()
+      }
+    }
+  }
+
   override fun shell(command: String, input: ByteArray?): Pair<ByteArray, Int> {
     val process =
       ProcessBuilder("sh", "-c", command).redirectError(ProcessBuilder.Redirect.INHERIT).start()

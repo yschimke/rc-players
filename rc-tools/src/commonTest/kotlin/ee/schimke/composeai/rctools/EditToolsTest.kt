@@ -253,6 +253,23 @@ val EditToolsTest by testSuite {
       assertEquals(listOf("today Hello\ntoday World, hello\n"), io.shellInputs)
     }
 
+    for ((separator, records) in
+      listOf("\\n" to "né|ää", "[|\\n]+" to "né|ää", "" to "né\nää", "ä" to "né\n||\n")) {
+      test("getline reads a command's records as they come, with RS \"$separator\"") {
+        val io = FakeIo("card.rc" to CARD)
+        io.shells += "né\nää\n"
+        val program =
+          "BEGIN { RS = \"$separator\"; while ((\"c\" | getline r) > 0) all = all (n++ ? \"|\" : \"\") r; printf \"%s\", all }"
+        assertEquals(0, run("rcawk", listOf(program, "card.rc"), io), io.errors.value)
+        assertEquals(records, io.output.decodeToString())
+      }
+    }
+
+    test("substr drops the fractions, as gawk's") {
+      val program = "BEGIN { print substr(\"abcdef\", 1.9, 2.9), substr(\"abcdef\", 1.4, 1.6) }"
+      assertEquals("ab a", ok("rcawk", program, input = CARD).text)
+    }
+
     test("-v sets a variable first") {
       assertEquals("7", ok("rcawk", "-v", "n=3", "BEGIN { print n + 4 }", input = CARD).text)
     }

@@ -4,7 +4,6 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import kotlin.math.absoluteValue
 import kotlin.math.atan2
-import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
@@ -154,28 +153,69 @@ private enum class End {
 
 private class Jump(val end: End) : RuntimeException()
 
-/** Text a program reads by the record: a file's, or a command's. */
-private class Reading(private val text: String, val status: Int) {
+/** Text a program reads by the record, as it comes: a file's, or a command's. */
+private class Reading(private val from: Running) {
+  private var text = ""
   private var at = 0
+  private var ended = false
+
+  /** The start of a character whose other bytes have not come yet. */
+  private var part = ByteArray(0)
+
+  fun close(): Int = from.stop()
 
   fun next(separator: String): String? {
-    if (separator.isEmpty()) while (text.getOrNull(at) == '\n') at++
-    if (at >= text.length) return null
-    val match =
-      when {
-        separator.isEmpty() -> Regex("\n{2,}").find(text, at)?.range
-        separator.length == 1 -> text.indexOf(separator, at).let { if (it < 0) null else it..it }
-        // One that matches nothing at all separates nothing.
-        else ->
-          posixPattern(separator, Syntax.AWK)
-            .findAll(text, at)
-            .firstOrNull { it.start < it.end }
-            ?.let { it.start until it.end }
+    while (true) {
+      if (separator.isEmpty()) while (text.getOrNull(at) == '\n') at++
+      if (at >= text.length) {
+        if (ended) return null
+        more()
+        continue
       }
-    val record = text.substring(at, match?.first ?: text.length)
-    at = match?.let { it.last + 1 } ?: text.length
-    // Only where blank lines separate is a last newline no part of what it ends.
-    return if (match == null && separator.isEmpty()) record.removeSuffix("\n") else record
+      val match = separation(separator)
+      // What comes next may end this record, or be more of what separates it from the next one.
+      if (!ended && (match == null || separator.length != 1 && match.last + 1 == text.length)) {
+        more()
+        continue
+      }
+      val record = text.substring(at, match?.first ?: text.length)
+      at = match?.let { it.last + 1 } ?: text.length
+      // Only where blank lines separate is a last newline no part of what it ends.
+      return if (match == null && separator.isEmpty()) record.removeSuffix("\n") else record
+    }
+  }
+
+  private fun separation(separator: String): IntRange? =
+    when {
+      separator.isEmpty() -> Regex("\n{2,}").find(text, at)?.range
+      separator.length == 1 -> text.indexOf(separator, at).let { if (it < 0) null else it..it }
+      // One that matches nothing at all separates nothing.
+      else ->
+        posixPattern(separator, Syntax.AWK)
+          .findAll(text, at)
+          .firstOrNull { it.start < it.end }
+          ?.let { it.start until it.end }
+    }
+
+  private fun more() {
+    val read = from.read()
+    ended = read == null
+    val bytes = part + (read ?: ByteArray(0))
+    val whole = if (ended) bytes.size else bytes.size - unfinished(bytes)
+    text = text.substring(at) + bytes.decodeToString(0, whole)
+    at = 0
+    part = bytes.copyOfRange(whole, bytes.size)
+  }
+
+  /** How many of the last [bytes] begin a character that needs more than there are. */
+  private fun unfinished(bytes: ByteArray): Int {
+    for (count in 1..minOf(3, bytes.size)) {
+      val byte = bytes[bytes.size - count].toInt() and 0xff
+      if (byte and 0xc0 == 0x80) continue
+      val needs = if (byte >= 0xf0) 4 else if (byte >= 0xe0) 3 else if (byte >= 0xc0) 2 else 1
+      return if (needs > count) count else 0
+    }
+    return 0
   }
 }
 
@@ -945,8 +985,8 @@ internal class Awk(
   }
 
   private fun close(name: String): Int {
-    val read = reading.remove(name)
-    val written = writing.remove(name) ?: return read?.status ?: -1
+    val read = reading.remove(name)?.close()
+    val written = writing.remove(name) ?: return read ?: -1
     if (!written.command) {
       write(name, written)
       return 0
@@ -958,7 +998,7 @@ internal class Awk(
   }
 
   fun closeAll() {
-    writing.keys.toList().forEach(::close)
+    (writing.keys + reading.keys).forEach(::close)
     flush()
   }
 
@@ -987,12 +1027,17 @@ internal class Awk(
       reading[name]
         ?: if (e.command) {
           settle()
-          val (output, status) = io.shell(name)
-          Reading(output.decodeToString(), status).also { reading[name] = it }
+          Reading(io.start(name)).also { reading[name] = it }
         } else {
           settle()
-          val bytes = (if (name == "-") io.readAll() else io.readFile(name)) ?: return Number(-1.0)
-          Reading(bytes.decodeToString(), 0).also { reading[name] = it }
+          var bytes = if (name == "-") null else io.readFile(name) ?: return Number(-1.0)
+          val all =
+            object : Running {
+              override fun read() = if (name == "-") io.read() else bytes.also { bytes = null }
+
+              override fun stop() = 0
+            }
+          Reading(all).also { reading[name] = it }
         }
     val text = source.next(variable("RS")) ?: return truth(false)
     if (e.into == null) setRecord(text) else assign(e.into, Text(text, typed = true))
@@ -1036,8 +1081,8 @@ internal class Awk(
       }
       "substr" -> {
         val text = words(0)
-        val start = rounded(number(1)).coerceIn(1.0, text.length + 1.0)
-        val to = if (given.size > 2) start + rounded(number(2)) else Double.MAX_VALUE
+        val start = truncate(number(1)).coerceIn(1.0, text.length + 1.0)
+        val to = if (given.size > 2) start + truncate(number(2)) else Double.MAX_VALUE
         val end = to.coerceIn(start, text.length + 1.0)
         Text(text.substring(start.toInt() - 1, end.toInt() - 1))
       }
@@ -1169,9 +1214,6 @@ internal class Awk(
       else -> fail("no function ${e.name}")
     }
   }
-
-  /** To the nearest whole number, and a half down, as gawk's substr has it. */
-  private fun rounded(value: Double): Double = ceil(value - 0.5)
 
   /** What sub puts in a match's place: `&` is the match, and with [groups] `\1` a part of it. */
   private fun inserted(by: String, match: Match, groups: Boolean): String = buildString {

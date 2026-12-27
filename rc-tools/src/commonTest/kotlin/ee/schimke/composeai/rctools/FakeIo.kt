@@ -46,6 +46,16 @@ internal class FakeIo(
   /** What each command was given to read. */
   val shellInputs = ArrayList<String>()
 
+  /** The bytes come one at a time. */
+  override fun start(command: String): Running {
+    val bytes = shell(command).first.iterator()
+    return object : Running {
+      override fun read() = if (bytes.hasNext()) byteArrayOf(bytes.next()) else null
+
+      override fun stop() = 0
+    }
+  }
+
   override fun shell(command: String, input: ByteArray?): Pair<ByteArray, Int> {
     input?.let { shellInputs += it.decodeToString() }
     return shells.removeFirst().encodeToByteArray() to 0

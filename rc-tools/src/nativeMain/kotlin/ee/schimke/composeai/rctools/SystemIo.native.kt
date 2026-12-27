@@ -20,6 +20,7 @@ import platform.posix.STDOUT_FILENO
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.fclose
+import platform.posix.fileno
 import platform.posix.fopen
 import platform.posix.fread
 import platform.posix.fwrite
@@ -38,14 +39,16 @@ internal actual object SystemIo : Io {
   override val terminal: Boolean
     get() = isatty(STDOUT_FILENO) == 1
 
-  override fun read(): ByteArray? {
+  override fun read(): ByteArray? = read(STDIN_FILENO, "standard input")
+
+  private fun read(descriptor: Int, name: String): ByteArray? {
     while (true) {
       val count = buffer.usePinned {
-        platform.posix.read(STDIN_FILENO, it.addressOf(0), buffer.size.convert())
+        platform.posix.read(descriptor, it.addressOf(0), buffer.size.convert())
       }
       if (count > 0) return buffer.copyOf(count.toInt())
       if (count.toInt() == 0) return null
-      if (errno != EINTR) fail("standard input: ${problem()}")
+      if (errno != EINTR) fail("$name: ${problem()}")
     }
   }
 
@@ -133,9 +136,20 @@ internal actual object SystemIo : Io {
   private fun run(command: String): Pair<ByteArray, Int> {
     val pipe = popen(command, "r") ?: fail("cannot run $command")
     val output = pipe.readToEnd()
-    val status = pclose(pipe)
-    // A wait status: the exit status in the second byte, or the signal in the first.
-    return output to if (status and 0x7f != 0) 128 + (status and 0x7f) else (status shr 8) and 0xff
+    return output to exitStatus(pclose(pipe))
+  }
+
+  /** Of a wait status: the exit status in the second byte, or the signal in the first. */
+  private fun exitStatus(status: Int): Int =
+    if (status and 0x7f != 0) 128 + (status and 0x7f) else (status shr 8) and 0xff
+
+  override fun start(command: String): Running {
+    val pipe = popen(command, "r") ?: fail("cannot run $command")
+    return object : Running {
+      override fun read() = read(fileno(pipe), command)
+
+      override fun stop() = exitStatus(pclose(pipe))
+    }
   }
 
   override val environment: Map<String, String>
