@@ -2,6 +2,7 @@ package ee.schimke.composeai.rccreation.extensionsample
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rccreation.bridge.rcDocumentHost
 import ee.schimke.composeai.rccreation.common.RcPlatformProfiles
@@ -9,6 +10,7 @@ import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocume
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
+import ee.schimke.composeai.rccreation.compose.state.MutableRemoteInt
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.edit.RcRewrite
 import ee.schimke.composeai.rcplayer.edit.optimize
@@ -19,6 +21,7 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.protocol.RcCoreText
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
@@ -140,10 +143,62 @@ val AcmeCreationTest by testSuite {
     assertIs<RcStreamMessage.Changeset>(last)
   }
 
+  test("a state is a row's when only that part of the row is composed again to make it") {
+    // How many versions the author has asked for, and what each has in the block and outside it.
+    val step = mutableStateOf(0)
+    val declared = mutableListOf<Pair<List<Int>, List<Int>>>()
+    val player = RcStreamReceiver(AcmeExtension.wire)
+    withContext(Dispatchers.Default) {
+      val host =
+        rcDocumentHost(
+          DISPLAY,
+          options = RcStreamOptions(extensions = AcmeExtension.wire),
+          profile = PROFILE,
+        ) {
+          val shared = remember { MutableRemoteInt(7) }
+          val title = if (step.value < 2) "One" else "Two"
+          RemoteColumn {
+            EachText(listOf("Ada".rs, "Grace".rs)) { name ->
+              RemoteText(name + title)
+              RemoteText(shared.toRemoteString())
+              LateState { step.value > 0 }
+            }
+          }
+        }
+      host.connect(oneWay = true).first { message ->
+        val shown = player.receive(message).version ?: return@first false
+        val operations = shown.document().operations
+        val block = operations.indexOfFirst { it is RcEachText }
+        val (inside, outside) =
+          operations
+            .withIndex()
+            .filter { it.value is RcIntegerConstant }
+            .partition { it.index in block..operations.containerEnd(block) }
+        fun List<IndexedValue<RcOperation>>.values() = map { (it.value as RcIntegerConstant).value }
+        declared.add(inside.values() to outside.values())
+        step.value++
+        declared.size == 3
+      }
+      host.close()
+    }
+    val late = listOf(5) to listOf(7)
+    assertEquals(listOf(emptyList<Int>() to listOf(7), late, late), declared)
+  }
+
   test("an index of a document names a vendor's operation by its whole opcode") {
     val index = RcWireIndex.of(ratingCard(SPEAKERS), AcmeExtension.wire)
     val opcodes = (0 until index.operationCount).map(index::opcode)
     assertTrue(CycleCodec.spec.opcode in opcodes)
+  }
+}
+
+/** Shows a state of its own once it is [shown]: nothing around it reads that. */
+@Composable
+@RemoteComposable
+private fun LateState(shown: () -> Boolean) {
+  if (shown()) {
+    val state = remember { MutableRemoteInt(5) }
+    RemoteText(state.toRemoteString())
   }
 }
 

@@ -97,7 +97,7 @@ abstract interface <#A: ee.schimke.composeai.rcplayer.protocol/RcOperation> ee.s
 
 abstract interface ee.schimke.composeai.rcplayer.protocol/RcExtensionBody { // ee.schimke.composeai.rcplayer.protocol/RcExtensionBody|null[0]
     abstract fun play() // ee.schimke.composeai.rcplayer.protocol/RcExtensionBody.play|play(){}[0]
-    abstract fun repeat(kotlin.collections/Map<kotlin/Int, kotlin/Int> = ..., kotlin.collections/List<ee.schimke.composeai.rcplayer.protocol/RcOperation> = ..., kotlin/Any? = ...) // ee.schimke.composeai.rcplayer.protocol/RcExtensionBody.repeat|repeat(kotlin.collections.Map<kotlin.Int,kotlin.Int>;kotlin.collections.List<ee.schimke.composeai.rcplayer.protocol.RcOperation>;kotlin.Any?){}[0]
+    abstract fun repeat(kotlin.collections/Map<kotlin/Int, kotlin/Int> = ...) // ee.schimke.composeai.rcplayer.protocol/RcExtensionBody.repeat|repeat(kotlin.collections.Map<kotlin.Int,kotlin.Int>){}[0]
 }
 
 abstract interface ee.schimke.composeai.rcplayer.protocol/RcExtensionOperation : ee.schimke.composeai.rcplayer.protocol/RcOperation { // ee.schimke.composeai.rcplayer.protocol/RcExtensionOperation|null[0]

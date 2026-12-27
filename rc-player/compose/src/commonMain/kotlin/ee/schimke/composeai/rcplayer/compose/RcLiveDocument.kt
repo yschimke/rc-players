@@ -182,7 +182,7 @@ public fun RcComposePlayer(
   customComponents: RcCustomComponentRegistry = RcCustomComponentRegistry.Empty,
 ) {
   val source = document.version
-  val current = rememberRcExpanded(source.index::document, source.shown) ?: source
+  val current = rememberRcRewritten(source.index::document, source.shown) ?: source
   val shown = current.shown
   RcVersionTransitionHost(shown, transition, modifier) { version, versionModifier ->
     RcComposePlayerResolved(

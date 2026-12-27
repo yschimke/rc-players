@@ -428,12 +428,6 @@ public final class ee/schimke/composeai/rccreation/compose/layout/ComposableSing
 	public final fun getLambda$-1676283039$ee_schimke_composeai_rc_creation_compose ()Lkotlin/jvm/functions/Function2;
 }
 
-public final class ee/schimke/composeai/rccreation/compose/layout/ComposableSingletons$RemoteExtensionKt {
-	public static final field INSTANCE Lee/schimke/composeai/rccreation/compose/layout/ComposableSingletons$RemoteExtensionKt;
-	public fun <init> ()V
-	public final fun getLambda$219836705$ee_schimke_composeai_rc_creation_compose ()Lkotlin/jvm/functions/Function2;
-}
-
 public final class ee/schimke/composeai/rccreation/compose/layout/RemoteAbsoluteAlignment {
 	public static final field $stable I
 	public static final field INSTANCE Lee/schimke/composeai/rccreation/compose/layout/RemoteAbsoluteAlignment;
@@ -940,7 +934,6 @@ public final class ee/schimke/composeai/rccreation/compose/layout/RemoteExtensio
 	public static final fun drawExtension (Lee/schimke/composeai/rccreation/compose/layout/RemoteDrawScope;Lee/schimke/composeai/rccreation/compose/state/RemotePaint;Lkotlin/jvm/functions/Function1;)V
 	public static synthetic fun drawExtension$default (Lee/schimke/composeai/rccreation/compose/layout/RemoteDrawScope;Lee/schimke/composeai/rccreation/compose/state/RemotePaint;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public static final fun extensionContainer (Lee/schimke/composeai/rccreation/compose/layout/RemoteDrawScope;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V
-	public static final fun rememberRemoteItemState (Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)Lee/schimke/composeai/rccreation/compose/state/MutableRemoteValue;
 	public static final fun remoteExtensionAction (Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/rccreation/compose/action/RemoteAction;
 	public static final fun remoteExtensionBoolean (Lkotlin/jvm/functions/Function2;)Lee/schimke/composeai/rccreation/compose/state/RemoteBoolean;
 	public static final fun remoteExtensionColor (Lkotlin/jvm/functions/Function2;)Lee/schimke/composeai/rccreation/compose/state/RemoteColor;
