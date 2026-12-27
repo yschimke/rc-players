@@ -167,12 +167,12 @@ val RcDataFlattenerTest by testSuite {
   val odd = listOf("id", "@id", "#1", "3", "a.b", "a]b", "a\"b", "a\\b", "\\", "\"", "a=b", "é ")
   for (name in odd) {
     for (step in listOf(RcDataStep.Field(name), RcDataStep.Attribute(name))) {
-      test("a path by $step is written as it is read") {
-        for (path in
-          listOf(
-            listOf(step),
-            listOf(RcDataStep.Field("rows"), RcDataStep.Key(step, name), step),
-          )) {
+      for (path in
+        listOf(
+          listOf(step),
+          listOf(RcDataStep.Field("rows"), RcDataStep.Key(step, name), step),
+        )) {
+        test("the steps $path are written as they are read") {
           assertEquals(path, rcDataPath(path.asText()))
         }
       }

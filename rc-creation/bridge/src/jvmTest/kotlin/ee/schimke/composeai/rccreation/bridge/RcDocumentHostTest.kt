@@ -264,20 +264,17 @@ val RcDocumentHostTest by testSuite {
           ) {
             RemoteText("Hello".rs)
           }
-        suspend fun awaitFlattening(count: Int) {
-          while (extension.changes.subscriptionCount.value != count) delay(5)
-        }
         val reader = HostPlayer(host, this)
         reader.awaitText("Hello")
-        awaitFlattening(1)
+        extension.awaitFlattening(1)
         reader.upstream.send(RcStreamMessage.Extensions(mapOf(extension.wire.id to 1)))
-        awaitFlattening(0)
+        extension.awaitFlattening(0)
 
         val other = HostPlayer(host, this)
         other.awaitText("Hello")
-        awaitFlattening(1)
+        extension.awaitFlattening(1)
         other.job.cancel()
-        awaitFlattening(0)
+        extension.awaitFlattening(0)
         host.close()
       }
     }
@@ -287,6 +284,10 @@ val RcDocumentHostTest by testSuite {
 /** Flattens to the document as it is; [changes] knows how many do. */
 private class FlattenedExtension : RcStreamExtension {
   val changes = MutableStateFlow(0)
+
+  suspend fun awaitFlattening(count: Int) {
+    while (changes.subscriptionCount.value != count) delay(5)
+  }
 
   override val wire =
     object : RcWireExtension {

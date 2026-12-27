@@ -68,14 +68,16 @@ private val formats =
     ),
   )
 
+/** Three rows in the format of [case], with [changes] made to them. */
+private fun changed(case: Votes, vararg changes: RcDataChange) =
+  case.value("a" to 1, "b" to 2, "c" to 3).with(changes.toList(), case.format)
+
 val RcDataUpdateTest by testSuite {
   for (case in formats) {
     testSuite(case.format.id) {
-      fun changed(vararg changes: RcDataChange) =
-        case.value("a" to 1, "b" to 2, "c" to 3).with(changes.toList(), case.format)
-
       test("a scalar is set in the row with the key") {
-        val after = changed(RcDataChange.Set(case.at("b") + case.votes, RcDataScalar.Integer(9)))
+        val after =
+          changed(case, RcDataChange.Set(case.at("b") + case.votes, RcDataScalar.Integer(9)))
         assertEquals(listOf("a" to 1, "b" to 9, "c" to 3), case.read(after))
         assertContentEquals(case.value("a" to 1, "b" to 9, "c" to 3).encode(), after.encode())
       }
@@ -83,6 +85,7 @@ val RcDataUpdateTest by testSuite {
       test("a row that is there is replaced, and another is put before one or at the end") {
         val after =
           changed(
+            case,
             RcDataChange.Put(case.at("a"), case.row("a", 7)),
             RcDataChange.Put(case.at("d"), case.row("d", 4), before = "b"),
             RcDataChange.Put(case.at("e"), case.row("e", 5)),
@@ -94,7 +97,7 @@ val RcDataUpdateTest by testSuite {
         assertEquals(
           listOf("c" to 3, "b" to 2, "a" to 1),
           case.read(
-            changed(RcDataChange.Move(case.at("c"), "a"), RcDataChange.Move(case.at("a"))),
+            changed(case, RcDataChange.Move(case.at("c"), "a"), RcDataChange.Move(case.at("a"))),
           ),
         )
       }
@@ -102,10 +105,13 @@ val RcDataUpdateTest by testSuite {
       test("a row is removed, and the last one too") {
         assertEquals(
           listOf("a" to 1, "c" to 3),
-          case.read(changed(RcDataChange.Remove(case.at("b")))),
+          case.read(changed(case, RcDataChange.Remove(case.at("b")))),
         )
         val none =
-          changed(*listOf("a", "b", "c").map { RcDataChange.Remove(case.at(it)) }.toTypedArray())
+          changed(
+            case,
+            *listOf("a", "b", "c").map { RcDataChange.Remove(case.at(it)) }.toTypedArray(),
+          )
         assertEquals(emptyList(), case.read(none))
         val again = none.with(listOf(RcDataChange.Put(case.at("z"), case.row("z", 1))), case.format)
         assertEquals(listOf("z" to 1), case.read(again))
@@ -119,7 +125,7 @@ val RcDataUpdateTest by testSuite {
           "a row under another's key" to RcDataChange.Put(case.at("a"), case.row("b", 1)),
           "a removal of the whole value" to RcDataChange.Remove(emptyList()),
         )) {
-        test("$name is refused") { assertFailsWith<RcDataException> { changed(change) } }
+        test("$name is refused") { assertFailsWith<RcDataException> { changed(case, change) } }
       }
 
       test("a player that takes each update, or all it missed at once, has the feed's value") {
