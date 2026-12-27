@@ -53,6 +53,10 @@ public class RcDocumentIndexer(
     operations: List<RcOperation>,
     wire: RcWireExtensions,
   ): RcWireIndex? {
+    // The builder makes room for them all before it counts any.
+    if (operations.size > limits.maxOperations) {
+      throw RcWireException(0, message = "Document exceeds ${limits.maxOperations} operations")
+    }
     val runs = runs(previous.operations, operations)
     val whole = runs.singleOrNull()
     if (whole != null && whole.from == 0 && whole.count == previous.operations.size) {

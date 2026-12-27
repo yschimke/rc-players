@@ -103,11 +103,23 @@ val RcDocumentIndexerTest by testSuite {
     assertEquals(-7, negated.word(negated.payload(2)))
   }
 
-  test("the limits hold for the whole document") {
-    val indexer = RcDocumentIndexer(limits = RcWireLimits(maxOperations = 8))
+  test("a document of as many operations as the limit is indexed") {
+    val indexer = RcDocumentIndexer(limits = RcWireLimits(maxOperations = 10))
     val rows = (0 until 2).flatMap(::row)
     indexer.index(RcDocument(header, rows))
-    assertFailsWith<RuntimeException> { indexer.index(RcDocument(header, rows + row(2))) }
+    assertEquals(10, indexer.index(RcDocument(header, rows + row(2))).operationCount)
+  }
+
+  test("a document of more operations than the limit is refused as its bytes would be") {
+    val limits = RcWireLimits(maxOperations = 9)
+    val indexer = RcDocumentIndexer(limits = limits)
+    val rows = (0 until 2).flatMap(::row)
+    indexer.index(RcDocument(header, rows))
+    val document = RcDocument(header, rows + row(2))
+    assertFailsWith<RcWireException> {
+      RcWireIndex.of(RcDocumentCodec.encode(document), RcWireExtensions.None, limits)
+    }
+    assertFailsWith<RcWireException> { indexer.index(document) }
   }
 
   test("the limit on a document's bytes holds when all of it is reused") {
