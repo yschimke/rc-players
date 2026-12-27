@@ -329,13 +329,12 @@ public object RcDocumentLinker {
                 declarations: List<RcOperation>,
                 key: Any?,
               ) {
-                val remapped =
-                  remap(
-                    declarations.map { RcLinkedNode.Operation(it) } + node.children,
-                    state.idRemapper.fork(ids),
-                    state.limits,
-                    state.operationBudget,
-                  )
+                val copied = declarations.map { RcLinkedNode.Operation(it) } + node.children
+                val remapper = state.idRemapper.fork(ids)
+                // Once to declare the copy's ids, then again: a body may name one ahead of its
+                // declaration, as an action does the state it sets.
+                remap(copied, remapper, state.limits, RcOperationBudget(state.limits.maxOperations))
+                val remapped = remap(copied, remapper, state.limits, state.operationBudget)
                 collectDefinitions(remapped, state.references, state.macros, state.arrays)
                 result += expand(remapped, state, depth + 1, activeDefinitions, blocks)
               }

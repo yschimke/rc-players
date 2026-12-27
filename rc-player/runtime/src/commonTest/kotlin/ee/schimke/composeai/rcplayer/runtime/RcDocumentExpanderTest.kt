@@ -208,6 +208,19 @@ val RcDocumentExpanderTest by testSuite {
     }
   }
 
+  for ((name, copies) in
+    listOf<Pair<String, (RcDocument) -> List<RcOperation>>>(
+      "expanded" to { RcDocumentExpander(it).show("a", "b") },
+      "linked" to { RcDocumentLinker.link(it).operations.flatten() },
+    )) {
+    test("a body $name can name an id ahead of its declaration") {
+      val made = copies(document(Rows(43), RcTextMerge(44, 43, 45), RcTextData(45, "later"), End))
+      val declared = made.filterIsInstance<RcTextData>().filter { it.text == "later" }
+      assertEquals(2, declared.map { it.id }.toSet().size)
+      assertEquals(declared.map { it.id }, made.merges().map { it.rightId })
+    }
+  }
+
   test("copies past the operation limit are refused, though their bodies are empty") {
     val expander = RcDocumentExpander(document(Rows(43), End), RcWireLimits(maxOperations = 10))
     fun repeated(times: Int) =

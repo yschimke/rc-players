@@ -153,7 +153,11 @@ public class RcDocumentExpander(
               spend(output.size)
             }
             if (next.operations.isEmpty() && end > start + 1) {
-              next.operations = next.remapped(copy.operations.subList(start + 1, end))
+              val body = copy.operations.subList(start + 1, end)
+              // Once to declare the copy's ids, then again: a body may name one ahead of its
+              // declaration, as an action does the state it sets.
+              next.remapped(body)
+              next.operations = next.remapped(body)
             }
             write(next)
           }
