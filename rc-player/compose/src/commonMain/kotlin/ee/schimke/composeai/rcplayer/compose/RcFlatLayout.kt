@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
@@ -240,6 +241,9 @@ internal val LocalRcPlainComponents =
 private sealed class RcFlat {
   abstract val node: RcLayoutNode
 
+  /** Asked only of a long list's children, and kept across the measures of one composition. */
+  val drawReach: RcDrawReach by lazy(LazyThreadSafetyMode.NONE) { node.drawReach() }
+
   /** A plain box, row or column: its own modifiers and arrangement are laid out here. */
   class Group(override val node: RcLayoutNode, val children: List<RcFlat>) : RcFlat()
 
@@ -303,6 +307,8 @@ private class RcFlatMeasured(
 
 private class RcFlatOut {
   val draws = ArrayList<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>()
+  /** What each child of a long enough row or column added to [draws]: see [RcFlatSpan]. */
+  val spans = ArrayList<RcFlatSpan>()
   /** Each placed hole, by component id, in the order the flat layout placed them. */
   val holeAt = LinkedHashMap<Int, Triple<androidx.compose.ui.layout.Placeable, Int, Int>>()
   /** Where each plain clickable was placed, outermost first. */
@@ -311,6 +317,35 @@ private class RcFlatOut {
   val innerClicks = HashMap<Int, ArrayList<IntRect>>()
   /** Where each plain text was placed, by component id. */
   val texts = HashMap<Int, androidx.compose.ui.unit.IntRect>()
+}
+
+/**
+ * The [RcFlatOut.draws] from [start] until [end], drawn by one child at [topLeft]: skipped while
+ * the child is outside the [RcVisibleWindow]. A child's clips are its own, so skipping all of its
+ * draws leaves the canvas as it was.
+ */
+private class RcFlatSpan(
+  val start: Int,
+  val end: Int,
+  val topLeft: Offset,
+  val size: IntSize,
+  val reach: RcDrawReach,
+) {
+  fun isOutside(area: Rect): Boolean =
+    (reach == RcDrawReach.Inside && (size.width == 0 || size.height == 0)) ||
+      area.leavesOut(topLeft, size)
+}
+
+/** A flat layout's draws, and which of them can be skipped together. */
+private class RcFlatDraws(
+  val draws: List<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>,
+  /** By [RcFlatSpan.start], an outer child before those it holds. */
+  val spans: List<RcFlatSpan>,
+)
+
+/** Which area a flat container last drew, so that what a new one shows is told to the player. */
+private class RcFlatShown {
+  var area: Rect? = null
 }
 
 /**
@@ -453,9 +488,10 @@ internal fun RcFlatContainer(
   val texts = ownTexts.singleOrNull()?.let { listOf(it.spec.text) }.orEmpty()
   val laterRuns = sequence.filter { it !== ownRun }
   val targetTexts = remember { RcFlatTargetTexts() }
-  val drawn = remember {
-    mutableStateOf(emptyList<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>())
-  }
+  val drawn = remember { mutableStateOf(RcFlatDraws(emptyList(), emptyList())) }
+  // One window for every list below, since they are all drawn here.
+  val window = rememberRcVisibleWindow(maxOf(flat.size, flat.longestList()))
+  val shown = remember(state) { RcFlatShown() }
   val clockGate = RcClockDrawGate(LocalRcGateClockDraws.current)
   androidx.compose.ui.layout.Layout(
     content = {
@@ -523,7 +559,7 @@ internal fun RcFlatContainer(
             // carry the id: give it one.
             Box(Modifier.layoutId(node.componentId)) { hole(node, Modifier) }
           } else {
-            hole(node, Modifier.layoutId(node.componentId))
+            hole(node, Modifier.layoutId(node.componentId).rcSkippedOutside(window, node, state))
           }
         }
       }
@@ -549,9 +585,20 @@ internal fun RcFlatContainer(
           clockGate.follow(frameTime)
           paintVersion?.intValue
           clockGate.observe(state) {
-            rcTrace(RcTraceCategory.FRAME, "rc:drawFlat") { drawn.value.forEach { it() } }
+            rcTrace(RcTraceCategory.FRAME, "rc:drawFlat") {
+              // All of it the first time, which tells what it reads (see [RcSkippedChildNode]).
+              val area = window?.area
+              val skips = shown.area != null && state.clockReadCount == 0L
+              drawFlat(drawn.value, area.takeIf { skips })
+              if (area != null && area != shown.area) {
+                val first = shown.area == null
+                shown.area = area
+                if (!first) window.onShown()
+              }
+            }
           }
-        },
+        }
+        .rcVisibleWindow(window),
   ) { measurables, constraints ->
     val byId = HashMap<Int, androidx.compose.ui.layout.Measurable>()
     val targets = HashMap<Int, androidx.compose.ui.layout.Measurable>()
@@ -571,7 +618,7 @@ internal fun RcFlatContainer(
     val measured = engine.arrange(container, flat, constraints)
     val out = RcFlatOut()
     measured.place(0, 0, out)
-    drawn.value = out.draws
+    drawn.value = RcFlatDraws(out.draws, out.spans)
     // Where each text of a clickable with more than one sits in its tap target, before the targets
     // are measured: they place their texts' nodes by it.
     val inTargets = HashMap<Int, androidx.compose.ui.unit.IntRect>()
@@ -631,6 +678,36 @@ internal fun RcFlatContainer(
       }
     }
   }
+}
+
+/** The most children any row or column in here has. */
+private fun List<RcFlat>.longestList(): Int =
+  maxOfOrNull { item ->
+    if (item !is RcFlat.Group) 0
+    else
+      maxOf(
+        if (item.node is RcLayoutNode.Box) 0 else item.children.size,
+        item.children.longestList(),
+      )
+  } ?: 0
+
+/** Draws [flat], but for the children outside [area]; all of it when that is null. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFlat(
+  flat: RcFlatDraws,
+  area: Rect?,
+) {
+  val draws = flat.draws
+  if (area == null || flat.spans.isEmpty()) {
+    draws.forEach { it() }
+    return
+  }
+  var next = 0
+  for (span in flat.spans) {
+    if (span.start < next || !span.isOutside(area)) continue
+    while (next < span.start) draws[next++]()
+    next = span.end
+  }
+  while (next < draws.size) draws[next++]()
 }
 
 private class RcFlatEngine(
@@ -1088,6 +1165,9 @@ private class RcFlatEngine(
       }
     }
     val children = measured.filterNotNull()
+    val reaches =
+      if (children.size < RC_WINDOWED_CHILDREN) null
+      else items.indices.filter { measured[it] != null }.map { items[it].drawReach }
     val content = used + gap * (children.size - 1).coerceAtLeast(0)
     val minMain = if (horizontal) constraints.minWidth else constraints.minHeight
     val main =
@@ -1115,8 +1195,28 @@ private class RcFlatEngine(
         val crossOffset =
           if (horizontal) rowAlignment(crossPositioning).align(child.height, cross)
           else columnAlignment(crossPositioning).align(child.width, cross, scope.layoutDirection)
-        if (horizontal) child.place(x + positions[index], y + crossOffset, out)
-        else child.place(x + crossOffset, y + positions[index], out)
+        val left = if (horizontal) x + positions[index] else x + crossOffset
+        val top = if (horizontal) y + crossOffset else y + positions[index]
+        if (reaches == null) {
+          child.place(left, top, out)
+        } else {
+          val start = out.draws.size
+          val at = out.spans.size
+          child.place(left, top, out)
+          if (out.draws.size > start) {
+            // Before the spans the child added for its own children.
+            out.spans.add(
+              at,
+              RcFlatSpan(
+                start,
+                out.draws.size,
+                Offset(left.toFloat(), top.toFloat()),
+                IntSize(child.width, child.height),
+                reaches[index],
+              ),
+            )
+          }
+        }
       }
     }
   }

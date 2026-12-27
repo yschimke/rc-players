@@ -785,6 +785,7 @@ internal fun RenderLayoutNodeContent(
                 nodeModulateAlphaLayer,
               )
             val alignedRow = rememberRcAlignedRow(node.content.children, state)
+            val window = rememberRcVisibleWindow(node.content.children.size)
             val hasWeightedChildren =
               node.content.children.any { child ->
                 rcChildWeight(child.modifiers.width?.type, child.modifiers.width?.value, state) !=
@@ -798,14 +799,15 @@ internal fun RenderLayoutNodeContent(
               // ignores
               // `verticalAlignment` for it; AndroidX offsets the group by the row's vertical
               // positioning against the tallest child. See [rcAlignedRowPositioning].
-              if (alignedRow != null) {
-                rowModifier.rcAlignedRowPositioning(
-                  alignedRow,
-                  rowAlignment(node.operation.verticalPositioning),
-                )
-              } else {
-                rowModifier
-              },
+              (if (alignedRow != null) {
+                  rowModifier.rcAlignedRowPositioning(
+                    alignedRow,
+                    rowAlignment(node.operation.verticalPositioning),
+                  )
+                } else {
+                  rowModifier
+                })
+                .rcVisibleWindow(window),
               horizontalArrangement =
                 RcHorizontalArrangement(
                   androidXRowMainPosition(node.operation.horizontalPositioning),
@@ -822,9 +824,11 @@ internal fun RenderLayoutNodeContent(
                   RenderLayoutNode(
                     child,
                     modifier =
-                      rowWeightModifier(child, state).let { weight ->
-                        alignedRow?.let { weight.then(rcRowAnchorModifier(it, index)) } ?: weight
-                      },
+                      rowWeightModifier(child, state)
+                        .let { weight ->
+                          alignedRow?.let { weight.then(rcRowAnchorModifier(it, index)) } ?: weight
+                        }
+                        .rcSkippedOutside(window, child, state),
                     state = state,
                     textMeasurer = textMeasurer,
                     images = images,
@@ -862,18 +866,21 @@ internal fun RenderLayoutNodeContent(
           } else {
             val density = androidx.compose.ui.platform.LocalDensity.current
             val spacing = state.dpTypedDp(state.resolve(node.operation.spacedBy), density)
+            val window = rememberRcVisibleWindow(node.content.children.size)
             Column(
-              effectiveModifier.applyComponentModifiers(
-                node.modifiers,
-                state,
-                geometryIds,
-                fillMissingDimensions = false,
-                node.canvasOperations,
-                textMeasurer,
-                images,
-                theme,
-                nodeModulateAlphaLayer,
-              ),
+              effectiveModifier
+                .applyComponentModifiers(
+                  node.modifiers,
+                  state,
+                  geometryIds,
+                  fillMissingDimensions = false,
+                  node.canvasOperations,
+                  textMeasurer,
+                  images,
+                  theme,
+                  nodeModulateAlphaLayer,
+                )
+                .rcVisibleWindow(window),
               verticalArrangement =
                 RcVerticalArrangement(
                   androidXColumnMainPosition(node.operation.verticalPositioning),
@@ -885,7 +892,8 @@ internal fun RenderLayoutNodeContent(
                 key(rcStableKey(child.componentId)) {
                   RenderLayoutNode(
                     child,
-                    modifier = columnWeightModifier(child, state),
+                    modifier =
+                      columnWeightModifier(child, state).rcSkippedOutside(window, child, state),
                     state = state,
                     textMeasurer = textMeasurer,
                     images = images,

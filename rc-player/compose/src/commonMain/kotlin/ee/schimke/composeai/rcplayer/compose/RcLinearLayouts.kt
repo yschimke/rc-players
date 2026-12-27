@@ -122,13 +122,15 @@ internal fun RcCompositionalLinearLayout(
   // A child's GONE is left to whether it is composed: one leaving through its visibility
   // transition still holds its place until it has gone.
   val specs = children.map { it.linearChild(horizontal, state, density, ownVisibility = false) }
+  val window = rememberRcVisibleWindow(children.size)
   Layout(
     content = {
       children.forEachIndexed { index, child ->
         key(rcStableKey(child.componentId)) {
           RenderLayoutNode(
             child,
-            modifier = Modifier.rcLinearChild(child.componentId),
+            modifier =
+              Modifier.rcLinearChild(child.componentId).rcSkippedOutside(window, child, state),
             state = state,
             textMeasurer = textMeasurer,
             images = images,
@@ -137,7 +139,7 @@ internal fun RcCompositionalLinearLayout(
         }
       }
     },
-    modifier = modifier,
+    modifier = modifier.rcVisibleWindow(window),
     measurePolicy =
       object : MeasurePolicy {
         override fun MeasureScope.measure(

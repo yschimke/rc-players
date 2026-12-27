@@ -854,6 +854,7 @@ internal fun RcComposePlayerResolved(
       SideEffect { latestOnStateChanged?.invoke(state) }
     }
     val hostMinimum = remember { RcHostMinimum() }
+    val onRowsShown: () -> Unit = remember(frames) { frames::noteWork }
     val content: @Composable (scope: LookaheadScope?, probe: RcGeometryProbe?) -> Unit =
       { scope, probe ->
         CompositionLocalProvider(
@@ -877,6 +878,8 @@ internal fun RcComposePlayerResolved(
           LocalRcVisibilityFunctions provides visibilityFunctions,
           LocalRcStableKeys provides versionView.stableKey,
           LocalRcComponentCaptures provides captures,
+          LocalRcOnRowsShown provides
+            onRowsShown.takeIf { captures == null && drawObserver == null },
           LocalRcExtensionSessions provides extensionSessions,
           LocalRcEmbeddedHost provides embeddedHost,
           LocalRcHostMinimum provides hostMinimum,
