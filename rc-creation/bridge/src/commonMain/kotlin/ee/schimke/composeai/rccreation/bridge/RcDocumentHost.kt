@@ -126,6 +126,13 @@ internal constructor(
       }
       .keys
 
+  /**
+   * [flattenedFor], for a player that connects now. One that comes to a closed document is told of
+   * its end at once, before an extension could send it anything, so it gets all of it flattened.
+   */
+  private fun flattenedNow(versions: Map<String, Int>): Set<String> =
+    if (closed == null) flattenedFor(versions) else flattenable.keys
+
   /** What a player is sent: the content for [display], without the operations of [flattened]. */
   private data class Shown(
     val display: RcStreamMessage.Display?,
@@ -317,10 +324,11 @@ internal constructor(
         }
         !ended
       }
-    var flattened = flattenedFor(extensions)
+    var flattened: Set<String>
     var on: Variant
     var sender: RcStreamSender
     withContext(thread) {
+      flattened = flattenedNow(extensions)
       on = variantFor(Shown(display, flattened), current = null)
       sender = on.source.connect(oneWay).also { on.wakes[it] = wake }
     }
@@ -371,7 +379,7 @@ internal constructor(
               is RcStreamMessage.Event -> dispatch(on, message.event)
               is RcStreamMessage.Display -> deliver { move(Shown(message, flattened)) }
               is RcStreamMessage.Extensions -> {
-                flattened = flattenedFor(message.versions)
+                flattened = withContext(thread) { flattenedNow(message.versions) }
                 deliver { move(on.shown.copy(flattened = flattened)) }
               }
               is RcStreamMessage.FromExtension -> {
@@ -627,9 +635,11 @@ internal constructor(
   /**
    * Finishes the document: waits until every composition has rendered what its state says now, then
    * closes it with `End(done)`. Every player is sent that final version, if it does not hold it,
-   * before `End`; one that connects afterwards gets it and `End` at once. For content whose last
-   * change was just made, such as a chat reply the model finished writing: [close] alone may end
-   * the stream before that change is rendered.
+   * before `End`; one that connects afterwards gets it and `End` at once, with the operations of
+   * extensions flattened, as they can send it nothing more. This does not wait for what an
+   * extension has yet to send the players that are connected. For content whose last change was
+   * just made, such as a chat reply the model finished writing: [close] alone may end the stream
+   * before that change is rendered.
    */
   public suspend fun finish() {
     val flushed =

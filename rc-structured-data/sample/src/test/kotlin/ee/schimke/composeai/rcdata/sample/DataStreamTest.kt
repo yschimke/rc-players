@@ -228,17 +228,29 @@ val DataStreamTest by testSuite {
     }
   }
 
-  test("a document that is finished is flattened for a player that comes later, up to its end") {
-    votes { creator ->
-      runBlocking {
-        creator.feeds.change(VOTES, set("b", 9))
-        creator.host.finish()
-        val late = creator.host.connect().toList()
-        assertTrue(late.document().none { it is RcExtensionOperation })
-        assertEquals(RcStreamMessage.End(RcStreamMessage.END_DONE), late.last())
+  val reads = mapOf(RcStructuredData.id to RcStructuredData.version)
+  for ((name, versions) in
+    listOf("without the extension" to emptyMap(), "with the extension" to reads)) {
+    test("a finished document is flattened for a one-way player $name that comes later") {
+      votes { creator ->
+        runBlocking {
+          creator.feeds.change(VOTES, set("b", 9))
+          creator.host.finish()
+          val late = creator.host.connect(oneWay = true, extensions = versions).toList()
+          assertTrue(late.document().none { it is RcExtensionOperation })
+          assertEquals(RcStreamMessage.End(RcStreamMessage.END_DONE), late.last())
+        }
       }
-      val player = creator.player(reads = false)
-      play(player) { shows("A", "1", "0", "B", "9", "0") }
+    }
+  }
+
+  for (extended in listOf(false, true)) {
+    test("a player that comes to a finished document shows its last data, extension: $extended") {
+      votes { creator ->
+        creator.feeds.change(VOTES, set("b", 9))
+        runBlocking { creator.host.finish() }
+        play(creator.player(extended)) { shows("A", "1", "0", "B", "9", "0") }
+      }
     }
   }
 }

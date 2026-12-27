@@ -202,15 +202,16 @@ val RcDataUpdateTest by testSuite {
     assertNull(feed.since(RcDataRevision(start.feed + 1, 2))?.from)
   }
 
-  test("what a player says reads back as it was written") {
-    val path = rcDataPath(".rows[id=a].votes")
-    for (message in
-      listOf(
+  for ((name, message) in
+    listOf(
+      "the revisions it holds" to
         RcDataMessage.Held(mapOf("a" to RcDataRevision(-1, 2), "b" to RcDataRevision(3, 4))),
-        RcDataMessage.Held(emptyMap()),
-        RcDataMessage.Write("votes", path, RcDataScalar.Boolean(true)),
-        RcDataMessage.Action("open", "votes", emptyList()),
-      )) {
+      "that it holds nothing" to RcDataMessage.Held(emptyMap()),
+      "a write" to
+        RcDataMessage.Write("votes", rcDataPath(".rows[id=a].votes"), RcDataScalar.Boolean(true)),
+      "an action" to RcDataMessage.Action("open", "votes", emptyList()),
+    )) {
+    test("what a player says reads back as it was written: $name") {
       assertEquals(message, RcDataMessage.decode(message.encode()))
       assertFailsWith<IllegalArgumentException> { RcDataMessage.decode(message.encode() + 0) }
     }

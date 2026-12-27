@@ -152,6 +152,9 @@ document: each version of the content is made into one without the operations, a
 versions of the same stream, with changesets between them as usual. With
 `RcExtensionForm.Flattened` every player gets that, whatever it reads. A request that can't be
 answered with a list, a long-poll or a one-way player, says what it reads in the call, or is flattened.
+A player that connects to a finished document gets it flattened too, whatever it reads: `End` follows
+at once, so an extension could send it nothing. Finishing doesn't wait for what an extension has yet
+to send the players that are connected.
 
 `ToExtension` and `FromExtension` carry what an extension's two halves say to each other, such as new
 data for its operations. The stream doesn't read the payloads, and gives them no `seq` and no
