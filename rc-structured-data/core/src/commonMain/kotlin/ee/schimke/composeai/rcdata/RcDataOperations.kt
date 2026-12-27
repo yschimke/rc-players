@@ -20,6 +20,8 @@ public object RcStructuredData : RcWireExtension {
 
   override val id: String = "ee.schimke.composeai.rcdata"
 
+  override val version: Int = 1
+
   override val codecs: List<RcOperationCodec<out RcDataOperation>> =
     listOf(
       DataSourceCodec,
@@ -261,7 +263,7 @@ private object DataHostActionCodec : RcOperationCodec<RcDataHostAction> {
 }
 
 private const val MaxDataTextBytes = 4_000
-private const val MaxDataBytes = 4 * 1024 * 1024
+internal const val MaxDataBytes = 4 * 1024 * 1024
 private const val MaxSteps = 64
 
 // `DataStep.kind`.
@@ -272,12 +274,12 @@ private const val STEP_KEY = 3
 private const val STEP_ATTRIBUTE = 4
 private const val STEP_ATTRIBUTE_KEY = 5
 
-private fun RcWireReader.readType(field: String): RcDataType {
+internal fun RcWireReader.readType(field: String): RcDataType {
   val wire = readU8(field)
   return RcDataType.entries.firstOrNull { it.wire == wire } ?: fail(field, "Unknown type $wire")
 }
 
-private fun RcWireReader.readSteps(field: String): List<RcDataStep> {
+internal fun RcWireReader.readSteps(field: String): List<RcDataStep> {
   val count = readU16(field)
   if (count > MaxSteps) fail(field, "A path has 0 to $MaxSteps steps, not $count")
   return List(count) { readStep(field) }
@@ -307,7 +309,7 @@ private fun RcWireReader.readStep(field: String): RcDataStep {
   }
 }
 
-private fun RcWireWriter.writeSteps(steps: List<RcDataStep>) {
+internal fun RcWireWriter.writeSteps(steps: List<RcDataStep>) {
   require(steps.size <= MaxSteps) { "A path has at most $MaxSteps steps, not ${steps.size}" }
   writeU16(steps.size)
   steps.forEach { step ->

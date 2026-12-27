@@ -134,6 +134,12 @@ private class RcXmlElements(val name: String, val found: List<RcXmlElement>) : R
 
   override fun encode(): ByteArray = toString().encodeToByteArray()
 
+  override fun decode(bytes: ByteArray): RcDataNode? =
+    (RcXml.parse(bytes) as RcXmlElements).takeIf { it.name == name }
+
+  override fun withElements(elements: List<RcDataNode>): RcDataNode =
+    RcXmlElements(name, elements.flatMap { (it as RcXmlElements).found })
+
   override fun toString(): String = buildString { found.forEach { it.write(this) } }
 }
 

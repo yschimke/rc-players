@@ -1,0 +1,233 @@
+package ee.schimke.composeai.rcdata
+
+import ee.schimke.composeai.rcexpansion.RcDocumentExpander
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
+import ee.schimke.composeai.rcplayer.protocol.RcHostNamedAction
+import ee.schimke.composeai.rcplayer.protocol.RcHostNamedActionValue
+import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
+import ee.schimke.composeai.rcplayer.protocol.RcWireIdField
+import ee.schimke.composeai.rcplayer.protocol.RcWireScanSink
+import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
+
+/**
+ * Writes the data a document reads into it, as a plain document any player plays: its loops are
+ * written out and each value is a constant.
+ *
+ * An action on the data is a named host action with the part's place as its value, `order` and then
+ * the path ([asText]). One that wrote to the data is the action `set ` and the place, with the
+ * value: the document itself does not change until it is flattened again. [RcDataMessage] is what
+ * either says ([rcDataMessage]).
+ *
+ * One flattener makes the versions of one document: a row keeps its ids by its key from one to the
+ * next, so a player keeps what it holds. [data] is a source's value at the time. [extensions] are
+ * those of other vendors' operations that have no codec of their own. Not thread-safe.
+ */
+@ExperimentalRcStructuredData
+public class RcDataFlattener(
+  private val extensions: RcWireExtensions = RcWireExtensions(RcStructuredData),
+  private val data: (source: RcDataSource) -> RcDataNode?,
+) {
+  private var document: RcDocument? = null
+  private var expander: RcDocumentExpander? = null
+  private var used = emptySet<Int>()
+
+  /** The ids of the names and places of actions, taken from the top of those a value may have. */
+  private var texts = LinkedHashMap<String, Int>()
+  private var nextText = LAST_ID
+
+  /** The last version's operations made here, so an equal one is the same instance in the next. */
+  private var made = HashMap<RcOperation, RcOperation>()
+
+  /**
+   * What each id of the last version is in the newest, where that is another: only a new document
+   * moves any.
+   */
+  public var movedIds: Map<Int, Int> = emptyMap()
+    private set
+
+  /**
+   * [document] with the data in it. [moved] is what each id of the document before is in this one;
+   * null when this one is not a version of that. Throws [IllegalArgumentException] for one with a
+   * loop inside a macro, which only its calls could write out.
+   */
+  public fun flatten(document: RcDocument, moved: ((Int) -> Int)? = { it }): RcDocument {
+    val expander = expander(document, moved)
+    val expanded = expander.expand(mapOf(RcStructuredData.id to RcDataExpansion(data)))
+    val parts = RcDataParts()
+    val names = LinkedHashMap<String, Int>()
+    val now = HashMap<RcOperation, RcOperation>()
+    fun same(operation: RcOperation) = (made[operation] ?: operation).also { now[operation] = it }
+    fun text(text: String) = names.getOrPut(text) { texts[text] ?: textId() }
+    // A part that nothing declares is that of a loop which was not written out.
+    fun part(id: Int) =
+      requireNotNull(parts[id]) { "A loop over data in a macro cannot be written out" }
+
+    val body = ArrayList<RcOperation>(expanded.operations.size)
+    for (operation in expanded.operations) {
+      when (operation) {
+        !is RcExtensionOperation -> body += operation
+        is RcDataSource,
+        is RcDataRef -> parts.add(operation)
+        is RcDataValue -> {
+          val part = part(operation.refId)
+          val value = part.node(data(part.declaration)).readOr(operation.fallback, operation.type)
+          body += same(constant(operation.id, operation.type, value))
+        }
+        is RcDataHostAction -> {
+          val place = RcHostNamedActionValue.TextValue(text(part(operation.refId).place))
+          body += same(RcHostNamedAction(text(operation.name), place))
+        }
+        is RcDataWrite -> {
+          val value =
+            when (operation.type) {
+              RcDataType.Text -> RcHostNamedActionValue.TextValue(operation.valueId)
+              RcDataType.Float -> RcHostNamedActionValue.FloatValue(operation.valueId)
+              else -> RcHostNamedActionValue.IntegerValue(operation.valueId)
+            }
+          body += same(RcHostNamedAction(text(SET + part(operation.refId).place), value))
+        }
+        is RcDataForEach ->
+          throw IllegalArgumentException("A loop over data in a macro cannot be written out")
+        else -> body += operation
+      }
+    }
+    // By id, so a row that moves leaves them as they are.
+    val declared =
+      names.entries
+        .sortedByDescending { it.value }
+        .map { (text, id) ->
+          same(RcTextData(id, text))
+        }
+    texts = names
+    made = now
+    val vendors = body.any { it is RcExtensionOperation }
+    return RcDocument(
+      if (vendors) expanded.header else expanded.header.withoutVendors(),
+      declared + body,
+    )
+  }
+
+  private fun expander(document: RcDocument, moved: ((Int) -> Int)?): RcDocumentExpander {
+    val before = expander
+    if (before != null && moved != null && document === this.document) {
+      movedIds = emptyMap()
+      return before
+    }
+    val next =
+      if (before == null || moved == null) RcDocumentExpander(document, extensions = extensions)
+      else before.next(document, moved)
+    movedIds = next.movedIds.filter { (from, to) -> from != to }
+    used = usedIds(document)
+    texts.values.removeAll(used)
+    this.document = document
+    expander = next
+    return next
+  }
+
+  private fun textId(): Int {
+    do {
+      nextText = if (nextText <= LAST_ID - TEXT_IDS) LAST_ID else nextText - 1
+    } while (nextText in used || nextText in texts.values)
+    return nextText
+  }
+
+  private fun usedIds(document: RcDocument): Set<Int> {
+    val wire = RcWireExtensions.of(document.operations, extensions)
+    val output = RcWireWriter()
+    document.operations.forEach { RcDocumentCodec.encodeOperation(output, it, wire) }
+    val bytes = output.toByteArray()
+    val ids = HashSet<Int>()
+    RcDocumentCodec.scan(
+      bytes,
+      object : RcWireScanSink {
+        override fun idField(offset: Int, kind: Int) {
+          ids += RcWireIdField.read(bytes, offset, kind)
+        }
+
+        override fun operation(start: Int, end: Int, operation: RcOperation) = Unit
+      },
+      wire,
+    )
+    return ids
+  }
+
+  private companion object {
+    /** The last id of a plain value; those above it are of arrays and the like. */
+    const val LAST_ID = 0xFFFFF
+
+    /** How far down from [LAST_ID] texts go before ids that are free again are used again. */
+    const val TEXT_IDS = 0x80000
+  }
+}
+
+private const val SET = "set "
+
+private val RcDataPart.place: String
+  get() = source + textOf(path)
+
+/**
+ * What the named host action [name] of a flattened document says, with its [value]: null for one
+ * that is not about [sources], whose names these are.
+ */
+@ExperimentalRcStructuredData
+public fun rcDataMessage(
+  name: String,
+  value: RcDataScalar,
+  sources: Collection<String>,
+): RcDataMessage? {
+  val write = name.startsWith(SET)
+  val place =
+    if (write) name.substring(SET.length) else (value as? RcDataScalar.Text)?.value ?: return null
+  val source =
+    sources
+      .filter { place.startsWith(it) && (place.length == it.length || place[it.length] in ".[") }
+      .maxByOrNull { it.length } ?: return null
+  val path =
+    try {
+      rcDataPath(place.substring(source.length))
+    } catch (_: IllegalArgumentException) {
+      return null
+    }
+  return if (write) RcDataMessage.Write(source, path, value)
+  else RcDataMessage.Action(name, source, path)
+}
+
+private fun constant(id: Int, type: RcDataType, value: RcDataScalar?): RcOperation =
+  when (type) {
+    RcDataType.Text -> RcTextData(id, (value as? RcDataScalar.Text)?.value.orEmpty())
+    RcDataType.Float ->
+      RcFloatConstant(id, RcFloatWord.literal((value as? RcDataScalar.Float)?.value ?: 0f))
+    else ->
+      RcIntegerConstant(
+        id,
+        when (value) {
+          is RcDataScalar.Integer -> value.value
+          is RcDataScalar.Boolean -> if (value.value) 1 else 0
+          else -> 0
+        },
+      )
+  }
+
+/** This header no longer saying that the document may have a vendor's operations. */
+private fun RcHeader.withoutVendors(): RcHeader =
+  copy(
+    properties =
+      properties.map { property ->
+        val value = property.value
+        if (property.key != RcHeader.DOC_PROFILES || value !is RcHeaderValue.IntValue) property
+        else
+          property.copy(
+            value = RcHeaderValue.IntValue(value.value and RcExtendedOpcode.PROFILE_OEM.inv()),
+          )
+      },
+  )

@@ -1,0 +1,218 @@
+package ee.schimke.composeai.rcdata
+
+import de.infix.testBalloon.framework.core.testSuite
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+
+/** The same list in each format: rows with an id and votes, and one part no change touches. */
+private class Votes(
+  val format: RcDataFormat,
+  val list: List<RcDataStep>,
+  val id: RcDataStep,
+  val votes: RcDataStep,
+  val row: (id: String, votes: Int) -> ByteArray,
+  val whole: (List<ByteArray>) -> ByteArray,
+) {
+  fun at(key: String) = list + RcDataStep.Key(id, key)
+
+  fun value(vararg rows: Pair<String, Int>) =
+    format.parse(whole(rows.map { (id, votes) -> row(id, votes) }))
+
+  fun read(node: RcDataNode): List<Pair<String, Int>> =
+    node.get(list)?.elements.orEmpty().map {
+      (it.read(listOf(id), RcDataType.Text) as RcDataScalar.Text).value to
+        (it.read(listOf(votes), RcDataType.Integer) as RcDataScalar.Integer).value
+    }
+}
+
+private val formats =
+  listOf(
+    Votes(
+      RcJson,
+      rcDataPath(".rows"),
+      RcDataStep.Field("id"),
+      RcDataStep.Field("votes"),
+      { id, votes -> """{"id":"$id","votes":$votes}""".encodeToByteArray() },
+      { rows ->
+        """{"other":1,"rows":[${rows.joinToString(",") { it.decodeToString() }}]}"""
+          .encodeToByteArray()
+      },
+    ),
+    Votes(
+      RcXml,
+      rcDataPath(".row"),
+      RcDataStep.Attribute("id"),
+      RcDataStep.Field("votes"),
+      { id, votes -> """<row id="$id"><votes>$votes</votes></row>""".encodeToByteArray() },
+      { rows ->
+        "<all><other/>${rows.joinToString("") { it.decodeToString() }}</all>".encodeToByteArray()
+      },
+    ),
+    Votes(
+      RcProtobuf,
+      rcDataPath(".#2"),
+      RcDataStep.Number(1),
+      RcDataStep.Number(2),
+      { id, votes ->
+        byteArrayOf(0x0a, id.length.toByte()) +
+          id.encodeToByteArray() +
+          byteArrayOf(0x10, votes.toByte())
+      },
+      { rows ->
+        rows.fold(byteArrayOf(0x08, 1)) { all, row ->
+          all + byteArrayOf(0x12, row.size.toByte()) + row
+        }
+      },
+    ),
+  )
+
+val RcDataUpdateTest by testSuite {
+  for (case in formats) {
+    testSuite(case.format.id) {
+      fun changed(vararg changes: RcDataChange) =
+        case.value("a" to 1, "b" to 2, "c" to 3).with(changes.toList(), case.format)
+
+      test("a scalar is set in the row with the key") {
+        val after = changed(RcDataChange.Set(case.at("b") + case.votes, RcDataScalar.Integer(9)))
+        assertEquals(listOf("a" to 1, "b" to 9, "c" to 3), case.read(after))
+        assertContentEquals(case.value("a" to 1, "b" to 9, "c" to 3).encode(), after.encode())
+      }
+
+      test("a row that is there is replaced, and another is put before one or at the end") {
+        val after =
+          changed(
+            RcDataChange.Put(case.at("a"), case.row("a", 7)),
+            RcDataChange.Put(case.at("d"), case.row("d", 4), before = "b"),
+            RcDataChange.Put(case.at("e"), case.row("e", 5)),
+          )
+        assertEquals(listOf("a" to 7, "d" to 4, "b" to 2, "c" to 3, "e" to 5), case.read(after))
+      }
+
+      test("a row is moved before one, or to the end") {
+        assertEquals(
+          listOf("c" to 3, "b" to 2, "a" to 1),
+          case.read(
+            changed(RcDataChange.Move(case.at("c"), "a"), RcDataChange.Move(case.at("a"))),
+          ),
+        )
+      }
+
+      test("a row is removed, and the last one too") {
+        assertEquals(
+          listOf("a" to 1, "c" to 3),
+          case.read(changed(RcDataChange.Remove(case.at("b")))),
+        )
+        val none =
+          changed(*listOf("a", "b", "c").map { RcDataChange.Remove(case.at(it)) }.toTypedArray())
+        assertEquals(emptyList(), case.read(none))
+        val again = none.with(listOf(RcDataChange.Put(case.at("z"), case.row("z", 1))), case.format)
+        assertEquals(listOf("z" to 1), case.read(again))
+      }
+
+      for ((name, change) in
+        listOf(
+          "a move of a row that is not there" to RcDataChange.Move(case.at("x")),
+          "a move before one that is not there" to RcDataChange.Move(case.at("a"), "x"),
+          "a removal of one that is not there" to RcDataChange.Remove(case.at("x")),
+          "a row under another's key" to RcDataChange.Put(case.at("a"), case.row("b", 1)),
+          "a removal of the whole value" to RcDataChange.Remove(emptyList()),
+        )) {
+        test("$name is refused") { assertFailsWith<RcDataException> { changed(change) } }
+      }
+
+      test("a player that takes each update, or all it missed at once, has the feed's value") {
+        var feed = RcDataFeed("votes", case.format, case.value("a" to 1, "b" to 2))
+        val start = checkNotNull(feed.since(null))
+        val updates =
+          listOf(
+              RcDataChange.Set(case.at("a") + case.votes, RcDataScalar.Integer(5)),
+              RcDataChange.Move(case.at("b"), "a"),
+              RcDataChange.Put(case.at("c"), case.row("c", 3), before = "a"),
+            )
+            .map { change ->
+              val before = feed.revision
+              feed = feed.changed(change)
+              checkNotNull(feed.since(before))
+            }
+        val value = case.format.parse((start.changes.single() as RcDataChange.Put).bytes)
+        val each = updates.fold(value) { node, it -> node.with(it.changes, case.format) }
+        assertContentEquals(feed.value.encode(), each.encode())
+        val missed = checkNotNull(feed.since(start.to))
+        assertEquals(0, missed.from)
+        assertContentEquals(feed.value.encode(), value.with(missed.changes, case.format).encode())
+      }
+    }
+  }
+
+  test("an update reads back as it was written") {
+    val path = rcDataPath(".rows[id=a].votes")
+    val update =
+      RcDataUpdate(
+        "votes",
+        "json",
+        RcDataRevision(-5, 12),
+        11,
+        listOf(
+          RcDataChange.Set(path, RcDataScalar.Integer(-3)),
+          RcDataChange.Set(path, RcDataScalar.Float(1.5f)),
+          RcDataChange.Set(path, RcDataScalar.Text("é")),
+          RcDataChange.Set(path, RcDataScalar.Boolean(true)),
+          RcDataChange.Put(path, byteArrayOf(1, 2), "b"),
+          RcDataChange.Put(emptyList(), byteArrayOf()),
+          RcDataChange.Move(path, "b"),
+          RcDataChange.Move(path),
+          RcDataChange.Remove(path),
+        ),
+      )
+    assertEquals(update, RcDataUpdate.decode(update.encode()))
+    val whole = update.copy(from = null)
+    assertEquals(whole, RcDataUpdate.decode(whole.encode()))
+    assertFailsWith<IllegalArgumentException> {
+      RcDataUpdate.decode(update.encode().dropLast(1).toByteArray())
+    }
+    assertFailsWith<IllegalArgumentException> { RcDataUpdate.decode(update.encode() + 0) }
+  }
+
+  test("what a player does with an update follows from the revision it holds") {
+    val step = RcDataUpdate("votes", "json", RcDataRevision(1, 5), 4, emptyList())
+    assertEquals(RcDataUpdateResult.Applied, step.against(RcDataRevision(1, 4)))
+    assertEquals(RcDataUpdateResult.AlreadyHeld, step.against(RcDataRevision(1, 5)))
+    assertEquals(RcDataUpdateResult.AlreadyHeld, step.against(RcDataRevision(1, 6)))
+    assertEquals(RcDataUpdateResult.Missing, step.against(RcDataRevision(1, 3)))
+    assertEquals(RcDataUpdateResult.Missing, step.against(RcDataRevision(2, 4)))
+    assertEquals(RcDataUpdateResult.Missing, step.against(null))
+    val whole = step.copy(from = null)
+    assertEquals(RcDataUpdateResult.Applied, whole.against(null))
+    assertEquals(RcDataUpdateResult.Applied, whole.against(RcDataRevision(2, 9)))
+    assertEquals(RcDataUpdateResult.AlreadyHeld, whole.against(RcDataRevision(1, 5)))
+  }
+
+  test("a feed sends the whole value to a player whose changes it no longer has") {
+    val json = formats.first()
+    var feed = RcDataFeed("votes", RcJson, json.value("a" to 1), keep = 2)
+    val start = feed.revision
+    repeat(3) {
+      feed = feed.changed(RcDataChange.Set(json.at("a") + json.votes, RcDataScalar.Integer(it)))
+    }
+    assertNull(feed.since(start)?.from)
+    assertEquals(1, feed.since(start.copy(revision = 1))?.from)
+    assertNull(feed.since(feed.revision))
+    assertNull(feed.since(RcDataRevision(start.feed + 1, 2))?.from)
+  }
+
+  test("what a player says reads back as it was written") {
+    val path = rcDataPath(".rows[id=a].votes")
+    for (message in
+      listOf(
+        RcDataMessage.Held(mapOf("a" to RcDataRevision(-1, 2), "b" to RcDataRevision(3, 4))),
+        RcDataMessage.Held(emptyMap()),
+        RcDataMessage.Write("votes", path, RcDataScalar.Boolean(true)),
+        RcDataMessage.Action("open", "votes", emptyList()),
+      )) {
+      assertEquals(message, RcDataMessage.decode(message.encode()))
+      assertFailsWith<IllegalArgumentException> { RcDataMessage.decode(message.encode() + 0) }
+    }
+  }
+}

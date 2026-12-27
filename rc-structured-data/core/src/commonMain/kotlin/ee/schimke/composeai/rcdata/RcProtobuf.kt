@@ -203,6 +203,15 @@ private class RcProtoValues(val step: RcDataStep.Number, val fields: List<RcProt
   /** A message's own bytes, which its type decodes; any other field as a message of just it. */
   override fun encode(): ByteArray =
     fields.singleOrNull()?.takeIf { it.wireType == BYTES }?.bytes ?: writeProtoFields(fields)
+
+  /** A message, a string or bytes: what [encode] gives of a number says no more than its field. */
+  override fun decode(bytes: ByteArray): RcDataNode? {
+    if (fields.any { it.wireType != BYTES }) return null
+    return RcProtoValues(step, listOf(RcProtoField(step.number, BYTES, bytes = bytes)))
+  }
+
+  override fun withElements(elements: List<RcDataNode>): RcDataNode =
+    RcProtoValues(step, elements.flatMap { (it as RcProtoValues).fields })
 }
 
 private fun readProtoFields(bytes: ByteArray): List<RcProtoField> {

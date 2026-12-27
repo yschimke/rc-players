@@ -129,6 +129,46 @@ public fun rcDataPath(path: String): List<RcDataStep> {
   return steps
 }
 
+/** This path as [rcDataPath] reads it. A name or key that has both `]` and `"` has no such form. */
+@ExperimentalRcStructuredData
+public fun List<RcDataStep>.asText(): String = if (isEmpty()) "." else textOf(this)
+
+/** [steps] after the source's name: nothing for the whole value. */
+internal fun textOf(steps: List<RcDataStep>): String =
+  steps.joinToString("") { step ->
+    when (step) {
+      is RcDataStep.Index -> "[${step.index}]"
+      is RcDataStep.Key -> {
+        val plain = step.value.isNotEmpty() && step.value[0] != '"' && ']' !in step.value
+        "[${nameOf(step.by)}=${if (plain) step.value else "\"${step.value}\""}]"
+      }
+      is RcDataStep.Field ->
+        if (step.name.isNotEmpty() && step.name[0] !in "@#" && step.name.none { it in ".[]=\"" }) {
+          ".${step.name}"
+        } else {
+          "[\"${step.name}\"]"
+        }
+      else -> ".${nameOf(step)}"
+    }
+  }
+
+private fun nameOf(step: RcDataStep): String =
+  when (step) {
+    is RcDataStep.Field -> step.name
+    is RcDataStep.Attribute -> "@${step.name}"
+    is RcDataStep.Number ->
+      "#${step.number}" +
+        when (step.encoding) {
+          RcDataNumberEncoding.AsFound -> ""
+          RcDataNumberEncoding.ZigZag -> "z"
+          RcDataNumberEncoding.Fixed32 -> "f"
+          RcDataNumberEncoding.Fixed64 -> "F"
+          RcDataNumberEncoding.Double -> "d"
+        }
+    is RcDataStep.Index,
+    is RcDataStep.Key -> error("An element's key is a field")
+  }
+
 private fun named(word: String): RcDataStep? =
   when (word[0]) {
     '@' -> if (word.length > 1) RcDataStep.Attribute(word.drop(1)) else null

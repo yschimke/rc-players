@@ -269,6 +269,15 @@ public final class ee/schimke/composeai/rcplayer/compose/RcEmbeddedDocumentsKt {
 	public static final fun getLocalRcEmbeddedDocuments ()Landroidx/compose/runtime/ProvidableCompositionLocal;
 }
 
+public abstract interface class ee/schimke/composeai/rcplayer/compose/RcExtensionConnection {
+	public fun close ()V
+	public abstract fun receive ([B)V
+}
+
+public final class ee/schimke/composeai/rcplayer/compose/RcExtensionConnection$DefaultImpls {
+	public static fun close (Lee/schimke/composeai/rcplayer/compose/RcExtensionConnection;)V
+}
+
 public abstract interface class ee/schimke/composeai/rcplayer/compose/RcExtensionDrawScope {
 	public abstract fun bitmap (I)Landroidx/compose/ui/graphics/ImageBitmap;
 	public abstract fun getComponentId ()I
@@ -983,12 +992,14 @@ public final class ee/schimke/composeai/rcplayer/compose/RcOnDemandTypefaceLoade
 }
 
 public abstract interface class ee/schimke/composeai/rcplayer/compose/RcPlayerExtension {
+	public fun connect (Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/rcplayer/compose/RcExtensionConnection;
 	public fun createRewriter (Lee/schimke/composeai/rcplayer/protocol/RcWireExtensions;)Lee/schimke/composeai/rcplayer/runtime/RcDocumentRewriter;
 	public abstract fun createSession (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Lee/schimke/composeai/rcplayer/runtime/RcPlayerState;)Lee/schimke/composeai/rcplayer/compose/RcExtensionSession;
 	public abstract fun getWire ()Lee/schimke/composeai/rcplayer/protocol/RcWireExtension;
 }
 
 public final class ee/schimke/composeai/rcplayer/compose/RcPlayerExtension$DefaultImpls {
+	public static fun connect (Lee/schimke/composeai/rcplayer/compose/RcPlayerExtension;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/rcplayer/compose/RcExtensionConnection;
 	public static fun createRewriter (Lee/schimke/composeai/rcplayer/compose/RcPlayerExtension;Lee/schimke/composeai/rcplayer/protocol/RcWireExtensions;)Lee/schimke/composeai/rcplayer/runtime/RcDocumentRewriter;
 }
 

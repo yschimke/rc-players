@@ -1,0 +1,150 @@
+package ee.schimke.composeai.rcdata
+
+import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcHostNamedAction
+import ee.schimke.composeai.rcplayer.protocol.RcHostNamedActionValue
+import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
+import kotlin.test.assertEquals
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+private val End = RcNoArg(RcOpcodes.CONTAINER_END)
+
+/** For each item, its title after a shared text, an action on it, and a write of its count. */
+private fun operations(first: Int = 43): List<RcOperation> =
+  listOf(
+    RcTextData(first, "- "),
+    RcDataSource(50, "order", "json", byteArrayOf()),
+    RcDataRef(52, 50, rcDataPath(".items")),
+    RcDataForEach(53, 44, 52, rcDataPath(".id")),
+    RcDataRef(54, 53, rcDataPath(".title")),
+    RcDataRef(55, 53, rcDataPath(".n")),
+    RcDataValue(45, 54, RcDataType.Text, "untitled"),
+    RcTextMerge(46, first, 45),
+    RcDataHostAction("open", 53),
+    RcDataWrite(55, RcDataType.Integer, 44),
+    End,
+  )
+
+private class Flat {
+  private var data: RcDataNode? = null
+  val flattener = RcDataFlattener { data }
+  private var document = RcDocument(testHeader, operations())
+
+  fun show(json: String): List<RcOperation> {
+    data = RcJson.parse(json.encodeToByteArray())
+    return flattener.flatten(document).operations
+  }
+
+  fun design(operations: List<RcOperation>, moved: (Int) -> Int): List<RcOperation> {
+    document = RcDocument(testHeader, operations)
+    return flattener.flatten(document, moved).operations
+  }
+}
+
+private fun List<RcOperation>.texts() =
+  filterIsInstance<RcTextData>().associate { it.id to it.text }
+
+private fun List<RcOperation>.titles() =
+  filterIsInstance<RcTextMerge>().map { texts()[it.leftId] + texts()[it.rightId] }
+
+private fun List<RcOperation>.actions() =
+  filterIsInstance<RcHostNamedAction>().map { action ->
+    texts()[action.nameTextId] to
+      (action.value as? RcHostNamedActionValue.TextValue)?.let {
+        texts()[it.valueId]
+      }
+  }
+
+private const val TWO = """{"items":[{"id":"a","title":"A","n":1},{"id":"b","n":2}]}"""
+private const val MOVED = """{"items":[{"id":"b","n":2},{"id":"a","title":"A","n":1}]}"""
+
+val RcDataFlattenerTest by testSuite {
+  test("a flattened document has its rows, its values and its actions, and no extension") {
+    val made = Flat().show(TWO)
+    assertTrue(made.none { it is RcExtensionOperation })
+    assertEquals(listOf("- A", "- untitled"), made.titles())
+    assertEquals(listOf(0, 1), made.filterIsInstance<RcIntegerConstant>().map { it.value })
+    assertEquals(
+      listOf(
+        "open" to "order.items[id=a]",
+        "set order.items[id=a].n" to null,
+        "open" to "order.items[id=b]",
+        "set order.items[id=b].n" to null,
+      ),
+      made.actions(),
+    )
+  }
+
+  test("a row that moves keeps its ids, and its operations are the same instances") {
+    val flat = Flat()
+    val before = flat.show(TWO)
+    val after = flat.show(MOVED)
+    val (first, second) = before.filterIsInstance<RcTextMerge>()
+    assertEquals(listOf(second, first), after.filterIsInstance<RcTextMerge>())
+    assertEquals(before.texts(), after.texts())
+    for (operation in before.filterIsInstance<RcTextData>()) {
+      assertSame(operation, after.single { it is RcTextData && it.id == operation.id })
+    }
+    assertTrue(flat.flattener.movedIds.isEmpty())
+  }
+
+  test("a new document that renumbers one id moves that one alone") {
+    val flat = Flat()
+    val before = flat.show(TWO).filterIsInstance<RcTextMerge>()
+    val after = flat.design(operations(first = 600)) { if (it == 43) 600 else it }
+    assertEquals(mapOf(43 to 600), flat.flattener.movedIds)
+    assertEquals(
+      before.map { it.copy(leftId = 600) },
+      after.filterIsInstance<RcTextMerge>(),
+    )
+  }
+
+  test("an id of a new document is not one the flattener gave a name") {
+    val flat = Flat()
+    val taken = flat.show(TWO).filterIsInstance<RcHostNamedAction>().first().nameTextId
+    val made = flat.design(operations() + RcTextData(taken, "mine")) { it }
+    assertEquals(1, made.count { it is RcTextData && it.id == taken })
+    assertEquals("order.items[id=a]", made.actions().first().second)
+  }
+
+  val sources = listOf("order", "order.old")
+  for ((action, message) in
+    listOf(
+      ("open" to RcDataScalar.Text("order.items[id=a]")) to
+        RcDataMessage.Action("open", "order", rcDataPath(".items[id=a]")),
+      ("open" to RcDataScalar.Text("order")) to RcDataMessage.Action("open", "order", emptyList()),
+      ("set order.old.n" to RcDataScalar.Integer(3)) to
+        RcDataMessage.Write("order.old", rcDataPath(".n"), RcDataScalar.Integer(3)),
+      ("open" to RcDataScalar.Text("orders.n")) to null,
+      ("open" to RcDataScalar.Text("order.items[")) to null,
+      ("open" to RcDataScalar.Integer(1)) to null,
+    )) {
+    test("the action $action is read as $message") {
+      assertEquals(message, rcDataMessage(action.first, action.second, sources))
+    }
+  }
+
+  for (path in
+    listOf(
+      ".",
+      ".a.b",
+      ".items[3].x",
+      ".items[id=a b]",
+      """[id="x]y"]""",
+      """["odd.name"].@id""",
+      ".#3z[#1=7].#2",
+      ".row[@id=1]",
+    )) {
+    test("the path $path is written as it is read") {
+      assertEquals(rcDataPath(path), rcDataPath(rcDataPath(path).asText()))
+    }
+  }
+}

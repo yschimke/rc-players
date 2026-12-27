@@ -20,6 +20,7 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
 import ee.schimke.composeai.rcplayer.editstream.RcStreamValue
+import ee.schimke.composeai.rcplayer.protocol.ExperimentalRcWireExtension
 import ee.schimke.composeai.rcplayer.protocol.RcTheme
 import ee.schimke.composeai.rcplayer.runtime.RcHostActionValue
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
@@ -136,19 +137,29 @@ public fun RcStreamPlayer(
   var greetings by remember(downstream) { mutableStateOf(0) }
   LaunchedEffect(display, greetings) { if (display != null && greetings > 0) upstream(display) }
 
+  val extensions by rememberUpdatedState(LocalRcPlayerExtensions.current)
+
   LaunchedEffect(downstream, receiver) {
-    downstream.collect { message ->
-      val update = withContext(Dispatchers.Default) { receiver.receive(message) }
-      update.upstream.forEach { upstream(it) }
-      if (message is RcStreamMessage.Start) greetings++
-      if (update.ended) ended(update.endReason)
-      val version = update.version ?: return@collect
-      val live = document
-      if (live == null) document = RcLiveDocument(version) else live.show(version, update.remap)
-      // Acknowledged once drawn: the frame that composes it, then the one after.
-      withFrameNanos {}
-      withFrameNanos {}
-      receiver.ack(update)?.let { upstream(it) }
+    val connections = RcExtensionConnections { upstream(it) }
+    try {
+      downstream.collect { message ->
+        val update = withContext(Dispatchers.Default) { receiver.receive(message) }
+        if (message is RcStreamMessage.Start) connections.start(extensions, message.oneWay)
+        update.upstream.forEach { upstream(it) }
+        if (message is RcStreamMessage.Start) connections.connect()
+        if (message is RcStreamMessage.ToExtension) connections.receive(message)
+        if (message is RcStreamMessage.Start) greetings++
+        if (update.ended) ended(update.endReason)
+        val version = update.version ?: return@collect
+        val live = document
+        if (live == null) document = RcLiveDocument(version) else live.show(version, update.remap)
+        // Acknowledged once drawn: the frame that composes it, then the one after.
+        withFrameNanos {}
+        withFrameNanos {}
+        receiver.ack(update)?.let { upstream(it) }
+      }
+    } finally {
+      connections.close()
     }
   }
 
@@ -172,6 +183,43 @@ public fun RcStreamPlayer(
     systemColors,
     customComponents,
   )
+}
+
+/** What the installed extensions and their halves at the creator say to each other. */
+@OptIn(ExperimentalRcWireExtension::class)
+private class RcExtensionConnections(private val upstream: (RcStreamMessage.Upstream) -> Unit) {
+  private var extensions = RcPlayerExtensions.None
+  private var oneWay = false
+  private var connections = emptyMap<String, RcExtensionConnection>()
+
+  /** Says which extensions there are: before the player's `Hello`, which is what is answered. */
+  fun start(extensions: RcPlayerExtensions, oneWay: Boolean) {
+    close()
+    this.extensions = extensions
+    this.oneWay = oneWay
+    val versions = extensions.extensions.associate { it.wire.id to it.wire.version }
+    if (!oneWay && versions.isNotEmpty()) upstream(RcStreamMessage.Extensions(versions))
+  }
+
+  fun connect() {
+    connections = buildMap {
+      for (extension in extensions.extensions) {
+        val id = extension.wire.id
+        extension
+          .connect { payload -> if (!oneWay) upstream(RcStreamMessage.FromExtension(id, payload)) }
+          ?.let { put(id, it) }
+      }
+    }
+  }
+
+  fun receive(message: RcStreamMessage.ToExtension) {
+    connections[message.id]?.receive(message.payload)
+  }
+
+  fun close() {
+    connections.values.forEach { it.close() }
+    connections = emptyMap()
+  }
 }
 
 /** A receiver for [downstream] that reads the operations of the extensions installed here. */
