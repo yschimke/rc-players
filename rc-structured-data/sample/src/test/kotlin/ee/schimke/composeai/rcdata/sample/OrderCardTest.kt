@@ -271,34 +271,13 @@ val OrderCardTest by testSuite {
   }
 
   test("a stream's versions can change a source's first value and add a source") {
-    suspend fun version(first: Order, note: String?) = capture {
-      val order =
-        rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames, first.json())
-      val other = note?.let {
-        rememberDataSource<Order>(it, OrderFormats[0].format, MoshiNames)
-      }
-      RemoteColumn(RemoteModifier.fillMaxSize()) {
-        RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
-          val quantity = item[Item::quantity]
-          RemoteText(
-            quantity.value.toRemoteString(),
-            RemoteModifier.clickable(valueChangeAction(quantity, quantity.value + 1.ri)),
-          )
-        }
-        if (other != null) {
-          RemoteForEach(other[Order::items], key = Item::sku) { item, _ ->
-            RemoteText(item[Item::title].value)
-          }
-        }
-      }
-    }
     val wire = RcWireExtensions(RcStructuredData)
     val versions =
       listOf(
-        version(order, note = null),
-        version(order, note = "other"),
-        version(order.copy(items = listOf(bread)), note = "other"),
-        version(order, note = "other"),
+        version(order, other = null),
+        version(order, other = "other"),
+        version(order.copy(items = listOf(bread)), other = "other"),
+        version(order, other = "other"),
       )
     val document = RcLiveDocument(versions[0], wire)
     val sources = RcDataSources(mapOf("other" to order.json()))
@@ -342,6 +321,30 @@ val OrderCardTest by testSuite {
 }
 
 private fun Order.json(): ByteArray = OrderFormats[0].encode(this)
+
+/**
+ * The quantities of the order, whose first value is [first], then the titles of the source [other].
+ */
+private suspend fun version(first: Order, other: String?): ByteArray = capture {
+  val order = rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames, first.json())
+  val more = other?.let {
+    rememberDataSource<Order>(it, OrderFormats[0].format, MoshiNames)
+  }
+  RemoteColumn(RemoteModifier.fillMaxSize()) {
+    RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
+      val quantity = item[Item::quantity]
+      RemoteText(
+        quantity.value.toRemoteString(),
+        RemoteModifier.clickable(valueChangeAction(quantity, quantity.value + 1.ri)),
+      )
+    }
+    if (more != null) {
+      RemoteForEach(more[Order::items], key = Item::sku) { item, _ ->
+        RemoteText(item[Item::title].value)
+      }
+    }
+  }
+}
 
 private suspend fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArray =
   captureCommonRemoteDocument(DISPLAY, profile = PROFILE, content = content)
