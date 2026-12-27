@@ -39,6 +39,24 @@ private fun painted(vararg drawing: String = arrayOf(DRAW_RECT, DRAW_CONTENT)): 
     """{"op":"ContainerEnd"}""",
   )
 
+/** A box whose background is the color 43, which [operations] define. */
+private fun painting(vararg operations: String): ByteArray =
+  document(
+    *operations,
+    """{"op":"RootLayout","componentId":-2}""",
+    """{"op":"BoxLayout","componentId":-3,"animationId":-1,"horizontalPositioning":2,"verticalPositioning":2}""",
+    """{"op":"BackgroundModifier","flags":2,"colorId":43,"reserved1":0,"reserved2":0,"red":0,"green":0,"blue":0,"alpha":0,"shapeType":0}""",
+    """{"op":"ContainerEnd"}""",
+    """{"op":"ContainerEnd"}""",
+  )
+
+private data class FirstColor(
+  val name: String,
+  val document: ByteArray,
+  val theme: String,
+  val shown: String,
+)
+
 val EditToolsTest by testSuite {
   testSuite("rcsed") {
     // The script, and the texts it leaves.
@@ -402,19 +420,21 @@ val EditToolsTest by testSuite {
       assertEquals(2, lines.count { it.startsWith("CanvasLayout") })
     }
 
-    test("a color of the theme is the fallback that -t asks for") {
-      val themed =
-        document(
-          """{"op":"ColorTheme","outId":43,"colorGroupId":0,"lightModeIndex":0,"darkModeIndex":0,"lightModeFallback":-65536,"darkModeFallback":-16711936}""",
-          """{"op":"TextData","id":44,"text":"Hello"}""",
-          """{"op":"RootLayout","componentId":-2}""",
-          """{"op":"BoxLayout","componentId":-3,"animationId":-1,"horizontalPositioning":2,"verticalPositioning":2}""",
-          """{"op":"BackgroundModifier","flags":2,"colorId":43,"reserved1":0,"reserved2":0,"red":0,"green":0,"blue":0,"alpha":0,"shapeType":0}""",
-          """{"op":"ContainerEnd"}""",
-          """{"op":"ContainerEnd"}""",
-        )
-      for ((theme, color) in listOf("light" to "red=1 green=0", "dark" to "red=0 green=1")) {
-        val lines = shown(tool("rcedit", "-t", theme, "colors", input = themed).bytes)
+    val theme =
+      """{"op":"ColorTheme","outId":43,"colorGroupId":0,"lightModeIndex":0,"darkModeIndex":0,"lightModeFallback":-65536,"darkModeFallback":-16711936}"""
+    val touch =
+      """{"op":"TouchExpression","id":45,"defaultValue":1,"min":0,"max":1,"velocityId":0,"touchEffects":0,"expression":["@13"],"stopMode":0,"stopSpec":[],"easingSpec":[]}"""
+    // From red to green by the value 45, whose id is in the bits of a float.
+    val between =
+      """{"op":"ColorExpression","outId":43,"modeAndAlpha":0,"first":-65536,"second":-16711936,"third":-8388563}"""
+    for ((name, colored, option, color) in
+      listOf(
+        FirstColor("the theme's, light", painting(theme), "light", "red=1 green=0"),
+        FirstColor("the theme's, dark", painting(theme), "dark", "red=0 green=1"),
+        FirstColor("what a touch changes", painting(touch, between), "light", "red=0 green=1"),
+      )) {
+      test("the first color of $name is written in the background") {
+        val lines = shown(tool("rcedit", "-t", option, "colors", input = colored).bytes)
         val background = lines.single { it.startsWith("BackgroundModifier") }
         assertContains(background, "$color blue=0 alpha=1")
       }

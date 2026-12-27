@@ -24,7 +24,8 @@ internal fun RcDocument.firstColors(theme: Int): RcDocument {
   val state =
     copy(operations = operations.filter { it.isValue || it is RcColorTheme || it is RcTheme })
       .let { values ->
-        RcPlayerState(values).also {
+        // Made of the whole document, which has the first value of what a touch changes.
+        RcPlayerState(this).also {
           it.applyContentStateOperations(RcDocumentLinker.link(values).operations, theme)
         }
       }
