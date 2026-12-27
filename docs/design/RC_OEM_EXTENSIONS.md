@@ -73,6 +73,9 @@ override fun createRewriter(extensions: RcWireExtensions) = RcDocumentRewriter {
 }
 ```
 
+An operation must not change once a rewriter has returned it: return another in its place. The same
+instance in the next document tells the player that nothing about it changed.
+
 A rewriter is asked only about a document that has an operation of its extension's. `played(document)`
 is called for every version that plays, once it is composed, with those that have none too, so that
 an extension can let go of what the last one declared.
