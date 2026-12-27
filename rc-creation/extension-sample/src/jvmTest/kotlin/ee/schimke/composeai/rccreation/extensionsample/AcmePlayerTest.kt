@@ -41,6 +41,7 @@ import ee.schimke.composeai.rccreation.compose.state.RemoteString
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.compose.ExperimentalRcPlayerApi
 import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
+import ee.schimke.composeai.rcplayer.compose.RcComposeExecutionLimits
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
@@ -394,6 +395,105 @@ val AcmePlayerTest by testSuite {
           texts(),
         )
       }
+    }
+  }
+
+  test("a rewriter is given another document when the one before it moved ids in the same one") {
+    val swapped = mutableStateOf(false)
+    val asked = mutableListOf<Pair<RcDocument, Int?>>()
+    val written =
+      RcDocumentCodec.decode(
+        capture {
+          Count("a ".rs, remember { MutableRemoteFloat(0f) })
+          EachText(listOf("Ada".rs)) { RemoteText(it) }
+        },
+        AcmeExtension.wire,
+      )
+    val wire = RcWireExtensions(AcmeExtension, ShiftExtension.wire)
+    val bytes =
+      RcDocumentCodec.encode(RcDocument(written.header, listOf(Shift) + written.operations), wire)
+    val id = written.operations.firstNotNullOf { (it as? RcFloatExpression)?.id }
+    playing({
+      val extensions = remember {
+        var last = false
+        RcPlayerExtensions(
+          Rewriting { document ->
+            val moved = if (swapped.value == last) emptyMap() else mapOf(id to 500, 500 to id)
+            last = swapped.value
+            RcRewrittenDocument(document, moved)
+          },
+          object : RcPlayerExtension by ShiftExtension {
+            override fun createRewriter(extensions: RcWireExtensions) =
+              RcDocumentRewriter { document, moved ->
+                asked += document to moved?.invoke(id)
+                RcRewrittenDocument(document, moved?.let { mapOf(id to it(id)) })
+              }
+          },
+        )
+      }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(bytes, Modifier.fillMaxSize())
+      }
+    }) {
+      swapped.value = true
+      waitForIdle()
+      val (before, after) = asked.zipWithNext().single { (_, next) -> next.second == 500 }
+      assertTrue(before.first !== after.first, "the same document, though an id moved in it")
+    }
+  }
+
+  test("a rewriter is told of each document played, one without its operations too") {
+    val played = mutableListOf<Int>()
+    val with = capture {
+      RemoteColumn { EachText(SPEAKERS.map { it.rs }) { RemoteText(it) } }
+    }
+    val without = capture { RemoteColumn { RemoteText("Nobody".rs) } }
+    val document = RcLiveDocument(with, AcmeExtension.wire)
+    val composed = mutableStateOf(0)
+    playing({
+      composed.value
+      val extensions = remember {
+        RcPlayerExtensions(
+          object : RcPlayerExtension by AcmePlayerExtension {
+            override fun createRewriter(extensions: RcWireExtensions) =
+              object : RcDocumentRewriter {
+                override fun rewrite(document: RcDocument, moved: ((Int) -> Int)?) = null
+
+                override fun played(document: RcDocument) {
+                  played += document.operations.count { it is RcEachText }
+                }
+              }
+          },
+        )
+      }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(document, Modifier.fillMaxSize())
+      }
+    }) {
+      composed.value = 1
+      waitForIdle()
+      assertEquals(listOf(1), played)
+      runOnIdle { document.replace(without) }
+      waitForIdle()
+      runOnIdle { document.replace(with) }
+      waitForIdle()
+      assertEquals(listOf(1, 0, 1), played)
+    }
+  }
+
+  test("a player with execution limits plays what an extension rewrites") {
+    val bytes = capture {
+      RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
+        EachText(SPEAKERS.map { it.rs }) { speaker -> RemoteText(rememberInitials(speaker)) }
+      }
+    }
+    playing({
+      val extensions = remember { RcPlayerExtensions(Rewriting { it.picked(listOf(1)) }) }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(bytes, RcComposeExecutionLimits(), Modifier.fillMaxSize())
+      }
+    }) {
+      assertEquals(listOf("GH"), texts())
     }
   }
 

@@ -113,10 +113,6 @@ abstract fun interface ee.schimke.composeai.rccreation.compose.state/BitmapIdPro
     abstract fun provide(ee.schimke.composeai.rccreation.compose.capture/RemoteComposeCreationState): ee.schimke.composeai.rccreation.document/RemoteBitmapId // ee.schimke.composeai.rccreation.compose.state/BitmapIdProvider.provide|provide(ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCreationState){}[0]
 }
 
-abstract fun interface ee.schimke.composeai.rccreation.compose.state/RemoteStatePlacement { // ee.schimke.composeai.rccreation.compose.state/RemoteStatePlacement|null[0]
-    abstract fun declare(kotlin/Any, kotlin/Long, kotlin/Function0<kotlin/Int>): kotlin/Int // ee.schimke.composeai.rccreation.compose.state/RemoteStatePlacement.declare|declare(kotlin.Any;kotlin.Long;kotlin.Function0<kotlin.Int>){}[0]
-}
-
 abstract interface <#A: kotlin/Any?> ee.schimke.composeai.rccreation.compose.state/MutableRemoteValue : ee.schimke.composeai.rccreation.compose.state/RemoteValue<#A> // ee.schimke.composeai.rccreation.compose.state/MutableRemoteValue|null[0]
 
 abstract interface <#A: kotlin/Any?> ee.schimke.composeai.rccreation.compose.state/RemoteValue { // ee.schimke.composeai.rccreation.compose.state/RemoteValue|null[0]
@@ -247,6 +243,11 @@ abstract interface ee.schimke.composeai.rccreation.compose.state/RemoteStateCach
     open fun getOrCreateValueOrNull(kotlin/Function1<kotlin/Int, ee.schimke.composeai.rccreation.compose.state/RemoteValue<*>?> = ...): ee.schimke.composeai.rccreation.compose.state/RemoteValue<*>? // ee.schimke.composeai.rccreation.compose.state/RemoteStateCacheKey.getOrCreateValueOrNull|getOrCreateValueOrNull(kotlin.Function1<kotlin.Int,ee.schimke.composeai.rccreation.compose.state.RemoteValue<*>?>){}[0]
     open fun getValueKind(kotlin/Function1<kotlin/Int, ee.schimke.composeai.rccreation.compose.state/RemoteValueKind> = ..., kotlin/Function1<ee.schimke.composeai.rccreation.compose.state/RemoteNamedCacheKey, ee.schimke.composeai.rccreation.compose.state/RemoteValueKind> = ...): ee.schimke.composeai.rccreation.compose.state/RemoteValueKind // ee.schimke.composeai.rccreation.compose.state/RemoteStateCacheKey.getValueKind|getValueKind(kotlin.Function1<kotlin.Int,ee.schimke.composeai.rccreation.compose.state.RemoteValueKind>;kotlin.Function1<ee.schimke.composeai.rccreation.compose.state.RemoteNamedCacheKey,ee.schimke.composeai.rccreation.compose.state.RemoteValueKind>){}[0]
     open fun isDeterministic(kotlin/Boolean = ...): kotlin/Boolean // ee.schimke.composeai.rccreation.compose.state/RemoteStateCacheKey.isDeterministic|isDeterministic(kotlin.Boolean){}[0]
+}
+
+abstract interface ee.schimke.composeai.rccreation.compose.state/RemoteStatePlacement { // ee.schimke.composeai.rccreation.compose.state/RemoteStatePlacement|null[0]
+    abstract fun declare(kotlin/Any, kotlin/Long, kotlin/Function0<kotlin/Int>): kotlin/Int // ee.schimke.composeai.rccreation.compose.state/RemoteStatePlacement.declare|declare(kotlin.Any;kotlin.Long;kotlin.Function0<kotlin.Int>){}[0]
+    abstract fun outside(kotlin/Function0<kotlin/Unit>) // ee.schimke.composeai.rccreation.compose.state/RemoteStatePlacement.outside|outside(kotlin.Function0<kotlin.Unit>){}[0]
 }
 
 abstract interface ee.schimke.composeai.rccreation.compose.state/RemoteValueAccess { // ee.schimke.composeai.rccreation.compose.state/RemoteValueAccess|null[0]

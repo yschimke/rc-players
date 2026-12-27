@@ -57,7 +57,7 @@ public fun interface RcDataNames {
  * ```
  * val order = rememberDataSource<Order>("order", RcJson, names = MoshiNames)
  * RemoteText(order[Order::customer][Customer::name].value)
- * RemoteForEach(order[Order::items], key = Item::id) { item, _ ->
+ * RemoteForEach(order[Order::items], key = Item::id) { item ->
  *   RemoteText(
  *     item[Item::title].value,
  *     RemoteModifier.clickable(valueChangeAction(item[Item::done], !item[Item::done].value)),
@@ -257,14 +257,44 @@ public fun <E : Any> RemoteForEach(
   key: KProperty1<E, *>? = null,
   content: @RemoteComposable @Composable (item: RemoteData<E>, index: RemoteInt) -> Unit,
 ) {
-  val item = remember(list) { RemoteData<E>(RemotePart(remoteItemInt()), list.names) }
   val index = remember(list) { remoteItemInt() }
+  ForEach(list, key, index) { item -> content(item, index) }
+}
+
+/** As the other [RemoteForEach], for [content] that does not read an element's position. */
+@Composable
+@RemoteComposable
+@ExperimentalRcStructuredData
+public fun <E : Any> RemoteForEach(
+  list: RemoteData<List<E>>,
+  key: KProperty1<E, *>? = null,
+  content: @RemoteComposable @Composable (item: RemoteData<E>) -> Unit,
+) {
+  ForEach(list, key, index = null, content)
+}
+
+@Composable
+@RemoteComposable
+private fun <E : Any> ForEach(
+  list: RemoteData<List<E>>,
+  key: KProperty1<E, *>?,
+  index: RemoteInt?,
+  content: @RemoteComposable @Composable (item: RemoteData<E>) -> Unit,
+) {
+  val item = remember(list) { RemoteData<E>(RemotePart(remoteItemInt()), list.names) }
   val steps = listOfNotNull(key?.let(list.names::step))
   RemoteExtensionContainer(
-    remember(list, steps) {
-      { RcDataForEach(declare(item.part.id), declare(index), id(list.part.id), steps) }
+    remember(list, steps, index) {
+      {
+        RcDataForEach(
+          declare(item.part.id),
+          index?.let { declare(it) } ?: RcDataForEach.NoIndex,
+          id(list.part.id),
+          steps,
+        )
+      }
     },
   ) {
-    content(item, index)
+    content(item)
   }
 }

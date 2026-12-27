@@ -852,6 +852,16 @@ public open class RemoteComposeCreationState : RemoteDocumentScope {
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public var statePlacement: RemoteStatePlacement? = null
 
+    /**
+     * LOCAL PATCH (rc-players): [initial], declaring what it reads as if no state were declared.
+     */
+    internal fun initialValue(initial: () -> FloatArray): FloatArray {
+        val placement = statePlacement ?: return initial()
+        lateinit var value: FloatArray
+        placement.outside { value = initial() }
+        return value
+    }
+
     @PublishedApi
     internal inline fun declareState(
         variable: RemoteStateCacheKey,

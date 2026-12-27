@@ -1630,9 +1630,11 @@ public fun MutableRemoteFloat(initialValue: RemoteFloat): MutableRemoteFloat =
     MutableRemoteFloatImpl(
         cacheKey = RemoteStateInstanceKey().ofState(),
         idProvider = { creationState ->
-            creationState.document.addFloatExpression(
-                *initialValue.arrayForCreationState(creationState),
-            )
+            // LOCAL PATCH (rc-players): what the initial value reads is not the state's own.
+            val initial = creationState.initialValue {
+                initialValue.arrayForCreationState(creationState)
+            }
+            creationState.document.addFloatExpression(*initial)
         },
     )
 

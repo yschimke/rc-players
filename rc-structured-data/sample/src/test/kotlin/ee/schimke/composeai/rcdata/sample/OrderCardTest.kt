@@ -51,7 +51,9 @@ import ee.schimke.composeai.rccreation.compose.state.MutableRemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.rc
 import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.ri
+import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcdata.RcDataEvent
+import ee.schimke.composeai.rcdata.RcDataForEach
 import ee.schimke.composeai.rcdata.RcDataScalar
 import ee.schimke.composeai.rcdata.RcStructuredData
 import ee.schimke.composeai.rcdata.compose.RcDataDocument
@@ -87,6 +89,7 @@ import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import java.io.File
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -173,9 +176,9 @@ val OrderCardTest by testSuite {
     val bytes = capture {
       val order = rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames)
       RemoteColumn(RemoteModifier.fillMaxSize()) {
-        RemoteForEach(order[Order::items], key = Item::sku) { outer, _ ->
+        RemoteForEach(order[Order::items], key = Item::sku) { outer ->
           RemoteColumn {
-            RemoteForEach(order[Order::items], key = Item::sku) { inner, _ ->
+            RemoteForEach(order[Order::items], key = Item::sku) { inner ->
               RemoteColumn {
                 RemoteText(outer[Item::title].value)
                 RemoteText(inner[Item::title].value)
@@ -207,7 +210,7 @@ val OrderCardTest by testSuite {
             .background(open.select(Color.Red.rc, Color.Blue.rc))
             .clickable(valueChangeAction(open, !open)),
         )
-        RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
+        RemoteForEach(order[Order::items], key = Item::sku) { item ->
           RemoteText(item[Item::title].value)
         }
       }
@@ -231,7 +234,7 @@ val OrderCardTest by testSuite {
         val order = rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames)
         RemoteColumn(RemoteModifier.fillMaxSize()) {
           val shared = remember { MutableRemoteBoolean(false) }
-          RemoteForEach(order[Order::items], key = Item::sku) { _, _ ->
+          RemoteForEach(order[Order::items], key = Item::sku) {
             val open = if (own) remember { MutableRemoteBoolean(false) } else shared
             RemoteBox(
               RemoteModifier.fillMaxWidth()
@@ -279,7 +282,7 @@ val OrderCardTest by testSuite {
       val order = rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames)
       val taps = remember { MutableRemoteFloat(0f) }
       RemoteColumn(RemoteModifier.fillMaxSize()) {
-        RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
+        RemoteForEach(order[Order::items], key = Item::sku) { item ->
           val title = item[Item::title]
           RemoteBox(
             RemoteModifier.fillMaxWidth()
@@ -350,6 +353,53 @@ val OrderCardTest by testSuite {
     }
   }
 
+  test("a version without data lets go of the sources and the writes of the last one") {
+    val wire = RcWireExtensions(RcStructuredData)
+    val with = version(order, other = null)
+    val without = capture { RemoteText("closed".rs) }
+    val document = RcLiveDocument(with, wire)
+    val sources = RcDataSources()
+    playing({
+      val extensions = remember { RcPlayerExtensions(RcDataExtension(sources)) }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(document, Modifier.fillMaxSize())
+      }
+    }) {
+      onAllNodes(hasClickAction())[0].performTouchInput { click() }
+      waitForIdle()
+      assertEquals(listOf("3", "1"), texts())
+      assertEquals(setOf("order"), sources.sourceFormats.keys)
+      runOnIdle { document.replace(without) }
+      waitForIdle()
+      assertEquals(listOf("closed"), texts())
+      assertEquals(emptySet(), sources.sourceFormats.keys)
+      runOnIdle { document.replace(with) }
+      waitForIdle()
+      assertEquals(listOf("2", "1"), texts())
+    }
+  }
+
+  test("a loop declares its elements' positions only when its content takes them") {
+    suspend fun loop(indexed: Boolean) =
+      RcDocumentCodec.decode(
+          capture {
+            val order =
+              rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames, order.json())
+            if (indexed) {
+              RemoteForEach(order[Order::items]) { _, index -> RemoteText(index.toRemoteString()) }
+            } else {
+              RemoteForEach(order[Order::items]) { item -> RemoteText(item[Item::title].value) }
+            }
+          },
+          RcWireExtensions(RcStructuredData),
+        )
+        .operations
+        .filterIsInstance<RcDataForEach>()
+        .single()
+    assertEquals(RcDataForEach.NoIndex, loop(indexed = false).indexId)
+    assertNotEquals(RcDataForEach.NoIndex, loop(indexed = true).indexId)
+  }
+
   test("content that is recomposed declares its new first value") {
     // Two values whose bytes have the same hash.
     val (first, second) = listOf("Aa", "BB").map { order.copy(note = it).json() }
@@ -399,7 +449,7 @@ private suspend fun version(first: Order, other: String?): ByteArray = capture {
     rememberDataSource<Order>(it, OrderFormats[0].format, MoshiNames)
   }
   RemoteColumn(RemoteModifier.fillMaxSize()) {
-    RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
+    RemoteForEach(order[Order::items], key = Item::sku) { item ->
       val quantity = item[Item::quantity]
       RemoteText(
         quantity.value.toRemoteString(),
@@ -407,7 +457,7 @@ private suspend fun version(first: Order, other: String?): ByteArray = capture {
       )
     }
     if (more != null) {
-      RemoteForEach(more[Order::items], key = Item::sku) { item, _ ->
+      RemoteForEach(more[Order::items], key = Item::sku) { item ->
         RemoteText(item[Item::title].value)
       }
     }

@@ -21,7 +21,7 @@ val order = rememberDataSource<Order>("order", RcJson, MoshiNames)
 
 RemoteText(order[Order::customer][Customer::name].value)
 
-RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
+RemoteForEach(order[Order::items], key = Item::sku) { item ->
   val quantity = item[Item::quantity]
   RemoteText(
     quantity.value.toRemoteString(),

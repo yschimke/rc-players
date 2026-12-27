@@ -24,7 +24,13 @@ public object RemoteStateClock {
 
 /** Says where in a document a mutable state is declared. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun interface RemoteStatePlacement {
+public interface RemoteStatePlacement {
     /** Has [declare] write the declaration of [state], made at [madeAt], and returns its id. */
     public fun declare(state: Any, madeAt: Long, declare: () -> Int): Int
+
+    /**
+     * Runs [content] within a [declare], for what the state's initial value reads: that is declared
+     * as anything else is, and not where the state is.
+     */
+    public fun outside(content: () -> Unit)
 }
