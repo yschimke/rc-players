@@ -56,7 +56,7 @@ fun OrderCard(order: RemoteData<Order>) {
       color = Color.DarkGray.rc,
       fontSize = 14.rsp,
     )
-    RemoteForEach(items, key = Item::sku) { item, _ -> ItemRow(item) }
+    RemoteForEach(items, key = Item::sku) { item -> ItemRow(item) }
   }
 }
 
