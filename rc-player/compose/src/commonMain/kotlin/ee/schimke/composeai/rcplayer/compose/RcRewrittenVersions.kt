@@ -83,7 +83,9 @@ private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
       return null
     }
     val shown = version
-    if (shown == null || !sameSource || made?.saysSameAs(next.document) != true) {
+    // The same document is the same version, unless it starts again or its ids change places.
+    val stayed = next.ids?.all { (from, to) -> from == to } == true
+    if (shown == null || !sameSource || !stayed || made?.saysSameAs(next.document) != true) {
       // The document may use an extension that is not installed here.
       val wire = RcWireExtensions.of(next.document.operations, extensions.wire)
       val index = RcWireIndex.of(RcDocumentCodec.encode(next.document, wire), wire)

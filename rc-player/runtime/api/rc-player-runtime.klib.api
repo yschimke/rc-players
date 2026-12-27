@@ -1401,7 +1401,7 @@ final class ee.schimke.composeai.rcplayer.runtime/RcRasterizedText { // ee.schim
 }
 
 final class ee.schimke.composeai.rcplayer.runtime/RcRewrittenDocument { // ee.schimke.composeai.rcplayer.runtime/RcRewrittenDocument|null[0]
-    constructor <init>(ee.schimke.composeai.rcplayer.protocol/RcDocument, kotlin.collections/Map<kotlin/Int, kotlin/Int>? = ...) // ee.schimke.composeai.rcplayer.runtime/RcRewrittenDocument.<init>|<init>(ee.schimke.composeai.rcplayer.protocol.RcDocument;kotlin.collections.Map<kotlin.Int,kotlin.Int>?){}[0]
+    constructor <init>(ee.schimke.composeai.rcplayer.protocol/RcDocument, kotlin.collections/Map<kotlin/Int, kotlin/Int>?) // ee.schimke.composeai.rcplayer.runtime/RcRewrittenDocument.<init>|<init>(ee.schimke.composeai.rcplayer.protocol.RcDocument;kotlin.collections.Map<kotlin.Int,kotlin.Int>?){}[0]
 
     final val document // ee.schimke.composeai.rcplayer.runtime/RcRewrittenDocument.document|{}document[0]
         final fun <get-document>(): ee.schimke.composeai.rcplayer.protocol/RcDocument // ee.schimke.composeai.rcplayer.runtime/RcRewrittenDocument.document.<get-document>|<get-document>(){}[0]

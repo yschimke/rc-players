@@ -25,10 +25,12 @@ public fun interface RcDocumentRewriter {
  *
  * [moved] is how the one it made before continues in [document]: what each of that one's ids is
  * now, where that is another id. A player keeps the state of what an id names, so an id must not be
- * given to something else in the version that drops its meaning. It is null when [document]
- * continues nothing, and is played from its start.
+ * given to something else in the version that drops its meaning.
+ *
+ * Null [moved] starts [document] afresh, even if it says the same as the last one. A rewriter is
+ * asked again whenever the player is composed again, so it is null only when that is meant.
  */
 public class RcRewrittenDocument(
   public val document: RcDocument,
-  public val moved: Map<Int, Int>? = null,
+  public val moved: Map<Int, Int>?,
 )

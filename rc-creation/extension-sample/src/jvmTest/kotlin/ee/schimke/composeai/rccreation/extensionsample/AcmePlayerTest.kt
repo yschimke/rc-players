@@ -359,6 +359,44 @@ val AcmePlayerTest by testSuite {
     }
   }
 
+  for ((name, swapped) in listOf("starts it again" to false, "swaps two ids" to true)) {
+    test("a rewriter that returns the same document but $name is heard") {
+      val changed = mutableStateOf(false)
+      val bytes = capture {
+        RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
+          Count("a ".rs, remember { MutableRemoteFloat(0f) })
+          Count("b ".rs, remember { MutableRemoteFloat(0f) })
+          EachText(listOf("Ada".rs)) { RemoteText(it) }
+        }
+      }
+      playing({
+        val extensions = remember {
+          var last = false
+          RcPlayerExtensions(
+            Rewriting { document ->
+              val (a, b) = document.operations.filterIsInstance<RcFloatExpression>().map { it.id }
+              val now = changed.value
+              val moved = if (now == last) emptyMap() else mapOf(a to b, b to a).takeIf { swapped }
+              last = now
+              RcRewrittenDocument(document, moved)
+            },
+          )
+        }
+        CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+          RcComposePlayer(bytes, Modifier.fillMaxSize())
+        }
+      }) {
+        tap("a 0")
+        changed.value = true
+        waitForIdle()
+        assertEquals(
+          if (swapped) listOf("a 0", "b 1", "Ada") else listOf("a 0", "b 0", "Ada"),
+          texts(),
+        )
+      }
+    }
+  }
+
   test("a rewriter can change the document's header alone") {
     val width = mutableStateOf(100)
     val played = mutableListOf<Int>()

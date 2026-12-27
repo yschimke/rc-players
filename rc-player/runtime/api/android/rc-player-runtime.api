@@ -1131,7 +1131,6 @@ public final class ee/schimke/composeai/rcplayer/runtime/RcRasterizedText {
 
 public final class ee/schimke/composeai/rcplayer/runtime/RcRewrittenDocument {
 	public fun <init> (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Ljava/util/Map;)V
-	public synthetic fun <init> (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getDocument ()Lee/schimke/composeai/rcplayer/protocol/RcDocument;
 	public final fun getMoved ()Ljava/util/Map;
 }
