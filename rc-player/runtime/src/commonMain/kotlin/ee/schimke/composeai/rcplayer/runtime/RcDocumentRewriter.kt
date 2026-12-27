@@ -27,6 +27,10 @@ public fun interface RcDocumentRewriter {
  * now, where that is another id. A player keeps the state of what an id names, so an id must not be
  * given to something else in the version that drops its meaning.
  *
+ * An operation must not change once it was in a [document]. One that is the same instance as in the
+ * last document is not encoded or decoded again, so a rewriter that keeps the operations it did not
+ * change has its next document cost less.
+ *
  * Null [moved] starts [document] afresh, even if it says the same as the last one. A rewriter is
  * asked again whenever the player is composed again, so it is null only when that is meant.
  */
