@@ -35,6 +35,23 @@ internal class FakeIo(
   override fun writeFile(path: String, bytes: ByteArray) {
     files[path] = bytes
   }
+
+  override fun appendFile(path: String, bytes: ByteArray) {
+    files[path] = (files[path] ?: ByteArray(0)) + bytes
+  }
+
+  /** What each run of a shell command prints, in turn. */
+  var shells = ArrayDeque<String>()
+
+  /** What each command was given to read. */
+  val shellInputs = ArrayList<String>()
+
+  override fun shell(command: String, input: ByteArray?): Pair<ByteArray, Int> {
+    input?.let { shellInputs += it.decodeToString() }
+    return shells.removeFirst().encodeToByteArray() to 0
+  }
+
+  override val environment = mapOf("HOME" to "/home/ada")
 }
 
 /** What a tool did. */

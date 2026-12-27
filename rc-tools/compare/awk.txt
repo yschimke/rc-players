@@ -1,0 +1,96 @@
+{ print NR, NF, $1 }
+NR == 2
+/Text/ && NR > 3 { print $NF }
+!/Text/ { n++ } END { print n }
+/Layout/,/End/ { print NR }
+{ $2 = "x"; print } 
+{ $2 = "x"; print NF, $0 }
+{ $(NF+2) = "z"; print NF; print }
+{ NF = 2; print }
+{ $0 = "a b c"; print $2, NF }
+#S { n[$1]++ } END { for (k in n) print k, n[k] }
+BEGIN { while ((getline line < "/etc/passwd") > 0) n++; print n; close("/etc/passwd"); getline line < "/etc/passwd"; print line }
+BEGIN { "echo a b; echo c" | getline; print $1, $2, NF, NR; "echo a b; echo c" | getline x; print x, NR }
+NR < 5 { print $1 | "sort -r" } END { close("sort -r"); print "done" }
+NR < 5 { print $1 | "cat 1>&2"; print "x" }
+function f(a, b) { a[1] = b; return b * 2 } BEGIN { print f(q, 4), q[1]; print length(q) }
+function fact(n) { return n <= 1 ? 1 : n * fact(n - 1) } BEGIN { print fact(10), fact(20), fact(25) }
+function g(x,  i, s) { for (i = 0; i < x; i++) s = s i; return s } BEGIN { print g(5), i, s }
+function h(a) { a["k"] = 1 } function w(b) { h(b) } BEGIN { w(z); print z["k"] }
+function noret() { } BEGIN { x = noret(); print "[" x "]" }
+BEGIN { printf "%5d|%-5d|%05d|%+d|% d|%x|%X|%o|%#x|%c%c\n", 42, 42, 42, 42, 42, 255, 255, 8, 255, 65, "hello" }
+BEGIN { printf "%.3f|%10.2f|%-10.2f|%e|%.2E|%g|%g|%g|%G\n", 3.14159, 2.5, 2.5, 12345.678, 0.00012, 1e10, 0.0001, 123456789, 1e-10 }
+BEGIN { printf "%s|%10s|%-10s|%.2s|%*d|%%|%i\n", "abc", "abc", "abc", "abc", 6, 42, 3.99 }
+BEGIN { printf "%.0f %.0f %.0f %.2f %.1f\n", 0.5, 1.5, 2.5, 1.005, 0.25 }
+BEGIN { print 1/3, 100000, 1000000, 0.1+0.2, 1e6, 1e20, 123456789.123, 1e-5, 3.0, -0 }
+BEGIN { OFMT="%.2f"; print 3.14159, 3.14159 ""; CONVFMT="%.3f"; print 3.14159 "" }
+BEGIN { print length("abc"), length(), substr("hello", 2, 3), substr("hello", 0, 2), substr("hello", -1), substr("hello", 4, 100), substr("hello", 1.5, 1) }
+BEGIN { print index("hello", "l"), index("hello", "z"), toupper("abc") tolower("DEF") }
+BEGIN { print match("foobar", /o+/), RSTART, RLENGTH; print match("x", /y/), RSTART, RLENGTH }
+BEGIN { match("ab=12", /([a-z]+)=([0-9]+)/, m); print m[1], m[2], m[0] }
+BEGIN { n = split("a:b:c", a, ":"); print n, a[1], a[3]; n = split("a1b22c", b, /[0-9]+/); print n, b[3]; n = split("  x  y ", c); print n, c[1]; print split("", d), split("abc", e, ""), e[2] }
+BEGIN { s = "aaa"; print gsub(/a/, "b&", s), s; t = "hello"; print sub(/l/, "[&]", t), t; u = "a.b"; gsub(".", "x", u); print u; v = "a.b"; gsub("\\.", "x", v); print v }
+BEGIN { s = "abc"; gsub(/x*/, "-", s); print s; t = "a&b"; gsub(/&/, "\\&\\&", t); print t }
+BEGIN { print gensub(/(a)(b)/, "\\2\\1", "g", "abab"), gensub(/a/, "x", 2, "aaa") }
+{ gsub(/[0-9]+/, "N"); print }
+{ sub(/^[^ ]+/, "<&>"); print $1 }
+BEGIN { print 2^10, 2**3, 7%3, -7%3, 2^3^2, -2^2, !0, !1, !"", !"a" }
+BEGIN { x = 5; x += 2; x -= 1; x *= 3; x /= 2; x %= 5; x ^= 2; print x; print x++ + ++x, x--, --x }
+BEGIN { print 1 " " 2, 1+1 " " 2+2, "a" > "/dev/stdout" }
+BEGIN { print -12 " " -24; print 1 - 1, 1 -1; print "x" (1 > 2) }
+BEGIN { print "10" < "9", 10 < 9, "10" < 9, "abc" < "abd", 2 < 10 }
+{ if ($1 == "TextData") print "t"; else if ($1 ~ /^Core/) print "c"; else print "o" }
+BEGIN { do { i++ } while (i < 5); print i; for (;;) { if (++j > 3) break }; print j }
+BEGIN { for (i = 0; i < 5; i++) { if (i == 2) continue; printf "%d ", i }; print "" }
+BEGIN { a["x"]; print ("x" in a), ("y" in a); a[1,2] = 3; print ((1,2) in a); for (k in a) n++; print n; delete a["x"]; print length(a); delete a; print length(a) }
+BEGIN { a[1,2]; for (k in a) { split(k, p, SUBSEP); print p[1], p[2] } }
+NR == 3 { exit 5 } { print NR } END { print "end" }
+BEGIN { exit 3 } END { print "end" }
+BEGIN { exit } END { print "end" }
+{ print > "/dev/null" } END { print NR }
+END { print $0, NF }
+NR == 2 { next } { c++ } END { print c }
+NR == 2 { getline; print } 
+NR == 2 { getline x; print x; print $1, NR } 
+{ while ((getline l) > 0) last = l } END { print last, NR }
+BEGIN { FS = "=" } { print $1 "|" $2 }
+BEGIN { FS = "[ =]" } { print $3 }
+BEGIN { OFS = "-"; ORS = "\n\n" } NR < 3 { $1 = $1; print; print $1, $2 }
+BEGIN { RS = ":"; while ((getline l < "/etc/passwd") > 0 && ++n < 4) print n, l }
+BEGIN { r = system("echo hi; exit 3"); print r }
+BEGIN { printf "a\tb\\n\n"; print "q\"q", "\101\x42" }
+BEGIN { print substr("x", 2) "|", substr("abc", 2, 0) "|", substr("abc", 2, -1) "|" }
+BEGIN { print and(12, 10), or(12, 10), xor(12, 10), lshift(1, 4), rshift(16, 2), strtonum("0x1F"), strtonum("017") }
+BEGIN { a[1]="c"; a[2]="a"; a[3]="b"; n = asort(a); print n, a[1], a[2], a[3]; b["z"]; b["y"]; n = asorti(b, c); print n, c[1], c[2] }
+BEGIN { print length(12345), 1 == 1.0, "1" == 1, "a" == "a", x == 0, x == "" }
+$2 ~ /^[a-z]+Id=/ { print $2 }
+$1 ~ "^Text" { print NR }
+BEGIN { if (!("a" in b)) print "none"; if (!(3 in b)) print "none" }
+BEGIN { x = "A"; y = x++; print x, y; $3 = "c"; print; print NF }
+BEGIN { print index("a.b", "."), "a" "b" == "ab", 1 2 == 12 }
+BEGIN { print 1==1 ? "y" : "n"; print (1, 2) in a ? "y" : "n" }
+BEGIN { print length "x" }
+BEGIN { a = "x"; a = a a a; print a; b = c = 3; print b c }
+NR==1, NR==3 { print "r" NR } NR==2, NR==2 { print "s" }
+{ $1 = ""; print } 
+{ print $1, $(1+1), $NF-1 }
+BEGIN { printf("%s %s\n", "a", "b"); printf "no newline"; print "" }
+BEGIN { print toupper(substr("word", 1, 1)) substr("word", 2) }
+BEGIN { s = sprintf("%03d", 7); print s, s + 1, s == 7, "007" + 0 }
+BEGIN { print int(3.9), int(-3.9), int("4x"), sqrt(16), exp(0), log(1), sin(0), cos(0), atan2(0, -1) }
+/a/ || /b/ { n++ } END { print n+0 }
+{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }
+length > 60 { print length }
+length($1) > 10 { print $1 }
+BEGIN { while (i < 3) print i++ } 
+BEGIN { x["a"] = 1; f = "a"; print x[f], (f in x) } # comment
+BEGIN { print 1,⏎ 2; if (1)⏎ print "nl"⏎ else⏎ print "no" }
+BEGIN { print 1e3, .5, 5. , 0x10 }
+BEGIN { print substr("hello", 2); print "a\⏎b" }
+BEGIN { print -"3x", +"4", "3" + "4", "3" "4" + 1 }
+BEGIN { a = 1; { a = 2 }; print a; ; print "k" }
+BEGIN { print match("aXb", "[[:upper:]]"), "a-b" ~ /a[-+]b/, "a]b" ~ /a[]]b/, "a/b" ~ /a[/]b/, "a/b" ~ "a/b" }
+BEGIN { print "ab" ~ /a.?b$/, "aab" ~ /^a{2}b/, "a{2}" ~ /a\{2\}/, "a+b" ~ /a\+b/ }
+BEGIN { getline; print "first", $1; getline; print $1, NR }
+BEGIN { $0 = "x y"; print $2; $5 = "e"; print; print NF }
+BEGIN { print length(ENVIRON["PATH"]) > "/dev/stdout"; print (ENVIRON["PATH"] != "") }

@@ -25,6 +25,14 @@ internal interface Io {
   /** Replaces a file whole: a reader sees the old bytes or the new ones. */
   fun writeFile(path: String, bytes: ByteArray)
 
+  fun appendFile(path: String, bytes: ByteArray)
+
+  /** Runs [command] with the shell, on [input] if any: what it printed, and its status. */
+  fun shell(command: String, input: ByteArray? = null): Pair<ByteArray, Int>
+
+  /** The environment's variables, which takes a moment to list. */
+  val environment: Map<String, String>
+
   /** Whether standard output is a terminal, which binary output would upset. */
   val terminal: Boolean
 }
