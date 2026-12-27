@@ -10,6 +10,10 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
+import io.ktor.network.selector.SelectorManager
+import io.ktor.network.sockets.aSocket
+import io.ktor.network.sockets.openReadChannel
+import io.ktor.utils.io.readByte
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readBytes
 import kotlin.test.assertContains
@@ -106,6 +110,19 @@ val StreamToolsTest by testSuite {
         assertEquals(0, serving.await())
       }
       assertEquals(3, ok("rctar", "tf", "copy.rcrec", files = client.files).lines.size)
+    }
+
+    test("serving once ends when the one it serves leaves, though no version comes") {
+      val server = FakeIo("card.rc" to CARD)
+      withContext(blocking) {
+        val serving = socat(server, "-1", "WATCH:card.rc", "TCP-LISTEN:0")
+        val selector = SelectorManager(blocking)
+        val socket = aSocket(selector).tcp().connect("127.0.0.1", server.port())
+        assertEquals(0x89.toByte(), socket.openReadChannel().readByte())
+        socket.close()
+        assertEquals(0, serving.await())
+        selector.close()
+      }
     }
 
     test("a tap goes back through a relay to the server it came from") {

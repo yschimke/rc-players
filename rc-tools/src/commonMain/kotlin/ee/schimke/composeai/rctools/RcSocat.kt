@@ -104,7 +104,8 @@ internal val RCSOCAT =
 
     Options follow an address after commas: bind=0.0.0.0 to serve other machines, path=/card for
     WS-LISTEN, speed=4 (or 0, no waiting) and track=2 for a recording. A stream over TCP, a Unix
-    socket or a pipe is the bytes of a recording, so nc and cat can carry one.
+    socket or a pipe is the bytes of a recording, so nc and cat can carry one. With -1, whoever
+    closes its sending side has left.
     """,
   ) { args ->
     val options = Options.parse("v1", args)
@@ -466,7 +467,7 @@ private suspend fun Io.serve(
         while (true) {
           val socket = server.accept()
           relay.say("+ someone connected")
-          val serving = launch { send(socket, relay) }
+          val serving = launch { send(socket, relay, untilLeft = once && relay.live) }
           if (once) {
             serving.join()
             break
@@ -505,25 +506,56 @@ private suspend fun withSocket(address: Endpoint, block: suspend (Socket) -> Uni
   }
 }
 
-/** Sends the stream to one connection, until it ends or the other side goes away. */
-private suspend fun send(socket: Socket, relay: Relay) {
+/**
+ * Sends the stream to one connection, until it ends or the other side goes away. That shows when a
+ * version cannot be written; [untilLeft] also takes the other side closing its end for it, however
+ * long the next version is in coming. Without it, one that only has nothing to say is still served.
+ */
+private suspend fun send(socket: Socket, relay: Relay, untilLeft: Boolean = false) {
   try {
     val output = socket.openWriteChannel()
     // One that reads too slowly misses versions, rather than holding up everyone else.
     // From a file nothing is missed, since a file can wait.
     val versions =
       if (relay.live) relay.versions.buffer(64, BufferOverflow.DROP_OLDEST) else relay.versions
-    record(versions) {
-      output.writeFully(it)
-      output.flush()
+    coroutineScope {
+      val sending = launch {
+        record(versions) {
+          output.writeFully(it)
+          output.flush()
+        }
+        output.flushAndClose()
+      }
+      val leaving = launch {
+        if (!untilLeft) return@launch
+        socket.awaitClosed()
+        relay.say("- it went away")
+        sending.cancel()
+      }
+      sending.join()
+      leaving.cancel()
     }
-    output.flushAndClose()
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
     relay.say("- it went away")
   } finally {
     socket.close()
+  }
+}
+
+/** Waits until the other side closes its end; what it says until then means nothing here. */
+private suspend fun Socket.awaitClosed() {
+  val input = openReadChannel()
+  val ignored = ByteArray(1024)
+  try {
+    while (input.readAvailable(ignored) >= 0) {
+      // Nothing to do with it.
+    }
+  } catch (e: CancellationException) {
+    throw e
+  } catch (_: Exception) {
+    // It broke off, which is leaving too.
   }
 }
 
