@@ -3,6 +3,7 @@ package ee.schimke.composeai.rcplayer.edit
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.protocol.RcCoreText
 import ee.schimke.composeai.rcplayer.protocol.RcFontData
+import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyle
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyleProperty.IntValue
@@ -42,6 +43,22 @@ val RcEmbedFontsTest by testSuite {
     assertEquals(IntValue(8, fonts[1].fontId), style.properties.last())
     // The text that shows the name still can.
     assertEquals(source.operations.first(), embedded.operations.first())
+    assertEquals(emptyList(), embedded.fontFamilies)
+  }
+
+  test("a paint's typeface is a family too, and its style stays") {
+    // A text size and a color around the typeface, in italics (2 in the high half).
+    fun paint(style: Int, font: Int) =
+      RcPaintData(listOf(1, 0x41200000, (style shl 16) or 16, font, 4, 42))
+    val drawn = document(RcTextData(42, "Lobster"), paint(2, 42), RcPaintData(listOf(16, 2)))
+    assertEquals(listOf("Lobster"), drawn.fontFamilies)
+
+    val embedded = drawn.embedFonts(mapOf("Lobster" to byteArrayOf(1)))
+    val font = embedded.operations.filterIsInstance<RcFontData>().single()
+    assertEquals(
+      listOf(paint(2 or 1024, font.fontId), RcPaintData(listOf(16, 2))),
+      embedded.operations.filterIsInstance<RcPaintData>(),
+    )
     assertEquals(emptyList(), embedded.fontFamilies)
   }
 
