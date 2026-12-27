@@ -326,7 +326,7 @@ val AcmePlayerTest by testSuite {
 
   test("an id a rewriter doesn't say has moved stays, and what it names keeps its state") {
     val moved = mutableStateOf(false)
-    val bytes = capture {
+    val bytes = record {
       RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
         Count("a ".rs, remember { MutableRemoteFloat(0f) })
         Count("b ".rs, remember { MutableRemoteFloat(0f) })
