@@ -12,7 +12,11 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -20,6 +24,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -247,6 +252,55 @@ val RcDocumentHostTest by testSuite {
       }
     }
   }
+
+  test("a document is flattened only while a player is sent it") {
+    runBlocking {
+      withTimeout(60_000) {
+        val extension = FlattenedExtension()
+        val host =
+          CoroutineScope(coroutineContext).rcDocumentHost(
+            RemoteCreationDisplayInfo(400, 300, 160),
+            extensions = listOf(extension),
+          ) {
+            RemoteText("Hello".rs)
+          }
+        suspend fun awaitFlattening(count: Int) {
+          while (extension.changes.subscriptionCount.value != count) delay(5)
+        }
+        val reader = HostPlayer(host, this)
+        reader.awaitText("Hello")
+        awaitFlattening(1)
+        reader.upstream.send(RcStreamMessage.Extensions(mapOf(extension.wire.id to 1)))
+        awaitFlattening(0)
+
+        val other = HostPlayer(host, this)
+        other.awaitText("Hello")
+        awaitFlattening(1)
+        other.job.cancel()
+        awaitFlattening(0)
+        host.close()
+      }
+    }
+  }
+}
+
+/** Flattens to the document as it is; [changes] knows how many do. */
+private class FlattenedExtension : RcStreamExtension {
+  val changes = MutableStateFlow(0)
+
+  override val wire =
+    object : RcWireExtension {
+      override val id = "com.example.test"
+      override val codecs = emptyList<RcOperationCodec<out RcExtensionOperation>>()
+    }
+
+  override fun createFlattener() =
+    object : RcStreamFlattener {
+      override val changes = this@FlattenedExtension.changes
+
+      override fun flatten(document: RcDocument, moved: ((Int) -> Int)?) =
+        RcFlattenedDocument(document, emptyMap())
+    }
 }
 
 private class HostPlayer(host: RcDocumentHost, scope: CoroutineScope) {

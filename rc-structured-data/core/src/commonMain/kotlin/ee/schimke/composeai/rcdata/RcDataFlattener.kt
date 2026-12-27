@@ -25,8 +25,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
  *
  * An action on the data is a named host action with the part's place as its value, `order` and then
  * the path ([asText]). One that wrote to the data is the action `set ` and the place, with the
- * value: the document itself does not change until it is flattened again. [RcDataMessage] is what
- * either says ([rcDataMessage]).
+ * value: the document itself does not change until it is flattened again. A name that starts as one
+ * of these does, with `set ` or `do `, has a `do ` in front, so none is taken for a write.
+ * [RcDataMessage] is what either says ([rcDataMessage]).
  *
  * One flattener makes the versions of one document: a row keeps its ids by its key from one to the
  * next, so a player keeps what it holds. [data] is a source's value at the time. [extensions] are
@@ -85,7 +86,7 @@ public class RcDataFlattener(
         }
         is RcDataHostAction -> {
           val place = RcHostNamedActionValue.TextValue(text(part(operation.refId).place))
-          body += same(RcHostNamedAction(text(operation.name), place))
+          body += same(RcHostNamedAction(text(actionName(operation.name)), place))
         }
         is RcDataWrite -> {
           val value =
@@ -171,6 +172,11 @@ public class RcDataFlattener(
 }
 
 private const val SET = "set "
+private const val DO = "do "
+
+/** [name] as a flattened document has it: with [DO] ahead if it could be taken for another. */
+private fun actionName(name: String): String =
+  if (name.startsWith(SET) || name.startsWith(DO)) DO + name else name
 
 private val RcDataPart.place: String
   get() = source + textOf(path)
@@ -199,7 +205,7 @@ public fun rcDataMessage(
       return null
     }
   return if (write) RcDataMessage.Write(source, path, value)
-  else RcDataMessage.Action(name, source, path)
+  else RcDataMessage.Action(name.removePrefix(DO), source, path)
 }
 
 private fun constant(id: Int, type: RcDataType, value: RcDataScalar?): RcOperation =

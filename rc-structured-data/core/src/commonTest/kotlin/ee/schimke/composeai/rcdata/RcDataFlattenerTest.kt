@@ -132,6 +132,20 @@ val RcDataFlattenerTest by testSuite {
     }
   }
 
+  for (name in listOf("open", "set shipping", "set order", "do", "do it", "do set order.n")) {
+    test("the action \"$name\" keeps its name through a flattened document") {
+      val flat = Flat()
+      flat.show(TWO)
+      val document =
+        operations().map { if (it is RcDataHostAction) RcDataHostAction(name, it.refId) else it }
+      val (written, place) = flat.design(document) { it }.actions().first()
+      assertEquals(
+        RcDataMessage.Action(name, "order", rcDataPath(".items[id=a]")),
+        rcDataMessage(checkNotNull(written), RcDataScalar.Text(checkNotNull(place)), sources),
+      )
+    }
+  }
+
   for (path in
     listOf(
       ".",

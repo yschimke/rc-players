@@ -275,7 +275,10 @@ internal constructor(
   private fun keepIdle(shown: Shown, left: Idle) {
     idle.remove(shown)
     idle[shown] = left
-    while (idle.keys.distinctBy { it.display }.size > maxDisplays) idle.remove(idle.keys.first())
+    // The host's own display is not one of them: only what was flattened for it is ever here.
+    while (idle.keys.mapNotNull { it.display }.distinct().size > maxDisplays) {
+      idle.remove(idle.keys.first())
+    }
   }
 
   /** The version [hash] from any display's source but [asking]. */
@@ -509,7 +512,7 @@ internal constructor(
   private fun left(variant: Variant, linger: Boolean, lingerMillis: Long = 0) {
     // A closed document composes nothing more: each display keeps its final version (and `End`)
     // for the players that come to it later, rather than falling back to the host's own.
-    if (variant.inUse() || variant.display == null || closed != null) return
+    if (variant.inUse() || variant.shown == Shown(null) || closed != null) return
     if (!linger) {
       stop(variant)
       return
