@@ -42,7 +42,7 @@ millimetres() {
 }
 
 # What an earlier run made for others would be printed with this one's.
-if compgen -G "$out/*.pdf" > /dev/null; then fail "$out has PDFs in it already"; fi
+for old in "$out"/*.pdf; do [[ ! -e "$old" ]] || fail "$out has PDFs in it already"; done
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

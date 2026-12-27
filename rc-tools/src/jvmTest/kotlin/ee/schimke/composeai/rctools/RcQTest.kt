@@ -25,6 +25,7 @@ val RcQTest by testSuite {
       listOf("-cS", "{b: 1, a: 2}") to "{\"a\":2,\"b\":1}\n",
       listOf("-r", "input_filename") to "card.rc\n",
       listOf("-s", "length") to "1\n",
+      listOf("-sr", "input_filename") to "card.rc\n",
       listOf("--arg", "x", "a b", "--argjson", "y", "[1]", "-c", "[\$x, \$y]") to "[\"a b\",[1]]\n",
       listOf("-c", "[1e300 * 10, 0.5, 1e20, 5, (7.9 | trunc)]") to "[1e+301,0.5,1e+20,5,7]\n",
       listOf("label \$out | (1, 2) | ., break \$out") to "1\n",

@@ -95,7 +95,11 @@ internal val RCQ =
 
     fun document(path: String) = MAPPER.readTree(androidXJson(path).toString())
     if ('s' in options) {
-      ask("-", MAPPER.createArrayNode().also { all -> paths.forEach { all.add(document(it)) } })
+      // As in jq, whose input_filename is then the last that was read.
+      ask(
+        paths.last(),
+        MAPPER.createArrayNode().also { all -> paths.forEach { all.add(document(it)) } },
+      )
     } else {
       for (path in paths) ask(path, document(path))
     }
