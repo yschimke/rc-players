@@ -75,6 +75,12 @@ val StreamToolsTest by testSuite {
       assertEquals(3, ok("rctar", "tf", "copy.rcrec", files = io.files).lines.size)
     }
 
+    test("a recording from standard input takes options") {
+      val stream = ok("rcsocat", "-,speed=0,track=1", "-", input = SESSION).bytes
+      assertEquals(3, ok("rctar", "t", input = stream).lines.size)
+      assertEquals(2, tool("rcsocat", "-,speed=fast", "-", input = SESSION).status)
+    }
+
     test("a document from standard input is a stream of one version") {
       assertContains(
         ok("rccat", input = ok("rcsocat", "-", "-", input = CARD).bytes).lines.last(),

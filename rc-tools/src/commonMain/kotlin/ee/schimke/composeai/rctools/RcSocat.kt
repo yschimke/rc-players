@@ -142,7 +142,6 @@ internal class Endpoint(
     private val OPTIONS = setOf("bind", "path", "speed", "track")
 
     fun parse(text: String): Endpoint {
-      if (text == "-") return Endpoint("-", "-", emptyMap())
       // Only a known option after a comma is one: a file's name or a query may have commas.
       val parts = text.split(',')
       val given = parts.drop(1).takeLastWhile { it.substringBefore('=') in OPTIONS && '=' in it }
@@ -150,6 +149,7 @@ internal class Endpoint(
       val options = given.associate { it.substringBefore('=') to it.substringAfter('=') }
       val kind = address.substringBefore(':', "").uppercase()
       return when {
+        address == "-" -> Endpoint("-", "-", options)
         kind == "WS" && address.startsWith("//", 3) -> Endpoint("WS", address, options)
         kind == "WSS" ->
           fail("wss:// is not supported yet: put a TLS proxy in front, such as stunnel")
