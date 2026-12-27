@@ -8,6 +8,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWireReader
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
@@ -34,6 +36,30 @@ val RcExtensionValuesTest by testSuite {
       assertEquals(performed, read(state))
       assertEquals(false, evaluated == performed)
     }
+  }
+
+  test("an action reads a text made of what an extension evaluates, as it is now") {
+    var now = "before"
+    var read: String? = null
+    val document =
+      RcDocument(
+        RcHeader(RcVersion(1, 0, 0), legacyWidth = 20, legacyHeight = 20, modern = false),
+        listOf(RcTextData(60, "!"), Compute, RcTextMerge(61, ID, 60)),
+      )
+    val state = RcPlayerState(RcPlayerStateSeed(document))
+    state.extensionHandler =
+      object : RcExtensionHandler {
+        override fun evaluate(operation: RcExtensionOperation, values: RcExtensionValues) =
+          values.setText(ID, now)
+
+        override fun perform(operation: RcExtensionOperation, values: RcExtensionValues) {
+          read = values.state.currentText(61)
+        }
+      }
+    now = "after"
+    state.beginFrame()
+    state.executeClick(RcClickActionBlock(listOf(RcLinkedNode.Operation(Act))))
+    assertEquals("after!", read)
   }
 
   test("a colour an action set carries into the next version") {
