@@ -94,8 +94,20 @@ read -r columns rows wide high < <(millimetres "$sheet" | awk -v a="$across" -v 
     if (up >= side) print fit($1, a), fit($2, d), $1, $2; else print fit($2, a), fit($1, d), $2, $1 }')
 [[ $((columns * rows)) -gt 0 ]] || fail "$paper does not fit on $sheet"
 dots() { awk -v mm="$1" -v dpi="$dpi" 'BEGIN { printf "%d", mm / 25.4 * dpi + 0.5 }'; }
-montage "$work"/pages/*.png -background white -tile "${columns}x$rows" \
-  -geometry "$(dots "$across")x$(dots "$down")+0+0" "$work/sheet-%03d.png"
-mogrify -background white -gravity center -extent "$(dots "$wide")x$(dots "$high")" "$work"/sheet-*.png
+# Not montage, which wants a font for labels even when there are none. The last sheet's cards lie
+# where the others' do, so that all the sheets are cut the same way.
+magick=$(command -v magick || command -v convert)
+w=$(dots "$across") h=$(dots "$down")
+pages=("$work"/pages/*.png)
+for ((first = 0; first < ${#pages[@]}; first += columns * rows)); do
+  lines=()
+  for ((at = first; at < first + columns * rows && at < ${#pages[@]}; at += columns)); do
+    left=$((first + columns * rows - at))
+    lines+=("(" "${pages[@]:at:left < columns ? left : columns}" -resize "${w}x$h!" +append ")")
+  done
+  "$magick" -background white "${lines[@]}" -append -gravity northwest \
+    -extent "$((w * columns))x$((h * rows))" -gravity center \
+    -extent "$(dots "$wide")x$(dots "$high")" "$work/sheet-$(printf %04d "$first").png"
+done
 img2pdf --pagesize "${wide}mmx${high}mm" --fit fill -o "$out/sheets.pdf" "$work"/sheet-*.png
 echo "$count of ${across} x $down mm, $((columns * rows)) to a sheet of $wide x $high mm, in $out/sheets.pdf" >&2

@@ -3,7 +3,7 @@
 # this month, printed at home or at a print shop.
 source "$(dirname "$0")/lib.sh"
 needs rcrender
-for tool in sqlite3 img2pdf montage; do
+for tool in sqlite3 img2pdf mogrify; do
   command -v "$tool" > /dev/null || { echo "this demo needs $tool" >&2; exit 1; }
 done
 
