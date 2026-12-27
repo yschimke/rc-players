@@ -68,7 +68,7 @@ depends on something of the host's, such as a list it changes, the player's half
 document instead: `RcPlayerExtension.createRewriter()` returns an `RcDocumentRewriter`.
 
 ```kotlin
-override fun createRewriter() = RcDocumentRewriter { document, moved ->
+override fun createRewriter(extensions: RcWireExtensions) = RcDocumentRewriter { document, moved ->
   RcRewrittenDocument(document.withRows(rows), moved = emptyMap())
 }
 ```

@@ -29,7 +29,7 @@ internal fun rememberRcRewritten(
 private class RcRewrittenVersions(private val extensions: RcPlayerExtensions) {
   private val steps =
     extensions.extensions.mapNotNull { extension ->
-      extension.createRewriter()?.let { Step(extension.wire.id, it) }
+      extension.createRewriter(extensions.wire)?.let { Step(extension.wire.id, it) }
     }
   private var source: RcPreparedDocument? = null
   /** What the extensions made last. */
