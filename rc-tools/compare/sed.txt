@@ -121,3 +121,13 @@ r /dev/null⏎p
 r /nowhere/at/all⏎p
 2i\  leading
 i\  leading
+$!N;s/\n/ /;p
+:a⏎N⏎$!ba⏎s/\n/;/g⏎p
+/a/{//s//b/p}
+1!G;h;$p
+E s/()/x/2p
+E s/(^|[^0-9])([0-9]+)/\1<\2>/2p
+a\⏎text⏎$p
+/a/c\⏎x\⏎y
+s/a/\n/;l
+$a end⏎1i start

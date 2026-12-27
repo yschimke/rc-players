@@ -74,8 +74,11 @@ internal val RCAWK =
     if ("ENVIRON" in source) awk.environment(environment)
     awk.arguments(listOf("rcawk") + operands)
     try {
-      awk.read(if (operands.all(SETTING::matches)) operands + "-" else operands) { path, edited ->
-        if (writes) writeEdited(options, path, edited)
+      var written = 0
+      awk.finished = { path, edited ->
+        // BEGIN may have added to ARGV.
+        if ('i' !in options && written++ > 0) fail("one file at a time with -w")
+        writeEdited(options, path, edited)
       }
       awk.begin()
       // As awk's: a program that is all BEGIN reads nothing, but what its getline asks for.
@@ -171,7 +174,8 @@ private class Reading(private val text: String, val status: Int) {
       }
     val record = text.substring(at, match?.first ?: text.length)
     at = match?.let { it.last + 1 } ?: text.length
-    return if (match == null) record.removeSuffix("\n") else record
+    // Only where blank lines separate is a last newline no part of what it ends.
+    return if (match == null && separator.isEmpty()) record.removeSuffix("\n") else record
   }
 }
 
@@ -197,8 +201,11 @@ internal class Awk(
   // The document being read, and what becomes of each of its operations.
   private var listing: Listing? = null
   private var path = ""
-  private var operands = ArrayDeque<String>()
-  private var finished: (String, RcDocument) -> Unit = { _, _ -> }
+  /** Where in ARGV the last operand read is, and whether any of them was a document. */
+  private var argument = 0
+  private var opened = false
+  /** Given each document as it is left, with its path, when the program is to write them. */
+  var finished: (String, RcDocument) -> Unit = { _, _ -> }
   private var header: JsonObject? = null
   private var kept = arrayOfNulls<RcOperation>(0)
   private var next = 1
@@ -290,34 +297,37 @@ internal class Awk(
       jump.end
     }
 
-  /** Names the documents to read, among settings; each is given to [finished] as it is left. */
-  fun read(operands: List<String>, finished: (path: String, document: RcDocument) -> Unit) {
-    this.operands = ArrayDeque(operands)
-    this.finished = finished
+  /**
+   * The next document that ARGV names, as the program may have changed it, taking the settings on
+   * the way. With none at all it is standard input.
+   */
+  private fun operand(): String? {
+    while (++argument < global("ARGC").value.number) {
+      val given = global("ARGV").array("ARGV")[argument.toString()]?.let { text(it) }
+      if (given.isNullOrEmpty()) continue
+      if (!SETTING.matches(given)) return given
+      setting(given)
+    }
+    return if (opened) null else "-"
   }
 
   /** Goes on to the next document, if there is one. */
   private fun open(): Boolean {
     finish()
-    while (true) {
-      val operand = operands.removeFirstOrNull() ?: return false
-      if (SETTING.matches(operand)) {
-        setting(operand)
-        continue
-      }
-      val from = io.listing(operand)
-      path = operand
-      listing = from
-      left = false
-      header = from.lines[0]
-      kept = Array(from.count) { if (it == 0) null else from.document.operations[it - 1] }
-      next = 1
-      line = 0
-      symbols = emptyMap()
-      set("FILENAME", Text(operand))
-      set("FNR", Number(0.0))
-      return true
-    }
+    val operand = operand() ?: return false
+    opened = true
+    val from = io.listing(operand)
+    path = operand
+    listing = from
+    left = false
+    header = from.lines[0]
+    kept = Array(from.count) { if (it == 0) null else from.document.operations[it - 1] }
+    next = 1
+    line = 0
+    symbols = emptyMap()
+    set("FILENAME", Text(operand))
+    set("FNR", Number(0.0))
+    return true
   }
 
   /** The document that the rules leave. END can still look at what it was. */
@@ -522,16 +532,18 @@ internal class Awk(
       }
       is Expr.Assign -> {
         val value = evaluate(e.value)
+        val target = resolved(e.target)
         val new =
           if (e.operator == "=") value
-          else Number(arithmetic(e.operator.dropLast(1), number(e.target), value.number))
-        assign(e.target, new)
+          else Number(arithmetic(e.operator.dropLast(1), number(target), value.number))
+        assign(target, new)
         new
       }
       is Expr.Step -> {
-        val old = number(e.target)
+        val target = resolved(e.target)
+        val old = number(target)
         val new = Number(old + e.by)
-        assign(e.target, new)
+        assign(target, new)
         if (e.before) new else Number(old)
       }
       is Expr.Unary ->
@@ -700,6 +712,15 @@ internal class Awk(
     return if (cell.array != null) isArray(name) else cell.value
   }
 
+  /** [target] with its subscript or column found, for what both reads and sets it. */
+  private fun resolved(target: Expr.Target): Expr.Target =
+    when (target) {
+      is Expr.Column -> Expr.Column(Expr.Constant(evaluate(target.number)))
+      is Expr.Element -> Expr.Element(target.array, listOf(Expr.Constant(Text(key(target.keys)))))
+      is Expr.Variable,
+      is Expr.Local -> target
+    }
+
   private fun assign(target: Expr.Target, value: AwkValue) {
     when (target) {
       is Expr.Local ->
@@ -777,7 +798,7 @@ internal class Awk(
       is Number -> {
         val number = value.number
         if (number.isNaN() || number.isInfinite())
-          number.toString().lowercase().take(4).removeSuffix("i")
+          if (number.isNaN()) "nan" else if (number > 0) "+inf" else "-inf"
         else if (number == truncate(number))
           decimals(number, 'f', 0).let { if (it == "-0") "0" else it }
         else format(variable(format), listOf(value), ::text)
@@ -1037,7 +1058,7 @@ internal class Awk(
         val by = words(1)
         val target =
           if (given.size < 3) Expr.Column(Expr.Constant(Number(0.0)))
-          else given[2] as? Expr.Target ?: fail("${e.name} cannot change that")
+          else resolved(given[2] as? Expr.Target ?: fail("${e.name} cannot change that"))
         val text = text(evaluate(target))
         val (new, count) =
           pattern.replaced(text, 1, e.name == "gsub") { inserted(by, it, groups = false) }
@@ -1153,13 +1174,24 @@ internal class Awk(
   private fun inserted(by: String, match: MatchResult, groups: Boolean): String = buildString {
     var i = 0
     while (i < by.length) {
+      if (!groups && by[i] == '\\') {
+        // For sub, backslashes are pairs only right before an &.
+        val run = by.drop(i).takeWhile { it == '\\' }.length
+        i += run
+        if (by.getOrNull(i) != '&') append("\\".repeat(run))
+        else {
+          append("\\".repeat(run / 2))
+          if (run % 2 == 1) append(by[i++])
+        }
+        continue
+      }
       val c = by[i++]
       val escaped = by.getOrNull(i)
       when {
         c == '&' -> append(match.value)
         c != '\\' || escaped == null -> append(c)
         escaped == '&' || escaped == '\\' -> append(escaped).also { i++ }
-        groups && escaped.isDigit() ->
+        escaped.isDigit() ->
           append(match.groupValues.getOrElse(escaped.digitToInt()) { "" }).also { i++ }
         else -> append(c)
       }
@@ -1178,6 +1210,8 @@ internal class Awk(
 /** What describes the operation rather than being in it. */
 private val OWN = setOf("size", "offset", "depth")
 
+private val PERCENT = Regex("[-+ #0-9.]*%")
+
 /** C's printf, for awk's values, with [text] to write one as text. */
 internal fun format(
   format: String,
@@ -1192,9 +1226,11 @@ internal fun format(
       append(c)
       continue
     }
-    if (format.getOrNull(i) == '%') {
+    // As C's, whatever its width: `%5%` is a percent sign too.
+    val percent = PERCENT.matchAt(format, i)
+    if (percent != null) {
       append('%')
-      i++
+      i = percent.range.last + 1
       continue
     }
     val match = CONVERSION.matchAt(format, i) ?: fail("bad format $format")

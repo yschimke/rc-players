@@ -174,11 +174,38 @@ val EditToolsTest by testSuite {
       assertEquals("v 3", tool("rcawk", program).text)
     }
 
+    for ((begin, read) in
+      listOf(
+        "" to "a b",
+        "delete ARGV[1]" to "b",
+        "ARGV[1] = \"\"" to "b",
+        "ARGC = 2" to "a",
+        "ARGV[2] = \"c\"" to "a c",
+        "ARGV[ARGC++] = \"c\"" to "a b c",
+        "ARGC = 1" to "-",
+      )) {
+      test("what is read after BEGIN { $begin }") {
+        val io = FakeIo("a" to CARD, "b" to CARD, "c" to CARD, input = CARD)
+        val program = "BEGIN { $begin } FNR == 1 { printf \"%s \", FILENAME }"
+        assertEquals(0, run("rcawk", listOf(program, "a", "b"), io), io.errors.value)
+        assertEquals(read, io.output.decodeToString().trim())
+      }
+    }
+
+    for ((separator, length) in listOf(":" to 4, "\\n" to 3, "" to 3, "xx" to 4)) {
+      test("the last record's newline where RS is '$separator'") {
+        val io = FakeIo("in" to "abc\n".encodeToByteArray())
+        val program = "BEGIN { RS = \"$separator\"; getline s < \"in\"; print length(s) }"
+        assertEquals(0, run("rcawk", listOf(program), io), io.errors.value)
+        assertEquals("$length", io.output.decodeToString().trim())
+      }
+    }
+
     test("a separator that matches nothing separates nothing") {
       val io = FakeIo("in" to "ab\ncxxd\n".encodeToByteArray())
       val program = "BEGIN { RS = \"x*\"; while ((getline s < \"in\") > 0) print ++n, s }"
       assertEquals(0, run("rcawk", listOf(program), io), io.errors.value)
-      assertEquals("1 ab\nc\n2 d\n", io.output.decodeToString())
+      assertEquals("1 ab\nc\n2 d\n\n", io.output.decodeToString())
     }
 
     test("a value is found by the name an app binds it by") {
