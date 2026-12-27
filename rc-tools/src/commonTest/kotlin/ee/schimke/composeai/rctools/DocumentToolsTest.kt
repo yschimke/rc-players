@@ -139,6 +139,8 @@ val DocumentToolsTest by testSuite {
         "the patch is for version",
       )
       assertContains(ok("rccat", input = patch.bytes).text, "Changeset")
+      val instructions = ok("rccat", "-x", input = patch.bytes).lines
+      assertTrue(instructions.size > ok("rccat", input = patch.bytes).lines.size)
     }
 
     for (old in listOf("old.rc", "hi.rc")) {

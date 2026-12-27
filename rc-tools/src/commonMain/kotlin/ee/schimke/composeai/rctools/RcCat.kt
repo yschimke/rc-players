@@ -107,6 +107,8 @@ private class Dump(private val options: Options, private val println: (String) -
         describe(record, message),
     )
     if (message !is RcStreamMessage.Downstream) return
+    if ('x' in options && message is RcStreamMessage.Changeset)
+      indent(RcChangeset.describe(message.changeset))
     val receiver = receivers.getOrPut(record.track) { RcStreamReceiver() }
     val version = receiver.receive(message).version
     if (version == null) {
@@ -121,8 +123,6 @@ private class Dump(private val options: Options, private val println: (String) -
     versions++
     carried += record.payload.size
     whole += version.bytes.size
-    if ('x' in options && message is RcStreamMessage.Changeset)
-      indent(RcChangeset.describe(message.changeset))
     if ('v' in options) {
       val document = RcDocumentCodec.decode(version.bytes)
       shown.put(record.track, document)?.let { before ->
