@@ -176,7 +176,8 @@ public class RcReactiveFeeds(
             else -> make(event, client.id, number)
           }
         client.last = maxOf(client.last, number)
-        client.answers[number] = answer
+        // One that finds no room was refused, and is refused again by its number.
+        if (client.answers.size < MAX_ANSWERS) client.answers[number] = answer
         answer
       }
 
