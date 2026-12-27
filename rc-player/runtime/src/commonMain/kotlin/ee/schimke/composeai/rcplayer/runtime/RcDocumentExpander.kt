@@ -145,6 +145,12 @@ public class RcDocumentExpander(
             val next = held[name] ?: Copy(emptyList()).also { it.mapWith(ids) }
             kept[name] = next
             if (next.mappings != ids) next.mapWith(ids)
+            val body =
+              if (next.operations.isEmpty()) copy.operations.subList(start + 1, end)
+              else emptyList()
+            // Once to declare the copy's ids, then again: an operation may name one ahead of its
+            // declaration, as an action does the state it sets.
+            next.remapped(declarations + body)
             for (declared in next.remapped(declarations)) {
               if (declared is RcExtensionOperation) {
                 expansions[declared.extensionId]?.visit(declared)
@@ -152,13 +158,7 @@ public class RcDocumentExpander(
               output += declared
               spend(output.size)
             }
-            if (next.operations.isEmpty() && end > start + 1) {
-              val body = copy.operations.subList(start + 1, end)
-              // Once to declare the copy's ids, then again: a body may name one ahead of its
-              // declaration, as an action does the state it sets.
-              next.remapped(body)
-              next.operations = next.remapped(body)
-            }
+            if (body.isNotEmpty()) next.operations = next.remapped(body)
             write(next)
           }
         },

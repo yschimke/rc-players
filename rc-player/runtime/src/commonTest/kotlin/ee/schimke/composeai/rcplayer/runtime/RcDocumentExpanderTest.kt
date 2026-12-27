@@ -221,6 +221,25 @@ val RcDocumentExpanderTest by testSuite {
     }
   }
 
+  test("what a copy declares can name an id its body declares") {
+    val made =
+      RcDocumentExpander(document(Rows(43), RcTextData(45, "body"), End))
+        .expand(
+          mapOf(
+            EXTENSION to
+              object : RcExtensionExpansion {
+                override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) {
+                  repeat(2) { body.repeat(declarations = listOf(RcTextMerge(43, 45, 45))) }
+                }
+              },
+          ),
+        )
+        .operations
+    val declared = made.filterIsInstance<RcTextData>().map { it.id }
+    assertEquals(2, declared.toSet().size)
+    assertEquals(declared, made.merges().map { it.leftId })
+  }
+
   test("copies past the operation limit are refused, though their bodies are empty") {
     val expander = RcDocumentExpander(document(Rows(43), End), RcWireLimits(maxOperations = 10))
     fun repeated(times: Int) =
