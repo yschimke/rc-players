@@ -15,6 +15,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcSkip
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
+import ee.schimke.composeai.rcplayer.protocol.RcWireException
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
@@ -107,6 +108,15 @@ val RcDocumentIndexerTest by testSuite {
     val rows = (0 until 2).flatMap(::row)
     indexer.index(RcDocument(header, rows))
     assertFailsWith<RuntimeException> { indexer.index(RcDocument(header, rows + row(2))) }
+  }
+
+  test("the limit on a document's bytes holds when all of it is reused") {
+    val text = RcTextData(1000, "x".repeat(100))
+    val once = RcDocument(header, listOf(text))
+    val size = RcDocumentCodec.encode(once).size
+    val indexer = RcDocumentIndexer(limits = RcWireLimits(maxDocumentBytes = size + 50))
+    indexer.index(once)
+    assertFailsWith<RcWireException> { indexer.index(RcDocument(header, listOf(text, text))) }
   }
 }
 

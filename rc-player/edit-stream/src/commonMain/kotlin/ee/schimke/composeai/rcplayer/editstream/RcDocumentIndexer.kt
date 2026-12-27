@@ -5,6 +5,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcSkip
+import ee.schimke.composeai.rcplayer.protocol.RcWireException
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
@@ -58,7 +59,7 @@ public class RcDocumentIndexer(
       return previous.index
     }
     val fresh = arrayOfNulls<ByteArray>(runs.size)
-    var size = 0
+    var size = 0L
     var at = 0
     runs.forEachIndexed { i, run ->
       size +=
@@ -73,7 +74,11 @@ public class RcDocumentIndexer(
         }
       at += run.count
     }
-    val bytes = ByteArray(size)
+    // The builder checks only what it scans, and here that may be nothing.
+    if (size > limits.maxDocumentBytes) {
+      throw RcWireException(0, message = "Document exceeds ${limits.maxDocumentBytes} bytes")
+    }
+    val bytes = ByteArray(size.toInt())
     val builder = RcWireIndex.Builder(bytes, operations.size, limits, wire)
     var offset = 0
     var count = 0
