@@ -134,7 +134,7 @@ BEGIN { n = split("2024-01-02", d, "-"); for (i = n; i; i--) printf("%s%s", d[i]
 { switch ($1) { case "TextData": t++; break; case /Modifier$/: m++; default: o++ } } END { print t+0, m+0, o+0 }
 BEGIN { switch (3) { default: print "d"; case 1: print "one"; break; case 3: case 4: print "three"; break }⏎switch ("3") { case "4": print "four"; break; case "3": print "text" } }
 BEGIN { for (i = 0; i < 4; i++) { switch (i) { case 1: continue; case -2: print "no" }; print i } }
-BEGIN { IGNORECASE = 1 } /textdata/ { n++; gsub(/T/, "_"); if (n < 3) print } END { print n+0, ("a" == "A"), split("aXbxc", p, "x"), split("aXbxc", p, /x/) }
+BEGIN { IGNORECASE = 1 } /textdata/ { n++; gsub(/T/, "_"); if (n < 3) print } END { print n+0, ("a" == "A"), split("aXbxc", p, "x"), "aXb" ~ /x/ }
 BEGIN { a[0] = 10; a[1] = 20; a[i++]++; print i, a[0], a[1]; a[i++] += 5; print i, a[1]; --a[--i]; print i, a[1] }
 NR < 4 { i = 1; $(i++) = "x" i; $(i++)++; $(i++) += 2; print i, $0 }
 BEGIN { a[0] = "aa"; a[1] = "ba"; sub(/a/, "x", a[i++]); print i, a[0], a[1]; i = 0; b[i++] = i; for (k in b) print k, b[k] }
