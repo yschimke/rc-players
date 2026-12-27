@@ -209,7 +209,7 @@ val AcmePlayerTest by testSuite {
     val player = if (live) "a live document" else "a document"
     test("an extension rewrites $player by what the host holds, and what stays keeps its state") {
       val shown = mutableStateOf(listOf(0, 1))
-      val bytes = record {
+      val bytes = capture {
         RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
           val taps = remember { MutableRemoteFloat(0f) }
           Count("Taps ".rs, taps)
@@ -242,7 +242,7 @@ val AcmePlayerTest by testSuite {
   for ((name, continues) in listOf("continues" to true, "starts afresh" to false)) {
     test("a rewriter that gives every id another one says that its document $name") {
       val shift = mutableStateOf(0)
-      val bytes = record {
+      val bytes = capture {
         RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
           val taps = remember { MutableRemoteFloat(0f) }
           Count("Taps ".rs, taps)
@@ -278,7 +278,7 @@ val AcmePlayerTest by testSuite {
     val shift = mutableStateOf(0)
     val written =
       RcDocumentCodec.decode(
-        record {
+        capture {
           RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
             Count("Taps ".rs, remember { MutableRemoteFloat(0f) })
             EachText(SPEAKERS.map { it.rs }) { speaker -> RemoteText(rememberInitials(speaker)) }
@@ -327,7 +327,7 @@ val AcmePlayerTest by testSuite {
 
   test("an id a rewriter doesn't say has moved stays, and what it names keeps its state") {
     val moved = mutableStateOf(false)
-    val bytes = record {
+    val bytes = capture {
       RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
         Count("a ".rs, remember { MutableRemoteFloat(0f) })
         Count("b ".rs, remember { MutableRemoteFloat(0f) })
@@ -362,7 +362,7 @@ val AcmePlayerTest by testSuite {
   for ((name, swapped) in listOf("starts it again" to false, "swaps two ids" to true)) {
     test("a rewriter that returns the same document but $name is heard") {
       val changed = mutableStateOf(false)
-      val bytes = record {
+      val bytes = capture {
         RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
           Count("a ".rs, remember { MutableRemoteFloat(0f) })
           Count("b ".rs, remember { MutableRemoteFloat(0f) })
@@ -525,14 +525,14 @@ private fun Count(label: RemoteString, count: MutableRemoteFloat) {
 @Composable
 private fun Played(content: @Composable @RemoteComposable () -> Unit) {
   val bytes = remember {
-    record { RemoteColumn(RemoteModifier.remoteFillMaxSize()) { content() } }
+    capture { RemoteColumn(RemoteModifier.remoteFillMaxSize()) { content() } }
   }
   CompositionLocalProvider(LocalRcPlayerExtensions provides ACME) {
     RcComposePlayer(bytes, Modifier.fillMaxSize())
   }
 }
 
-internal fun record(content: @Composable @RemoteComposable () -> Unit): ByteArray = runBlocking {
+private fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArray = runBlocking {
   captureCommonRemoteDocument(DISPLAY, profile = PROFILE, content = content)
 }
 
@@ -544,7 +544,7 @@ private fun Card(extensions: RcPlayerExtensions = ACME) {
   }
 }
 
-internal fun playing(content: @Composable () -> Unit, block: SkikoComposeUiTest.() -> Unit) =
+private fun playing(content: @Composable () -> Unit, block: SkikoComposeUiTest.() -> Unit) =
   runSkikoComposeUiTest(Size(280f, 220f), Density(1f)) {
     setContent {
       CompositionLocalProvider(LocalRcPlayerExtensions provides ACME, content = content)
@@ -562,7 +562,7 @@ private fun SkikoComposeUiTest.tap(text: String) {
 }
 
 /** The texts shown, in document order. */
-internal fun SkikoComposeUiTest.texts(): List<String> =
+private fun SkikoComposeUiTest.texts(): List<String> =
   onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
     .fetchSemanticsNodes()
     .map { node -> node.config[SemanticsProperties.Text].joinToString("") }

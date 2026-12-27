@@ -3,16 +3,25 @@
 package ee.schimke.composeai.rccreation.extensionsample
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
+import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
 import ee.schimke.composeai.rccreation.compose.modifier.clickable
@@ -33,6 +42,7 @@ import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import kotlin.test.assertEquals
+import kotlinx.coroutines.runBlocking
 
 /** [RcEachText] over the rows the host has, by `:rc-extension-expansion`. */
 val AcmeRowsTest by testSuite {
@@ -145,3 +155,20 @@ private fun tapsCard(title: String?): ByteArray = record {
     }
   }
 }
+
+private fun record(content: @Composable @RemoteComposable () -> Unit): ByteArray = runBlocking {
+  captureCommonRemoteDocument(DISPLAY, profile = PROFILE, content = content)
+}
+
+private fun playing(content: @Composable () -> Unit, block: SkikoComposeUiTest.() -> Unit) =
+  runSkikoComposeUiTest(Size(280f, 220f), Density(1f)) {
+    setContent(content)
+    waitForIdle()
+    block()
+  }
+
+/** The texts shown, in document order. */
+private fun SkikoComposeUiTest.texts(): List<String> =
+  onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+    .fetchSemanticsNodes()
+    .map { node -> node.config[SemanticsProperties.Text].joinToString("") }
