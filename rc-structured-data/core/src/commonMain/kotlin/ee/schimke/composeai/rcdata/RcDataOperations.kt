@@ -279,21 +279,25 @@ internal fun RcWireReader.readType(field: String): RcDataType {
   return RcDataType.entries.firstOrNull { it.wire == wire } ?: fail(field, "Unknown type $wire")
 }
 
-internal fun RcWireReader.readSteps(field: String): List<RcDataStep> {
+/** A path, whose names and keys have up to [maxText] bytes: a document's own is short. */
+internal fun RcWireReader.readSteps(
+  field: String,
+  maxText: Int = MaxDataTextBytes,
+): List<RcDataStep> {
   val count = readU16(field)
   if (count > MaxSteps) fail(field, "A path has 0 to $MaxSteps steps, not $count")
-  return List(count) { readStep(field) }
+  return List(count) { readStep(field, maxText) }
 }
 
-private fun RcWireReader.readStep(field: String): RcDataStep {
+private fun RcWireReader.readStep(field: String, maxText: Int): RcDataStep {
   val kind = readU8(field)
   val encodingWire = readU8(field)
   val encoding =
     RcDataNumberEncoding.entries.firstOrNull { it.wire == encodingWire }
       ?: fail(field, "Unknown number encoding $encodingWire")
   val number = readInt(field)
-  val name = readUtf8(field, MaxDataTextBytes)
-  val value = readUtf8(field, MaxDataTextBytes)
+  val name = readUtf8(field, maxText)
+  val value = readUtf8(field, maxText)
   return when (kind) {
     STEP_NAME -> RcDataStep.Field(name)
     STEP_NUMBER -> RcDataStep.Number(number, encoding)

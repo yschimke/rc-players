@@ -217,6 +217,19 @@ val RcDataUpdateTest by testSuite {
     assertFailsWith<IllegalArgumentException> { RcDataUpdate.decode(update.encode() + 0) }
   }
 
+  val long = "é".repeat(5_000)
+  for ((name, change) in
+    listOf(
+      "text" to RcDataChange.Set(rcDataPath(".note"), RcDataScalar.Text(long)),
+      "a row's key" to RcDataChange.Remove(formats.first().at(long)),
+      "the key of the row after" to RcDataChange.Move(formats.first().at("a"), long),
+    )) {
+    test("a change with $name longer than a document's texts reads back") {
+      val update = RcDataUpdate("votes", "json", RcDataRevision(1, 2), 1, listOf(change))
+      assertEquals(update, RcDataUpdate.decode(update.encode()))
+    }
+  }
+
   test("what a player does with an update follows from the revision it holds") {
     val step = RcDataUpdate("votes", "json", RcDataRevision(1, 5), 4, emptyList())
     assertEquals(RcDataUpdateResult.Applied, step.against(RcDataRevision(1, 4)))

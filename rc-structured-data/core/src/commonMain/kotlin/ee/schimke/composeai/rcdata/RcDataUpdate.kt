@@ -324,7 +324,11 @@ public sealed interface RcDataMessage {
             Write(source, change.path, change.value)
           }
           MESSAGE_ACTION ->
-            Action(input.readUtf8("name"), input.readUtf8("source"), input.readSteps("path"))
+            Action(
+              input.readUtf8("name"),
+              input.readUtf8("source"),
+              input.readSteps("path", MaxDataBytes),
+            )
           else -> input.fail("message", "Unknown message $kind")
         }
       input.ensureExhausted()
@@ -377,13 +381,14 @@ private fun RcWireWriter.writeChange(change: RcDataChange) {
   }
 }
 
+/** Its texts and keys are the data's own, so they may be as long as a value. */
 private fun RcWireReader.readChange(): RcDataChange =
   when (val kind = readU8("change")) {
     CHANGE_SET ->
       RcDataChange.Set(
-        readSteps("path"),
+        readSteps("path", MaxDataBytes),
         when (val type = readType("valueType")) {
-          RcDataType.Text -> RcDataScalar.Text(readUtf8("value"))
+          RcDataType.Text -> RcDataScalar.Text(readUtf8("value", MaxDataBytes))
           RcDataType.Integer -> RcDataScalar.Integer(readInt("value"))
           RcDataType.Float -> RcDataScalar.Float(Float.fromBits(readInt("value")))
           RcDataType.Boolean -> RcDataScalar.Boolean(readBoolean("value"))
@@ -391,9 +396,13 @@ private fun RcWireReader.readChange(): RcDataChange =
         },
       )
     CHANGE_PUT ->
-      RcDataChange.Put(readSteps("path"), readByteArray("value", MaxDataBytes), readBefore())
-    CHANGE_MOVE -> RcDataChange.Move(readSteps("path"), readBefore())
-    CHANGE_REMOVE -> RcDataChange.Remove(readSteps("path"))
+      RcDataChange.Put(
+        readSteps("path", MaxDataBytes),
+        readByteArray("value", MaxDataBytes),
+        readBefore(),
+      )
+    CHANGE_MOVE -> RcDataChange.Move(readSteps("path", MaxDataBytes), readBefore())
+    CHANGE_REMOVE -> RcDataChange.Remove(readSteps("path", MaxDataBytes))
     else -> fail("change", "Unknown change $kind")
   }
 
@@ -403,4 +412,4 @@ private fun RcWireWriter.writeBefore(before: String?) {
 }
 
 private fun RcWireReader.readBefore(): String? =
-  if (readBoolean("hasBefore")) readUtf8("before") else null
+  if (readBoolean("hasBefore")) readUtf8("before", MaxDataBytes) else null
