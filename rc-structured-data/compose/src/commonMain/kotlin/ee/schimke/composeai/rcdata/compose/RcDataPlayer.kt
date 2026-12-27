@@ -258,7 +258,7 @@ private class RcDataSession(
         val id = operation.valueId
         val value =
           when (operation.type) {
-            RcDataType.Text -> RcDataScalar.Text(state.text(id).orEmpty())
+            RcDataType.Text -> RcDataScalar.Text(state.currentText(id).orEmpty())
             RcDataType.Float -> RcDataScalar.Float(state.float(id) ?: 0f)
             RcDataType.Boolean -> RcDataScalar.Boolean((state.integer(id) ?: 0) != 0)
             else -> RcDataScalar.Integer(state.integer(id) ?: 0)

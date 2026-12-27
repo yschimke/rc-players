@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rccreation.compose.action.combinedAction
 import ee.schimke.composeai.rccreation.compose.action.valueChangeAction
 import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
 import ee.schimke.composeai.rccreation.compose.layout.RemoteBox
@@ -38,6 +39,7 @@ import ee.schimke.composeai.rccreation.compose.modifier.fillMaxSize
 import ee.schimke.composeai.rccreation.compose.modifier.fillMaxWidth
 import ee.schimke.composeai.rccreation.compose.modifier.height
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteBoolean
+import ee.schimke.composeai.rccreation.compose.state.MutableRemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.rc
 import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.ri
@@ -231,6 +233,41 @@ val OrderCardTest by testSuite {
         assertEquals(listOf(Color.Red, other), listOf(boxColor(80), boxColor(240)))
       }
     }
+  }
+
+  test("a text written back is worked out from what its inputs are by then") {
+    val bytes = capture {
+      val order = rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames)
+      val taps = remember { MutableRemoteFloat(0f) }
+      RemoteColumn(RemoteModifier.fillMaxSize()) {
+        RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
+          val title = item[Item::title]
+          RemoteBox(
+            RemoteModifier.fillMaxWidth()
+              .height(80.rdp)
+              .clickable(
+                combinedAction(
+                  valueChangeAction(taps, taps + 1f),
+                  // Nothing has drawn since the tap was counted.
+                  valueChangeAction(title, taps.toRemoteString() + " taps"),
+                ),
+              ),
+          )
+        }
+      }
+    }
+    val card = RcDataDocument(bytes, mapOf("order" to order.json()))
+    val events =
+      play(card) {
+        repeat(2) {
+          onAllNodes(hasClickAction())[0].performTouchInput { click() }
+          waitForIdle()
+        }
+      }
+    assertEquals(
+      listOf("1.0 taps", "2.0 taps"),
+      events.map { ((it as RcDataEvent.Write).value as RcDataScalar.Text).value },
+    )
   }
 
   test("a stream's versions can change a source's first value and add a source") {
