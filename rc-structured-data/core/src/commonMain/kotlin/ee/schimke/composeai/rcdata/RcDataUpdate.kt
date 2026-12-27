@@ -20,7 +20,7 @@ public sealed interface RcDataChange {
   /**
    * The part at [path] is what [bytes] hold: the whole value for an empty path. A list's element
    * that is there keeps its place, and a new one is put before the one whose key is [before], or at
-   * the end.
+   * the end. Protobuf's repeated fields are only changed an element at a time.
    */
   public class Put(
     override val path: List<RcDataStep>,
@@ -64,7 +64,7 @@ private fun RcDataNode.with(change: RcDataChange, format: RcDataFormat): RcDataN
         null -> format.parse(change.bytes)
         is RcDataStep.Key ->
           inList(change.path) { list, elements, at ->
-            val value = list.decode(change.bytes) ?: return@inList null
+            val value = list.decodeElement(change.bytes) ?: return@inList null
             if (value.keyAt(step.by) != step.value) return@inList null
             if (at >= 0) elements.also { it[at] = value }
             else
@@ -74,7 +74,7 @@ private fun RcDataNode.with(change: RcDataChange, format: RcDataFormat): RcDataN
           }
         is RcDataStep.Index ->
           inList(change.path) { list, elements, at ->
-            val value = list.decode(change.bytes)
+            val value = list.decodeElement(change.bytes)
             if (at < 0 || value == null) null else elements.also { it[at] = value }
           }
         else -> at(change.path) { it.decode(change.bytes) }

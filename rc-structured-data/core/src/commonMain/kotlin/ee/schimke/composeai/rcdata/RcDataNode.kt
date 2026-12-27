@@ -47,12 +47,19 @@ public interface RcDataNode {
   public fun encode(): ByteArray
 
   /**
-   * What [encode] gave of a part like this one, or of an element of this list, as such a part
-   * again; null when this can't hold one. Throws [RcDataException] for damaged [bytes].
+   * What [encode] gave of a part like this one, as such a part again; null when this can't hold
+   * one, or the format doesn't tell what the bytes are. Throws [RcDataException] for damaged
+   * [bytes].
    */
   public fun decode(bytes: ByteArray): RcDataNode? = null
 
-  /** This list with [elements], each one of its own or [decode]d by it; null when it is no list. */
+  /** [decode], for what [encode] gave of one element of this list. */
+  public fun decodeElement(bytes: ByteArray): RcDataNode? = decode(bytes)
+
+  /**
+   * This list with [elements], each one of its own or from [decodeElement]; null when it is no
+   * list.
+   */
   public fun withElements(elements: List<RcDataNode>): RcDataNode? = null
 }
 

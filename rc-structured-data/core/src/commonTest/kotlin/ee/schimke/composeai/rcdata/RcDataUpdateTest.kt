@@ -146,6 +146,35 @@ val RcDataUpdateTest by testSuite {
     }
   }
 
+  for (case in formats.filter { it.format != RcProtobuf }) {
+    for (rows in listOf(emptyList(), listOf("z" to 1), listOf("y" to 8, "z" to 9))) {
+      test("${case.format.id}: a list is replaced whole by its own bytes, with ${rows.size} rows") {
+        val list = case.value(*rows.toTypedArray()).get(case.list)?.encode() ?: byteArrayOf()
+        val after =
+          case
+            .value("a" to 1, "b" to 2)
+            .with(listOf(RcDataChange.Put(case.list, list)), case.format)
+        assertEquals(rows, case.read(after))
+      }
+    }
+  }
+
+  test("protobuf: a repeated field is not replaced whole, which its bytes can't say") {
+    val case = formats.first { it.format == RcProtobuf }
+    val list = checkNotNull(case.value("y" to 8, "z" to 9).get(case.list)).encode()
+    assertFailsWith<RcDataException> {
+      case.value("a" to 1, "b" to 2).with(listOf(RcDataChange.Put(case.list, list)), case.format)
+    }
+  }
+
+  test("xml: elements of another name are refused") {
+    val case = formats.first { it.format == RcXml }
+    val bytes = "<row/><other/>".encodeToByteArray()
+    assertFailsWith<RcDataException> {
+      case.value("a" to 1).with(listOf(RcDataChange.Put(case.list, bytes)), case.format)
+    }
+  }
+
   test("an update reads back as it was written") {
     val path = rcDataPath(".rows[id=a].votes")
     val update =

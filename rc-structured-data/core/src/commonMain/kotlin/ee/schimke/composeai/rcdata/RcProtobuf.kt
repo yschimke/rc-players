@@ -204,8 +204,15 @@ private class RcProtoValues(val step: RcDataStep.Number, val fields: List<RcProt
   override fun encode(): ByteArray =
     fields.singleOrNull()?.takeIf { it.wireType == BYTES }?.bytes ?: writeProtoFields(fields)
 
+  /**
+   * A message, a string or bytes. A repeated field is not read whole: its bytes don't tell one
+   * element from several, so it is changed an element at a time.
+   */
+  override fun decode(bytes: ByteArray): RcDataNode? =
+    if (fields.size > 1) null else decodeElement(bytes)
+
   /** A message, a string or bytes: what [encode] gives of a number says no more than its field. */
-  override fun decode(bytes: ByteArray): RcDataNode? {
+  override fun decodeElement(bytes: ByteArray): RcDataNode? {
     if (fields.any { it.wireType != BYTES }) return null
     return RcProtoValues(step, listOf(RcProtoField(step.number, BYTES, bytes = bytes)))
   }
