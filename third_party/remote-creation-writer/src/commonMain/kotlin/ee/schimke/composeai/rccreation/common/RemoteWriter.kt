@@ -171,6 +171,14 @@ public interface RemoteWriter {
     reads: Set<Int> = emptySet(),
   ): Unit = throw UnsupportedOperationException("This writer writes no vendor's operations")
 
+  /**
+   * LOCAL PATCH (rc-players): what [content] declares is the innermost open body's own, though it
+   * reads nothing of the body's: each copy a player makes of the body then has one. It is how a
+   * body has a state that isn't one for all its copies.
+   */
+  public fun declareInBody(content: () -> Unit): Unit =
+    throw UnsupportedOperationException("This writer has no body to declare anything in")
+
   /** LOCAL PATCH (rc-players): closes what [startExtension] opened. */
   public fun endExtension(): Unit =
     throw UnsupportedOperationException("This writer writes no vendor's operations")

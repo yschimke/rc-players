@@ -106,10 +106,25 @@ public final class ee/schimke/composeai/rcplayer/runtime/RcDocumentCapabilities$
 	public final fun of ([B)Lee/schimke/composeai/rcplayer/runtime/RcDocumentCapabilities;
 }
 
+public final class ee/schimke/composeai/rcplayer/runtime/RcDocumentExpander {
+	public fun <init> (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Lee/schimke/composeai/rcplayer/protocol/RcWireLimits;)V
+	public synthetic fun <init> (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Lee/schimke/composeai/rcplayer/protocol/RcWireLimits;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun expand (Ljava/util/Map;)Lee/schimke/composeai/rcplayer/protocol/RcDocument;
+}
+
 public final class ee/schimke/composeai/rcplayer/runtime/RcDocumentLinker {
 	public static final field INSTANCE Lee/schimke/composeai/rcplayer/runtime/RcDocumentLinker;
 	public final fun link (Lee/schimke/composeai/rcplayer/protocol/RcDocument;)Lee/schimke/composeai/rcplayer/runtime/RcLinkedDocument;
 	public final fun link (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Lee/schimke/composeai/rcplayer/protocol/RcWireLimits;)Lee/schimke/composeai/rcplayer/runtime/RcLinkedDocument;
+}
+
+public abstract interface class ee/schimke/composeai/rcplayer/runtime/RcExtensionExpansion {
+	public abstract fun expand (Lee/schimke/composeai/rcplayer/protocol/RcExtensionOperation;Lee/schimke/composeai/rcplayer/protocol/RcExtensionBody;)V
+	public fun visit (Lee/schimke/composeai/rcplayer/protocol/RcExtensionOperation;)V
+}
+
+public final class ee/schimke/composeai/rcplayer/runtime/RcExtensionExpansion$DefaultImpls {
+	public static fun visit (Lee/schimke/composeai/rcplayer/runtime/RcExtensionExpansion;Lee/schimke/composeai/rcplayer/protocol/RcExtensionOperation;)V
 }
 
 public abstract interface class ee/schimke/composeai/rcplayer/runtime/RcExtensionHandler {

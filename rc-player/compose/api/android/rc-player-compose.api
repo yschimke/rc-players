@@ -983,8 +983,13 @@ public final class ee/schimke/composeai/rcplayer/compose/RcOnDemandTypefaceLoade
 }
 
 public abstract interface class ee/schimke/composeai/rcplayer/compose/RcPlayerExtension {
+	public fun createExpansion ()Lee/schimke/composeai/rcplayer/runtime/RcExtensionExpansion;
 	public abstract fun createSession (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Lee/schimke/composeai/rcplayer/runtime/RcPlayerState;)Lee/schimke/composeai/rcplayer/compose/RcExtensionSession;
 	public abstract fun getWire ()Lee/schimke/composeai/rcplayer/protocol/RcWireExtension;
+}
+
+public final class ee/schimke/composeai/rcplayer/compose/RcPlayerExtension$DefaultImpls {
+	public static fun createExpansion (Lee/schimke/composeai/rcplayer/compose/RcPlayerExtension;)Lee/schimke/composeai/rcplayer/runtime/RcExtensionExpansion;
 }
 
 public final class ee/schimke/composeai/rcplayer/compose/RcPlayerExtensions {

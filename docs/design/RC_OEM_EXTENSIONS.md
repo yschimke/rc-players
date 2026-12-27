@@ -53,7 +53,33 @@ fun rememberInitials(text: RemoteString): RemoteString = remember(text) {
   an action nobody handles is an error, reported as any other failed action.
 - **A container** says what becomes of its content: `body.play()` once, `body.repeat(ids)` for a copy
   that reads other ids in place of the container's own, or neither. Each copy gets ids of its own for
-  what it declares, as `MacroForEach`'s copies do; it is the same code.
+  what it declares, as `MacroForEach`'s copies do; it is the same code. `declarations` are operations
+  written ahead of a copy, for what it reads of the container's own that no id holds yet.
+
+What a container's content declares without reading the container's ids is written ahead of it, and is
+one for all the copies: a tap in one row changes every row. `rememberRemoteItemState { … }` makes a
+state each copy has one of.
+
+## Containers that follow the host
+
+An operation's `expand` sees its own fields, once, as the document is linked. Where the copies depend
+on something of the host's, such as a list it changes, the player's half decides instead:
+`RcPlayerExtension.createExpansion()` returns an `RcExtensionExpansion`, which says what becomes of
+each container in one pass over the document.
+
+```kotlin
+override fun createExpansion() = object : RcExtensionExpansion {
+  override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) {
+    for (row in rows) body.repeat(mapOf(operation.itemId to row.textId), key = row.id)
+  }
+}
+```
+
+It runs in composition, so when Compose state it read changes, the player expands the document again
+(`RcDocumentExpander`, in `rc-player-runtime`) and plays the result as its next version. A copy with
+the same `key` keeps its ids, and so its state and its place in the composition, wherever it moves
+to. One that goes and comes back starts again. `RcComposePlayer`, `RcStreamPlayer` and
+`RcEmbeddedPlayer` all do this.
 
 ## Players without the extension
 
@@ -81,10 +107,8 @@ A changeset treats the operations as any others: a value keeps its state while i
 
 - **Other players.** The Swift, Rust and TypeScript players have no support for a vendor's
   operations; they pass over the ones a `Skip` guards.
-- **State owned by a copy.** What a container's content declares without reading the container's ids
-  is written ahead of it, and is one for all the copies: a tap in one row changes every row.
-- **Expansion from outside data.** `expand` sees the operation's own fields as the document is
-  linked. It isn't asked again when something of the host's changes, and a copy made again gets new
-  ids.
+- **Expansion inside a macro.** A container in a macro's definition is expanded by its own `expand`
+  only, not by the host's.
+- **Part of a document.** A host's change that alters the copies expands the whole document again.
 - **AndroidX's writer and player** have the format (`remote-generator`) and nothing on top of it yet
   (December 2026). The names here are ours and may move to theirs.

@@ -1,0 +1,206 @@
+package ee.schimke.composeai.rcplayer.runtime
+
+import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionBody
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
+import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
+import ee.schimke.composeai.rcplayer.protocol.RcVersion
+import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
+import ee.schimke.composeai.rcplayer.protocol.RcWireReader
+import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+
+private const val EXTENSION = "com.example.rows"
+
+private val End = RcNoArg(RcOpcodes.CONTAINER_END)
+
+/** A container whose body has [itemId] as its own. */
+private data class Rows(val itemId: Int) : RcExtensionOperation {
+  override val extensionId
+    get() = EXTENSION
+
+  override val codec
+    get() = RowsCodec
+
+  override val opcode
+    get() = codec.spec.opcode
+
+  override val declaredIds
+    get() = setOf(itemId)
+
+  override val opensContainer
+    get() = true
+
+  override fun expand(body: RcExtensionBody) {
+    for (name in listOf("x", "y")) {
+      body.repeat(declarations = listOf(RcTextData(itemId, name)), key = name)
+    }
+  }
+}
+
+private object RowsCodec : RcOperationCodec<Rows> {
+  override val spec = RcOperationSpec(RcExtendedOpcode.of(0x5A5B, 1), "Rows")
+
+  override fun decode(input: RcWireReader) = Rows(input.readDeclaredId("itemId"))
+
+  override fun encode(output: RcWireWriter, value: Rows) = output.writeInt(value.itemId)
+}
+
+private fun document(vararg operations: RcOperation) =
+  RcDocument(
+    RcHeader(RcVersion(1, 0, 0), legacyWidth = 20, legacyHeight = 20, modern = false),
+    operations.toList(),
+  )
+
+/** A shared text, and one made of it and the row's. */
+private val rows =
+  document(RcTextData(42, "- "), Rows(43), RcTextMerge(44, 42, 43), End, RcTextData(50, "after"))
+
+/** Repeats each container for each of [names]. */
+private fun RcDocumentExpander.show(vararg names: String): List<RcOperation> =
+  expand(
+      mapOf(
+        EXTENSION to
+          object : RcExtensionExpansion {
+            override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) {
+              val item = (operation as Rows).itemId
+              for (name in names) {
+                body.repeat(declarations = listOf(RcTextData(item, name)), key = name)
+              }
+            }
+          },
+      ),
+    )
+    .operations
+
+private fun List<RcOperation>.merges() = filterIsInstance<RcTextMerge>()
+
+/** What each [RcTextMerge] reads. */
+private fun List<RcOperation>.merged(): List<String> {
+  val texts = filterIsInstance<RcTextData>().associate { it.id to it.text }
+  return merges().map { texts.getValue(it.leftId) + texts.getValue(it.rightId) }
+}
+
+private fun List<RcLinkedNode>.flatten(): List<RcOperation> = flatMap { node ->
+  when (node) {
+    is RcLinkedNode.Operation -> listOf(node.operation)
+    is RcLinkedNode.Container -> listOf(node.operation) + node.children.flatten()
+  }
+}
+
+/** Expands `Rows` with [expand]. */
+private fun expanding(expand: (RcExtensionBody) -> Unit): List<RcOperation> =
+  RcDocumentExpander(rows)
+    .expand(
+      mapOf(
+        EXTENSION to
+          object : RcExtensionExpansion {
+            override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) =
+              expand(body)
+          },
+      ),
+    )
+    .operations
+
+val RcDocumentExpanderTest by testSuite {
+  test("copies take the container's place, each with its own ids and what it declares") {
+    val made = RcDocumentExpander(rows).show("a", "b")
+    assertEquals(listOf("- a", "- b"), made.merged())
+    assertEquals(2, made.merges().map { it.outId }.toSet().size)
+    assertEquals(rows.operations.first(), made.first())
+    assertEquals(rows.operations.last(), made.last())
+    assertEquals(6, made.size)
+  }
+
+  test("a copy keeps its ids by its key, whatever its place") {
+    val expander = RcDocumentExpander(rows)
+    val before = expander.show("a", "b").merges()
+    val after = expander.show("c", "b", "a")
+    assertEquals(listOf("- c", "- b", "- a"), after.merged())
+    assertEquals(before, listOf(after.merges()[2], after.merges()[1]))
+  }
+
+  test("ids of a copy that went are given out again, but not in the same pass") {
+    val expander = RcDocumentExpander(rows)
+    val a = expander.show("a").merges().single()
+    val b = expander.show("b").merges().single()
+    assertNotEquals(a.outId, b.outId)
+    assertEquals(a, expander.show("b", "c").merges().last())
+  }
+
+  test("a container in a copy is expanded in each, and keeps the copies it made there") {
+    val nested =
+      document(
+        Rows(43),
+        Rows(44),
+        RcTextMerge(45, 43, 44),
+        End,
+        End,
+      )
+    val expander = RcDocumentExpander(nested)
+    val before = expander.show("a", "b")
+    assertEquals(listOf("aa", "ab", "ba", "bb"), before.merged())
+    assertEquals(4, before.merges().map { it.outId }.toSet().size)
+    val after = expander.show("b")
+    assertEquals(listOf("bb"), after.merged())
+    assertEquals(before.merges().last(), after.merges().single())
+  }
+
+  test("a body can be placed once, with the ids it has") {
+    assertEquals(rows.operations.filterNot { it is Rows || it == End }, expanding { it.play() })
+    assertFailsWith<RcLinkException> {
+      expanding {
+        it.play()
+        it.play()
+      }
+    }
+  }
+
+  test("a key names one copy") {
+    assertFailsWith<RcLinkException> { RcDocumentExpander(rows).show("a", "a") }
+  }
+
+  test("a container of an extension with no expansion stays as it is") {
+    assertEquals(rows.operations, RcDocumentExpander(rows).expand(emptyMap()).operations)
+  }
+
+  test("copies past the operation limit are refused, though their bodies are empty") {
+    val expander = RcDocumentExpander(document(Rows(43), End), RcWireLimits(maxOperations = 10))
+    fun repeated(times: Int) =
+      expander.expand(
+        mapOf(
+          EXTENSION to
+            object : RcExtensionExpansion {
+              override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) =
+                repeat(times) { body.repeat() }
+            },
+        ),
+      )
+    assertEquals(emptyList(), repeated(10).operations)
+    assertFailsWith<RcLinkException> { repeated(11) }
+  }
+
+  test("a container's own expansion can declare what a copy reads, when linked") {
+    val linked = RcDocumentLinker.link(rows).operations.flatten()
+    assertEquals(listOf("- x", "- y"), linked.merged())
+  }
+
+  test("each copy that measures itself has a value of its own") {
+    val measured = document(Rows(43), RcComponentValue(RcComponentValue.WIDTH, 60, 61), End)
+    val values =
+      RcDocumentLinker.link(measured).operations.flatten().filterIsInstance<RcComponentValue>()
+    assertEquals(2, values.map { it.valueId }.toSet().size)
+  }
+}

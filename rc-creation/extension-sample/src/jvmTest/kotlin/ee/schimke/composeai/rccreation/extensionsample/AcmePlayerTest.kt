@@ -16,7 +16,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -27,13 +29,28 @@ import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rccreation.bridge.rcDocumentHost
+import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
+import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
+import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
+import ee.schimke.composeai.rccreation.compose.layout.RemoteText
+import ee.schimke.composeai.rccreation.compose.layout.rememberRemoteItemState
+import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
+import ee.schimke.composeai.rccreation.compose.modifier.clickable
+import ee.schimke.composeai.rccreation.compose.modifier.fillMaxSize as remoteFillMaxSize
+import ee.schimke.composeai.rccreation.compose.state.MutableRemoteFloat
+import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.compose.ExperimentalRcPlayerApi
 import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
+import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
+import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.embedded.RcEmbeddedPlayer
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionBody
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.runtime.RcExtensionExpansion
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.assertEquals
@@ -123,9 +140,71 @@ val AcmePlayerTest by testSuite {
       assertStar(0.5f)
     }
   }
+
+  for (live in listOf(false, true)) {
+    val player = if (live) "a live document" else "a document"
+    test("the host picks the rows of $player as it plays, and each row keeps its state") {
+      val shown = mutableStateOf(listOf(0, 1))
+      val bytes = capture {
+        RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
+          EachText((SPEAKERS + "Mary Jackson").map { it.rs }) { speaker ->
+            val taps = rememberRemoteItemState { MutableRemoteFloat(0f) }
+            RemoteText(
+              rememberInitials(speaker) + " " + taps.toRemoteInt().toRemoteString(),
+              RemoteModifier.clickable(cycle(taps, step = 1f, last = 9f)),
+            )
+          }
+        }
+      }
+      playing({
+        val extensions = remember { RcPlayerExtensions(PickedRows { shown.value }) }
+        CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+          if (live) {
+            val document = remember { RcLiveDocument(bytes, AcmeExtension.wire) }
+            RcComposePlayer(document, Modifier.fillMaxSize())
+          } else {
+            RcComposePlayer(bytes, Modifier.fillMaxSize())
+          }
+        }
+      }) {
+        assertEquals(listOf("AL 0", "GH 0"), texts())
+        onNode(hasText("GH 0")).performTouchInput { click() }
+        waitForIdle()
+        assertEquals(listOf("AL 0", "GH 1"), texts())
+        shown.value = listOf(2, 1)
+        waitForIdle()
+        assertEquals(listOf("MJ 0", "GH 1"), texts())
+        // A row that went starts again.
+        shown.value = listOf(0, 1, 2)
+        waitForIdle()
+        assertEquals(listOf("AL 0", "GH 1", "MJ 0"), texts())
+        shown.value = emptyList()
+        waitForIdle()
+        assertEquals(emptyList(), texts())
+      }
+    }
+  }
 }
 
 private val ACME = RcPlayerExtensions(AcmePlayerExtension)
+
+/** Has [RcEachText] play only the texts the host has [picked], by their place in the document. */
+private class PickedRows(private val picked: () -> List<Int>) :
+  RcPlayerExtension by AcmePlayerExtension {
+  override fun createExpansion() =
+    object : RcExtensionExpansion {
+      override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) {
+        operation as RcEachText
+        for (row in picked()) {
+          body.repeat(mapOf(operation.itemId to operation.textIds[row]), key = row)
+        }
+      }
+    }
+}
+
+private fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArray = runBlocking {
+  captureCommonRemoteDocument(DISPLAY, profile = PROFILE, content = content)
+}
 
 @Composable
 private fun Card(extensions: RcPlayerExtensions = ACME) {
@@ -146,6 +225,12 @@ private fun playing(content: @Composable () -> Unit, block: SkikoComposeUiTest.(
 
 private fun SkikoComposeUiTest.count(text: String): Int =
   onAllNodes(hasText(text)).fetchSemanticsNodes().size
+
+/** The texts shown, in document order. */
+private fun SkikoComposeUiTest.texts(): List<String> =
+  onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+    .fetchSemanticsNodes()
+    .map { node -> node.config[SemanticsProperties.Text].joinToString("") }
 
 private fun SkikoComposeUiTest.image(): ImageBitmap {
   waitForIdle()

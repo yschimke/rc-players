@@ -1077,6 +1077,20 @@ private constructor(
     paintResetPending = true
   }
 
+  /** LOCAL PATCH (rc-players): whether what is declared now is the innermost body's own. */
+  private var declaringInBody = false
+
+  override fun declareInBody(content: () -> Unit) {
+    check(bodyScopes.isNotEmpty()) { "No container, pattern, for-each or loop body is open" }
+    val outer = declaringInBody
+    declaringInBody = true
+    try {
+      content()
+    } finally {
+      declaringInBody = outer
+    }
+  }
+
   private fun encoded(operation: RcExtensionOperation): ByteArray {
     require(operation.codec != null) {
       "$operation has no codec to write it with (RcExtensionOperation.codec)"
@@ -2811,7 +2825,7 @@ private constructor(
     val owned =
       innermost?.buffer !== globalBuffer &&
         bodyScopes.isNotEmpty() &&
-        (readsBody || functionScopes.isNotEmpty())
+        (readsBody || declaringInBody || functionScopes.isNotEmpty())
     if (owned) bodyScopes.last() += ids
     val wire =
       when {

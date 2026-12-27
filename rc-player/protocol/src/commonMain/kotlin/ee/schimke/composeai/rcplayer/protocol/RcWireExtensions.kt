@@ -74,8 +74,20 @@ public interface RcExtensionBody {
    * included) is a new one in the copy, and what the copy reads of them follows; [ids] says what
    * each of the container's own ids stands for in it; and any other id is the one outside, shared
    * by every copy.
+   *
+   * [declarations] are written ahead of the copy and are part of it: operations with codecs of
+   * their own or the player's, in the body's ids, that say what the container's own ids are in this
+   * copy where no id outside does.
+   *
+   * [key] says what the copy is of, among this container's copies. Where the player expands the
+   * container again as what it repeats changes, the copy with the same key has the same ids, so
+   * what it holds stays. Without one, a copy is known by its place.
    */
-  public fun repeat(ids: Map<Int, Int> = emptyMap())
+  public fun repeat(
+    ids: Map<Int, Int> = emptyMap(),
+    declarations: List<RcOperation> = emptyList(),
+    key: Any? = null,
+  )
 }
 
 /** Whether this operation opens a container: one of the built-in ones, or a vendor's. */

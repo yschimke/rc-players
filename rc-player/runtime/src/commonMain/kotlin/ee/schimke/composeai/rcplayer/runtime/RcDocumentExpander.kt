@@ -1,0 +1,247 @@
+package ee.schimke.composeai.rcplayer.runtime
+
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionBody
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcIdRemapper
+import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcOperationBudget
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
+import ee.schimke.composeai.rcplayer.protocol.RcWireIdField
+import ee.schimke.composeai.rcplayer.protocol.RcWireLimits
+import ee.schimke.composeai.rcplayer.protocol.RcWireScanSink
+import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
+import ee.schimke.composeai.rcplayer.protocol.startsContainer
+
+/**
+ * What an extension makes of its containers when that depends on more than the document, such as a
+ * list the host holds: one pass of an [RcDocumentExpander] over a document. Without one a
+ * container's own [RcExtensionOperation.expand] decides, once, when the document is linked.
+ */
+public interface RcExtensionExpansion {
+  /**
+   * Called for each of the extension's operations that opens no container, in document order and in
+   * each copy of a body: what a later [expand] may need to know, such as what an id stands for.
+   */
+  public fun visit(operation: RcExtensionOperation) {}
+
+  /** Says what becomes of [body], the content of the container [operation] opens. */
+  public fun expand(operation: RcExtensionOperation, body: RcExtensionBody)
+}
+
+/**
+ * Expands the containers of [document] that extensions repeat over what they, not the document,
+ * hold. Each [expand] is a whole document with the containers gone and the copies in their place.
+ *
+ * An id keeps its meaning from one [expand] to the next: a copy has the ids it had under the same
+ * key, and the ids of a copy that went are given out again only after the document that dropped it.
+ * So a player that takes one as the next version of the last keeps what the others hold.
+ *
+ * A container inside a macro's definition is not expanded here. Not thread safe.
+ */
+public class RcDocumentExpander(
+  private val document: RcDocument,
+  private val limits: RcWireLimits = RcWireLimits(),
+) {
+  private val ids = IdPool(usedIds(document.operations))
+  private val root = Copy(document.operations)
+
+  /** The operations of a body, or of the document, and the copies its own containers made. */
+  private class Copy(var operations: List<RcOperation>) {
+    var remapper: RcIdRemapper? = null
+    var mappings: Map<Int, Int> = emptyMap()
+    val allocated = ArrayList<Int>()
+    val containers = HashMap<Int, Map<Any, Copy>>()
+  }
+
+  /** A copy with no key is known by its place among its container's. */
+  private data class Place(val index: Int)
+
+  /**
+   * The document as [expansions], by extension id, now make it. A container of an extension that is
+   * not among them stays as it is.
+   */
+  public fun expand(expansions: Map<String, RcExtensionExpansion>): RcDocument {
+    val pass = Pass(expansions)
+    pass.write(root)
+    ids.release()
+    return RcDocument(document.header, pass.output)
+  }
+
+  private inner class Pass(private val expansions: Map<String, RcExtensionExpansion>) {
+    val output = ArrayList<RcOperation>(document.operations.size)
+    private var copies = 0
+
+    private fun spend(used: Int) {
+      if (used > limits.maxOperations) {
+        throw RcLinkException("Extensions expand the document past ${limits.maxOperations}")
+      }
+    }
+
+    fun write(copy: Copy, from: Int = 0, until: Int = copy.operations.size) {
+      var index = from
+      while (index < until) {
+        val operation = copy.operations[index]
+        val expansion = (operation as? RcExtensionOperation)?.let { expansions[it.extensionId] }
+        if (expansion != null && operation.opensContainer) {
+          val end = containerEnd(copy.operations, index, until)
+          expand(copy, index, end, operation, expansion)
+          // A container the document never closes ends with what it is in.
+          index = if (end < until) end + 1 else end
+          continue
+        }
+        if (expansion != null) expansion.visit(operation)
+        output += operation
+        spend(output.size)
+        index++
+      }
+    }
+
+    private fun expand(
+      copy: Copy,
+      start: Int,
+      end: Int,
+      operation: RcExtensionOperation,
+      expansion: RcExtensionExpansion,
+    ) {
+      val held = copy.containers[start].orEmpty()
+      val kept = LinkedHashMap<Any, Copy>()
+      var played = false
+      expansion.expand(
+        operation,
+        object : RcExtensionBody {
+          override fun play() {
+            if (played) {
+              throw RcLinkException(
+                "Extension ${operation.extensionId} placed one body, with its own ids, twice",
+              )
+            }
+            played = true
+            write(copy, start + 1, end)
+          }
+
+          override fun repeat(
+            ids: Map<Int, Int>,
+            declarations: List<RcOperation>,
+            key: Any?,
+          ) {
+            spend(++copies)
+            val name = key ?: Place(kept.size)
+            if (name in kept) {
+              throw RcLinkException("Extension ${operation.extensionId} repeats the key $name")
+            }
+            val next = held[name] ?: Copy(emptyList()).also { it.mapWith(ids) }
+            kept[name] = next
+            if (next.mappings != ids) next.mapWith(ids)
+            for (declared in next.remapped(declarations)) {
+              if (declared is RcExtensionOperation) {
+                expansions[declared.extensionId]?.visit(declared)
+              }
+              output += declared
+              spend(output.size)
+            }
+            if (next.operations.isEmpty() && end > start + 1) {
+              next.operations = next.remapped(copy.operations.subList(start + 1, end))
+            }
+            write(next)
+          }
+        },
+      )
+      for ((name, gone) in held) if (kept[name] !== gone) release(gone)
+      if (kept.isEmpty()) copy.containers.remove(start) else copy.containers[start] = kept
+    }
+  }
+
+  /** Has this copy read [ids] for its container's own; what it declared keeps its ids. */
+  private fun Copy.mapWith(ids: Map<Int, Int>) {
+    mappings = ids
+    val pool = this@RcDocumentExpander.ids
+    val fresh = { pool.allocate().also { allocated += it } }
+    remapper = remapper?.fork(ids) ?: RcIdRemapper.allocating(ids, fresh)
+    operations = emptyList()
+    containers.values.forEach { copies -> copies.values.forEach(::release) }
+    containers.clear()
+  }
+
+  private fun Copy.remapped(body: List<RcOperation>): List<RcOperation> {
+    if (body.isEmpty()) return emptyList()
+    val output = RcWireWriter()
+    body.forEach { RcDocumentCodec.encodeOperation(output, it) }
+    return RcDocumentCodec.decodeOperations(
+      output.toByteArray(),
+      extensions = RcWireExtensions.of(body),
+      limits = limits,
+      idRemapper = remapper,
+      operationBudget = RcOperationBudget(limits.maxOperations),
+    )
+  }
+
+  private fun release(copy: Copy) {
+    copy.allocated.forEach(ids::free)
+    copy.containers.values.forEach { copies -> copies.values.forEach(::release) }
+  }
+}
+
+/** Where the container [start] opens ends in [operations]: its `ContainerEnd`, or [until]. */
+private fun containerEnd(operations: List<RcOperation>, start: Int, until: Int): Int {
+  var depth = 0
+  for (index in start until until) {
+    val operation = operations[index]
+    if (operation.opcode == RcOpcodes.CONTAINER_END) {
+      if (--depth == 0) return index
+    } else if (
+      operation.startsContainer || operation is RcMacroDefine && operation.body.isEmpty()
+    ) {
+      depth++
+    }
+  }
+  return until
+}
+
+/** Every id [operations] name. */
+private fun usedIds(operations: List<RcOperation>): Set<Int> {
+  val output = RcWireWriter()
+  operations.forEach { RcDocumentCodec.encodeOperation(output, it) }
+  val bytes = output.toByteArray()
+  val used = HashSet<Int>()
+  RcDocumentCodec.scan(
+    bytes,
+    object : RcWireScanSink {
+      override fun idField(offset: Int, kind: Int) {
+        used += RcWireIdField.read(bytes, offset, kind)
+      }
+
+      override fun operation(start: Int, end: Int, operation: RcOperation) = Unit
+    },
+    RcWireExtensions.of(operations),
+  )
+  return used
+}
+
+/** Ids no operation of the document names; a freed one is given out again after the pass. */
+private class IdPool(private val used: Set<Int>) {
+  private var next = RcFirstDocumentId
+  private val free = ArrayDeque<Int>()
+  private val freed = ArrayList<Int>()
+
+  fun allocate(): Int {
+    free.removeFirstOrNull()?.let {
+      return it
+    }
+    while (next in used) next++
+    if (next >= RcFirstOperatorId) throw RcLinkException("Extensions expand past the id space")
+    return next++
+  }
+
+  fun free(id: Int) {
+    freed += id
+  }
+
+  fun release() {
+    free += freed
+    freed.clear()
+  }
+}

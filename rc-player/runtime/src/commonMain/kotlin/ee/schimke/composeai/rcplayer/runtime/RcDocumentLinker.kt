@@ -323,10 +323,15 @@ public object RcDocumentLinker {
                 result += expand(node.children, state, depth + 1, activeDefinitions, blocks)
               }
 
-              override fun repeat(ids: Map<Int, Int>) {
+              // The document is linked once: a key has no earlier copy to continue.
+              override fun repeat(
+                ids: Map<Int, Int>,
+                declarations: List<RcOperation>,
+                key: Any?,
+              ) {
                 val remapped =
                   remap(
-                    node.children,
+                    declarations.map { RcLinkedNode.Operation(it) } + node.children,
                     state.idRemapper.fork(ids),
                     state.limits,
                     state.operationBudget,
