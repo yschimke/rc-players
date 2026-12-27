@@ -122,6 +122,8 @@ val RcDataFlattenerTest by testSuite {
         RcDataMessage.Action("open", "order", rcDataPath(".items[id=a]")),
       ("open" to RcDataScalar.Text("order")) to RcDataMessage.Action("open", "order", emptyList()),
       ("set order.old.n" to RcDataScalar.Integer(3)) to
+        RcDataMessage.Write("order", rcDataPath(".old.n"), RcDataScalar.Integer(3)),
+      ("set [\"order.old\"].n" to RcDataScalar.Integer(3)) to
         RcDataMessage.Write("order.old", rcDataPath(".n"), RcDataScalar.Integer(3)),
       ("open" to RcDataScalar.Text("orders.n")) to null,
       ("open" to RcDataScalar.Text("order.items[")) to null,
@@ -159,6 +161,21 @@ val RcDataFlattenerTest by testSuite {
     )) {
     test("the path $path is written as it is read") {
       assertEquals(rcDataPath(path), rcDataPath(rcDataPath(path).asText()))
+    }
+  }
+
+  val odd = listOf("id", "@id", "#1", "3", "a.b", "a]b", "a\"b", "a\\b", "\\", "\"", "a=b", "é ")
+  for (name in odd) {
+    for (step in listOf(RcDataStep.Field(name), RcDataStep.Attribute(name))) {
+      test("a path by $step is written as it is read") {
+        for (path in
+          listOf(
+            listOf(step),
+            listOf(RcDataStep.Field("rows"), RcDataStep.Key(step, name), step),
+          )) {
+          assertEquals(path, rcDataPath(path.asText()))
+        }
+      }
     }
   }
 }

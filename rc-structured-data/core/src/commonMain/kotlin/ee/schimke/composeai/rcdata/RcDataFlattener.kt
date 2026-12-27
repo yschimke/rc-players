@@ -23,11 +23,12 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
  * Writes the data a document reads into it, as a plain document any player plays: its loops are
  * written out and each value is a constant.
  *
- * An action on the data is a named host action with the part's place as its value, `order` and then
- * the path ([asText]). One that wrote to the data is the action `set ` and the place, with the
- * value: the document itself does not change until it is flattened again. A name that starts as one
- * of these does, with `set ` or `do `, has a `do ` in front, so none is taken for a write.
- * [RcDataMessage] is what either says ([rcDataMessage]).
+ * An action on the data is a named host action with the part's place as its value: a path
+ * ([asText]) whose first name is the source, without the dot ahead of it. One that wrote to the
+ * data is the action `set ` and the place, with the value: the document itself does not change
+ * until it is flattened again. A name that starts as one of these does, with `set ` or `do `, has a
+ * `do ` in front, so none is taken for a write. [RcDataMessage] is what either says
+ * ([rcDataMessage]).
  *
  * One flattener makes the versions of one document: a row keeps its ids by its key from one to the
  * next, so a player keeps what it holds. [data] is a source's value at the time. [extensions] are
@@ -179,7 +180,7 @@ private fun actionName(name: String): String =
   if (name.startsWith(SET) || name.startsWith(DO)) DO + name else name
 
 private val RcDataPart.place: String
-  get() = source + textOf(path)
+  get() = textOf(listOf(RcDataStep.Field(source)) + path).removePrefix(".")
 
 /**
  * What the named host action [name] of a flattened document says, with its [value]: null for one
@@ -194,16 +195,15 @@ public fun rcDataMessage(
   val write = name.startsWith(SET)
   val place =
     if (write) name.substring(SET.length) else (value as? RcDataScalar.Text)?.value ?: return null
-  val source =
-    sources
-      .filter { place.startsWith(it) && (place.length == it.length || place[it.length] in ".[") }
-      .maxByOrNull { it.length } ?: return null
-  val path =
+  val steps =
     try {
-      rcDataPath(place.substring(source.length))
+      rcDataPath(if (place.startsWith('[')) place else ".$place")
     } catch (_: IllegalArgumentException) {
       return null
     }
+  val source = (steps.firstOrNull() as? RcDataStep.Field)?.name?.takeIf { it in sources }
+  if (source == null) return null
+  val path = steps.drop(1)
   return if (write) RcDataMessage.Write(source, path, value)
   else RcDataMessage.Action(name.removePrefix(DO), source, path)
 }
