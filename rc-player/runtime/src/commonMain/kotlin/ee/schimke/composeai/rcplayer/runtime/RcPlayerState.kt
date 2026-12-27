@@ -1088,6 +1088,7 @@ private constructor(
       imageOverrides.peek(id),
     )
 
+  /** Text [id] as last computed, which is for a frame: an action reads [currentText]. */
   public fun text(id: Int): String? = texts[id]
 
   /**
@@ -2467,11 +2468,11 @@ private constructor(
   /**
    * The op that computes each text an action can compute again ([currentText]), by the text it
    * writes. Only a text whose every input is plain qualifies: written by exactly one draw-time text
-   * op ([applyTextOperation]) that runs once each frame — at the top level, or in components and
-   * canvases (never inside a conditional, loop, impulse, function, state branch or theme) — from
-   * texts that are constant or qualify themselves, with no op reading its own output. Whether any
-   * other op ran, or how often, is the draw's to know, so such a text is sent as the last frame
-   * left it.
+   * op ([applyTextOperation]), or one of an extension's that evaluates it, that runs once each
+   * frame — at the top level, or in components and canvases (never inside a conditional, loop,
+   * impulse, function, state branch or theme) — from texts that are constant or qualify themselves,
+   * with no op reading its own output. Whether any other op ran, or how often, is the draw's to
+   * know, so such a text is sent as the last frame left it.
    */
   private var textProducersCache: Map<Int, RcOperation>? = null
 
@@ -2490,7 +2491,7 @@ private constructor(
             is RcLinkedNode.Container -> node.operation
           }
         if (operation is RcTheme) theme = operation.theme
-        textOutput(operation)?.let { outId ->
+        textOutputs(operation).forEach { outId ->
           producers.getOrPut(outId) { mutableListOf() } += operation
           if (!plain || theme != RcTheme.UNSPECIFIED) scoped += outId
         }
@@ -2523,15 +2524,18 @@ private constructor(
       .associateWith { producers.getValue(it).single() }
   }
 
-  private fun textOutput(operation: RcOperation): Int? =
+  private fun textOutputs(operation: RcOperation): Collection<Int> =
     when (operation) {
-      is RcTextMerge -> operation.outId
-      is RcTextSubtext -> operation.outId
-      is RcTextTransform -> operation.outId
-      is RcTextFromFloat -> operation.outId
-      is RcTextLookup -> operation.outId
-      is RcTextLookupInt -> operation.outId
-      else -> null
+      is RcTextMerge -> listOf(operation.outId)
+      is RcTextSubtext -> listOf(operation.outId)
+      is RcTextTransform -> listOf(operation.outId)
+      is RcTextFromFloat -> listOf(operation.outId)
+      is RcTextLookup -> listOf(operation.outId)
+      is RcTextLookupInt -> listOf(operation.outId)
+      // Which of them is a text is the extension's to know; evaluating it again sets each.
+      is RcExtensionOperation ->
+        if (operation.opensContainer) emptyList() else operation.declaredIds
+      else -> emptyList()
     }
 
   private fun textInputs(operation: RcOperation): List<Int> =
@@ -2551,13 +2555,17 @@ private constructor(
    * frames — when input runs — a text a canvas computes reads as it was at load unless that canvas
    * redrew this frame. AndroidX keeps a computed text until the op runs again: a slider's release
    * sends the value the drag left, formatted in the canvas, though nothing has redrawn since. So
-   * the ops that compute [id] run again here, from the current values, inputs first.
+   * the ops that compute [id] run again here, from the current values, inputs first. What an
+   * extension evaluates is evaluated again.
    */
-  private fun currentText(id: Int): String? {
+  public fun currentText(id: Int): String? {
     if (id in textOverrides) return texts[id]
     val producer = textProducers[id] ?: return texts[id]
     textInputs(producer).forEach(::currentText)
-    runCatching { applyTextOperation(producer) }
+    runCatching {
+      if (producer is RcExtensionOperation) evaluateExtension(producer)
+      else applyTextOperation(producer)
+    }
     return texts[id]
   }
 

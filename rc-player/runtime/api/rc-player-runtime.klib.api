@@ -1326,6 +1326,7 @@ final class ee.schimke.composeai.rcplayer.runtime/RcPlayerState { // ee.schimke.
     final fun color(kotlin/Int): kotlin/Int // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.color|color(kotlin.Int){}[0]
     final fun compareParticles(ee.schimke.composeai.rcplayer.protocol/RcParticleCompare, kotlin/Function0<kotlin/Unit>) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.compareParticles|compareParticles(ee.schimke.composeai.rcplayer.protocol.RcParticleCompare;kotlin.Function0<kotlin.Unit>){}[0]
     final fun componentProperty(kotlin/Int, kotlin/Int, kotlin/Int = ...): kotlin/Int // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.componentProperty|componentProperty(kotlin.Int;kotlin.Int;kotlin.Int){}[0]
+    final fun currentText(kotlin/Int): kotlin/String? // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.currentText|currentText(kotlin.Int){}[0]
     final fun docVariableMappings(kotlin/Int): kotlin.collections/List<ee.schimke.composeai.rcplayer.protocol/RcMapRcDocVariables> // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.docVariableMappings|docVariableMappings(kotlin.Int){}[0]
     final fun drawId(kotlin/Int): kotlin/Int // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.drawId|drawId(kotlin.Int){}[0]
     final fun emitDebugMessage(ee.schimke.composeai.rcplayer.protocol/RcDebugMessage) // ee.schimke.composeai.rcplayer.runtime/RcPlayerState.emitDebugMessage|emitDebugMessage(ee.schimke.composeai.rcplayer.protocol.RcDebugMessage){}[0]

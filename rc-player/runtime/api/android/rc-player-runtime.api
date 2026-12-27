@@ -1032,6 +1032,7 @@ public final class ee/schimke/composeai/rcplayer/runtime/RcPlayerState {
 	public final fun compareParticles (Lee/schimke/composeai/rcplayer/protocol/RcParticleCompare;Lkotlin/jvm/functions/Function0;)V
 	public final fun componentProperty (III)I
 	public static synthetic fun componentProperty$default (Lee/schimke/composeai/rcplayer/runtime/RcPlayerState;IIIILjava/lang/Object;)I
+	public final fun currentText (I)Ljava/lang/String;
 	public final fun docVariableMappings (I)Ljava/util/List;
 	public final fun drawId (I)I
 	public final fun emitDebugMessage (Lee/schimke/composeai/rcplayer/protocol/RcDebugMessage;)V
