@@ -114,7 +114,12 @@ public final class ee/schimke/composeai/rcplayer/runtime/RcDocumentLinker {
 }
 
 public abstract interface class ee/schimke/composeai/rcplayer/runtime/RcDocumentRewriter {
+	public fun played (Lee/schimke/composeai/rcplayer/protocol/RcDocument;)V
 	public abstract fun rewrite (Lee/schimke/composeai/rcplayer/protocol/RcDocument;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/rcplayer/runtime/RcRewrittenDocument;
+}
+
+public final class ee/schimke/composeai/rcplayer/runtime/RcDocumentRewriter$DefaultImpls {
+	public static fun played (Lee/schimke/composeai/rcplayer/runtime/RcDocumentRewriter;Lee/schimke/composeai/rcplayer/protocol/RcDocument;)V
 }
 
 public abstract interface class ee/schimke/composeai/rcplayer/runtime/RcExtensionHandler {

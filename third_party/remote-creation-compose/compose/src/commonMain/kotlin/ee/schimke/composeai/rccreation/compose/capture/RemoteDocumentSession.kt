@@ -82,6 +82,11 @@ public class RemoteDocumentSession(
             layoutDirection = layoutDirection,
             platformImageProvider = SessionPngImageProvider(),
         )
+
+    init {
+        composition.observeContainers(creationState)
+    }
+
     // KMP (rc-players): the composition writer as the document interface, put back after a render.
     private val compositionDocument = creationState.document
 
