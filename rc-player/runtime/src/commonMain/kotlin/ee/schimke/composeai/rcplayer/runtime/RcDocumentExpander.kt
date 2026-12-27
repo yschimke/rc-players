@@ -91,7 +91,11 @@ private constructor(
     var remapper: RcIdRemapper? = null
     var mappings: Map<Int, Int> = emptyMap()
 
-    /** The copy's id for each one its body and declarations declare. */
+    /** What is written ahead of the copy, and the ids that declares, of the body's. */
+    var declarations: List<RcOperation> = emptyList()
+    var declared: Set<Int> = emptySet()
+
+    /** The copy's id for each one its body and declarations declare, or did. */
     val allocated = HashMap<Int, Int>()
     val containers = HashMap<Int, Map<Any, Copy>>()
 
@@ -225,20 +229,25 @@ private constructor(
             if (name in kept) {
               throw RcLinkException("Extension ${operation.extensionId} repeats the key $name")
             }
-            val next = held[name] ?: Copy(emptyList(), before[name]).also { it.mapWith(ids) }
+            val next = held[name] ?: Copy(emptyList(), before[name])
             kept[name] = next
-            if (next.mappings != ids) next.mapWith(ids)
+            val declared =
+              if (declarations == next.declarations) next.declared else declaredBy(declarations)
+            next.declarations = declarations
+            if (next.remapper == null || next.mappings != ids || next.declared != declared) {
+              next.mapWith(ids, declared)
+            }
             val body =
               if (next.operations.isEmpty()) copy.operations.subList(start + 1, end)
               else emptyList()
             // Once to declare the copy's ids, then again: an operation may name one ahead of its
             // declaration, as an action does the state it sets.
             next.remapped(declarations + body)
-            for (declared in next.remapped(declarations)) {
-              if (declared is RcExtensionOperation) {
-                expansions[declared.extensionId]?.visit(declared)
+            for (declaration in next.remapped(declarations)) {
+              if (declaration is RcExtensionOperation) {
+                expansions[declaration.extensionId]?.visit(declaration)
               }
-              output += declared
+              output += declaration
               spend(output.size)
             }
             if (body.isNotEmpty()) next.operations = next.remapped(body)
@@ -252,26 +261,36 @@ private constructor(
   }
 
   /**
-   * Has this copy read [ids] for its container's own; what it declared keeps its ids, and so do the
-   * copies its containers made, which are written again from what it now reads.
+   * Has this copy read [ids] for its container's own, and [declared] for what is written ahead of
+   * it. What it declared keeps its ids, and so do the copies its containers made, which are written
+   * again from what it now reads.
    */
-  private fun Copy.mapWith(ids: Map<Int, Int>) {
+  private fun Copy.mapWith(ids: Map<Int, Int>, declared: Set<Int>) {
     if (remapper == null) {
-      before?.allocated?.forEach { (declared, id) ->
-        allocated[movedIds[declared] ?: declared] = movedIds.getValue(id)
+      before?.allocated?.forEach { (id, copied) ->
+        allocated[movedIds[id] ?: id] = movedIds.getValue(copied)
       }
     }
     mappings = ids
+    this.declared = declared
     val pool = this@RcDocumentExpander.ids
-    // Made anew: a mapping that [ids] no longer has is not to outlive them.
-    remapper =
-      RcIdRemapper.allocating(allocated + ids) { declared ->
-        pool.allocate().also { allocated[declared] = it }
-      }
+    // Made anew, and with no id until something declares it: one that nothing declares any more is
+    // the one outside again.
+    remapper = RcIdRemapper.allocating(ids) { id -> allocated.getOrPut(id) { pool.allocate() } }
     forgetOperations()
   }
 
-  private fun Copy.remapped(body: List<RcOperation>): List<RcOperation> {
+  /** The ids [operations] declare. */
+  private fun declaredBy(operations: List<RcOperation>): Set<Int> {
+    val declared = HashSet<Int>()
+    remapped(operations, RcIdRemapper.allocating { id -> id.also { declared += it } })
+    return declared
+  }
+
+  private fun Copy.remapped(body: List<RcOperation>): List<RcOperation> =
+    remapped(body, checkNotNull(remapper))
+
+  private fun remapped(body: List<RcOperation>, remapper: RcIdRemapper): List<RcOperation> {
     if (body.isEmpty()) return emptyList()
     val output = RcWireWriter()
     val wire = RcWireExtensions.of(body, extensions)
