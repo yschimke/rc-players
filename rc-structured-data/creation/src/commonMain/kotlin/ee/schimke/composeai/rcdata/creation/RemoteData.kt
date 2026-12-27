@@ -148,7 +148,8 @@ public fun <T : Any> rememberDataSource(
   names: RcDataNames = RcDataNames.PropertyNames,
   initial: ByteArray = NoData,
 ): RemoteData<T> =
-  remember(name, format, names, initial.contentHashCode()) {
+  // A source as a key compares the bytes it starts with.
+  remember(format, names, RcDataSource(0, name, format.id, initial)) {
     val source = remoteExtensionInt { RcDataSource(it, name, format.id, initial) }
     RemoteData(RemotePart(source), names)
   }

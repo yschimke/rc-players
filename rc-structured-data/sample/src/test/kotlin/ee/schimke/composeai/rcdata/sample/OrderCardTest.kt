@@ -1,11 +1,18 @@
-@file:OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+@file:OptIn(
+  ExperimentalTestApi::class,
+  ExperimentalComposeUiApi::class,
+  ExperimentalRcCreationApi::class,
+)
 
 package ee.schimke.composeai.rcdata.sample
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -24,6 +31,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rccreation.bridge.ExperimentalRcCreationApi
+import ee.schimke.composeai.rccreation.bridge.rcDocumentHost
 import ee.schimke.composeai.rccreation.compose.action.combinedAction
 import ee.schimke.composeai.rccreation.compose.action.valueChangeAction
 import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
@@ -59,7 +68,9 @@ import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
+import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
 import ee.schimke.composeai.rcplayer.editstream.RcChangeset
+import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
@@ -68,6 +79,9 @@ import java.io.File
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 
@@ -309,6 +323,35 @@ val OrderCardTest by testSuite {
       waitForIdle()
       assertEquals(listOf("1", "Apples", "Bread"), texts())
     }
+  }
+
+  test("content that is recomposed declares its new first value") {
+    // Two values whose bytes have the same hash.
+    val (first, second) = listOf("Aa", "BB").map { order.copy(note = it).json() }
+    assertEquals(first.contentHashCode(), second.contentHashCode())
+    var initial by mutableStateOf(first)
+    val scope = CoroutineScope(Dispatchers.Default)
+    val host =
+      scope.rcDocumentHost(
+        DISPLAY,
+        options = RcStreamOptions(extensions = RcWireExtensions(RcStructuredData)),
+        profile = PROFILE,
+      ) {
+        val order = rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames, initial)
+        RemoteText(order[Order::note].value)
+      }
+    val downstream = host.connect(oneWay = true)
+    playing({
+      val extensions = remember { RcPlayerExtensions(RcDataExtension(RcDataSources())) }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcStreamPlayer(downstream, {}, Modifier.fillMaxSize())
+      }
+    }) {
+      waitUntil(timeoutMillis = 10_000) { texts() == listOf("Aa") }
+      initial = second
+      waitUntil(timeoutMillis = 10_000) { texts() == listOf("BB") }
+    }
+    scope.cancel()
   }
 
   test("a player that does not opt in plays the card without its data") {
