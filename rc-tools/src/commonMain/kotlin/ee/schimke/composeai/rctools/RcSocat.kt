@@ -595,6 +595,7 @@ private suspend fun serveSockets(
   val source = RcStreamSource()
   val lock = Mutex()
   val left = CompletableDeferred<Unit>()
+  var players = 0
   val ticks = MutableStateFlow(0)
   val updates = launch {
     relay.latest.collect { version ->
@@ -608,7 +609,7 @@ private suspend fun serveSockets(
       "+ a player connected, asking for ${call.request.queryString().ifEmpty { "no size" }}",
     )
     val oneWay = call.request.queryParameters["oneWay"] == "1"
-    val sender = lock.withLock { source.connect(oneWay) }
+    val (sender, isFirst) = lock.withLock { source.connect(oneWay) to (players++ == 0) }
     suspend fun send(messages: List<RcStreamMessage.Downstream>) = messages.forEach {
       outgoing.send(Frame.Binary(true, it.encode()))
     }
@@ -628,7 +629,7 @@ private suspend fun serveSockets(
     } finally {
       lock.withLock { sender.close() }
       relay.say("- a player left")
-      if (once) left.complete(Unit)
+      if (isFirst) left.complete(Unit)
     }
   }
   val server =

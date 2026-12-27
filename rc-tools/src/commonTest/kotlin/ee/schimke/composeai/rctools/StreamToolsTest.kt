@@ -24,6 +24,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private fun CoroutineScope.socat(io: FakeIo, vararg arguments: String): Deferred<Int> =
   async(blocking) { run("rcsocat", arguments.toList(), io) }
@@ -128,6 +129,23 @@ val StreamToolsTest by testSuite {
         socket.close()
         assertEquals(0, serving.await())
         selector.close()
+      }
+    }
+
+    test("serving once ends with the first player, not with one that came later") {
+      val server = FakeIo("card.rc" to CARD)
+      withContext(blocking) {
+        val serving = socat(server, "-v1", "WATCH:card.rc", "WS-LISTEN:0")
+        val url = "ws://127.0.0.1:${server.port()}/"
+        val client = HttpClient(CIO) { install(WebSockets) }
+        client.webSocket(url) {
+          incoming.receive()
+          client.webSocket(url) { incoming.receive() }
+          server.errors.first { "a player left" in it }
+          assertEquals(null, withTimeoutOrNull(1000) { serving.await() })
+        }
+        assertEquals(0, serving.await())
+        client.close()
       }
     }
 

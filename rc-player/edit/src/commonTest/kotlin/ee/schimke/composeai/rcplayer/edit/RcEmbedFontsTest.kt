@@ -13,6 +13,10 @@ import kotlin.test.assertSame
 
 private fun coreText(textId: Int, familyId: Int) = RcCoreText(textId, listOf(IntValue(8, familyId)))
 
+/** A text size and a color around the typeface, whose style is in the high half. */
+private fun paint(style: Int, font: Int) =
+  RcPaintData(listOf(1, 0x41200000, (style shl 16) or 16, font, 4, 42))
+
 private val source =
   document(
     RcTextData(42, "Lobster"),
@@ -47,9 +51,7 @@ val RcEmbedFontsTest by testSuite {
   }
 
   test("a paint's typeface is a family too, and its style stays") {
-    // A text size and a color around the typeface, in italics (2 in the high half).
-    fun paint(style: Int, font: Int) =
-      RcPaintData(listOf(1, 0x41200000, (style shl 16) or 16, font, 4, 42))
+    // In italics (2).
     val drawn = document(RcTextData(42, "Lobster"), paint(2, 42), RcPaintData(listOf(16, 2)))
     assertEquals(listOf("Lobster"), drawn.fontFamilies)
 
