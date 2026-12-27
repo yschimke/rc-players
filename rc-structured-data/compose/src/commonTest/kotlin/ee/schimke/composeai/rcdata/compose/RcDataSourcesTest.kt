@@ -60,6 +60,32 @@ val RcDataSourcesTest by testSuite {
     assertEquals(rows(row("a", 1), row("b", 2)), sources.shown())
   }
 
+  for ((name, first) in listOf("before the data" to true, "after it" to false)) {
+    test("an earlier held write does not show again once a later one is answered, $name") {
+      val sources = RcDataSources()
+      sources.apply(feed.snapshot())
+      val path = rcDataPath(".rows[id=a].n")
+      val earlier = sources.hold("rows", path, RcDataScalar.Integer(3))!!
+      val later = sources.hold("rows", path, RcDataScalar.Integer(4))!!
+      val next = feed.changed(RcDataChange.Set(path, RcDataScalar.Integer(4)))
+      if (first) later.release(next.revision)
+      sources.apply(next.since(feed.revision)!!)
+      if (!first) later.release(next.revision)
+      assertEquals(rows(row("a", 4), row("b", 2)), sources.shown())
+      earlier.release(next.revision)
+      assertEquals(rows(row("a", 4), row("b", 2)), sources.shown())
+    }
+  }
+
+  test("an earlier held write shows again when a later one is refused") {
+    val sources = RcDataSources()
+    sources.apply(feed.snapshot())
+    val path = rcDataPath(".rows[id=a].n")
+    sources.hold("rows", path, RcDataScalar.Integer(3))
+    sources.hold("rows", path, RcDataScalar.Integer(4))!!.release()
+    assertEquals(rows(row("a", 3), row("b", 2)), sources.shown())
+  }
+
   test("a held write stays over updates, and goes back to them") {
     val sources = RcDataSources()
     sources.apply(feed.snapshot())

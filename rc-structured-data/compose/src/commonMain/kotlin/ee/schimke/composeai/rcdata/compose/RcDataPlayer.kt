@@ -180,17 +180,12 @@ public class RcDataSources(
     val replaced = last?.revision?.feed?.takeIf { it != update.to.feed }
     val former = last?.former.orEmpty() + listOfNotNull(replaced) - update.to.feed
     val all = last?.writes.orEmpty()
-    val writes = all.filterIndexed { index, write ->
-      val hold = write.hold
-      when {
-        // It is in the value now, or in none that is left.
-        hold == null -> false
-        // The document wrote over it since.
-        all.drop(index + 1).any { it.hold == null && it.path == write.path } -> false
-        // The answer was another feed's, which this one is instead of.
-        replaced != null && hold.after.let { it != null && it.feed != update.to.feed } -> false
-        else -> !hold.endsWith(update.to, former)
-      }
+    val writes = all.without { hold ->
+      // One that nothing holds is in the value now, or in none that is left. An answer of another
+      // feed's is one that this feed is instead of.
+      hold == null ||
+        (replaced != null && hold.after.let { it != null && it.feed != update.to.feed }) ||
+        hold.endsWith(update.to, former)
     }
     held[name] = shown(value, writes, update.to, former = former)
     return result
@@ -224,8 +219,25 @@ public class RcDataSources(
     val after = hold.after
     val revision = current.revision
     if (after != null && (revision == null || !hold.endsWith(revision, current.former))) return
-    val writes = current.writes.filter { it.hold !== hold }
+    // With no revision it was refused, or never made: an earlier one shows again.
+    val writes =
+      if (after == null) current.writes.filter { it.hold !== hold }
+      else current.writes.without { it === hold }
     if (writes.size < current.writes.size) held[hold.source] = current.with(writes)
+  }
+
+  /**
+   * These without those whose hold [ended], and without what each of them was written over: that is
+   * older than what the value has now, whether its own answer is here or not.
+   */
+  private fun List<LocalWrite>.without(ended: (RcDataHold?) -> Boolean): List<LocalWrite> {
+    val gone = HashSet<List<RcDataStep>>()
+    return asReversed()
+      .filter { write ->
+        if (ended(write.hold)) gone += write.path
+        write.path !in gone
+      }
+      .asReversed()
   }
 
   private fun Held.with(writes: List<LocalWrite>) =

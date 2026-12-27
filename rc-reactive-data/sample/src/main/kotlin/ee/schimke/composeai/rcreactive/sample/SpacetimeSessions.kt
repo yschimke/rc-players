@@ -47,7 +47,8 @@ class SpacetimeSessions(
   private class Row(val session: Session, val row: RcRow)
 
   private val rows = HashMap<Int, Row>()
-  private val calls = Channel<String>(Channel.UNLIMITED)
+  /** Those to be sent over the connection there is; it ends with that. */
+  @Volatile private var calls = Channel<String>(Channel.UNLIMITED)
   private val asked = ConcurrentHashMap<Int, CompletableDeferred<String?>>()
   private val requests = AtomicInteger()
   private val reached = MutableStateFlow(false)
@@ -64,6 +65,8 @@ class SpacetimeSessions(
         // Reached again below, or tried again.
       } finally {
         reached.value = false
+        // What was not sent yet is not to be made by the next connection.
+        calls.cancel()
         // Whether these were made is not known.
         asked.keys.toList().forEach { asked.remove(it)?.complete("The database went away") }
       }
@@ -77,6 +80,8 @@ class SpacetimeSessions(
       request = { header(HttpHeaders.SecWebSocketProtocol, "v1.json.spacetimedb") },
     ) {
       send(SUBSCRIBE)
+      val calls = Channel<String>(Channel.UNLIMITED)
+      this@SpacetimeSessions.calls = calls
       val sending = launch { for (call in calls) send(call) }
       for (frame in incoming) if (frame is Frame.Text) take(frame.readText())
       sending.cancel()
@@ -91,17 +96,25 @@ class SpacetimeSessions(
     val id = requests.incrementAndGet()
     val done = CompletableDeferred<String?>()
     asked[id] = done
-    calls.trySend(
-      buildJsonObject {
-        putJsonObject("CallReducer") {
-          put("reducer", reducer)
-          put("args", args.joinToString(",", "[", "]") { if (it is String) quoted(it) else "$it" })
-          put("request_id", id)
-          put("flags", 0)
+    val sent =
+      calls.trySend(
+        buildJsonObject {
+          putJsonObject("CallReducer") {
+            put("reducer", reducer)
+            put(
+              "args",
+              args.joinToString(",", "[", "]") { if (it is String) quoted(it) else "$it" },
+            )
+            put("request_id", id)
+            put("flags", 0)
+          }
         }
-      }
-        .toString(),
-    )
+          .toString(),
+      )
+    if (sent.isFailure) {
+      asked.remove(id)
+      throw RcMutationRefused("The database is away")
+    }
     done.await()?.let { throw RcMutationRefused(it) }
   }
 
