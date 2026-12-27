@@ -442,7 +442,7 @@ private sealed interface Address {
 
   class Named(val name: String) : Address
 
-  class Matching(val pattern: () -> Regex) : Address
+  class Matching(val pattern: () -> Pattern) : Address
 
   /** The end of a range, so many lines on. */
   class After(val count: Int) : Address
@@ -462,7 +462,7 @@ internal class Replacement(private val parts: List<Part>) {
     class Case(val kind: Char) : Part
   }
 
-  fun of(match: MatchResult): String = buildString {
+  fun of(match: Match): String = buildString {
     var mode = 'E'
     var once = ' '
     for (part in parts) {
@@ -470,8 +470,8 @@ internal class Replacement(private val parts: List<Part>) {
         when (part) {
           is Part.Literal -> part.text
           is Part.Group ->
-            match.groupValues.getOrNull(part.number)
-              ?: fail("no group \\${part.number} in the pattern")
+            if (part.number < match.groups) match.group(part.number).orEmpty()
+            else fail("no group \\${part.number} in the pattern")
           is Part.Case -> {
             if (part.kind in "ul") once = part.kind
             else {
@@ -501,7 +501,7 @@ internal class Replacement(private val parts: List<Part>) {
 }
 
 private class Substitution(
-  val pattern: () -> Regex,
+  val pattern: () -> Pattern,
   val replacement: Replacement,
   val from: Int,
   val all: Boolean,
@@ -522,6 +522,7 @@ private class SedCommand(
   /** Where a block, once passed over, or a branch goes on. */
   var jump = 0
   private var active = false
+  private var started = false
   private var ends = 0
 
   val output: String?
@@ -533,6 +534,7 @@ private class SedCommand(
 
   fun reset() {
     active = (from as? Address.Line)?.number == 0
+    started = active
   }
 
   fun applies(line: SedLine, last: Boolean, pattern: String): Boolean =
@@ -572,11 +574,17 @@ private class SedCommand(
         else -> {
           val end = if (to is Address.Line) to.number else ends
           if (line.number >= end) active = false
-          line.number <= end
+          // As sed's: past its end, which n went over, a range counted in lines still takes one.
+          to !is Address.Line || line.number <= end
         }
       }
     }
-    if (!matches(from, line, last, pattern)) return false
+    if (from is Address.Line) {
+      // As sed's: a range from a line that n or N went past begins late, but only once.
+      if (started || line.number < from.number) return false
+      if (to is Address.Line && line.number > maxOf(from.number, to.number)) return false
+      started = true
+    } else if (!matches(from, line, last, pattern)) return false
     // As sed's: an end already behind selects the one line.
     ends =
       when (to) {
@@ -600,7 +608,7 @@ private class SedCommand(
         val said = pattern.takeWhile(Char::isLetterOrDigit)
         said == address.name
       }
-      is Address.Matching -> address.pattern().containsMatchIn(pattern)
+      is Address.Matching -> address.pattern().matches(pattern)
       is Address.After,
       is Address.Multiple -> false
     }
@@ -614,7 +622,7 @@ private class SedParser(
   private var at = 0
   private val syntax = if (extended) Syntax.EXTENDED else Syntax.BASIC
   /** The pattern last used, which an empty one stands for. */
-  private var used: Regex? = null
+  private var used: Pattern? = null
 
   fun commands(): List<SedCommand> {
     val found = ArrayList<SedCommand>()
@@ -768,9 +776,9 @@ private class SedParser(
     }
   }
 
-  private fun pattern(source: String, ignoreCase: Boolean, lines: Boolean): () -> Regex {
+  private fun pattern(source: String, ignoreCase: Boolean, lines: Boolean): () -> Pattern {
     if (source.isEmpty()) return { used ?: fail("a pattern used before the empty one") }
-    val regex = posixRegex(source, syntax, ignoreCase, lines)
+    val regex = posixPattern(source, syntax, ignoreCase, lines)
     return { regex.also { used = it } }
   }
 

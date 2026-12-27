@@ -167,10 +167,10 @@ private class Reading(private val text: String, val status: Int) {
         separator.length == 1 -> text.indexOf(separator, at).let { if (it < 0) null else it..it }
         // One that matches nothing at all separates nothing.
         else ->
-          posixRegex(separator, Syntax.AWK)
+          posixPattern(separator, Syntax.AWK)
             .findAll(text, at)
-            .firstOrNull { it.value.isNotEmpty() }
-            ?.range
+            .firstOrNull { it.start < it.end }
+            ?.let { it.start until it.end }
       }
     val record = text.substring(at, match?.first ?: text.length)
     at = match?.let { it.last + 1 } ?: text.length
@@ -219,6 +219,8 @@ internal class Awk(
   /** `$0`, once something asks for it, or sets it. */
   private var record: String? = null
   private var columns: MutableList<String>? = null
+  /** What FS was when the record was read, which is what its columns are split by. */
+  private var separator = " "
   /** What is wrong with a `$0` the program set, which matters once it is to be written. */
   private var broken: ToolFailure? = null
 
@@ -388,6 +390,7 @@ internal class Awk(
     changed = false
     record = null
     columns = null
+    separator = variable("FS")
     broken = null
     count()
     return true
@@ -517,7 +520,7 @@ internal class Awk(
   private fun evaluate(e: Expr): AwkValue =
     when (e) {
       is Expr.Constant -> e.value
-      is Expr.Pattern -> truth(pattern(e).containsMatchIn(record()))
+      is Expr.Pattern -> truth(pattern(e).matches(record()))
       is Expr.Local -> locals[e.at].let { if (it.array != null) isArray(e.name) else it.value }
       is Expr.Variable -> read(e.name)
       is Expr.Column -> column(evaluate(e.number).number.toInt())
@@ -556,7 +559,7 @@ internal class Awk(
       is Expr.Binary -> binary(e)
       is Expr.Match -> {
         val text = text(evaluate(e.value))
-        truth(pattern(e.pattern).containsMatchIn(text) != e.inverted)
+        truth(pattern(e.pattern).matches(text) != e.inverted)
       }
       is Expr.Choice -> evaluate(if (evaluate(e.test).truth) e.yes else e.no)
       is Expr.Builtin -> builtin(e)
@@ -566,7 +569,7 @@ internal class Awk(
 
   /** Whether a switch on [value] takes the case [match]. */
   private fun matches(value: AwkValue, match: Expr): Boolean {
-    if (match is Expr.Pattern) return pattern(match).containsMatchIn(text(value))
+    if (match is Expr.Pattern) return pattern(match).matches(text(value))
     val constant = evaluate(match)
     return isNumber(value) == isNumber(constant) && compare(value, constant) == 0
   }
@@ -633,7 +636,7 @@ internal class Awk(
     record ?: (current?.let { describe(it) } ?: "").also { record = it }
 
   private fun columns(): MutableList<String> =
-    columns ?: split(record(), variable("FS")).toMutableList().also { columns = it }
+    columns ?: split(record(), separator).toMutableList().also { columns = it }
 
   private fun column(number: Int): AwkValue =
     when {
@@ -645,6 +648,7 @@ internal class Awk(
   private fun setRecord(text: String) {
     record = text
     columns = null
+    separator = variable("FS")
     val from = listing ?: return
     if (line == 0) return
     changed = true
@@ -859,14 +863,14 @@ internal class Awk(
 
   private fun truth(value: Boolean): AwkValue = Number(if (value) 1.0 else 0.0)
 
-  private fun pattern(e: Expr): Regex =
+  private fun pattern(e: Expr): Pattern =
     when {
-      e !is Expr.Pattern -> regex(text(evaluate(e)))
-      ignoresCase -> regex(e.source)
-      else -> e.regex
+      e !is Expr.Pattern -> ready(text(evaluate(e)))
+      ignoresCase -> ready(e.source)
+      else -> e.ready
     }
 
-  private fun regex(source: String) = posixRegex(source, Syntax.AWK, ignoresCase)
+  private fun ready(source: String) = posixPattern(source, Syntax.AWK, ignoresCase)
 
   /** As gawk's: patterns, comparisons and index() then take a letter for its capital. */
   private val ignoresCase: Boolean
@@ -878,17 +882,17 @@ internal class Awk(
       separator == " " -> text.trim().split(BLANKS).filter { it.isNotEmpty() }
       separator.isEmpty() -> text.map { it.toString() }
       separator.length == 1 && separator != "\\" -> text.split(separator)
-      else -> regex(separator).let { by -> pieces(text, by) }
+      else -> ready(separator).let { by -> pieces(text, by) }
     }
 
-  private fun pieces(text: String, by: Regex): List<String> {
+  private fun pieces(text: String, by: Pattern): List<String> {
     if (text.isEmpty()) return emptyList()
     val found = ArrayList<String>()
     var from = 0
     for (match in by.findAll(text)) {
       if (match.value.isEmpty()) continue
-      found += text.substring(from, match.range.first)
-      from = match.range.last + 1
+      found += text.substring(from, match.start)
+      from = match.end
     }
     return found + text.substring(from)
   }
@@ -1076,19 +1080,18 @@ internal class Awk(
       }
       "match" -> {
         val match = pattern(given.getOrNull(1) ?: fail("match needs a pattern")).find(words(0))
-        val start = match?.let { it.range.first + 1.0 } ?: 0.0
+        val start = match?.let { it.start + 1.0 } ?: 0.0
         set("RSTART", Number(start))
         set("RLENGTH", Number(match?.value?.length?.toDouble() ?: -1.0))
         given.getOrNull(2)?.let { into ->
           val array = array(into)
           array.clear()
-          match?.groups?.forEachIndexed { i, group ->
-            if (group == null) return@forEachIndexed
-            array[i.toString()] = Text(group.value, typed = true)
-            val from = group.start
+          for (i in 0 until (match?.groups ?: 0)) {
+            val group = match?.group(i) ?: continue
+            array[i.toString()] = Text(group, typed = true)
+            val from = match.start(i)
             array[i.toString() + variable("SUBSEP") + "start"] = Number(from + 1.0)
-            array[i.toString() + variable("SUBSEP") + "length"] =
-              Number(group.value.length.toDouble())
+            array[i.toString() + variable("SUBSEP") + "length"] = Number(group.length.toDouble())
           }
         }
         Number(start)
@@ -1171,7 +1174,7 @@ internal class Awk(
   private fun rounded(value: Double): Double = ceil(value - 0.5)
 
   /** What sub puts in a match's place: `&` is the match, and with [groups] `\1` a part of it. */
-  private fun inserted(by: String, match: MatchResult, groups: Boolean): String = buildString {
+  private fun inserted(by: String, match: Match, groups: Boolean): String = buildString {
     var i = 0
     while (i < by.length) {
       if (!groups && by[i] == '\\') {
@@ -1192,7 +1195,8 @@ internal class Awk(
         c != '\\' || escaped == null -> append(c)
         escaped == '&' || escaped == '\\' -> append(escaped).also { i++ }
         escaped.isDigit() ->
-          append(match.groupValues.getOrElse(escaped.digitToInt()) { "" }).also { i++ }
+          append((escaped.digitToInt().takeIf { it < match.groups }?.let(match::group) ?: ""))
+            .also { i++ }
         else -> append(c)
       }
     }
@@ -1261,7 +1265,7 @@ internal fun format(
           (prefix + padded(digits, precision)).let { if (conversion == "X") it.uppercase() else it }
         }
         "c" ->
-          if (value is Number)
+          if (value !is Text || value.numeric)
             value.number.toInt().let { code ->
               if (code < 0x10000) code.toChar().toString()
               else

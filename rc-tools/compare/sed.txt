@@ -144,3 +144,12 @@ s/a/A/;T⏎s/A/a/;T⏎p
 2,/Text/{=;p}
 $!N;/Text.*\n/{P;D};$!{P;D};p
 y/T/t/;/text/{G;h};${x;p}
+6,~3{n;p}
+6,+3{=;n;n;n;n}
+6,9{=;n;n;n;n}
+2{N;N;N};3,+2=;4,6p
+E s/(e|er|t)*/<&>/gp
+E s/[a-z]*+[0-9]/<&>/p
+s/\(on\|o\)\(t\|nt\)*/[\1\2]/gp
+E s/(.)\1/<&>/gp
+E s/([a-z])[a-z]*\1/<&>/gIp

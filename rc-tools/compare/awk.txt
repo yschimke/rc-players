@@ -153,3 +153,7 @@ BEGIN { while ("echo 1 2 3" | getline > 0) print $2, NF, NR }
 BEGIN { printf "%5c|%-5c|%c\n", "a", "b", 97; printf "%.0f %.0f %.0f\n", 0.5, 1.5, 2.5 }
 { exit 4 } END { print "end"; exit }
 BEGIN { n = split("", a); print n; n = split(" a b ", a, / /); print n, a[1] "|" a[2]; print split("abc", c, "b"), c[2] }
+BEGIN { print !"x" ~ /z/, ! "x" ~ "0", !x ~ y; x = "ab"; print !x ~ "b", (!x) ~ "b", !(x ~ "b") }
+BEGIN { $0 = "a b"; FS = ":"; print NF; $0 = "a:b c"; print NF, $1 } { FS = "="; print $1; if (NR > 3) exit }
+BEGIN { print "abc" ~ /\b/, "a\bc" ~ /\b/, "abc" ~ "\\b", "abc" ~ /\yabc\y/, "abc" ~ /\Bb/; s = "a b"; gsub(/\y/, "|", s); print s }
+BEGIN { $0 = "a 65"; printf "%c%c%c\n", $2, "65", 65; print match("xabcd", /a|ab|abc/), RLENGTH }

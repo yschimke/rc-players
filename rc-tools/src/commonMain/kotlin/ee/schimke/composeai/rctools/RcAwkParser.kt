@@ -5,7 +5,7 @@ internal sealed interface Expr {
   class Constant(val value: AwkValue) : Expr
 
   class Pattern(val source: String) : Expr {
-    val regex = posixRegex(source, Syntax.AWK)
+    val ready = posixPattern(source, Syntax.AWK)
   }
 
   /** What can be set. */
@@ -514,13 +514,6 @@ internal class AwkParser(private val source: String) {
   private fun unary(): Expr {
     for (operator in listOf("!", "-", "+")) {
       if (!take(operator)) continue
-      // `! x ~ y` asks whether x does not match, as gawk reads it.
-      if (operator == "!" && !sees("(")) {
-        val value = unary()
-        if (!sees("~")) return Expr.Unary("!", value)
-        at++
-        return Expr.Unary("!", Expr.Match(value, comparison(), false))
-      }
       return Expr.Unary(operator, unary())
     }
     val base = stepped()
