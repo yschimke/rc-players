@@ -725,10 +725,12 @@ internal class Awk(
         json !is JsonPrimitive -> Text(json.toString())
         json.isString ->
           if (name in byteFields[current?.op].orEmpty()) {
-            Text(
+            val shown =
               describe(JsonObject(mapOf("op" to current!!.getValue("op"), name to json)))
-                .substringAfter('='),
-            )
+                .substringAfter('=')
+            // The address of an image is text like any other, and needs no quotes here.
+            if (shown.startsWith('"')) Text(Json.parseToJsonElement(shown).string(), typed = true)
+            else Text(shown)
           } else Text(json.content, typed = true)
         json.content == "true" -> Number(1.0)
         json.content == "false" || json.content == "null" -> Number(0.0)
@@ -793,7 +795,10 @@ internal class Awk(
     val old = json.getValue(name)
     val new =
       if (name in byteFields[json.op].orEmpty())
-        fieldsIn("${json.op} $name=${text(value)}", json).getValue(name)
+        text(value).let { bytes ->
+          val shown = if (ADDRESS.matches(bytes)) quoted(bytes) else bytes
+          fieldsIn("${json.op} $name=$shown", json).getValue(name)
+        }
       else written(old, value)
     if (new == old) return
     current = JsonObject(json + (name to new))

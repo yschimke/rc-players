@@ -27,6 +27,7 @@ command before it runs it.
 | [`rclint`](demos/rclint.sh) | `lint` | Find in CI what Android 16's home screen will not draw, or which download is damaged |
 | [`rcsed`](demos/rcsed.sh) | `sed` | Translate or fix a card with no source, or a directory of them |
 | [`rcawk`](demos/rcawk.sh) | `awk` | Where do the bytes go? Fill in a named value, or make every padding half as large again |
+| [`rcedit`](demos/rcedit.sh) | `strip` | Make a card safe for a home screen widget on Android 16; make a document smaller |
 | [`rcdiff`](demos/rcdiff.sh) | `diff` | Review a changed `.rc` in git, where there is only "Binary files differ" |
 | [`rcpatch`](demos/rcpatch.sh) | `patch` | Send 50 bytes to a watch that has yesterday's card, not the card |
 | [`rc2kt`](demos/rc2kt.sh) | a decompiler | Start from a document's Compose source |
@@ -56,6 +57,11 @@ takes `010` as ten, as POSIX and mawk do, and not as gawk's eight.
 rcsed -i 's/"Hello/"Bonjour/' *.rc
 rcawk -w 'op == "TextData" && name(id) == "USER:title" { text = "Hi" }' card.rc > filled.rc
 ```
+
+**Edits that need more than a line have names.** `rcedit -l` lists them, and the places that name a
+set of them: `rcedit appwidget36 card.rc > widget.rc` makes what an Android 16 widget can play, says
+what will look different, and checks the result as `rclint -p appwidget36` does. Of the 838
+documents in this repository it makes 719 pass, where none did, and says of the rest what is left.
 
 **One way to show a value.** A field that names another value is `@42`, an operator in an
 expression is `:mul`, and a color is `#ff4fc3f7`.

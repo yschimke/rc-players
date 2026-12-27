@@ -4,6 +4,7 @@ import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private fun texts(document: ByteArray): List<String> =
   ok("rcawk", "text { print text }", input = document).lines
@@ -272,6 +273,107 @@ val EditToolsTest by testSuite {
 
     test("-v sets a variable first") {
       assertEquals("7", ok("rcawk", "-v", "n=3", "BEGIN { print n + 4 }", input = CARD).text)
+    }
+  }
+
+  testSuite("rcedit") {
+    test("-e puts in what the document takes from elsewhere, as rcinfo names it") {
+      val outside =
+        document(
+          """{"op":"BitmapData","imageId":42,"width":4,"height":4,"type":1,"encoding":1,"data":"aHR0cDovL2EvYi5wbmc="}""",
+          """{"op":"TextData","id":43,"text":"google:Lobster"}""",
+          """{"op":"TextData","id":44,"text":"Hello"}""",
+          """{"op":"CoreText","textId":44,"properties":[{"kind":"IntValue","id":8,"value":43}]}""",
+        )
+      fun elsewhere(document: ByteArray) =
+        ok("rcinfo", input = document).lines.filter { it.matches(Regex("(image|font) .*")) }
+      assertEquals(listOf("image http://a/b.png", "font google:Lobster"), elsewhere(outside))
+
+      val program = """data == "http://a/b.png" { encoding = 2; data = "file:///b.png" }"""
+      val moved = ok("rcawk", "-w", program, input = outside).bytes
+      assertEquals("image file:///b.png", elsewhere(moved).first())
+
+      val io = FakeIo("a.rc" to outside, "b.png" to byteArrayOf(1), "l.ttf" to byteArrayOf(2))
+      val names = listOf("-e", "http://a/b.png=b.png", "-e", "google:Lobster=l.ttf")
+      assertEquals(0, run("rcedit", names + listOf("-i", "embed", "a.rc"), io), io.errors.value)
+      assertEquals(emptyList(), elsewhere(io.files.getValue("a.rc")))
+      assertEquals(2, run("rcedit", listOf("-e", "Inter=l.ttf", "embed", "a.rc"), io))
+    }
+
+    /** A box with a background drawn around its content by the size of the box. */
+    val painted by lazy {
+      document(
+        """{"op":"RootLayout","componentId":-2}""",
+        """{"op":"BoxLayout","componentId":-3,"animationId":-1,"horizontalPositioning":2,"verticalPositioning":2}""",
+        """{"op":"WidthModifier","type":0,"value":40}""",
+        """{"op":"PaddingModifier","left":1,"top":2,"right":3,"bottom":4}""",
+        """{"op":"ModifierDrawContent"}""",
+        """{"op":"LayoutContent","componentId":-4}""",
+        """{"op":"ComponentValue","type":0,"componentId":-4,"valueId":42}""",
+        """{"op":"CanvasOperations"}""",
+        """{"op":"DrawRect","first":0,"second":0,"third":"@42","fourth":10}""",
+        """{"op":"DrawContent"}""",
+        """{"op":"ContainerEnd"}""",
+        """{"op":"ContainerEnd"}""",
+        """{"op":"ContainerEnd"}""",
+        """{"op":"ContainerEnd"}""",
+      )
+    }
+
+    fun shown(document: ByteArray) = ok("rccat", "-q", input = document).lines.map { it.trim() }
+
+    test("a background is drawn by a canvas behind its component, in a box of its size") {
+      val lines = shown(ok("rcedit", "backgrounds", input = painted).bytes)
+      val canvas = lines.indexOfFirst { it.startsWith("CanvasLayout") }
+      val component = lines.indexOfFirst { it.startsWith("BoxLayout componentId=-3") }
+      val box = lines.indexOfFirst { it.startsWith("BoxLayout") }
+      assertEquals(true, box < canvas && canvas < component, lines.joinToString("\n"))
+      val boxId = lines[box].substringAfter("componentId=").substringBefore(' ')
+      assertEquals("WidthModifier type=0 value=40", lines[box + 1])
+      assertContains(lines, "ComponentValue type=0 componentId=$boxId valueId=42")
+      assertEquals(true, lines.indexOfFirst { it.startsWith("PaddingModifier") } > component)
+      assertEquals(false, lines.any { "DrawContent" in it })
+    }
+
+    test("a widget's sizes come after the layout, and its values before it") {
+      val ran = tool("rcedit", "appwidget36", input = painted)
+      assertEquals(0, ran.status, ran.error)
+      assertEquals("ComponentValue", shown(ran.bytes).last().substringBefore(' '))
+      val card = shown(tool("rcedit", "appwidget36", input = CARD).bytes)
+      assertEquals(
+        true,
+        card.indexOfFirst { "World" in it } < card.indexOf("RootLayout componentId=-2"),
+      )
+      assertEquals(false, card.any { "NamedVariable" in it })
+    }
+
+    test("the square root of a size is kept above zero, once") {
+      val root =
+        document(
+          """{"op":"FloatExpression","id":42,"expression":["@5",":sqrt"],"animation":null}""",
+        )
+      val once = ok("rcedit", "roots", input = root).bytes
+      assertContains(shown(once)[1], """["@5",0,":max",":sqrt"]""")
+      assertContentEquals(once, ok("rcedit", "roots", input = once).bytes)
+    }
+
+    test("strip drops what is only for whoever debugs it") {
+      val noted = document("""{"op":"Remark","text":"made by hand"}""")
+      assertEquals(1, shown(ok("rcedit", "strip", input = noted).bytes).size)
+    }
+
+    test("-i edits each file, and more than one needs it") {
+      val io = FakeIo("a.rc" to CARD, "b.rc" to CARD)
+      assertEquals(2, run("rcedit", listOf("optimize", "a.rc", "b.rc"), io))
+      assertEquals(0, run("rcedit", listOf("-i", "optimize", "a.rc", "b.rc"), io), io.errors.value)
+      assertTrue(io.files.getValue("b.rc").size < CARD.size)
+      assertContentEquals(io.files.getValue("a.rc"), io.files.getValue("b.rc"))
+    }
+
+    test("an edit or a theme that is not there is a mistake") {
+      assertEquals(2, tool("rcedit", "everything", input = CARD).status)
+      assertEquals(2, tool("rcedit", "-t", "sepia", "appwidget36", input = CARD).status)
+      assertEquals(2, tool("rcedit", "wear,appwidget36", input = CARD).status)
     }
   }
 }
