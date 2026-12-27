@@ -80,6 +80,8 @@ public class RcDataSources(
     val given: RcDataNode? = node,
     /** What was written here since, in order, and shows over [given]. */
     val writes: List<LocalWrite> = emptyList(),
+    /** The feeds that others replaced since: nothing more comes of them. */
+    val former: Set<Long> = emptySet(),
   )
 
   /** [value] written at [path]; [hold] keeps it there when an update changes the same part. */
@@ -165,12 +167,20 @@ public class RcDataSources(
       } else {
         checkNotNull(held.getValue(name).given).with(update.changes, format)
       }
+    val last = held[name]
+    val replaced = last?.revision?.feed?.takeIf { it != update.to.feed }
+    val former = last?.former.orEmpty() + listOfNotNull(replaced) - update.to.feed
     val writes =
-      held[name]?.writes.orEmpty().filter { write ->
-        if (write.hold == null) update.changes.none { it.touches(write.path) }
-        else !write.hold.endsWith(update.to)
+      last?.writes.orEmpty().filter { write ->
+        when {
+          write.hold == null -> update.changes.none { it.touches(write.path) }
+          // The answer was another feed's, which this one is instead of.
+          replaced != null && write.hold.after.let { it != null && it.feed != update.to.feed } ->
+            false
+          else -> !write.hold.endsWith(update.to, former)
+        }
       }
-    held[name] = shown(value, writes, update.to)
+    held[name] = shown(value, writes, update.to, former = former)
     return result
   }
 
@@ -201,12 +211,13 @@ public class RcDataSources(
     val current = held[hold.source] ?: return
     val after = hold.after
     val revision = current.revision
-    if (after != null && (revision == null || !hold.endsWith(revision))) return
+    if (after != null && (revision == null || !hold.endsWith(revision, current.former))) return
     val writes = current.writes.filter { it.hold !== hold }
     if (writes.size < current.writes.size) held[hold.source] = current.with(writes)
   }
 
-  private fun Held.with(writes: List<LocalWrite>) = shown(given, writes, revision, writtenOver)
+  private fun Held.with(writes: List<LocalWrite>) =
+    shown(given, writes, revision, writtenOver, former)
 
   /** [given] with [writes] made over it: one whose part has gone shows nowhere. */
   private fun shown(
@@ -214,6 +225,7 @@ public class RcDataSources(
     writes: List<LocalWrite>,
     revision: RcDataRevision?,
     writtenOver: ByteArray? = null,
+    former: Set<Long> = emptySet(),
   ) =
     Held(
       writes.fold(given) { node, write -> node?.set(write.path, write.value) ?: node },
@@ -221,6 +233,7 @@ public class RcDataSources(
       revision = revision,
       given = given,
       writes = writes,
+      former = former,
     )
 
   /** The revision held of each source that updates made. */
@@ -250,6 +263,7 @@ public class RcDataSources(
         revision = current?.revision,
         given = if (current == null || current.bytes != null) before else current.given,
         writes = earlier + LocalWrite(path, value, hold),
+        former = current?.former.orEmpty(),
       )
   }
 
@@ -305,15 +319,18 @@ internal constructor(private val sources: RcDataSources, internal val source: St
 
   /**
    * Shows what updates made of the data again, at once, or with the update that brings it to the
-   * revision [after]: the one that has the answer in it, so nothing older shows in between.
+   * revision [after]: the one that has the answer in it, so nothing older shows in between. Once
+   * another feed has taken the place of that revision's, as when the creator started again, the
+   * data is that feed's and this ends too.
    */
   public fun release(after: RcDataRevision? = null) {
     this.after = after
     sources.release(this)
   }
 
-  internal fun endsWith(revision: RcDataRevision): Boolean = after.let {
-    it != null && it.feed == revision.feed && it.revision <= revision.revision
+  internal fun endsWith(revision: RcDataRevision, former: Set<Long>): Boolean = after.let {
+    it != null &&
+      (it.feed in former || it.feed == revision.feed && it.revision <= revision.revision)
   }
 }
 

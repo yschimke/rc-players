@@ -4,7 +4,13 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rcdata.RcDataFeed
+import ee.schimke.composeai.rcdata.RcDataScalar
+import ee.schimke.composeai.rcdata.RcDataStep
+import ee.schimke.composeai.rcdata.RcDataUpdate
+import ee.schimke.composeai.rcdata.RcJson
 import ee.schimke.composeai.rcdata.RcStructuredData
+import ee.schimke.composeai.rcdata.compose.RcDataSources
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcreactive.RcReactiveData
 import ee.schimke.composeai.rcreactive.RcReactiveReply
@@ -174,6 +180,36 @@ val ReactiveTest by testSuite {
     }
   }
 
+  for ((name, answer) in
+    listOf(
+      "before the new one's data" to 0,
+      "after the new one's data" to 1,
+      "by one that was never heard from" to 2,
+    )) {
+    test("a vote answered by a server that is gone does not cover what comes later: $name") {
+      sessions { db ->
+        val player = Player(db.host)
+        val sources = player.live.sources
+        val vote = ROWS + RcDataStep.Key(ID, "1") + RcDataStep.Field("votes")
+        play(player) {
+          shows("A", "2", "0", "B", "1", "0")
+          val old = sources.revisions.getValue(SESSIONS)
+          val from = if (answer == 2) sessionFeed().revision else old
+          val after = from.copy(revision = old.revision + 1)
+          runOnIdle {
+            val hold = checkNotNull(sources.hold(SESSIONS, vote, RcDataScalar.Integer(3)))
+            if (answer != 1) hold.release(after)
+            assertEquals("3", sources.votes())
+            sources.apply(startedAgain(Session(1, "A", 9)))
+            if (answer == 1) hold.release(after)
+            assertEquals("9", sources.votes())
+          }
+          shows("A", "9", "0")
+        }
+      }
+    }
+  }
+
   test("players hear that the database is away, and that it is back") {
     sessions { db ->
       val player = Player(db.host)
@@ -224,6 +260,15 @@ val ReactiveTest by testSuite {
       }
     }
   }
+}
+
+private fun RcDataSources.votes() =
+  Regex("\"votes\":(\\d+)").find(data(SESSIONS)!!.encode().decodeToString())?.groupValues?.get(1)
+
+/** What a server that started again sends first. */
+private fun startedAgain(row: Session): RcDataUpdate {
+  val whole = """{"rows":[${row.row().bytes.decodeToString()}]}"""
+  return RcDataFeed(SESSIONS, RcJson, RcJson.parse(whole)).snapshot()
 }
 
 private fun RcStreamMessage.Upstream.mutates() =

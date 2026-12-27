@@ -205,15 +205,16 @@ internal constructor(
    * known to be the same without a look.
    */
   public fun show(rows: List<RcRow>) {
-    val changes = rcRowChanges(list, by, last ?: held(), rows)
+    val changes = rcRowChanges(list, by, last ?: held(), rows, feed().format)
     if (changes.isNotEmpty()) data.change(source, changes)
     last = rows
   }
 
+  private fun feed() = requireNotNull(data[source]) { "No feed of \"$source\"" }
+
   /** What the feed started with. */
   private fun held(): List<RcRow> {
-    val feed = requireNotNull(data[source]) { "No feed of \"$source\"" }
-    return feed.value.get(list)?.elements.orEmpty().map { element ->
+    return feed().value.get(list)?.elements.orEmpty().map { element ->
       val key = element.child(by)?.scalar(RcDataType.Text) as? RcDataScalar.Text
       RcRow(key?.value ?: throw RcDataException("A row has no key"), element.encode())
     }

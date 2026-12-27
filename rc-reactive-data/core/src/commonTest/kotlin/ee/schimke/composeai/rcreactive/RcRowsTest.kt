@@ -33,7 +33,7 @@ private fun at(key: String) = LIST + RcDataStep.Key(ID, key)
 
 /** The changes from [before] to [after], once they are seen to lead there. */
 private fun changes(before: List<RcRow>, after: List<RcRow>): List<RcDataChange> {
-  val changes = rcRowChanges(LIST, ID, before, after)
+  val changes = rcRowChanges(LIST, ID, before, after, RcJson)
   assertEquals(
     value(after).encode().decodeToString(),
     value(before).with(changes, RcJson).encode().decodeToString(),
@@ -77,6 +77,22 @@ val RcRowsTest by testSuite {
     assertEquals(listOf(RcDataChange.Put(at("b"), after[1].bytes)), changes(abc, after))
   }
 
+  for ((name, n) in listOf("alone" to 1, "with a field" to 2)) {
+    test("a change outside the fields, $name, puts the row again whole") {
+      fun row(n: Int, inner: String) =
+        RcRow(
+          "a",
+          """{"id":"a","n":$n,"more":{"x":"$inner"}}""".encodeToByteArray(),
+          mapOf(N to RcDataScalar.Integer(n)),
+        )
+      val after = listOf(row(n, "new"))
+      assertEquals(
+        listOf<RcDataChange>(RcDataChange.Put(at("a"), after[0].bytes)),
+        changes(listOf(row(1, "old")), after),
+      )
+    }
+  }
+
   for (seed in 0 until 20) {
     test("any rows become any others, with as few moves as can be: $seed") {
       val random = Random(seed)
@@ -100,8 +116,8 @@ val RcRowsTest by testSuite {
   }
 
   test("two rows with one key are refused") {
-    assertFailsWith<IllegalArgumentException> { rcRowChanges(LIST, ID, abc, abc + abc[0]) }
-    assertFailsWith<IllegalArgumentException> { rcRowChanges(LIST, ID, abc + abc[0], abc) }
+    assertFailsWith<IllegalArgumentException> { rcRowChanges(LIST, ID, abc, abc + abc[0], RcJson) }
+    assertFailsWith<IllegalArgumentException> { rcRowChanges(LIST, ID, abc + abc[0], abc, RcJson) }
   }
 
   val said = RcDataMessage.Action("vote", "rows", at("a"))

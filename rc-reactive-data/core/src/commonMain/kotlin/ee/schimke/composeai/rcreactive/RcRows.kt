@@ -1,14 +1,16 @@
 package ee.schimke.composeai.rcreactive
 
 import ee.schimke.composeai.rcdata.RcDataChange
+import ee.schimke.composeai.rcdata.RcDataFormat
 import ee.schimke.composeai.rcdata.RcDataScalar
 import ee.schimke.composeai.rcdata.RcDataStep
+import ee.schimke.composeai.rcdata.with
 
 /**
  * One row of a query's result: its [key], and the whole of it in the source's format, as an element
- * of the list it is shown in. [fields] are the scalars directly in it that may change on their own;
- * when nothing else in [bytes] differs, a change of the row is those that do. Without them it is
- * the row again.
+ * of the list it is shown in. [fields] are the scalars directly in it that may change on their own:
+ * a change of the row is those that differ, or the row again when something else in [bytes] does.
+ * Without them it is always the row again.
  */
 public class RcRow(
   public val key: String,
@@ -17,15 +19,16 @@ public class RcRow(
 )
 
 /**
- * The changes that make the list at [list], whose elements have their keys at [by] and are
- * [before], into [after]: the fewest rows moved, and nothing for one that is the same. A key may be
- * in each only once.
+ * The changes that make the list at [list], whose elements are in [format], have their keys at [by]
+ * and are [before], into [after]: the fewest rows moved, and nothing for one that is the same. A
+ * key may be in each only once.
  */
 public fun rcRowChanges(
   list: List<RcDataStep>,
   by: RcDataStep,
   before: List<RcRow>,
   after: List<RcRow>,
+  format: RcDataFormat,
 ): List<RcDataChange> {
   fun at(key: String) = list + RcDataStep.Key(by, key)
   val places = HashMap<String, Int>(before.size * 2)
@@ -49,17 +52,26 @@ public fun rcRowChanges(
     }
     if (!stays[index]) changes += RcDataChange.Move(at(row.key), next)
     if (last === row || last.bytes.contentEquals(row.bytes)) continue
-    val fields = row.fields
-    val were = last.fields
-    if (fields != null && were != null && fields.keys == were.keys) {
-      for ((step, value) in fields) {
-        if (were[step] != value) changes += RcDataChange.Set(at(row.key) + step, value)
-      }
-    } else {
-      changes += RcDataChange.Put(at(row.key), row.bytes)
-    }
+    val sets = fieldChanges(last, row, format)
+    if (sets == null) changes += RcDataChange.Put(at(row.key), row.bytes)
+    else sets.mapTo(changes) { RcDataChange.Set(at(row.key) + it.path, it.value) }
   }
   return changes
+}
+
+/**
+ * The fields that make [last] into [row], from the row; null when they are not all that differs.
+ */
+private fun fieldChanges(last: RcRow, row: RcRow, format: RcDataFormat): List<RcDataChange.Set>? {
+  val were = last.fields ?: return null
+  val fields = row.fields ?: return null
+  if (fields.keys != were.keys) return null
+  val sets =
+    fields
+      .filter { (step, value) -> were[step] != value }
+      .map { RcDataChange.Set(listOf(it.key), it.value) }
+  val made = format.parse(last.bytes).with(sets, format).encode()
+  return sets.takeIf { made.contentEquals(format.parse(row.bytes).encode()) }
 }
 
 /** Which of [places] are in the longest run that only goes up; one below 0 never is. */
