@@ -55,7 +55,11 @@ val ReactiveTest by testSuite {
 
     test("a row a player $form selected stays so as votes move it") {
       sessions { db ->
-        play(Player(db.host, reads)) {
+        val player = Player(db.host, reads)
+        // A version for its size that also moves rows has them by place without the extensions,
+        // which is a limit the design note names.
+        player.speaks = { it !is RcStreamMessage.Display }
+        play(player) {
           shows("A", "2", "0", "B", "1", "0")
           select(row = 1)
           shows("A", "2", "0", "B", "1", "1")

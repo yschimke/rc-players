@@ -1,0 +1,74 @@
+package ee.schimke.composeai.rcdata.compose
+
+import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rcdata.RcDataChange
+import ee.schimke.composeai.rcdata.RcDataFeed
+import ee.schimke.composeai.rcdata.RcDataScalar
+import ee.schimke.composeai.rcdata.RcDataSource
+import ee.schimke.composeai.rcdata.RcJson
+import ee.schimke.composeai.rcdata.rcDataPath
+import ee.schimke.composeai.rcdata.set
+import kotlin.test.assertEquals
+
+private val SOURCE = RcDataSource(42, "rows", "json", ByteArray(0))
+
+private fun rows(vararg rows: String) = """{"rows":[${rows.joinToString(",")}]}"""
+
+private fun row(id: String, n: Int) = """{"id":"$id","n":$n}"""
+
+private fun at(id: String) = rcDataPath(".rows[id=$id]")
+
+private fun RcDataSources.shown() = data(SOURCE)?.encode()?.decodeToString()
+
+/** What a document's own write of [n] at [path] does. */
+private fun RcDataSources.wrote(path: String, n: Int) {
+  val value = RcDataScalar.Integer(n)
+  write(SOURCE, rcDataPath(path), value, data(SOURCE)!!.set(rcDataPath(path), value)!!)
+}
+
+val RcDataSourcesTest by testSuite {
+  val feed =
+    RcDataFeed("rows", RcJson, RcJson.parse(rows(row("a", 1), row("b", 2)).encodeToByteArray()))
+  val eight = RcDataScalar.Integer(8)
+  for ((name, path) in listOf("place" to ".rows[0].n", "key" to ".rows[id=a].n")) {
+    for ((change, expected) in
+      listOf(
+        RcDataChange.Set(rcDataPath(".rows[id=a].n"), eight) to rows(row("a", 8), row("b", 2)),
+        RcDataChange.Set(rcDataPath(".rows[0].n"), eight) to rows(row("a", 8), row("b", 2)),
+        RcDataChange.Set(rcDataPath(".rows[id=b].n"), eight) to rows(row("a", 5), row("b", 8)),
+        RcDataChange.Put(at("c"), row("c", 3).encodeToByteArray(), "a") to
+          rows(row("c", 3), row("a", 5), row("b", 2)),
+        RcDataChange.Move(at("a")) to rows(row("b", 2), row("a", 5)),
+        RcDataChange.Remove(at("a")) to rows(row("b", 2)),
+      )) {
+      test("a write by $name, then $change") {
+        val sources = RcDataSources()
+        sources.apply(feed.snapshot())
+        sources.wrote(path, 5)
+        assertEquals(rows(row("a", 5), row("b", 2)), sources.shown())
+        sources.apply(feed.changed(change).since(feed.revision)!!)
+        assertEquals(expected, sources.shown())
+      }
+    }
+  }
+
+  test("a whole value replaces what was written") {
+    val sources = RcDataSources()
+    sources.apply(feed.snapshot())
+    sources.wrote(".rows[0].n", 5)
+    sources.apply(RcDataFeed("rows", RcJson, feed.value).snapshot())
+    assertEquals(rows(row("a", 1), row("b", 2)), sources.shown())
+  }
+
+  test("a held write stays over updates, and goes back to them") {
+    val sources = RcDataSources()
+    sources.apply(feed.snapshot())
+    sources.wrote(".rows[id=a].n", 5)
+    val hold = sources.hold("rows", rcDataPath(".rows[id=a].n"), RcDataScalar.Integer(5))!!
+    val change = RcDataChange.Set(rcDataPath(".rows[id=a].n"), eight)
+    sources.apply(feed.changed(change).since(feed.revision)!!)
+    assertEquals(rows(row("a", 5), row("b", 2)), sources.shown())
+    hold.release()
+    assertEquals(rows(row("a", 8), row("b", 2)), sources.shown())
+  }
+}

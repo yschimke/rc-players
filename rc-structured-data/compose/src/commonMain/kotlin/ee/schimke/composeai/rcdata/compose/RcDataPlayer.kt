@@ -165,21 +165,33 @@ public class RcDataSources(
         }
         format.parse(whole.bytes).with(update.changes.drop(1), format)
       } else {
-        checkNotNull(held.getValue(name).given).with(update.changes, format)
+        // The document's own writes first, so a change of the same part is the one that shows, by
+        // whatever path each names it, and one that moves a row takes them with it.
+        val last = held.getValue(name)
+        val written =
+          last.writes
+            .filter { it.hold == null }
+            .fold(last.given) { node, write ->
+              node?.set(write.path, write.value) ?: node
+            }
+        checkNotNull(written).with(update.changes, format)
       }
     val last = held[name]
     val replaced = last?.revision?.feed?.takeIf { it != update.to.feed }
     val former = last?.former.orEmpty() + listOfNotNull(replaced) - update.to.feed
-    val writes =
-      last?.writes.orEmpty().filter { write ->
-        when {
-          write.hold == null -> update.changes.none { it.touches(write.path) }
-          // The answer was another feed's, which this one is instead of.
-          replaced != null && write.hold.after.let { it != null && it.feed != update.to.feed } ->
-            false
-          else -> !write.hold.endsWith(update.to, former)
-        }
+    val all = last?.writes.orEmpty()
+    val writes = all.filterIndexed { index, write ->
+      val hold = write.hold
+      when {
+        // It is in the value now, or in none that is left.
+        hold == null -> false
+        // The document wrote over it since.
+        all.drop(index + 1).any { it.hold == null && it.path == write.path } -> false
+        // The answer was another feed's, which this one is instead of.
+        replaced != null && hold.after.let { it != null && it.feed != update.to.feed } -> false
+        else -> !hold.endsWith(update.to, former)
       }
+    }
     held[name] = shown(value, writes, update.to, former = former)
     return result
   }
@@ -332,13 +344,6 @@ internal constructor(private val sources: RcDataSources, internal val source: St
     it != null &&
       (it.feed in former || it.feed == revision.feed && it.revision <= revision.revision)
   }
-}
-
-/** Whether this changes the part at [path], or something it is in or that is in it. */
-private fun RcDataChange.touches(path: List<RcDataStep>): Boolean {
-  if (this is RcDataChange.Move) return false
-  val shared = minOf(this.path.size, path.size)
-  return this.path.subList(0, shared) == path.subList(0, shared)
 }
 
 /**

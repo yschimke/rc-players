@@ -97,4 +97,7 @@ data is about 12%. A long list wants a query with a limit until the player skips
 - A mutation is made once, unless the server starts again, or forgets the player after more than
   1,024 others, between making it and answering. `RcMutation.client` and `number` are then the same,
   for a database that keeps them.
+- A player without the extensions that changes size gets a document made for that size. When rows
+  also move in that same version, what a row held for itself, such as being selected, stays at its
+  place. With the extensions it always goes with the row.
 - Only the Kotlin player has it. Players over long polling get the plain document.
