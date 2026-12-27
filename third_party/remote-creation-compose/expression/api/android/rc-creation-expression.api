@@ -1352,6 +1352,7 @@ public final class ee/schimke/composeai/rccreation/compose/state/RemoteStateInst
 
 public abstract interface class ee/schimke/composeai/rccreation/compose/state/RemoteStatePlacement {
 	public abstract fun declare (Ljava/lang/Object;JLkotlin/jvm/functions/Function0;)I
+	public abstract fun outside (Lkotlin/jvm/functions/Function0;)V
 }
 
 public final class ee/schimke/composeai/rccreation/compose/state/RemoteStateVisitorKt {

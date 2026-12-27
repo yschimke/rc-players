@@ -15,9 +15,18 @@ public fun interface RcDocumentRewriter {
    *
    * [moved] says what each id of the document this was last asked about is in this one, which
    * continues it; it is null for the first document, and for one that starts afresh. When nothing
-   * but the host's things changed, [document] is the same instance as before.
+   * but the host's things changed, [document] is the same instance as before; it never is when an
+   * id moved.
    */
   public fun rewrite(document: RcDocument, moved: ((Int) -> Int)?): RcRewrittenDocument?
+
+  /**
+   * [document] is now what is played, as [rewrite] made it or as it is: called once for each, when
+   * its composition has been applied. That includes a later version with none of the extension's
+   * operations, which [rewrite] is not asked about. Change what the composition reads here, never
+   * in [rewrite].
+   */
+  public fun played(document: RcDocument) {}
 }
 
 /**

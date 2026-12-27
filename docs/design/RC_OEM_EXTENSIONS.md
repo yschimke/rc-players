@@ -73,6 +73,10 @@ override fun createRewriter(extensions: RcWireExtensions) = RcDocumentRewriter {
 }
 ```
 
+A rewriter is asked only about a document that has an operation of its extension's. `played(document)`
+is called for every version that plays, once it is composed, with those that have none too, so that
+an extension can let go of what the last one declared.
+
 It runs in composition, so when Compose state it read changes, the player asks it again and plays the
 result as its next version. The player knows nothing of what was rewritten or why. All it needs is
 `moved`: what each id of the last version is in this one. What keeps its ids keeps its state and its

@@ -75,6 +75,7 @@ final enum class ee.schimke.composeai.rcplayer.runtime/RcTouchActionType : kotli
 
 abstract fun interface ee.schimke.composeai.rcplayer.runtime/RcDocumentRewriter { // ee.schimke.composeai.rcplayer.runtime/RcDocumentRewriter|null[0]
     abstract fun rewrite(ee.schimke.composeai.rcplayer.protocol/RcDocument, kotlin/Function1<kotlin/Int, kotlin/Int>?): ee.schimke.composeai.rcplayer.runtime/RcRewrittenDocument? // ee.schimke.composeai.rcplayer.runtime/RcDocumentRewriter.rewrite|rewrite(ee.schimke.composeai.rcplayer.protocol.RcDocument;kotlin.Function1<kotlin.Int,kotlin.Int>?){}[0]
+    open fun played(ee.schimke.composeai.rcplayer.protocol/RcDocument) // ee.schimke.composeai.rcplayer.runtime/RcDocumentRewriter.played|played(ee.schimke.composeai.rcplayer.protocol.RcDocument){}[0]
 }
 
 abstract fun interface ee.schimke.composeai.rcplayer.runtime/RcTextRasterizer { // ee.schimke.composeai.rcplayer.runtime/RcTextRasterizer|null[0]
