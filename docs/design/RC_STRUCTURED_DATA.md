@@ -62,7 +62,10 @@ card.update("order", newJson)
 ```
 
 `RcDataPlayer` is `RcComposePlayer` with an `RcDataExtension` installed. A host that plays documents
-another way, or uses several extensions, installs that itself in `LocalRcPlayerExtensions`.
+another way, or uses several extensions, installs that itself in `LocalRcPlayerExtensions`, over an
+`RcDataSources` that holds the data by name. That is how a stream shows data: its versions may add a
+source or change one's initial value. A value the host gave wins over an initial one, and what the
+document wrote to an initial value lasts until a version changes that value.
 `card.update` also takes an `RcDataNode`, so a host whose data is not bytes can supply its own.
 
 ## The operations
@@ -187,6 +190,8 @@ it would break a published API for no new ability: the OEM format needed one sma
 
 - The Swift, TypeScript and Rust players, which have no hooks for a vendor's operations yet. The
   generator makes the codecs.
+- Telling the creator of a streamed document. A write or a host action reaches the `onEvent` of the
+  host that plays it, which can send it on.
 - Adding, removing and moving list elements from the document. A host action does it today.
 - Filtering and sorting a list. The host sends the list it wants shown.
 - A vendor id of our own, if AndroidX starts assigning them.

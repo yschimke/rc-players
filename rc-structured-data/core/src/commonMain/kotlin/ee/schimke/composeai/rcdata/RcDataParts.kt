@@ -39,10 +39,14 @@ public sealed interface RcDataEvent {
 @ExperimentalRcStructuredData
 public class RcDataPart
 internal constructor(
-  public val source: String,
+  /** The source it is in, as the document declares it. */
+  public val declaration: RcDataSource,
   private val parent: RcDataPart?,
   private val steps: List<RcDataStep>,
 ) {
+  public val source: String
+    get() = declaration.name
+
   public val path: List<RcDataStep> = parent?.path.orEmpty() + steps
 
   // What was last found, and under which value of the source: a player asks for the same value of
@@ -93,10 +97,10 @@ public class RcDataParts {
   /** Notes what [operation] declares. A part of one that nothing declared is not there. */
   public fun add(operation: RcOperation) {
     when (operation) {
-      is RcDataSource -> parts[operation.id] = RcDataPart(operation.name, null, emptyList())
+      is RcDataSource -> parts[operation.id] = RcDataPart(operation, null, emptyList())
       is RcDataRef ->
         parts[operation.parentId]?.let {
-          parts[operation.id] = RcDataPart(it.source, it, operation.steps)
+          parts[operation.id] = RcDataPart(it.declaration, it, operation.steps)
         }
       else -> Unit
     }
@@ -111,7 +115,7 @@ public class RcDataParts {
  * so nothing else has to know of loops.
  */
 @ExperimentalRcStructuredData
-public class RcDataExpansion(private val data: (source: String) -> RcDataNode?) :
+public class RcDataExpansion(private val data: (source: RcDataSource) -> RcDataNode?) :
   RcExtensionExpansion {
   private val parts = RcDataParts()
 
@@ -124,7 +128,7 @@ public class RcDataExpansion(private val data: (source: String) -> RcDataNode?) 
     val list = parts[loop.listId] ?: return
     val by = loop.key.firstOrNull()
     val keys = HashSet<String>()
-    list.node(data(list.source))?.elements.orEmpty().forEachIndexed { index, element ->
+    list.node(data(list.declaration))?.elements.orEmpty().forEachIndexed { index, element ->
       val key = by?.let(element::keyAt)
       // An element without a key, or with one an earlier element has, has only its position.
       val step =

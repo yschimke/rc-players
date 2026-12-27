@@ -4,6 +4,7 @@ package ee.schimke.composeai.rcdata.sample
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -39,17 +40,28 @@ import ee.schimke.composeai.rccreation.compose.modifier.height
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteBoolean
 import ee.schimke.composeai.rccreation.compose.state.rc
 import ee.schimke.composeai.rccreation.compose.state.rdp
+import ee.schimke.composeai.rccreation.compose.state.ri
 import ee.schimke.composeai.rcdata.RcDataEvent
 import ee.schimke.composeai.rcdata.RcDataScalar
+import ee.schimke.composeai.rcdata.RcStructuredData
 import ee.schimke.composeai.rcdata.compose.RcDataDocument
+import ee.schimke.composeai.rcdata.compose.RcDataExtension
 import ee.schimke.composeai.rcdata.compose.RcDataPlayer
+import ee.schimke.composeai.rcdata.compose.RcDataSources
 import ee.schimke.composeai.rcdata.creation.RemoteForEach
 import ee.schimke.composeai.rcdata.creation.get
 import ee.schimke.composeai.rcdata.creation.rememberDataSource
 import ee.schimke.composeai.rcdata.creation.value
+import ee.schimke.composeai.rcdata.creation.valueChangeAction
+import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
+import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
+import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
+import ee.schimke.composeai.rcplayer.editstream.RcChangeset
+import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import java.io.File
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -221,6 +233,63 @@ val OrderCardTest by testSuite {
     }
   }
 
+  test("a stream's versions can change a source's first value and add a source") {
+    suspend fun version(first: Order, note: String?) = capture {
+      val order =
+        rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames, first.json())
+      val other = note?.let {
+        rememberDataSource<Order>(it, OrderFormats[0].format, MoshiNames)
+      }
+      RemoteColumn(RemoteModifier.fillMaxSize()) {
+        RemoteForEach(order[Order::items], key = Item::sku) { item, _ ->
+          val quantity = item[Item::quantity]
+          RemoteText(
+            quantity.value.toRemoteString(),
+            RemoteModifier.clickable(valueChangeAction(quantity, quantity.value + 1.ri)),
+          )
+        }
+        if (other != null) {
+          RemoteForEach(other[Order::items], key = Item::sku) { item, _ ->
+            RemoteText(item[Item::title].value)
+          }
+        }
+      }
+    }
+    val wire = RcWireExtensions(RcStructuredData)
+    val versions =
+      listOf(
+        version(order, note = null),
+        version(order, note = "other"),
+        version(order.copy(items = listOf(bread)), note = "other"),
+      )
+    val document = RcLiveDocument(versions[0], wire)
+    val sources = RcDataSources(mapOf("other" to order.json()))
+    fun show(version: Int) {
+      val index = versions.map { RcWireIndex.of(it, wire) }
+      document.applyChangeset(RcChangeset.derive(index[version - 1], index[version]))
+    }
+    playing({
+      val extensions = remember { RcPlayerExtensions(RcDataExtension(sources)) }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(document, Modifier.fillMaxSize())
+      }
+    }) {
+      assertEquals(listOf("2", "1"), texts())
+      onAllNodes(hasClickAction())[0].performTouchInput { click() }
+      waitForIdle()
+      runOnIdle { show(1) }
+      waitForIdle()
+      // The write stays while the first value it was made to does.
+      assertEquals(listOf("3", "1", "Apples", "Bread"), texts())
+      runOnIdle { show(2) }
+      waitForIdle()
+      assertEquals(listOf("1", "Apples", "Bread"), texts())
+      runOnIdle { sources.update("order", order.json()) }
+      waitForIdle()
+      assertEquals(listOf("2", "1", "Apples", "Bread"), texts())
+    }
+  }
+
   test("a player that does not opt in plays the card without its data") {
     val plain = RcDocumentCodec.decode(orderCardDocument(OrderFormats[0]))
     assertTrue(plain.operations.none { it is RcExtensionOperation })
@@ -229,6 +298,8 @@ val OrderCardTest by testSuite {
     }
   }
 }
+
+private fun Order.json(): ByteArray = OrderFormats[0].encode(this)
 
 private suspend fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArray =
   captureCommonRemoteDocument(DISPLAY, profile = PROFILE, content = content)

@@ -4,10 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import ee.schimke.composeai.rcdata.ExperimentalRcStructuredData
 import ee.schimke.composeai.rcdata.RcDataEvent
@@ -45,68 +44,106 @@ import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 
 /**
- * A document that uses `RcStructuredData`'s operations, and the data it shows. Hand it to
- * [RcDataPlayer] and call [update] with each new value: everything the document reads from it
- * changes, and what it does not keeps its state.
+ * The host's data, by the name documents read it by. A document is not needed: a stream's versions
+ * may declare sources as they go, and each reads what is here for it, or its own initial value.
+ *
+ * Compose observes it, so a player over it follows [update].
  */
 @Stable
 @ExperimentalRcStructuredData
-public class RcDataDocument(
-  bytes: ByteArray,
+public class RcDataSources(
   data: Map<String, ByteArray> = emptyMap(),
-  formats: List<RcDataFormat> = Formats,
+  private val formats: List<RcDataFormat> = Formats,
 ) {
-  internal val document: RcDocument =
-    RcDocumentCodec.decode(bytes, RcWireExtensions(RcStructuredData))
+  /** A source's value: a node, or the bytes of one until the format to read them in is known. */
+  private class Held(
+    val node: RcDataNode?,
+    val bytes: ByteArray? = null,
+    /** The document's initial value that a document's write made this from; null if a host's. */
+    val writtenOver: ByteArray? = null,
+  )
 
-  private class Source(val format: RcDataFormat, initial: RcDataNode?) {
-    var data by mutableStateOf(initial)
-  }
+  private class Parsed(val format: String, val bytes: ByteArray, val node: RcDataNode?)
 
-  private val sources: Map<String, Source> = buildMap {
-    for (source in document.operations) {
-      if (source !is RcDataSource) continue
-      val held = this[source.name]
-      if (held != null) {
-        if (held.format.id == source.format) continue
-        throw RcDataException("The source \"${source.name}\" is declared in two formats")
-      }
-      val format =
-        formats.firstOrNull { it.id == source.format }
-          ?: throw RcDataException("No format \"${source.format}\" for \"${source.name}\"")
-      put(
-        source.name,
-        Source(format, source.initial.takeIf { it.isNotEmpty() }?.let(format::parse)),
-      )
-    }
-  }
+  private val held = mutableStateMapOf<String, Held>()
+
+  /** Each source as the last document played declares it. */
+  private val declared = mutableStateMapOf<String, RcDataSource>()
+
+  /** What the bytes of each source last read as. */
+  private val parsed = HashMap<String, Parsed>()
 
   init {
     data.forEach { (source, value) -> update(source, value) }
   }
 
-  /** The sources the document reads: each one's name and its format's id. */
+  /** The sources the document played reads: each one's name and its format's id. */
   public val sourceFormats: Map<String, String>
-    get() = sources.mapValues { it.value.format.id }
+    get() = declared.mapValues { it.value.format }
 
   /**
    * The current value of [source], with the document's own writes; null while it has none, and for
-   * a source the document does not read. Compose observes it.
+   * a source no document has declared yet. Compose observes it.
    */
-  public fun data(source: String): RcDataNode? = sources[source]?.data
+  public fun data(source: String): RcDataNode? = declared[source]?.let(::data)
+
+  /** The current value of [source], which a document declares. */
+  internal fun data(source: RcDataSource): RcDataNode? {
+    val held = held[source.name]
+    val current =
+      held?.takeIf { it.writtenOver == null || it.writtenOver.contentEquals(source.initial) }
+        ?: return parse(source, source.initial)
+    return if (current.bytes == null) current.node else parse(source, current.bytes)
+  }
 
   /**
-   * Replaces the value of [source] by [bytes], in the format the document declares for it. One the
-   * document does not read is ignored, as the player ignores a named value it does not declare.
+   * Replaces the value of [source] by [bytes], in the format the document declares for it. Bytes
+   * the format refuses throw [RcDataException] here once a document has declared the source, and
+   * read as no value when it is declared later.
    */
   public fun update(source: String, bytes: ByteArray) {
-    val held = sources[source] ?: return
-    held.data = held.format.parse(bytes)
+    declared[source]?.let { declaration ->
+      parsed[source] = Parsed(declaration.format, bytes, format(declaration)?.parse(bytes))
+    }
+    held[source] = Held(null, bytes)
   }
 
   /** Replaces the value of [source] by [data], which may be a host's own kind of [RcDataNode]. */
   public fun update(source: String, data: RcDataNode?) {
-    sources[source]?.data = data
+    held[source] = Held(data)
+  }
+
+  /** Takes [data], what a document's write made of [source]. */
+  internal fun write(source: RcDataSource, data: RcDataNode) {
+    val current = held[source.name]
+    val fromInitial = current == null || current.writtenOver != null
+    held[source.name] = Held(data, writtenOver = source.initial.takeIf { fromInitial })
+  }
+
+  /** Notes the sources [document] declares. */
+  internal fun declare(document: RcDocument) {
+    val sources = document.operations.filterIsInstance<RcDataSource>().associateBy { it.name }
+    for ((name, source) in sources) if (declared[name] != source) declared[name] = source
+    for (name in declared.keys.toList()) if (name !in sources) declared.remove(name)
+  }
+
+  internal fun format(source: RcDataSource): RcDataFormat? = formats.firstOrNull {
+    it.id == source.format
+  }
+
+  private fun parse(source: RcDataSource, bytes: ByteArray): RcDataNode? {
+    val last = parsed[source.name]
+    if (last != null && last.format == source.format && last.bytes.contentEquals(bytes)) {
+      return last.node
+    }
+    val node =
+      try {
+        if (bytes.isEmpty()) null else format(source)?.parse(bytes)
+      } catch (_: RcDataException) {
+        null
+      }
+    parsed[source.name] = Parsed(source.format, bytes, node)
+    return node
   }
 
   public companion object {
@@ -116,27 +153,75 @@ public class RcDataDocument(
 }
 
 /**
+ * A document that uses `RcStructuredData`'s operations, and the data it shows. Hand it to
+ * [RcDataPlayer] and call [update] with each new value: everything the document reads from it
+ * changes, and what it does not keeps its state.
+ */
+@Stable
+@ExperimentalRcStructuredData
+public class RcDataDocument(
+  bytes: ByteArray,
+  data: Map<String, ByteArray> = emptyMap(),
+  formats: List<RcDataFormat> = RcDataSources.Formats,
+) {
+  internal val document: RcDocument =
+    RcDocumentCodec.decode(bytes, RcWireExtensions(RcStructuredData))
+
+  public val sources: RcDataSources = RcDataSources(formats = formats)
+
+  init {
+    val declared = document.operations.filterIsInstance<RcDataSource>()
+    for ((name, same) in declared.groupBy { it.name }) {
+      if (same.distinctBy { it.format }.size > 1) {
+        throw RcDataException("The source \"$name\" is declared in two formats")
+      }
+      val format =
+        sources.format(same[0])
+          ?: throw RcDataException("No format \"${same[0].format}\" for \"$name\"")
+      if (same[0].initial.isNotEmpty()) format.parse(same[0].initial)
+    }
+    sources.declare(document)
+    data.forEach { (source, value) -> update(source, value) }
+  }
+
+  /** The sources the document reads: each one's name and its format's id. */
+  public val sourceFormats: Map<String, String>
+    get() = sources.sourceFormats
+
+  /** [RcDataSources.data] of [source]. */
+  public fun data(source: String): RcDataNode? = sources.data(source)
+
+  /** [RcDataSources.update] of [source]. */
+  public fun update(source: String, bytes: ByteArray): Unit = sources.update(source, bytes)
+
+  /** [RcDataSources.update] of [source]. */
+  public fun update(source: String, data: RcDataNode?): Unit = sources.update(source, data)
+}
+
+/**
  * The player's half of structured data, over the host's [data]: installed in
- * [LocalRcPlayerExtensions] it makes any player of the document follow it, as [RcDataPlayer] does.
- * [onEvent] hears what the document did with the data.
+ * [LocalRcPlayerExtensions] it makes any player of a document follow it, a stream's included, as
+ * [RcDataPlayer] does. [onEvent] hears what the document did with the data.
  */
 @ExperimentalRcStructuredData
 public class RcDataExtension(
-  private val data: RcDataDocument,
+  private val data: RcDataSources,
   private val onEvent: (RcDataEvent) -> Unit = {},
 ) : RcPlayerExtension {
   override val wire: RcWireExtension
     get() = RcStructuredData
 
-  override fun createExpansion(): RcExtensionExpansion = RcDataExpansion(data::data)
+  override fun createExpansion(): RcExtensionExpansion = RcDataExpansion { data.data(it) }
 
-  override fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession =
-    RcDataSession(document, data, onEvent)
+  override fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession {
+    data.declare(document)
+    return RcDataSession(document, data, onEvent)
+  }
 }
 
 private class RcDataSession(
   document: RcDocument,
-  private val data: RcDataDocument,
+  private val data: RcDataSources,
   private val onEvent: (RcDataEvent) -> Unit,
 ) : RcExtensionSession {
   private val parts = RcDataParts().also { document.operations.forEach(it::add) }
@@ -144,7 +229,7 @@ private class RcDataSession(
   override fun evaluate(operation: RcExtensionOperation, values: RcExtensionValues) {
     if (operation !is RcDataValue) return
     val part = parts[operation.refId]
-    val value = part?.node(data.data(part.source)).readOr(operation.fallback, operation.type)
+    val value = part?.node(data.data(part.declaration)).readOr(operation.fallback, operation.type)
     when (operation.type) {
       RcDataType.Text ->
         values.setText(operation.id, (value as? RcDataScalar.Text)?.value.orEmpty())
@@ -175,13 +260,13 @@ private class RcDataSession(
             else -> RcDataScalar.Integer(state.integer(id) ?: 0)
           }
         // Null where the element it is in has gone.
-        val next = data.data(part.source)?.set(part.path, value) ?: return
-        data.update(part.source, next)
+        val next = data.data(part.declaration)?.set(part.path, value) ?: return
+        data.write(part.declaration, next)
         onEvent(RcDataEvent.Write(part.source, part.path, value, next))
       }
       is RcDataHostAction -> {
         val part = parts[operation.refId] ?: return
-        val held = part.node(data.data(part.source))
+        val held = part.node(data.data(part.declaration))
         onEvent(RcDataEvent.Action(operation.name, part.source, part.path, held))
       }
       else -> Unit
@@ -213,7 +298,7 @@ public fun RcDataPlayer(
       RcPlayerExtensions(
         // Not the one of a player this document is embedded in, which has other data.
         installed.extensions.filter { it.wire !== RcStructuredData } +
-          RcDataExtension(document) { latestOnDataEvent(it) },
+          RcDataExtension(document.sources) { latestOnDataEvent(it) },
       )
     }
   CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
