@@ -211,6 +211,72 @@ val RcDocumentExpanderTest by testSuite {
     assertEquals(before.merges().last(), after.merges().single())
   }
 
+  test("copies in a copy keep their ids when what the copy reads changes") {
+    val nested =
+      document(
+        RcTextData(41, "1"),
+        RcTextData(42, "2"),
+        Rows(43),
+        Rows(44),
+        RcTextMerge(45, 43, 44),
+        End,
+        End,
+      )
+    val expander = RcDocumentExpander(nested)
+    fun show(outer: Int): List<RcOperation> =
+      expander
+        .expand(
+          mapOf(
+            EXTENSION to
+              object : RcExtensionExpansion {
+                private var depth = 0
+
+                override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) {
+                  val item = (operation as Rows).itemId
+                  if (depth++ == 0) {
+                    body.repeat(ids = mapOf(item to outer), key = "row")
+                  } else {
+                    for (name in listOf("a", "b")) {
+                      body.repeat(declarations = listOf(RcTextData(item, name)), key = name)
+                    }
+                  }
+                }
+              },
+          ),
+        )
+        .operations
+    val before = show(41)
+    assertEquals(listOf("1a", "1b"), before.merged())
+    val after = show(42)
+    assertEquals(listOf("2a", "2b"), after.merged())
+    assertEquals(before.merges().map { it.outId }, after.merges().map { it.outId })
+    assertEquals(before.merges().map { it.rightId }, after.merges().map { it.rightId })
+  }
+
+  test("a copy that no longer reads an id for its own declares one") {
+    val expander = RcDocumentExpander(rows)
+    fun show(shared: Boolean): List<RcOperation> =
+      expander
+        .expand(
+          mapOf(
+            EXTENSION to
+              object : RcExtensionExpansion {
+                override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) =
+                  if (shared) body.repeat(ids = mapOf(43 to 50), key = "row")
+                  else body.repeat(declarations = listOf(RcTextData(43, "own")), key = "row")
+              },
+          ),
+        )
+        .operations
+    val before = show(shared = true)
+    assertEquals(listOf("- after"), before.merged())
+    val own = show(shared = false)
+    assertEquals(listOf("- own"), own.merged())
+    assertEquals("after", own.filterIsInstance<RcTextData>().single { it.id == 50 }.text)
+    assertEquals(before.merges().single().outId, own.merges().single().outId)
+    assertEquals(before, show(shared = true))
+  }
+
   test("a body can be placed once, with the ids it has") {
     assertEquals(rows.operations.filterNot { it is Rows || it == End }, expanding { it.play() })
     assertFailsWith<RcLinkException> {

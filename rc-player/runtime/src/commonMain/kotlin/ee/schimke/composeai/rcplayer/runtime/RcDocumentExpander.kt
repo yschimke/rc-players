@@ -97,6 +97,12 @@ private constructor(
       containers.values.forEach { copies -> copies.values.forEach { it.addIds(ids) } }
     }
 
+    /** Has the copy, and those in it, written again from the body of what it is in. */
+    fun forgetOperations() {
+      operations = emptyList()
+      containers.values.forEach { copies -> copies.values.forEach { it.forgetOperations() } }
+    }
+
     fun forgetBefore() {
       before = null
       containers.values.forEach { copies -> copies.values.forEach { it.forgetBefore() } }
@@ -240,23 +246,24 @@ private constructor(
     }
   }
 
-  /** Has this copy read [ids] for its container's own; what it declared keeps its ids. */
+  /**
+   * Has this copy read [ids] for its container's own; what it declared keeps its ids, and so do the
+   * copies its containers made, which are written again from what it now reads.
+   */
   private fun Copy.mapWith(ids: Map<Int, Int>) {
+    if (remapper == null) {
+      before?.allocated?.forEach { (declared, id) ->
+        allocated[movedIds[declared] ?: declared] = movedIds.getValue(id)
+      }
+    }
     mappings = ids
     val pool = this@RcDocumentExpander.ids
+    // Made anew: a mapping that [ids] no longer has is not to outlive them.
     remapper =
-      remapper?.fork(ids)
-        ?: run {
-          before?.allocated?.forEach { (declared, id) ->
-            allocated[movedIds[declared] ?: declared] = movedIds.getValue(id)
-          }
-          RcIdRemapper.allocating(allocated + ids) { declared ->
-            pool.allocate().also { allocated[declared] = it }
-          }
-        }
-    operations = emptyList()
-    containers.values.forEach { copies -> copies.values.forEach(::release) }
-    containers.clear()
+      RcIdRemapper.allocating(allocated + ids) { declared ->
+        pool.allocate().also { allocated[declared] = it }
+      }
+    forgetOperations()
   }
 
   private fun Copy.remapped(body: List<RcOperation>): List<RcOperation> {
