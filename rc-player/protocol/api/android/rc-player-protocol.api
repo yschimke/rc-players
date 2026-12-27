@@ -1407,12 +1407,12 @@ public final class ee/schimke/composeai/rcplayer/protocol/RcExtendedOpcode {
 
 public abstract interface class ee/schimke/composeai/rcplayer/protocol/RcExtensionBody {
 	public abstract fun play ()V
-	public abstract fun repeat (Ljava/util/Map;)V
-	public static synthetic fun repeat$default (Lee/schimke/composeai/rcplayer/protocol/RcExtensionBody;Ljava/util/Map;ILjava/lang/Object;)V
+	public abstract fun repeat (Ljava/util/Map;Ljava/util/List;Ljava/lang/Object;)V
+	public static synthetic fun repeat$default (Lee/schimke/composeai/rcplayer/protocol/RcExtensionBody;Ljava/util/Map;Ljava/util/List;Ljava/lang/Object;ILjava/lang/Object;)V
 }
 
 public final class ee/schimke/composeai/rcplayer/protocol/RcExtensionBody$DefaultImpls {
-	public static synthetic fun repeat$default (Lee/schimke/composeai/rcplayer/protocol/RcExtensionBody;Ljava/util/Map;ILjava/lang/Object;)V
+	public static synthetic fun repeat$default (Lee/schimke/composeai/rcplayer/protocol/RcExtensionBody;Ljava/util/Map;Ljava/util/List;Ljava/lang/Object;ILjava/lang/Object;)V
 }
 
 public abstract interface class ee/schimke/composeai/rcplayer/protocol/RcExtensionOperation : ee/schimke/composeai/rcplayer/protocol/RcOperation {
@@ -2077,6 +2077,8 @@ public final class ee/schimke/composeai/rcplayer/protocol/RcIdRemapper {
 }
 
 public final class ee/schimke/composeai/rcplayer/protocol/RcIdRemapper$Companion {
+	public final fun allocating (Ljava/util/Map;Lkotlin/jvm/functions/Function0;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
+	public static synthetic fun allocating$default (Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper$Companion;Ljava/util/Map;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
 	public final fun expanding (Ljava/util/Map;Ljava/util/Set;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
 	public static synthetic fun expanding$default (Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper$Companion;Ljava/util/Map;Ljava/util/Set;ILjava/lang/Object;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
 }

@@ -382,7 +382,8 @@ private constructor(
       if (!declaredAlike(id, next, before.floats, after.floats)) continue
       if ((id in previous.floatExpressions) != (next in floatExpressions)) continue
       setFloatOverride(next, enabled = true)
-      floats[next] = value
+      // Both views of it: an integer expression reads the other one.
+      if (next in overriddenIntegers) floats[next] = value else storeFloat(next, value)
     }
     for ((id, value) in previous.textOverrides) {
       val next = mapId(id)
@@ -421,7 +422,7 @@ private constructor(
       val next = mapId(operation.id)
       if (!carriable(operation.id) || !carriable(next)) continue
       if (touchExpressions[next] != operation.copy(id = next)) continue
-      previous.floats.peek(operation.id)?.let { floats[next] = it }
+      previous.floats.peek(operation.id)?.let { storeFloat(next, it) }
     }
   }
 

@@ -77,6 +77,11 @@ abstract fun interface ee.schimke.composeai.rcplayer.runtime/RcTextRasterizer { 
     abstract fun rasterize(ee.schimke.composeai.rcplayer.runtime/RcStyledText): ee.schimke.composeai.rcplayer.runtime/RcRasterizedText? // ee.schimke.composeai.rcplayer.runtime/RcTextRasterizer.rasterize|rasterize(ee.schimke.composeai.rcplayer.runtime.RcStyledText){}[0]
 }
 
+abstract interface ee.schimke.composeai.rcplayer.runtime/RcExtensionExpansion { // ee.schimke.composeai.rcplayer.runtime/RcExtensionExpansion|null[0]
+    abstract fun expand(ee.schimke.composeai.rcplayer.protocol/RcExtensionOperation, ee.schimke.composeai.rcplayer.protocol/RcExtensionBody) // ee.schimke.composeai.rcplayer.runtime/RcExtensionExpansion.expand|expand(ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation;ee.schimke.composeai.rcplayer.protocol.RcExtensionBody){}[0]
+    open fun visit(ee.schimke.composeai.rcplayer.protocol/RcExtensionOperation) // ee.schimke.composeai.rcplayer.runtime/RcExtensionExpansion.visit|visit(ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation){}[0]
+}
+
 abstract interface ee.schimke.composeai.rcplayer.runtime/RcExtensionHandler { // ee.schimke.composeai.rcplayer.runtime/RcExtensionHandler|null[0]
     abstract fun evaluate(ee.schimke.composeai.rcplayer.protocol/RcExtensionOperation, ee.schimke.composeai.rcplayer.runtime/RcExtensionValues) // ee.schimke.composeai.rcplayer.runtime/RcExtensionHandler.evaluate|evaluate(ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation;ee.schimke.composeai.rcplayer.runtime.RcExtensionValues){}[0]
     abstract fun perform(ee.schimke.composeai.rcplayer.protocol/RcExtensionOperation, ee.schimke.composeai.rcplayer.runtime/RcExtensionValues) // ee.schimke.composeai.rcplayer.runtime/RcExtensionHandler.perform|perform(ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation;ee.schimke.composeai.rcplayer.runtime.RcExtensionValues){}[0]
@@ -977,6 +982,12 @@ final class ee.schimke.composeai.rcplayer.runtime/RcDocumentCapabilities { // ee
         final fun of(ee.schimke.composeai.rcplayer.protocol/RcDocument): ee.schimke.composeai.rcplayer.runtime/RcDocumentCapabilities // ee.schimke.composeai.rcplayer.runtime/RcDocumentCapabilities.Companion.of|of(ee.schimke.composeai.rcplayer.protocol.RcDocument){}[0]
         final fun of(kotlin/ByteArray): ee.schimke.composeai.rcplayer.runtime/RcDocumentCapabilities? // ee.schimke.composeai.rcplayer.runtime/RcDocumentCapabilities.Companion.of|of(kotlin.ByteArray){}[0]
     }
+}
+
+final class ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander { // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander|null[0]
+    constructor <init>(ee.schimke.composeai.rcplayer.protocol/RcDocument, ee.schimke.composeai.rcplayer.protocol/RcWireLimits = ...) // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.<init>|<init>(ee.schimke.composeai.rcplayer.protocol.RcDocument;ee.schimke.composeai.rcplayer.protocol.RcWireLimits){}[0]
+
+    final fun expand(kotlin.collections/Map<kotlin/String, ee.schimke.composeai.rcplayer.runtime/RcExtensionExpansion>): ee.schimke.composeai.rcplayer.protocol/RcDocument // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.expand|expand(kotlin.collections.Map<kotlin.String,ee.schimke.composeai.rcplayer.runtime.RcExtensionExpansion>){}[0]
 }
 
 final class ee.schimke.composeai.rcplayer.runtime/RcFloatExpressionEvaluator { // ee.schimke.composeai.rcplayer.runtime/RcFloatExpressionEvaluator|null[0]

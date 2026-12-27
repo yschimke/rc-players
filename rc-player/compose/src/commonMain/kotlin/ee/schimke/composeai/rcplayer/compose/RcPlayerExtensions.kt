@@ -10,6 +10,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
+import ee.schimke.composeai.rcplayer.runtime.RcExtensionExpansion
 import ee.schimke.composeai.rcplayer.runtime.RcExtensionHandler
 import ee.schimke.composeai.rcplayer.runtime.RcExtensionValues
 import ee.schimke.composeai.rcplayer.runtime.RcLinkedDocument
@@ -31,6 +32,19 @@ public interface RcPlayerExtension {
 
   /** Called once per played document that contains at least one of this extension's operations. */
   public fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession
+
+  /**
+   * What the extension makes of its containers when they follow something of the host's, such as a
+   * list the host changes while the document plays; null when each container's own
+   * [RcExtensionOperation.expand] says it all.
+   *
+   * Called in composition for each pass over a document that has such a container, so the
+   * [RcExtensionExpansion] is used once, and what it reads of Compose's state is observed: when
+   * that changes the player expands the document again and plays the result as its next version. A
+   * copy repeated under the same key keeps its ids, its place in the composition and its state, as
+   * does everything outside the container. The session is then made anew, over the new version.
+   */
+  public fun createExpansion(): RcExtensionExpansion? = null
 }
 
 /** The per-document half of an [RcPlayerExtension]. */

@@ -6,12 +6,15 @@ package ee.schimke.composeai.rccreation.compose.layout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.annotation.RememberInComposition
+import androidx.compose.runtime.remember
 import ee.schimke.composeai.rccreation.common.RemoteActionData
 import ee.schimke.composeai.rccreation.compose.action.RemoteAction
+import ee.schimke.composeai.rccreation.compose.capture.DeclareInBodyWriterOp
 import ee.schimke.composeai.rccreation.compose.capture.EndExtensionWriterOp
 import ee.schimke.composeai.rccreation.compose.capture.RemoteComposeCreationState
 import ee.schimke.composeai.rccreation.compose.capture.StartExtensionWriterOp
 import ee.schimke.composeai.rccreation.compose.capture.writer
+import ee.schimke.composeai.rccreation.compose.state.MutableRemoteValue
 import ee.schimke.composeai.rccreation.compose.state.ProvidedRemoteBoolean
 import ee.schimke.composeai.rccreation.compose.state.ProvidedRemoteColor
 import ee.schimke.composeai.rccreation.compose.state.ProvidedRemoteFloat
@@ -219,7 +222,7 @@ internal class RemoteExtensionContainerNode : RemoteComposeNode() {
  * ```
  *
  * State the content declares and that reads nothing of the container's is written ahead of the
- * container, and shared by every copy.
+ * container, and shared by every copy. [rememberRemoteItemState] makes one for each copy.
  */
 @ExperimentalRcWireExtension
 @Composable
@@ -233,4 +236,35 @@ public fun RemoteExtensionContainer(
         update = { set(operation) { this.operation = it } },
         content = content,
     )
+}
+
+internal class RemoteItemStateNode : RemoteComposeNode() {
+    lateinit var state: MutableRemoteValue<*>
+
+    override val supportsComponentToken: Boolean
+        get() = false
+
+    override fun render(creationState: RemoteComposeCreationState, remoteCanvas: RemoteCanvas) {
+        remoteCanvas.writeLayout(DeclareInBodyWriterOp(state))
+    }
+}
+
+/**
+ * A state that each copy of a [RemoteExtensionContainer]'s content has one of, such as whether a
+ * row is open. Call it in that content, ahead of what reads the state:
+ * ```
+ * val open = rememberRemoteItemState { MutableRemoteBoolean(false) }
+ * ```
+ */
+@ExperimentalRcWireExtension
+@Composable
+@RemoteComposable
+public fun <T : MutableRemoteValue<*>> rememberRemoteItemState(create: () -> T): T {
+    val state = remember { create() }
+    RemoteComposeNode(
+        factory = ::RemoteItemStateNode,
+        update = { set(state) { this.state = it } },
+        content = {},
+    )
+    return state
 }

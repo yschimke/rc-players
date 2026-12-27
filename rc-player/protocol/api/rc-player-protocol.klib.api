@@ -97,7 +97,7 @@ abstract interface <#A: ee.schimke.composeai.rcplayer.protocol/RcOperation> ee.s
 
 abstract interface ee.schimke.composeai.rcplayer.protocol/RcExtensionBody { // ee.schimke.composeai.rcplayer.protocol/RcExtensionBody|null[0]
     abstract fun play() // ee.schimke.composeai.rcplayer.protocol/RcExtensionBody.play|play(){}[0]
-    abstract fun repeat(kotlin.collections/Map<kotlin/Int, kotlin/Int> = ...) // ee.schimke.composeai.rcplayer.protocol/RcExtensionBody.repeat|repeat(kotlin.collections.Map<kotlin.Int,kotlin.Int>){}[0]
+    abstract fun repeat(kotlin.collections/Map<kotlin/Int, kotlin/Int> = ..., kotlin.collections/List<ee.schimke.composeai.rcplayer.protocol/RcOperation> = ..., kotlin/Any? = ...) // ee.schimke.composeai.rcplayer.protocol/RcExtensionBody.repeat|repeat(kotlin.collections.Map<kotlin.Int,kotlin.Int>;kotlin.collections.List<ee.schimke.composeai.rcplayer.protocol.RcOperation>;kotlin.Any?){}[0]
 }
 
 abstract interface ee.schimke.composeai.rcplayer.protocol/RcExtensionOperation : ee.schimke.composeai.rcplayer.protocol/RcOperation { // ee.schimke.composeai.rcplayer.protocol/RcExtensionOperation|null[0]
@@ -2785,6 +2785,7 @@ final class ee.schimke.composeai.rcplayer.protocol/RcIdRemapper { // ee.schimke.
     final fun resolve(kotlin/Int): kotlin/Int // ee.schimke.composeai.rcplayer.protocol/RcIdRemapper.resolve|resolve(kotlin.Int){}[0]
 
     final object Companion { // ee.schimke.composeai.rcplayer.protocol/RcIdRemapper.Companion|null[0]
+        final fun allocating(kotlin.collections/Map<kotlin/Int, kotlin/Int> = ..., kotlin/Function0<kotlin/Int>): ee.schimke.composeai.rcplayer.protocol/RcIdRemapper // ee.schimke.composeai.rcplayer.protocol/RcIdRemapper.Companion.allocating|allocating(kotlin.collections.Map<kotlin.Int,kotlin.Int>;kotlin.Function0<kotlin.Int>){}[0]
         final fun expanding(kotlin.collections/Map<kotlin/Int, kotlin/Int> = ..., kotlin.collections/Set<kotlin/Int> = ...): ee.schimke.composeai.rcplayer.protocol/RcIdRemapper // ee.schimke.composeai.rcplayer.protocol/RcIdRemapper.Companion.expanding|expanding(kotlin.collections.Map<kotlin.Int,kotlin.Int>;kotlin.collections.Set<kotlin.Int>){}[0]
     }
 }
