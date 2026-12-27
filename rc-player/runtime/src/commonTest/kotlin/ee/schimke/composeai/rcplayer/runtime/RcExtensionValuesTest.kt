@@ -4,11 +4,14 @@ import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextFromFloat
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWireReader
@@ -60,6 +63,34 @@ val RcExtensionValuesTest by testSuite {
     state.beginFrame()
     state.executeClick(RcClickActionBlock(listOf(RcLinkedNode.Operation(Act))))
     assertEquals("after!", read)
+  }
+
+  for (loops in listOf(false, true)) {
+    val input = if (loops) "one that reads it" else "a computed one"
+    test("a text an extension makes of $input is computed again after what it reads") {
+      val document =
+        RcDocument(
+          RcHeader(RcVersion(1, 0, 0), legacyWidth = 20, legacyHeight = 20, modern = false),
+          listOf(
+            RcTextData(60, "n="),
+            RcFloatConstant(62, RcFloatWord.literal(1f)),
+            RcTextFromFloat(63, RcFloatWord(0x7fc00000 or 62), 255, 0, 517),
+            RcTextMerge(61, 60, if (loops) ID else 63),
+            Compute,
+          ),
+        )
+      val state = RcPlayerState(RcPlayerStateSeed(document))
+      state.extensionHandler =
+        object : RcExtensionHandler {
+          override fun evaluate(operation: RcExtensionOperation, values: RcExtensionValues) =
+            values.setText(ID, "[${values.state.text(61)}]")
+
+          override fun perform(operation: RcExtensionOperation, values: RcExtensionValues) = Unit
+        }
+      state.setFloat(62, 5f)
+      state.beginFrame()
+      assertEquals(if (loops) "[n=]" else "[n=5]", state.currentText(ID))
+    }
   }
 
   test("a colour an action set carries into the next version") {

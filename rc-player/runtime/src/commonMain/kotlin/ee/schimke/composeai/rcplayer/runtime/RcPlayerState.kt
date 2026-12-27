@@ -203,6 +203,9 @@ private constructor(
   /** What evaluates and runs the operations of the player's extensions; null when it has none. */
   public var extensionHandler: RcExtensionHandler? = null
 
+  /** The texts [currentText] is having extensions evaluate. */
+  private val evaluatingAgain = mutableSetOf<Int>()
+
   /** The values an extension's operation evaluates: a document's, under any override. */
   private val evaluatedValues =
     object : RcExtensionValues {
@@ -1088,8 +1091,11 @@ private constructor(
       imageOverrides.peek(id),
     )
 
-  /** Text [id] as last computed, which is for a frame: an action reads [currentText]. */
-  public fun text(id: Int): String? = texts[id]
+  /**
+   * Text [id] as last computed, which is for a frame: an action reads [currentText]. So does an
+   * extension that [currentText] has evaluate a text again, through this.
+   */
+  public fun text(id: Int): String? = if (evaluatingAgain.isEmpty()) texts[id] else currentText(id)
 
   /**
    * The integer view at [id] as stored, null when none is, without noting a read; unlike [integer],
@@ -2562,9 +2568,12 @@ private constructor(
     if (id in textOverrides) return texts[id]
     val producer = textProducers[id] ?: return texts[id]
     textInputs(producer).forEach(::currentText)
-    runCatching {
-      if (producer is RcExtensionOperation) evaluateExtension(producer)
-      else applyTextOperation(producer)
+    if (producer !is RcExtensionOperation) {
+      runCatching { applyTextOperation(producer) }
+    } else if (evaluatingAgain.add(id)) {
+      // It reads its own inputs, which only it knows, by [text]; one that leads back here stands.
+      runCatching { evaluateExtension(producer) }
+      evaluatingAgain.remove(id)
     }
     return texts[id]
   }
