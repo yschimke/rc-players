@@ -87,7 +87,7 @@ containers that repeat over something the host holds. It is built on the hook ab
 so an extension that wants another form of loop can have its own.
 
 ```kotlin
-override fun createRewriter() = RcExpansionRewriter(wire.id) {
+override fun createRewriter(extensions: RcWireExtensions) = RcExpansionRewriter(wire.id, extensions) {
   object : RcExtensionExpansion {
     override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) {
       for (row in rows) body.repeat(mapOf(operation.itemId to row.textId), key = row.id)

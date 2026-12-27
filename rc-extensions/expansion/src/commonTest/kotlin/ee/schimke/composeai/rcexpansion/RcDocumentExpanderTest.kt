@@ -425,7 +425,8 @@ val RcDocumentExpanderTest by testSuite {
 
   test("a rewriter says how each document it makes continues the last") {
     val names = mutableListOf("a", "b")
-    val rewriter = RcExpansionRewriter(EXTENSION) { repeating { names } }
+    val rewriter =
+      RcExpansionRewriter(EXTENSION, RcWireExtensions(BareExtension)) { repeating { names } }
     val first = checkNotNull(rewriter.rewrite(rows, null))
     assertNull(first.moved)
     names.reverse()

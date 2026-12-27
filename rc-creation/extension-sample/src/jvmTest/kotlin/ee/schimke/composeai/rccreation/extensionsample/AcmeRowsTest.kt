@@ -31,6 +31,7 @@ import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import kotlin.test.assertEquals
 
 /** [RcEachText] over the rows the host has, by `:rc-extension-expansion`. */
@@ -118,8 +119,8 @@ val AcmeRowsTest by testSuite {
 /** Has [RcEachText] play only the texts the host has [picked], by their place in the document. */
 private class PickedRows(private val picked: () -> List<Int>) :
   RcPlayerExtension by AcmePlayerExtension {
-  override fun createRewriter() =
-    RcExpansionRewriter(wire.id) {
+  override fun createRewriter(extensions: RcWireExtensions) =
+    RcExpansionRewriter(wire.id, extensions) {
       object : RcExtensionExpansion {
         override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) {
           operation as RcEachText

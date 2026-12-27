@@ -216,8 +216,8 @@ public class RcDataExtension(
   override val wire: RcWireExtension
     get() = RcStructuredData
 
-  override fun createRewriter(): RcDocumentRewriter =
-    RcExpansionRewriter(wire.id) { RcDataExpansion(data::data) }
+  override fun createRewriter(extensions: RcWireExtensions): RcDocumentRewriter =
+    RcExpansionRewriter(wire.id, extensions) { RcDataExpansion(data::data) }
 
   override fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession {
     data.declare(document)

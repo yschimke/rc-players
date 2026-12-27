@@ -65,15 +65,25 @@ import ee.schimke.composeai.rcdata.creation.value
 import ee.schimke.composeai.rcdata.creation.valueChangeAction
 import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
+import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
+import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
 import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
+import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
+import ee.schimke.composeai.rcplayer.protocol.RcWireReader
+import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
+import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import java.io.File
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -247,6 +257,23 @@ val OrderCardTest by testSuite {
     }
   }
 
+  test("a loop plays beside another extension's operations, whose codec only that one has") {
+    val wire = RcWireExtensions(RcStructuredData, MarkExtension.wire)
+    val written = RcDocumentCodec.decode(version(order, other = null), wire)
+    val bytes =
+      RcDocumentCodec.encode(RcDocument(written.header, listOf(Mark) + written.operations), wire)
+    playing({
+      val extensions = remember {
+        RcPlayerExtensions(RcDataExtension(RcDataSources()), MarkExtension)
+      }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(bytes, Modifier.fillMaxSize())
+      }
+    }) {
+      assertEquals(listOf("2", "1"), texts())
+    }
+  }
+
   test("a text written back is worked out from what its inputs are by then") {
     val bytes = capture {
       val order = rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames)
@@ -385,6 +412,32 @@ private suspend fun version(first: Order, other: String?): ByteArray = capture {
       }
     }
   }
+}
+
+/** Another vendor's extension, whose one operation leaves its codec to it. */
+private object MarkExtension : RcPlayerExtension {
+  override val wire =
+    object : RcWireExtension {
+      override val id = "com.example.mark"
+      override val codecs = listOf(MarkCodec)
+    }
+
+  override fun createSession(document: RcDocument, state: RcPlayerState) =
+    object : RcExtensionSession {}
+}
+
+private data object Mark : RcExtensionOperation {
+  override val extensionId = "com.example.mark"
+  override val opcode
+    get() = MarkCodec.spec.opcode
+}
+
+private object MarkCodec : RcOperationCodec<Mark> {
+  override val spec = RcOperationSpec(RcExtendedOpcode.of(0x5A5D, 1), "Mark")
+
+  override fun decode(input: RcWireReader) = Mark
+
+  override fun encode(output: RcWireWriter, value: Mark) = Unit
 }
 
 private suspend fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArray =

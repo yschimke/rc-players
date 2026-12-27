@@ -15,11 +15,12 @@ import ee.schimke.composeai.rcplayer.runtime.RcRewrittenDocument
  * as the next version. A copy repeated under the same key keeps its ids then, and so its state and
  * its place in the composition, as does everything outside the container.
  *
- * [extensions] reads the operations that have no codec of their own ([RcExtensionOperation.codec]).
+ * [extensions] are what `createRewriter` is given. They encode the operations, of any extension,
+ * that have no codec of their own ([RcExtensionOperation.codec]).
  */
 public class RcExpansionRewriter(
   private val extensionId: String,
-  private val extensions: RcWireExtensions = RcWireExtensions.None,
+  private val extensions: RcWireExtensions,
   private val createExpansion: () -> RcExtensionExpansion,
 ) : RcDocumentRewriter {
   private var document: RcDocument? = null
