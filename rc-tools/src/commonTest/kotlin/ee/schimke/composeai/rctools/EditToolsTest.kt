@@ -246,6 +246,38 @@ val EditToolsTest by testSuite {
       assertEquals(listOf("Hi", "World, hello"), texts(edited.bytes))
     }
 
+    // The last operation is END's too, unless it was dropped; CARD's last text is in line 8.
+    val ends =
+      listOf(
+        "NR == 8 { exit } END { text = \"last\" }" to listOf("Hello", "last"),
+        "NR == 8 { exit } END { \$0 = \"TextData id=44 text=\\\"last\\\"\" }" to
+          listOf("Hello", "last"),
+        "NR == 8 { drop } END { print op }" to listOf("Hello"),
+        "BEGIN { exit } END { x = 1 }" to listOf("Hello", "World, hello"),
+      )
+    for ((program, expected) in ends) {
+      test("-i $program") {
+        val io = FakeIo("card.rc" to CARD)
+        assertEquals(0, run("rcawk", listOf("-i", program, "card.rc"), io), io.errors.value)
+        assertEquals(expected, texts(io.files.getValue("card.rc")))
+      }
+    }
+
+    test("an operation that was dropped stays so when END sets it") {
+      val program = "op == \"BoxLayout\" { drop } END { componentId = 5 }"
+      val rest = ok("rcawk", "-w", program, input = CARD)
+      assertEquals(6, ok("rccat", input = rest.bytes).lines.size)
+    }
+
+    test("fflush gives a command what was printed to it so far") {
+      val io = FakeIo("card.rc" to CARD)
+      io.shells += listOf("")
+      val program =
+        "BEGIN { print \"a\" | \"c\"; print \"b\" | \"c\"; fflush(\"c\"); print \"d\" | \"c\" }"
+      assertEquals(0, run("rcawk", listOf(program, "card.rc"), io), io.errors.value)
+      assertEquals(listOf("a\nb\n", "d\n"), io.fed)
+    }
+
     test("a command reads what is printed to it, and prints what getline reads") {
       val io = FakeIo("card.rc" to CARD)
       io.shells += listOf("today\n", "")
