@@ -112,7 +112,7 @@ internal val RCPATCH =
         // A stream may start over; that is the newest there is.
         if (message.to == hash) current = true
         else if (applied || current) {
-          held = message.bytes
+          held = checked(message.bytes, message.to)
           hash = message.to
           applied = true
         }
@@ -120,15 +120,15 @@ internal val RCPATCH =
       }
       if (message !is RcStreamMessage.Changeset) continue
       if (message.from == hash) {
-        held =
+        val patched =
           try {
             RcChangeset.apply(held, message.changeset)
           } catch (e: RuntimeException) {
             fail("does not apply to $name: ${e.message}")
           }
+        held = checked(patched, message.to)
         hash = message.to
         applied = true
-        if (RcWireIndex.of(held).contentHash64 != hash) fail("the patch is damaged")
       } else if (applied) fail("the patch has a gap: nothing in it makes ${hex(message.from)}")
       else {
         wanted = wanted ?: message.from
@@ -145,6 +145,18 @@ internal val RCPATCH =
     writeBinary(options, name, held)
     0
   }
+
+/** [document], unless it is damaged or is not the version [hash] that the patch says it is. */
+private fun checked(document: ByteArray, hash: Long): ByteArray {
+  val found =
+    try {
+      RcWireIndex.of(document).also { it.document() }.contentHash64
+    } catch (e: RuntimeException) {
+      fail("the patch is damaged: ${e.message}")
+    }
+  if (found != hash) fail("the patch is damaged: it makes ${hex(found)}, not ${hex(hash)}")
+  return document
+}
 
 /**
  * The messages of a patch: of a recording's bytes, or the one a socket's frame holds. Of several

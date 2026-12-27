@@ -67,7 +67,7 @@ internal fun decode(name: String, bytes: ByteArray): RcDocument {
   val label = if (name == "-") "standard input" else name
   if (bytes.isEmpty()) fail("$label: empty")
   if (isRecording(bytes)) {
-    fail("$label: a stream recording, not a document; take a version from it with rctar -x")
+    fail("$label: a stream recording, not a document: rccat prints one")
   }
   try {
     return RcDocumentCodec.decode(bytes)

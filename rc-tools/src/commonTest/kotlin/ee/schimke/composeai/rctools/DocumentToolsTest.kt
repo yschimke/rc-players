@@ -1,6 +1,8 @@
 package ee.schimke.composeai.rctools
 
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
+import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -47,7 +49,7 @@ val DocumentToolsTest by testSuite {
         """{"op":"ContainerEnd"}""",
       )
     val lines = ok("rcinfo", input = document).lines
-    for (fact in
+    val facts =
       listOf(
         "header version \"1.1.0\" (API level 7)",
         "needs 6",
@@ -56,7 +58,8 @@ val DocumentToolsTest by testSuite {
         "variable USER:title text \"Hello\"",
         "action \"open\" text \"Hello\"",
         "action 7 id",
-      )) assertContains(lines, fact)
+      )
+    assertEquals(facts, facts.filter { it in lines })
     assertContains(lines.first { it.startsWith("player appwidget36") }, "no ")
   }
 
@@ -138,16 +141,29 @@ val DocumentToolsTest by testSuite {
       assertContains(ok("rccat", input = patch.bytes).text, "Changeset")
     }
 
-    test("takes a document through several versions, from any of them") {
-      val patch = tool("rcdiff", "-b", "old.rc", "hi.rc", "bye.rc", files = files).bytes
-      for (old in listOf("old.rc", "hi.rc")) {
+    for (old in listOf("old.rc", "hi.rc")) {
+      test("through several versions starts from $old") {
+        val patch = tool("rcdiff", "-b", "old.rc", "hi.rc", "bye.rc", files = files).bytes
         assertContentEquals(BYE, ok("rcpatch", old, input = patch, files = files).bytes)
+      }
+
+      test("may be a recorded stream, of which it takes what came after $old") {
+        assertContentEquals(BYE, ok("rcpatch", old, "s.rcrec", files = files).bytes)
       }
     }
 
-    test("may be a recorded stream, of which it takes what came after") {
-      for (old in listOf("old.rc", "hi.rc")) {
-        assertContentEquals(BYE, ok("rcpatch", old, "s.rcrec", files = files).bytes)
+    // After the version held, a whole document that is cut short, or is not the one it is said to
+    // be.
+    for ((damage, bytes) in
+      listOf("cut short" to { HI.copyOf(HI.size - 3) }, "another version" to { BYE })) {
+      test("with a whole document that is $damage changes nothing") {
+        val old = RcStreamMessage.Document(1, RcWireIndex.of(CARD).contentHash64, CARD)
+        val new = RcStreamMessage.Document(2, RcWireIndex.of(HI).contentHash64, bytes())
+        val stream = recordingOf(listOf(old.encode(), new.encode()))
+        val io = FakeIo("old.rc" to CARD, "s.rcrec" to stream)
+        assertEquals(2, run("rcpatch", listOf("-i", "old.rc", "s.rcrec"), io))
+        assertContains(io.errors.value, "the patch is damaged")
+        assertContentEquals(CARD, io.files["old.rc"])
       }
     }
 
