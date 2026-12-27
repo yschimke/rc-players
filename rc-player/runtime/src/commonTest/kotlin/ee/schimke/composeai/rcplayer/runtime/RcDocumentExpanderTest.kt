@@ -7,6 +7,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionBody
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
@@ -174,6 +175,16 @@ val RcDocumentExpanderTest by testSuite {
 
   test("a container of an extension with no expansion stays as it is") {
     assertEquals(rows.operations, RcDocumentExpander(rows).expand(emptyMap()).operations)
+  }
+
+  test("a container in a macro's definition stays as it is, and one after it is expanded") {
+    val body =
+      listOf(RcMacroDefine(70, listOf(43), ByteArray(0)), *rows.operations.toTypedArray(), End)
+    val made =
+      RcDocumentExpander(document(*body.toTypedArray(), *rows.operations.toTypedArray())).show("a")
+    assertEquals(body, made.take(body.size))
+    assertEquals(0, made.drop(body.size).count { it is Rows })
+    assertEquals(listOf("- a"), made.drop(body.size).merged())
   }
 
   test("copies past the operation limit are refused, though their bodies are empty") {

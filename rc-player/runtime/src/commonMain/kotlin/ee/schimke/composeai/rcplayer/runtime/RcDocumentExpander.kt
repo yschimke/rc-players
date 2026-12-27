@@ -93,6 +93,14 @@ public class RcDocumentExpander(
           index = if (end < until) end + 1 else end
           continue
         }
+        if (operation is RcMacroDefine && operation.body.isEmpty()) {
+          // Its body follows it, up to a ContainerEnd, and reads arguments only a call gives it.
+          val end = minOf(containerEnd(copy.operations, index, until) + 1, until)
+          output += copy.operations.subList(index, end)
+          spend(output.size)
+          index = end
+          continue
+        }
         if (expansion != null) expansion.visit(operation)
         output += operation
         spend(output.size)
