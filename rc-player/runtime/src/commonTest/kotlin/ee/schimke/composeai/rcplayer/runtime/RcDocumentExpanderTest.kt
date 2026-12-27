@@ -142,6 +142,57 @@ val RcDocumentExpanderTest by testSuite {
     assertEquals(a, expander.show("b", "c").merges().last())
   }
 
+  test("a copy keeps its ids by its key when the document changes as well") {
+    val first = RcDocumentExpander(rows)
+    val before = first.show("a", "b").merges()
+    // A text declared ahead moves every id the document had, and one takes a copy's.
+    val taken = before[1].outId
+    val changed =
+      document(
+        RcTextData(42, "new"),
+        RcTextData(43, "- "),
+        Rows(44),
+        RcTextData(60, "in row"),
+        RcTextMerge(45, 43, 44),
+        End,
+        RcTextData(51, "after"),
+        RcTextData(taken, "taken"),
+      )
+    val second = first.next(changed) { it + 1 }
+    val after = second.show("c", "b", "a")
+    assertEquals(listOf("- c", "- b", "- a"), after.merged())
+    assertEquals(
+      before.map { second.movedIds[it.outId] },
+      listOf(after.merges()[2].outId, after.merges()[1].outId),
+    )
+    assertEquals(before[0].outId, after.merges()[2].outId)
+    val declared = after.mapNotNull { (it as? RcTextData)?.id ?: (it as? RcTextMerge)?.outId }
+    assertEquals(declared.size, declared.toSet().size, "each id is declared once")
+    assertEquals(43, second.movedIds[42])
+  }
+
+  test("copies in copies keep their ids when the document changes as well") {
+    val nested = document(Rows(43), Rows(44), RcTextMerge(45, 43, 44), End, End)
+    val first = RcDocumentExpander(nested)
+    val before = first.show("a", "b")
+    val changed =
+      document(
+        Rows(60),
+        End,
+        Rows(43),
+        RcTextData(70, "x"),
+        Rows(44),
+        RcTextMerge(45, 43, 44),
+        End,
+        End,
+      )
+    val second = first.next(changed) { it }
+    assertEquals(
+      before.merged().zip(before.merges().map { it.outId }).toMap(),
+      second.show("b", "a").let { it.merged().zip(it.merges().map { m -> m.outId }).toMap() },
+    )
+  }
+
   test("a container in a copy is expanded in each, and keeps the copies it made there") {
     val nested =
       document(

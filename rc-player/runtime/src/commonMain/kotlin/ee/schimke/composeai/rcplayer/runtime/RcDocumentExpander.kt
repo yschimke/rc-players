@@ -38,24 +38,69 @@ public interface RcExtensionExpansion {
  *
  * An id keeps its meaning from one [expand] to the next: a copy has the ids it had under the same
  * key, and the ids of a copy that went are given out again only after the document that dropped it.
- * So a player that takes one as the next version of the last keeps what the others hold.
+ * So a player that takes one as the next version of the last keeps what the others hold. When the
+ * document itself changes, [next] carries that on.
  *
  * A container inside a macro's definition is not expanded here. Not thread safe.
  */
-public class RcDocumentExpander(
+public class RcDocumentExpander
+private constructor(
   private val document: RcDocument,
-  private val limits: RcWireLimits = RcWireLimits(),
+  private val limits: RcWireLimits,
+  previous: RcDocumentExpander?,
+  mapId: (Int) -> Int,
 ) {
-  private val ids = IdPool(usedIds(document.operations))
+  public constructor(
+    document: RcDocument,
+    limits: RcWireLimits = RcWireLimits(),
+  ) : this(document, limits, null, { id: Int -> id })
+
+  private val documentIds: Set<Int> = usedIds(document.operations)
+  private val ids: IdPool
+
+  /**
+   * Where each id of what the expander before [next] last made is now: moved as the document moved
+   * it, or a copy's own, which stays unless the document now uses it. Empty without one before.
+   */
+  public val movedIds: Map<Int, Int>
+
+  init {
+    val copied = previous?.root?.allIds().orEmpty()
+    val moved = previous?.documentIds.orEmpty().associateWith(mapId)
+    val taken = documentIds + moved.values
+    // No id that meant something before is given to anything else.
+    ids = IdPool(taken + moved.keys + copied)
+    movedIds = moved + copied.associateWith { if (it in taken) ids.allocate() else it }
+  }
+
   // An end that closes a definition would be taken for that of the container the definition is in.
-  private val root = Copy(RcDocumentLinker.dropMacroBodyTerminators(document.operations))
+  private val root: Copy =
+    Copy(RcDocumentLinker.dropMacroBodyTerminators(document.operations), previous?.root)
 
   /** The operations of a body, or of the document, and the copies its own containers made. */
-  private class Copy(var operations: List<RcOperation>) {
+  private class Copy(
+    var operations: List<RcOperation>,
+    /** The same one in the expander before [next], until this one's first pass is done. */
+    var before: Copy? = null,
+  ) {
     var remapper: RcIdRemapper? = null
     var mappings: Map<Int, Int> = emptyMap()
-    val allocated = ArrayList<Int>()
+
+    /** The copy's id for each one its body and declarations declare. */
+    val allocated = HashMap<Int, Int>()
     val containers = HashMap<Int, Map<Any, Copy>>()
+
+    fun allIds(): Set<Int> = buildSet { addIds(this) }
+
+    private fun addIds(ids: MutableSet<Int>) {
+      ids += allocated.values
+      containers.values.forEach { copies -> copies.values.forEach { it.addIds(ids) } }
+    }
+
+    fun forgetBefore() {
+      before = null
+      containers.values.forEach { copies -> copies.values.forEach { it.forgetBefore() } }
+    }
   }
 
   /** A copy with no key is known by its place among its container's. */
@@ -68,8 +113,34 @@ public class RcDocumentExpander(
   public fun expand(expansions: Map<String, RcExtensionExpansion>): RcDocument {
     val pass = Pass(expansions)
     pass.write(root)
+    root.forgetBefore()
     ids.release()
     return RcDocument(document.header, pass.output)
+  }
+
+  /**
+   * An expander of [document], the next version of this one's, which [mapId] says how it
+   * renumbered. A copy keeps the ids it had here under the same key, in the container that declares
+   * the same ids ([RcExtensionOperation.declaredIds]), or that is in the same place among those
+   * that declare none. This one is then done with.
+   */
+  public fun next(document: RcDocument, mapId: (Int) -> Int): RcDocumentExpander =
+    RcDocumentExpander(document, limits, this, mapId)
+
+  /** The copies made before [next] of the container at [start] in [copy], by key. */
+  private fun copiesBefore(copy: Copy, start: Int): Map<Any, Copy> {
+    val before = copy.before ?: return emptyMap()
+    val operation = copy.operations[start] as RcExtensionOperation
+    fun Copy.alike(declared: Set<Int>, map: (Int) -> Int) =
+      operations.indices.filter { index ->
+        val other = operations[index]
+        other is RcExtensionOperation &&
+          other.opcode == operation.opcode &&
+          other.declaredIds.mapTo(HashSet(), map) == declared
+      }
+    val here = copy.alike(operation.declaredIds) { it }
+    val there = before.alike(operation.declaredIds) { movedIds[it] ?: it }
+    return there.getOrNull(here.indexOf(start))?.let(before.containers::get).orEmpty()
   }
 
   private inner class Pass(private val expansions: Map<String, RcExtensionExpansion>) {
@@ -117,6 +188,7 @@ public class RcDocumentExpander(
       expansion: RcExtensionExpansion,
     ) {
       val held = copy.containers[start].orEmpty()
+      val before = if (held.isEmpty()) copiesBefore(copy, start) else emptyMap()
       val kept = LinkedHashMap<Any, Copy>()
       var played = false
       expansion.expand(
@@ -142,7 +214,7 @@ public class RcDocumentExpander(
             if (name in kept) {
               throw RcLinkException("Extension ${operation.extensionId} repeats the key $name")
             }
-            val next = held[name] ?: Copy(emptyList()).also { it.mapWith(ids) }
+            val next = held[name] ?: Copy(emptyList(), before[name]).also { it.mapWith(ids) }
             kept[name] = next
             if (next.mappings != ids) next.mapWith(ids)
             val body =
@@ -172,8 +244,16 @@ public class RcDocumentExpander(
   private fun Copy.mapWith(ids: Map<Int, Int>) {
     mappings = ids
     val pool = this@RcDocumentExpander.ids
-    val fresh = { pool.allocate().also { allocated += it } }
-    remapper = remapper?.fork(ids) ?: RcIdRemapper.allocating(ids, fresh)
+    remapper =
+      remapper?.fork(ids)
+        ?: run {
+          before?.allocated?.forEach { (declared, id) ->
+            allocated[movedIds[declared] ?: declared] = movedIds.getValue(id)
+          }
+          RcIdRemapper.allocating(allocated + ids) { declared ->
+            pool.allocate().also { allocated[declared] = it }
+          }
+        }
     operations = emptyList()
     containers.values.forEach { copies -> copies.values.forEach(::release) }
     containers.clear()
@@ -193,7 +273,7 @@ public class RcDocumentExpander(
   }
 
   private fun release(copy: Copy) {
-    copy.allocated.forEach(ids::free)
+    copy.allocated.values.forEach(ids::free)
     copy.containers.values.forEach { copies -> copies.values.forEach(::release) }
   }
 }

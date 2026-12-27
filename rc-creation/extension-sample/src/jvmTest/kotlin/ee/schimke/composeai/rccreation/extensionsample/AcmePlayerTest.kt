@@ -46,7 +46,9 @@ import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
+import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
+import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.embedded.RcEmbeddedPlayer
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionBody
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
@@ -182,6 +184,53 @@ val AcmePlayerTest by testSuite {
         waitForIdle()
         assertEquals(emptyList(), texts())
       }
+    }
+  }
+
+  test("each row keeps its state when the host's list and the document change together") {
+    val shown = mutableStateOf(listOf(0, 1, 2))
+    fun card(title: String?) = capture {
+      RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
+        if (title != null) RemoteText(title.rs)
+        EachText((SPEAKERS + "Mary Jackson").map { it.rs }) { speaker ->
+          val taps = rememberRemoteItemState { MutableRemoteFloat(0f) }
+          RemoteText(
+            rememberInitials(speaker) + " " + taps.toRemoteInt().toRemoteString(),
+            RemoteModifier.clickable(cycle(taps, step = 1f, last = 9f)),
+          )
+        }
+      }
+    }
+    val versions = listOf(null, "Speakers", null).map { card(it) }
+    val changesets =
+      versions
+        .map { RcWireIndex.of(it, AcmeExtension.wire) }
+        .zipWithNext { a, b ->
+          RcChangeset.derive(a, b)
+        }
+    val document = RcLiveDocument(versions[0], AcmeExtension.wire)
+    playing({
+      val extensions = remember { RcPlayerExtensions(PickedRows { shown.value }) }
+      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
+        RcComposePlayer(document, Modifier.fillMaxSize())
+      }
+    }) {
+      onNode(hasText("MJ 0")).performTouchInput { click() }
+      waitForIdle()
+      runOnIdle {
+        shown.value = listOf(2, 0, 1)
+        document.applyChangeset(changesets[0])
+      }
+      waitForIdle()
+      assertEquals(listOf("Speakers", "MJ 1", "AL 0", "GH 0"), texts())
+      onNode(hasText("GH 0")).performTouchInput { click() }
+      waitForIdle()
+      runOnIdle {
+        shown.value = listOf(1, 0, 2)
+        document.applyChangeset(changesets[1])
+      }
+      waitForIdle()
+      assertEquals(listOf("GH 1", "AL 0", "MJ 1"), texts())
     }
   }
 }
