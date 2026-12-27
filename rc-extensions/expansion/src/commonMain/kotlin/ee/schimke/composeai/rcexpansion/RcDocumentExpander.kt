@@ -92,13 +92,18 @@ private constructor(
    */
   public val movedIds: Map<Int, Int>
 
+  /** The ids the copies before [next] had, as they are now, until this one's first pass is done. */
+  private var carried: Set<Int>
+
   init {
     val copied = previous?.root?.allIds().orEmpty()
     val moved = previous?.documentIds.orEmpty().associateWith(mapId)
     val taken = documentIds + moved.values
     // No id that meant something before is given to anything else.
     ids = IdPool(taken + moved.keys + copied)
-    movedIds = moved + copied.associateWith { if (it in taken) ids.allocate() else it }
+    val kept = copied.associateWith { if (it in taken) ids.allocate() else it }
+    movedIds = moved + kept
+    carried = kept.values.toSet()
   }
 
   // An end that closes a definition would be taken for that of the container the definition is in.
@@ -120,6 +125,12 @@ private constructor(
 
     /** The copy's id for each one its body and declarations declare, or did. */
     val allocated = HashMap<Int, Int>()
+
+    /**
+     * What [before] had allocated, by the ids of the body now. One that is still declared moves to
+     * [allocated] in the first pass.
+     */
+    var allocatedBefore: Map<Int, Int> = emptyMap()
     val containers = HashMap<Int, Map<Any, Copy>>()
 
     fun allIds(): Set<Int> = buildSet { addIds(this) }
@@ -137,6 +148,7 @@ private constructor(
 
     fun forgetBefore() {
       before = null
+      allocatedBefore = emptyMap()
       containers.values.forEach { copies -> copies.values.forEach { it.forgetBefore() } }
     }
   }
@@ -152,6 +164,11 @@ private constructor(
     val pass = Pass(expansions)
     pass.write(root)
     root.forgetBefore()
+    if (carried.isNotEmpty()) {
+      // Of a copy that went with the last document, or of what its body no longer declares.
+      (carried - root.allIds()).forEach(ids::free)
+      carried = emptySet()
+    }
     ids.release()
     return RcDocument(document.header, pass.output)
   }
@@ -279,6 +296,12 @@ private constructor(
         },
       )
       for ((name, gone) in held) if (kept[name] !== gone) release(gone)
+      if (!played) {
+        // Only a body placed as it is has copies of its own here: those of the containers in it.
+        for (inner in copy.containers.keys.filter { it in start + 1..<end }) {
+          copy.containers.remove(inner)?.values?.forEach(::release)
+        }
+      }
       if (kept.isEmpty()) copy.containers.remove(start) else copy.containers[start] = kept
     }
   }
@@ -290,16 +313,25 @@ private constructor(
    */
   private fun Copy.mapWith(ids: Map<Int, Int>, declared: Set<Int>) {
     if (remapper == null) {
-      before?.allocated?.forEach { (id, copied) ->
-        allocated[movedIds[id] ?: id] = movedIds.getValue(copied)
-      }
+      // An id that is gone moves as the one below it does, so it can end up where a later one that
+      // is still there does: the later one has the place.
+      allocatedBefore =
+        before
+          ?.allocated
+          .orEmpty()
+          .entries
+          .sortedBy { it.key }
+          .associate { (id, copied) -> (movedIds[id] ?: id) to movedIds.getValue(copied) }
     }
     mappings = ids
     this.declared = declared
     val pool = this@RcDocumentExpander.ids
     // Made anew, and with no id until something declares it: one that nothing declares any more is
     // the one outside again.
-    remapper = RcIdRemapper.allocating(ids) { id -> allocated.getOrPut(id) { pool.allocate() } }
+    remapper =
+      RcIdRemapper.allocating(ids) { id ->
+        allocated.getOrPut(id) { allocatedBefore[id] ?: pool.allocate() }
+      }
     forgetOperations()
   }
 

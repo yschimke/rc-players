@@ -26,6 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 private const val EXTENSION = "com.example.rows"
 
@@ -182,6 +183,67 @@ val RcDocumentExpanderTest by testSuite {
     val declared = after.mapNotNull { (it as? RcTextData)?.id ?: (it as? RcTextMerge)?.outId }
     assertEquals(declared.size, declared.toSet().size, "each id is declared once")
     assertEquals(43, second.movedIds[42])
+  }
+
+  test("an operation that goes from a body leaves its id to none of those after it") {
+    fun body(vararg operations: RcOperation) =
+      document(RcTextData(42, "- "), Rows(46), *operations, End)
+    val first = RcDocumentExpander(body(RcTextData(47, "in row"), RcTextMerge(48, 42, 46)))
+    val before = first.show("a", "b").merges()
+    // The merge takes the id of the text that went, which itself moves as the id below it does.
+    val second = first.next(body(RcTextMerge(47, 42, 46))) { if (it >= 48) it - 1 else it }
+    assertEquals(before.map { it.outId }, second.show("a", "b").merges().map { it.outId })
+  }
+
+  test("ids of what a changing document's body no longer declares are given out again") {
+    // Each version has a merge of its own, in a row that stays.
+    fun version(id: Int) =
+      document(RcTextData(42, "- "), Rows(43), RcTextMerge(100 + id, 42, 43), End)
+    var expander = RcDocumentExpander(version(0))
+    val used =
+      List(12) { index ->
+        if (index > 0) expander = expander.next(version(index)) { it }
+        expander.show("a").merges().single().outId
+      }
+    assertTrue(used.toSet().size <= 3, "$used")
+  }
+
+  test("a body that is no longer placed gives up the copies made in it") {
+    val nested =
+      document(
+        RcTextData(42, "- "),
+        Rows(43),
+        Rows(44),
+        RcTextMerge(45, 42, 44),
+        End,
+        End,
+        Rows(46),
+        RcTextMerge(47, 42, 46),
+        End,
+      )
+    val expander = RcDocumentExpander(nested)
+    fun show(placed: Boolean, after: Boolean) =
+      expander
+        .expand(
+          mapOf(
+            EXTENSION to
+              object : RcExtensionExpansion {
+                override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) {
+                  val item = (operation as Rows).itemId
+                  if (item == 43) {
+                    if (placed) body.play()
+                  } else if (item != 46 || after) {
+                    body.repeat(declarations = listOf(RcTextData(item, "a")), key = "a")
+                  }
+                }
+              },
+          ),
+        )
+        .operations
+        .merges()
+    val inner = show(placed = true, after = false).single()
+    assertEquals(emptyList(), show(placed = false, after = false))
+    assertEquals(inner, show(placed = false, after = true).single())
   }
 
   test("copies in copies keep their ids when the document changes as well") {

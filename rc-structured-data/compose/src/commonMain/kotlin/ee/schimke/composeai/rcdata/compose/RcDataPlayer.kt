@@ -43,6 +43,8 @@ import ee.schimke.composeai.rcplayer.runtime.RcDocumentRewriter
 import ee.schimke.composeai.rcplayer.runtime.RcExtensionValues
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * The host's data, by the name documents read it by. A document is not needed: a stream's versions
@@ -50,6 +52,7 @@ import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
  *
  * Compose observes it, so a player over it follows [update].
  */
+@OptIn(ExperimentalAtomicApi::class)
 @Stable
 @ExperimentalRcStructuredData
 public class RcDataSources(
@@ -71,8 +74,8 @@ public class RcDataSources(
   /** Each source as the last document played declares it. */
   private val declared = mutableStateMapOf<String, RcDataSource>()
 
-  /** What the bytes of each source last read as. */
-  private val parsed = HashMap<String, Parsed>()
+  /** What the bytes of each source last read as. The host may update on another thread. */
+  private val parsed = AtomicReference<Map<String, Parsed>>(emptyMap())
 
   init {
     data.forEach { (source, value) -> update(source, value) }
@@ -104,7 +107,7 @@ public class RcDataSources(
    */
   public fun update(source: String, bytes: ByteArray) {
     declared[source]?.let { declaration ->
-      parsed[source] = Parsed(declaration.format, bytes, format(declaration)?.parse(bytes))
+      remember(source, Parsed(declaration.format, bytes, format(declaration)?.parse(bytes)))
     }
     held[source] = Held(null, bytes)
   }
@@ -137,7 +140,7 @@ public class RcDataSources(
   }
 
   private fun parse(source: RcDataSource, bytes: ByteArray): RcDataNode? {
-    val last = parsed[source.name]
+    val last = parsed.load()[source.name]
     if (last != null && last.format == source.format && last.bytes.contentEquals(bytes)) {
       return last.node
     }
@@ -147,8 +150,15 @@ public class RcDataSources(
       } catch (_: RcDataException) {
         null
       }
-    parsed[source.name] = Parsed(source.format, bytes, node)
+    remember(source.name, Parsed(source.format, bytes, node))
     return node
+  }
+
+  private fun remember(source: String, value: Parsed) {
+    while (true) {
+      val last = parsed.load()
+      if (parsed.compareAndSet(last, last + (source to value))) return
+    }
   }
 
   public companion object {
@@ -216,13 +226,15 @@ public class RcDataExtension(
   override val wire: RcWireExtension
     get() = RcStructuredData
 
-  override fun createRewriter(extensions: RcWireExtensions): RcDocumentRewriter =
-    RcExpansionRewriter(wire.id, extensions) { RcDataExpansion(data::data) }
-
-  override fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession {
-    data.declare(document)
-    return RcDataSession(document, data, onEvent)
+  override fun createRewriter(extensions: RcWireExtensions): RcDocumentRewriter {
+    val expanding = RcExpansionRewriter(wire.id, extensions) { RcDataExpansion(data::data) }
+    return object : RcDocumentRewriter by expanding {
+      override fun played(document: RcDocument) = data.declare(document)
+    }
   }
+
+  override fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession =
+    RcDataSession(document, data, onEvent)
 }
 
 private class RcDataSession(
