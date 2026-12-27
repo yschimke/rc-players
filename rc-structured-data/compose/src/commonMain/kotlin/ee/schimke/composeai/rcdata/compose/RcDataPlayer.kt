@@ -31,6 +31,7 @@ import ee.schimke.composeai.rcdata.RcJson
 import ee.schimke.composeai.rcdata.RcProtobuf
 import ee.schimke.composeai.rcdata.RcStructuredData
 import ee.schimke.composeai.rcdata.RcXml
+import ee.schimke.composeai.rcdata.get
 import ee.schimke.composeai.rcdata.readOr
 import ee.schimke.composeai.rcdata.set
 import ee.schimke.composeai.rcdata.toMessage
@@ -179,7 +180,11 @@ public class RcDataSources(
     val last = held[name]
     val replaced = last?.revision?.feed?.takeIf { it != update.to.feed }
     val former = last?.former.orEmpty() + listOfNotNull(replaced) - update.to.feed
-    val all = last?.writes.orEmpty()
+    val all =
+      last?.writes.orEmpty().map { write ->
+        val path = last?.given?.keyed(write.path, update.changes) ?: write.path
+        if (path == write.path) write else LocalWrite(path, write.value, write.hold)
+      }
     val writes = all.without { hold ->
       // One that nothing holds is in the value now, or in none that is left. An answer of another
       // feed's is one that this feed is instead of.
@@ -356,6 +361,30 @@ internal constructor(private val sources: RcDataSources, internal val source: St
     it != null &&
       (it.feed in former || it.feed == revision.feed && it.revision <= revision.revision)
   }
+}
+
+/**
+ * [path] with the elements it has by their places by their keys instead, in the lists that
+ * [changes] know the elements of by key: those may move them.
+ */
+private fun RcDataNode.keyed(
+  path: List<RcDataStep>,
+  changes: List<RcDataChange>,
+): List<RcDataStep> {
+  val keyed = path.toMutableList()
+  for ((at, step) in path.withIndex()) {
+    if (step !is RcDataStep.Index) continue
+    val list = keyed.subList(0, at).toList()
+    val by =
+      changes.firstNotNullOfOrNull { change ->
+        (change.path.getOrNull(at) as? RcDataStep.Key)?.by?.takeIf {
+          change.path.subList(0, at) == list
+        }
+      } ?: continue
+    val key = get(list + step + by)?.scalar(RcDataType.Text) as? RcDataScalar.Text ?: continue
+    keyed[at] = RcDataStep.Key(by, key.value)
+  }
+  return keyed
 }
 
 /**

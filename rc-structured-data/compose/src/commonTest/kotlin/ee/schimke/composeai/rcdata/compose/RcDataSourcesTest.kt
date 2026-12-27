@@ -86,6 +86,22 @@ val RcDataSourcesTest by testSuite {
     assertEquals(rows(row("a", 3), row("b", 2)), sources.shown())
   }
 
+  for ((change, expected) in
+    listOf(
+      RcDataChange.Move(at("a")) to rows(row("b", 2), row("a", 5)),
+      RcDataChange.Remove(at("a")) to rows(row("b", 2)),
+      RcDataChange.Put(at("c"), row("c", 3).encodeToByteArray(), "a") to
+        rows(row("c", 3), row("a", 5), row("b", 2)),
+    )) {
+    test("a held write by place stays with its row after $change") {
+      val sources = RcDataSources()
+      sources.apply(feed.snapshot())
+      sources.hold("rows", rcDataPath(".rows[0].n"), RcDataScalar.Integer(5))
+      sources.apply(feed.changed(change).since(feed.revision)!!)
+      assertEquals(expected, sources.shown())
+    }
+  }
+
   test("a held write stays over updates, and goes back to them") {
     val sources = RcDataSources()
     sources.apply(feed.snapshot())
