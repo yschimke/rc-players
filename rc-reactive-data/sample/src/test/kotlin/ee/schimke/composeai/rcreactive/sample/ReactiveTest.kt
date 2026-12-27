@@ -4,7 +4,9 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rcdata.RcDataChange
 import ee.schimke.composeai.rcdata.RcDataFeed
+import ee.schimke.composeai.rcdata.RcDataMessage
 import ee.schimke.composeai.rcdata.RcDataScalar
 import ee.schimke.composeai.rcdata.RcDataStep
 import ee.schimke.composeai.rcdata.RcDataUpdate
@@ -22,12 +24,15 @@ import java.util.Collections
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -214,6 +219,35 @@ val ReactiveTest by testSuite {
     }
   }
 
+  test("one slow mutation does not keep others from being made") {
+    val scope = CoroutineScope(Dispatchers.Default)
+    try {
+      val slow = CompletableDeferred<Unit>()
+      val feeds =
+        RcReactiveFeeds(listOf(sessionFeed().changed(ONE)), scope) {
+          if (it.number == 1L) slow.await()
+        }
+      val asking = Channel<ByteArray>(Channel.UNLIMITED)
+      val answers = Channel<RcReactiveReply.Answer>(Channel.UNLIMITED)
+      scope.launch {
+        feeds.extensions[1].connect(asking.receiveAsFlow()).collect { payload ->
+          (RcReactiveReply.decode(payload) as? RcReactiveReply.Answer)?.let { answers.send(it) }
+        }
+      }
+      asking.send(RcReactiveRequest.Hello(1).encode())
+      val vote = RcDataMessage.Action(VOTE, SESSIONS, ROWS + RcDataStep.Key(ID, "1"))
+      asking.send(RcReactiveRequest.Mutate(1, 1, vote).encode())
+      for (number in 2L..600L) {
+        asking.send(RcReactiveRequest.Mutate(number, 1, vote).encode())
+        assertEquals(number to null, answers.receive().let { it.number to it.refused })
+      }
+      slow.complete(Unit)
+      assertEquals(1L to null, answers.receive().let { it.number to it.refused })
+    } finally {
+      scope.cancel()
+    }
+  }
+
   test("players hear that the database is away, and that it is back") {
     sessions { db ->
       val player = Player(db.host)
@@ -265,6 +299,8 @@ val ReactiveTest by testSuite {
     }
   }
 }
+
+private val ONE = RcDataChange.Put(ROWS + RcDataStep.Key(ID, "1"), Session(1, "A", 0).row().bytes)
 
 private fun RcDataSources.votes() =
   Regex("\"votes\":(\\d+)").find(data(SESSIONS)!!.encode().decodeToString())?.groupValues?.get(1)

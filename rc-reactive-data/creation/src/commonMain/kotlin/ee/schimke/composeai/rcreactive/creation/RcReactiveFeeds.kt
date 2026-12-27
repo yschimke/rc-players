@@ -168,7 +168,10 @@ public class RcReactiveFeeds(
           when {
             // It was answered, or its place in line was given up.
             number <= client.last -> refuse(number, "")
-            client.answers.size >= RcReactiveData.MAX_PENDING -> refuse(number, "Too many at once")
+            // Answers are kept too, for as long as an earlier one is waited for.
+            client.answers.size >= MAX_ANSWERS ||
+              client.answers.values.count { it.isActive } >= RcReactiveData.MAX_PENDING ->
+              refuse(number, "Too many at once")
             event == null -> refuse(number, "It is not there any more")
             else -> make(event, client.id, number)
           }
@@ -223,5 +226,8 @@ internal constructor(
 
 /** How many clients that are not connected any more are remembered, with those that are. */
 private const val MAX_CLIENTS = 1_024
+
+/** How many mutations a client is told of again, or waits for, at most. */
+private const val MAX_ANSWERS = 4_096
 
 private const val MAX_REASON = 1_000
