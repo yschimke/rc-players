@@ -14,18 +14,18 @@ private class Votes(
   val votes: RcDataStep,
   val row: (id: String, votes: Int) -> ByteArray,
   val whole: (List<ByteArray>) -> ByteArray,
-) {
-  fun at(key: String) = list + RcDataStep.Key(id, key)
+)
 
-  fun value(vararg rows: Pair<String, Int>) =
-    format.parse(whole(rows.map { (id, votes) -> row(id, votes) }))
+private fun Votes.at(key: String) = list + RcDataStep.Key(id, key)
 
-  fun read(node: RcDataNode): List<Pair<String, Int>> =
-    node.get(list)?.elements.orEmpty().map {
-      (it.read(listOf(id), RcDataType.Text) as RcDataScalar.Text).value to
-        (it.read(listOf(votes), RcDataType.Integer) as RcDataScalar.Integer).value
-    }
-}
+private fun Votes.value(vararg rows: Pair<String, Int>) =
+  format.parse(whole(rows.map { (id, votes) -> row(id, votes) }))
+
+private fun Votes.read(node: RcDataNode): List<Pair<String, Int>> =
+  node.get(list)?.elements.orEmpty().map {
+    (it.read(listOf(id), RcDataType.Text) as RcDataScalar.Text).value to
+      (it.read(listOf(votes), RcDataType.Integer) as RcDataScalar.Integer).value
+  }
 
 private val formats =
   listOf(
@@ -242,6 +242,18 @@ val RcDataUpdateTest by testSuite {
     assertEquals(1, feed.since(start.copy(revision = 1))?.from)
     assertNull(feed.since(feed.revision))
     assertNull(feed.since(RcDataRevision(start.feed + 1, 2))?.from)
+  }
+
+  test("a feed sends the whole value in place of more changes than a player reads at once") {
+    val json = formats.first()
+    val change = RcDataChange.Set(json.at("a") + json.votes, RcDataScalar.Integer(5))
+    val start = RcDataFeed("votes", RcJson, json.value("a" to 1))
+    val half = List(50_000) { change }
+    val full = start.changed(half).changed(half)
+    assertEquals(start.revision.revision, full.since(start.revision)?.from)
+    val over = checkNotNull(full.changed(change).since(start.revision))
+    assertNull(over.from)
+    assertEquals(over, RcDataUpdate.decode(over.encode()))
   }
 
   for ((name, message) in

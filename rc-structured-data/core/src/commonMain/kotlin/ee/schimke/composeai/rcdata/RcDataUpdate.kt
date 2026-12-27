@@ -228,14 +228,17 @@ private constructor(
   public fun changed(vararg changes: RcDataChange): RcDataFeed = changed(changes.toList())
 
   /**
-   * What brings a player that holds [held] up to date: the changes since, while they are kept, or
-   * else the whole value. Null when it is up to date.
+   * What brings a player that holds [held] up to date: the changes since, while they are kept and
+   * not more than a player reads in one update, or else the whole value. Null when it is up to
+   * date.
    */
   public fun since(held: RcDataRevision?): RcDataUpdate? {
     if (held == revision) return null
     val from = kept.indexOfFirst { it.from == held?.revision }
     if (held == null || held.feed != revision.feed || from < 0) return snapshot()
-    val changes = kept.drop(from).flatMap { it.changes }
+    val missed = kept.drop(from)
+    if (missed.sumOf { it.changes.size.toLong() } > MaxChanges) return snapshot()
+    val changes = missed.flatMap { it.changes }
     return RcDataUpdate(source, format.id, revision, held.revision, changes)
   }
 
