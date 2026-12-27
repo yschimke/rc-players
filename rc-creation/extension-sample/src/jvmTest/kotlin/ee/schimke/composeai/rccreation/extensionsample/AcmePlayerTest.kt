@@ -295,11 +295,12 @@ val AcmePlayerTest by testSuite {
         RcPlayerExtensions(
           Rewriting { it.picked(shown.value) },
           object : RcPlayerExtension by ShiftExtension {
-            override fun createRewriter() = RcDocumentRewriter { document, _ ->
-              val moved = (42..200).associate { it + last to it + shift.value }
-              last = shift.value
-              RcRewrittenDocument(document.shifted(shift.value, wire), moved)
-            }
+            override fun createRewriter(extensions: RcWireExtensions) =
+              RcDocumentRewriter { document, _ ->
+                val moved = (42..200).associate { it + last to it + shift.value }
+                last = shift.value
+                RcRewrittenDocument(document.shifted(shift.value, extensions), moved)
+              }
           },
         )
       }
@@ -371,9 +372,10 @@ val AcmePlayerTest by testSuite {
                 played += document.header.width
               }
 
-            override fun createRewriter() = RcDocumentRewriter { document, _ ->
-              RcRewrittenDocument(document.wide(width.value), emptyMap())
-            }
+            override fun createRewriter(extensions: RcWireExtensions) =
+              RcDocumentRewriter { document, _ ->
+                RcRewrittenDocument(document.wide(width.value), emptyMap())
+              }
           },
         )
       }
@@ -388,7 +390,10 @@ val AcmePlayerTest by testSuite {
   }
 }
 
-/** An extension whose one operation does nothing but have its rewriter asked. */
+/**
+ * An extension whose one operation does nothing but have its rewriter asked. It leaves its codec to
+ * the extension.
+ */
 private object ShiftExtension : RcPlayerExtension {
   override val wire =
     object : RcWireExtension {
@@ -404,9 +409,6 @@ private data object Shift : RcExtensionOperation {
   override val extensionId = "com.example.shift"
   override val opcode
     get() = ShiftCodec.spec.opcode
-
-  override val codec
-    get() = ShiftCodec
 }
 
 private object ShiftCodec : RcOperationCodec<Shift> {
@@ -422,7 +424,9 @@ private val ACME = RcPlayerExtensions(AcmePlayerExtension)
 /** Rewrites each document it plays with [rewrite]. */
 private class Rewriting(private val rewrite: (RcDocument) -> RcRewrittenDocument?) :
   RcPlayerExtension by AcmePlayerExtension {
-  override fun createRewriter() = RcDocumentRewriter { document, _ -> rewrite(document) }
+  override fun createRewriter(extensions: RcWireExtensions) = RcDocumentRewriter { document, _ ->
+    rewrite(document)
+  }
 }
 
 /** This document with only the [rows] of each list. */

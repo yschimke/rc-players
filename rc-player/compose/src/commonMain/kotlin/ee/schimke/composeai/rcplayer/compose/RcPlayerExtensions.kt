@@ -43,9 +43,11 @@ public interface RcPlayerExtension {
    * is played as the next version of what it returned before, so whatever keeps its ids keeps its
    * state and its place in the composition. The session is then made anew, over the new version.
    *
-   * With several extensions, each rewrites what those installed before it made.
+   * With several extensions, each rewrites what those installed before it made. [extensions] are
+   * the wire halves of them all, for a rewriter that encodes a document's operations: one without a
+   * codec of its own ([RcExtensionOperation.codec]) can only be encoded with its extension's.
    */
-  public fun createRewriter(): RcDocumentRewriter? = null
+  public fun createRewriter(extensions: RcWireExtensions): RcDocumentRewriter? = null
 }
 
 /** The per-document half of an [RcPlayerExtension]. */
