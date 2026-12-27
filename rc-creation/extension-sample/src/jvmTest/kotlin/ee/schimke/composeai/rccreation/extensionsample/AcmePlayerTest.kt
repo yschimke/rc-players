@@ -362,7 +362,7 @@ val AcmePlayerTest by testSuite {
   for ((name, swapped) in listOf("starts it again" to false, "swaps two ids" to true)) {
     test("a rewriter that returns the same document but $name is heard") {
       val changed = mutableStateOf(false)
-      val bytes = capture {
+      val bytes = record {
         RemoteColumn(RemoteModifier.remoteFillMaxSize()) {
           Count("a ".rs, remember { MutableRemoteFloat(0f) })
           Count("b ".rs, remember { MutableRemoteFloat(0f) })
