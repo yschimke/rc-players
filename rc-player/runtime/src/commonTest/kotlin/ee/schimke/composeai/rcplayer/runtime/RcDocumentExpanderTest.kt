@@ -3,6 +3,7 @@ package ee.schimke.composeai.rcplayer.runtime
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionBody
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
@@ -185,6 +186,26 @@ val RcDocumentExpanderTest by testSuite {
     assertEquals(body, made.take(body.size))
     assertEquals(0, made.drop(body.size).count { it is Rows })
     assertEquals(listOf("- a"), made.drop(body.size).merged())
+  }
+
+  for (terminated in listOf(true, false)) {
+    val form = if (terminated) "with an end of its own" else "with no end"
+    test("a definition $form is part of the body it is in, and ends nothing") {
+      val body = RcWireWriter()
+      RcDocumentCodec.encodeOperation(body, RcTextData(80, "macro"))
+      val definition = RcMacroDefine(70, emptyList(), body.toByteArray())
+      val operations = buildList {
+        add(RcTextData(42, "- "))
+        add(Rows(43))
+        add(definition)
+        if (terminated) add(End)
+        add(RcTextMerge(44, 42, 43))
+        add(End)
+      }
+      val made = RcDocumentExpander(document(*operations.toTypedArray())).show("a", "b")
+      assertEquals(listOf("- a", "- b"), made.merged())
+      assertEquals(0, made.count { it == End })
+    }
   }
 
   test("copies past the operation limit are refused, though their bodies are empty") {

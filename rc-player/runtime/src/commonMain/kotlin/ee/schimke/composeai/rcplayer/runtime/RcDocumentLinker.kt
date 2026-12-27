@@ -143,7 +143,7 @@ public object RcDocumentLinker {
    * the document has exactly one end too many for each definition followed by one are they the
    * definitions' own.
    */
-  private fun dropMacroBodyTerminators(operations: List<RcOperation>): List<RcOperation> {
+  internal fun dropMacroBodyTerminators(operations: List<RcOperation>): List<RcOperation> {
     val terminated =
       operations.indices.filter { index ->
         val operation = operations[index]

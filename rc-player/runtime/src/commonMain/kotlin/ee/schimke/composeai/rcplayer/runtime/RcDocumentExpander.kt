@@ -47,7 +47,8 @@ public class RcDocumentExpander(
   private val limits: RcWireLimits = RcWireLimits(),
 ) {
   private val ids = IdPool(usedIds(document.operations))
-  private val root = Copy(document.operations)
+  // An end that closes a definition would be taken for that of the container the definition is in.
+  private val root = Copy(RcDocumentLinker.dropMacroBodyTerminators(document.operations))
 
   /** The operations of a body, or of the document, and the copies its own containers made. */
   private class Copy(var operations: List<RcOperation>) {
