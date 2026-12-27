@@ -33,7 +33,14 @@ internal val RCSED =
     """,
   ) { args ->
     val options = Options.parse("nErtsi?e:f:l:", args)
-    val scripts = options.all('e') + options.all('f').map { input(it).decodeToString() }
+    val scripts =
+      options.given.mapNotNull { (option, value) ->
+        when (option) {
+          'e' -> value
+          'f' -> input(value).decodeToString()
+          else -> null
+        }
+      }
     val script =
       if (scripts.isEmpty()) options.operands.firstOrNull() ?: fail("no script")
       else scripts.joinToString("\n")
@@ -141,7 +148,12 @@ private class Sed(
   fun document(listing: Listing): RcDocument {
     val document = documentIn(out, known)
     val left = balance(document.operations) - balance(listing.document.operations)
-    if (left == 0) return document
+    if (left == 0) {
+      if (isNested(listing.document.operations) && !isNested(document.operations)) {
+        fail("the result has a ContainerEnd before what it ends")
+      }
+      return document
+    }
     // Cut short by q, what is still open ends there.
     if (quit && left > 0) {
       val end = operationOf(fieldsIn("ContainerEnd"))

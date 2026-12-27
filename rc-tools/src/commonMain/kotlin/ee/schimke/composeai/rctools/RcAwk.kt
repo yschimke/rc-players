@@ -162,7 +162,12 @@ private class Reading(private val text: String, val status: Int) {
       when {
         separator.isEmpty() -> Regex("\n{2,}").find(text, at)?.range
         separator.length == 1 -> text.indexOf(separator, at).let { if (it < 0) null else it..it }
-        else -> posixRegex(separator, Syntax.AWK).find(text, at)?.range
+        // One that matches nothing at all separates nothing.
+        else ->
+          posixRegex(separator, Syntax.AWK)
+            .findAll(text, at)
+            .firstOrNull { it.value.isNotEmpty() }
+            ?.range
       }
     val record = text.substring(at, match?.first ?: text.length)
     at = match?.let { it.last + 1 } ?: text.length
@@ -323,10 +328,12 @@ internal class Awk(
     if (!writes) return
     val top = header!!
     val was = from.document.header
-    finished(
-      path,
-      RcDocument(if (top == from.lines[0]) was else readHeader(top), kept.filterNotNull()),
-    )
+    val operations = kept.filterNotNull()
+    // An assignment to $0 can make another operation of what begins or ends a container.
+    if (isNested(from.document.operations) && !isNested(operations)) {
+      fail("$path: the result has a container that nothing ends, or a ContainerEnd too many")
+    }
+    finished(path, RcDocument(if (top == from.lines[0]) was else readHeader(top), operations))
   }
 
   /** Runs the rules for every operation of every document. */

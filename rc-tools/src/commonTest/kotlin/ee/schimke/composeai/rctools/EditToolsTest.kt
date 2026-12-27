@@ -74,6 +74,20 @@ val EditToolsTest by testSuite {
       assertEquals(listOf("eHllo", "World, hello"), texts(io.output))
     }
 
+    test("scripts from -f and -e run in the order they are given") {
+      val io = FakeIo("card.rc" to CARD, "script" to "s/Hello/Hi/".encodeToByteArray())
+      val args = listOf("-f", "script", "-e", "s/Hi/Bye/", "card.rc")
+      assertEquals(0, run("rcsed", args, io), io.errors.value)
+      assertEquals(listOf("Bye", "World, hello"), texts(io.output))
+    }
+
+    test("a container's end before its beginning is a mistake") {
+      // The box's line takes the place of the last end, and the first of them its.
+      val moved = tool("rcsed", "6{s/.*/ContainerEnd/};10s/.*/BoxLayout/", input = CARD)
+      assertEquals(2, moved.status)
+      assertEquals(0, moved.bytes.size)
+    }
+
     test("a line that is no longer an operation is a mistake") {
       val ran = tool("rcsed", "3s/id=/di=/", input = CARD)
       assertEquals(2, ran.status)
@@ -132,6 +146,21 @@ val EditToolsTest by testSuite {
     test("drop deletes a container whole") {
       val rest = ok("rcawk", "-w", "op == \"BoxLayout\" { drop }", input = CARD)
       assertEquals(6, ok("rccat", input = rest.bytes).lines.size)
+    }
+
+    test("a container made into something else is a mistake, and leaves the file alone") {
+      val io = FakeIo("card.rc" to CARD)
+      val program = "op == \"BoxLayout\" { $0 = \"TextData id=99 text=\\\"x\\\"\" }"
+      assertEquals(2, run("rcawk", listOf("-i", program, "card.rc"), io))
+      assertContains(io.errors.value, "ContainerEnd too many")
+      assertContentEquals(CARD, io.files.getValue("card.rc"))
+    }
+
+    test("a separator that matches nothing separates nothing") {
+      val io = FakeIo("in" to "ab\ncxxd\n".encodeToByteArray())
+      val program = "BEGIN { RS = \"x*\"; while ((getline s < \"in\") > 0) print ++n, s }"
+      assertEquals(0, run("rcawk", listOf(program), io), io.errors.value)
+      assertEquals("1 ab\nc\n2 d\n", io.output.decodeToString())
     }
 
     test("a value is found by the name an app binds it by") {
