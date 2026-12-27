@@ -26,6 +26,7 @@ import ee.schimke.composeai.rcplayer.edit.unwrapSingleBranchStateLayouts
 import ee.schimke.composeai.rcplayer.edit.validateFor
 import ee.schimke.composeai.rcplayer.edit.withoutDefaultAnimations
 import ee.schimke.composeai.rcplayer.edit.withoutExpressionAnimations
+import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasContent
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcClickModifier
@@ -237,9 +238,10 @@ private fun Io.edit(options: Options, asked: List<String>, place: EditPlace?, pa
       val file = pair.substringAfterLast('=')
       pair.substringBeforeLast('=', "").ifEmpty { fail("-e takes NAME=FILE") } to input(file)
     }
-  val unused = files.keys - document.bitmapUrls.toSet() - document.fontFamilies.toSet()
+  val images = document.bitmapUrls + document.fileImages
+  val unused = files.keys - images.toSet() - document.fontFamilies.toSet()
   if (unused.isNotEmpty()) fail("the document does not load ${unused.joinToString(" ")}")
-  document = document.embedBitmapUrls(files).embedFonts(files)
+  document = document.imagesByUrl(files.keys).embedBitmapUrls(files).embedFonts(files)
 
   fun step(name: String, edit: (RcDocument) -> RcDocument) {
     val before = document
@@ -294,6 +296,21 @@ private fun Io.edit(options: Options, asked: List<String>, place: EditPlace?, pa
   writeEdited(options, path, document)
   return if (left) 1 else 0
 }
+
+/** This document with the images that are in the files [paths] named as those at a URL are. */
+private fun RcDocument.imagesByUrl(paths: Set<String>): RcDocument =
+  copy(
+    operations =
+      operations.map {
+        if (
+          it is RcBitmapData &&
+            it.encoding == RcBitmapData.ENCODING_FILE &&
+            it.data.decodeToString() in paths
+        ) {
+          it.copy(encoding = RcBitmapData.ENCODING_URL)
+        } else it
+      },
+  )
 
 private fun theme(text: String?): Int =
   when (text) {

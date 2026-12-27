@@ -2,6 +2,7 @@ package ee.schimke.composeai.rctools
 
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBorderModifier
+import ee.schimke.composeai.rcplayer.protocol.RcColorTheme
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
@@ -21,11 +22,12 @@ import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
  */
 internal fun RcDocument.firstColors(theme: Int): RcDocument {
   val state =
-    copy(operations = operations.filter { it.isValue || it is RcTheme }).let { values ->
-      RcPlayerState(values).also {
-        it.applyContentStateOperations(RcDocumentLinker.link(values).operations, theme)
+    copy(operations = operations.filter { it.isValue || it is RcColorTheme || it is RcTheme })
+      .let { values ->
+        RcPlayerState(values).also {
+          it.applyContentStateOperations(RcDocumentLinker.link(values).operations, theme)
+        }
       }
-    }
   return copy(
     operations =
       operations.map { operation ->

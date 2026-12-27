@@ -31,7 +31,8 @@ private class BlockNode(
  *
  * The box takes the component's place: its size where it has one, and otherwise the size of the
  * component in it. The canvases take no room, and draw over the box by its size. A component that
- * draws its content more than once, or only on a condition, is left as it is.
+ * draws its content more than once, or only on a condition, or in a clip or a transform, is left as
+ * it is.
  */
 internal fun RcDocument.drawingInCanvases(): RcDocument {
   if (operations.none { it.opcode == RcOpcodes.CANVAS_OPERATIONS }) return this
@@ -62,7 +63,11 @@ internal fun RcDocument.drawingInCanvases(): RcDocument {
       return BlockNode(node.operation, children, node.opens)
     }
     val behind = block.children.take(at)
-    val inFront = block.children.drop(at + 1)
+    val after = block.children.drop(at + 1)
+    if (!isSplit(behind, after)) return BlockNode(node.operation, children, node.opens)
+    // What is drawn in front has the paint that was set behind.
+    val paint = behind.filter { it.operation.opcode == RcOpcodes.PAINT_VALUES }
+    val inFront = if (after.isEmpty()) after else paint + after
     val modifiers = children.filter {
       it !== content && it.operation.opcode != RcOpcodes.MODIFIER_DRAW_CONTENT
     }
@@ -125,6 +130,31 @@ private fun leaf(operation: RcOperation) = BlockNode(operation, emptyList(), ope
 
 private fun container(operation: RcOperation, children: List<BlockNode>) =
   BlockNode(operation, children, opens = true)
+
+/**
+ * Whether what is drawn [before] a component's content and what is drawn [after] it can each have a
+ * canvas: no clip or transform reaches from the one to the content or the other.
+ */
+private fun isSplit(before: List<BlockNode>, after: List<BlockNode>): Boolean {
+  var saves = 0
+  for (opcode in before.flatMap { it.opcodes() }) {
+    when (opcode) {
+      RcOpcodes.MATRIX_SAVE -> saves++
+      RcOpcodes.MATRIX_RESTORE -> if (--saves < 0) return false
+      in PLACING_DRAWING -> if (saves == 0) return false
+    }
+  }
+  if (saves != 0) return false
+  for (opcode in after.flatMap { it.opcodes() }) {
+    if (opcode == RcOpcodes.MATRIX_SAVE) saves++
+    if (opcode == RcOpcodes.MATRIX_RESTORE && --saves < 0) return false
+  }
+  // Paint set in a loop or on a condition would have to be set again in front.
+  return after.isEmpty() || before.none { it.opens && RcOpcodes.PAINT_VALUES in it.opcodes() }
+}
+
+private fun BlockNode.opcodes(): List<Int> =
+  listOf(operation.opcode) + children.flatMap { it.opcodes() }
 
 private fun BlockNode.countDrawContent(): Int = children.sumOf {
   (if (it.operation.opcode == RcOpcodes.DRAW_CONTENT) 1 else 0) + it.countDrawContent()
@@ -190,6 +220,18 @@ private val ONE = RcFloatWord.literal(1f)
 private val WIDTHS = setOf(RcOpcodes.MODIFIER_WIDTH, RcOpcodes.MODIFIER_WIDTH_IN)
 
 private val HEIGHTS = setOf(RcOpcodes.MODIFIER_HEIGHT, RcOpcodes.MODIFIER_HEIGHT_IN)
+
+/** What changes where all that is drawn after it lands, until a restore. */
+private val PLACING_DRAWING =
+  setOf(
+    RcOpcodes.CLIP_RECT,
+    RcOpcodes.CLIP_PATH,
+    RcOpcodes.MATRIX_SCALE,
+    RcOpcodes.MATRIX_TRANSLATE,
+    RcOpcodes.MATRIX_SKEW,
+    RcOpcodes.MATRIX_ROTATE,
+    RcOpcodes.MATRIX_FROM_PATH,
+  )
 
 /** What places or shows a component as a whole, its drawing included. */
 private val PLACING =

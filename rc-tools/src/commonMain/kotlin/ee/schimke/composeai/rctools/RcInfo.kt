@@ -77,14 +77,18 @@ private fun facts(listing: Listing): List<String> = buildList {
   }
   document.operations.mapNotNull { listing.action(it) }.distinct().forEach { add("action $it") }
   document.bitmapUrls.forEach { add("image $it") }
-  document.operations
-    .filterIsInstance<RcBitmapData>()
-    .filter { it.encoding == RcBitmapData.ENCODING_FILE }
-    .map { it.data.decodeToString() }
-    .distinct()
-    .forEach { add("image $it") }
+  document.fileImages.forEach { add("image $it") }
   document.fontFamilies.forEach { add("font $it") }
 }
+
+/** The paths of the files that the document's images are in. */
+internal val RcDocument.fileImages: List<String>
+  get() =
+    operations
+      .filterIsInstance<RcBitmapData>()
+      .filter { it.encoding == RcBitmapData.ENCODING_FILE }
+      .map { it.data.decodeToString() }
+      .distinct()
 
 private fun Listing.name(operation: RcOperation): String = operation.json.op
 

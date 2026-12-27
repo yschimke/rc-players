@@ -60,8 +60,8 @@ rcawk -w 'op == "TextData" && name(id) == "USER:title" { text = "Hi" }' card.rc 
 
 **Edits that need more than a line have names.** `rcedit -l` lists them, and the places that name a
 set of them: `rcedit appwidget36 card.rc > widget.rc` makes what an Android 16 widget can play, says
-what will look different, and checks the result as `rclint -p appwidget36` does. Of the 838
-documents in this repository it makes 719 pass, where none did, and says of the rest what is left.
+what will look different, and checks the result as `rclint -p appwidget36` does. Of the 826
+documents in this repository it makes 706 pass, where none did, and says of the rest what is left.
 
 **One way to show a value.** A field that names another value is `@42`, an operator in an
 expression is `:mul`, and a color is `#ff4fc3f7`.

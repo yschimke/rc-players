@@ -9,6 +9,36 @@ import kotlin.test.assertTrue
 private fun texts(document: ByteArray): List<String> =
   ok("rcawk", "text { print text }", input = document).lines
 
+/** The lines `rccat -q` prints of it, without their indents. */
+private fun shown(document: ByteArray): List<String> =
+  ok("rccat", "-q", input = document).lines.map { it.trim() }
+
+/** What `rcinfo` says it takes from elsewhere. */
+private fun elsewhere(document: ByteArray): List<String> =
+  ok("rcinfo", input = document).lines.filter { it.matches(Regex("(image|font) .*")) }
+
+private const val DRAW_RECT = """{"op":"DrawRect","first":0,"second":0,"third":"@42","fourth":10}"""
+
+private const val DRAW_CONTENT = """{"op":"DrawContent"}"""
+
+/** A box, 40 wide, with [drawing] around its content, by the width of the box. */
+private fun painted(vararg drawing: String = arrayOf(DRAW_RECT, DRAW_CONTENT)): ByteArray =
+  document(
+    """{"op":"RootLayout","componentId":-2}""",
+    """{"op":"BoxLayout","componentId":-3,"animationId":-1,"horizontalPositioning":2,"verticalPositioning":2}""",
+    """{"op":"WidthModifier","type":0,"value":40}""",
+    """{"op":"PaddingModifier","left":1,"top":2,"right":3,"bottom":4}""",
+    """{"op":"ModifierDrawContent"}""",
+    """{"op":"LayoutContent","componentId":-4}""",
+    """{"op":"ComponentValue","type":0,"componentId":-4,"valueId":42}""",
+    """{"op":"CanvasOperations"}""",
+    *drawing,
+    """{"op":"ContainerEnd"}""",
+    """{"op":"ContainerEnd"}""",
+    """{"op":"ContainerEnd"}""",
+    """{"op":"ContainerEnd"}""",
+  )
+
 val EditToolsTest by testSuite {
   testSuite("rcsed") {
     // The script, and the texts it leaves.
@@ -317,8 +347,6 @@ val EditToolsTest by testSuite {
           """{"op":"TextData","id":44,"text":"Hello"}""",
           """{"op":"CoreText","textId":44,"properties":[{"kind":"IntValue","id":8,"value":43}]}""",
         )
-      fun elsewhere(document: ByteArray) =
-        ok("rcinfo", input = document).lines.filter { it.matches(Regex("(image|font) .*")) }
       assertEquals(listOf("image http://a/b.png", "font google:Lobster"), elsewhere(outside))
 
       val program = """data == "http://a/b.png" { encoding = 2; data = "file:///b.png" }"""
@@ -330,32 +358,15 @@ val EditToolsTest by testSuite {
       assertEquals(0, run("rcedit", names + listOf("-i", "embed", "a.rc"), io), io.errors.value)
       assertEquals(emptyList(), elsewhere(io.files.getValue("a.rc")))
       assertEquals(2, run("rcedit", listOf("-e", "Inter=l.ttf", "embed", "a.rc"), io))
-    }
 
-    /** A box with a background drawn around its content by the size of the box. */
-    val painted by lazy {
-      document(
-        """{"op":"RootLayout","componentId":-2}""",
-        """{"op":"BoxLayout","componentId":-3,"animationId":-1,"horizontalPositioning":2,"verticalPositioning":2}""",
-        """{"op":"WidthModifier","type":0,"value":40}""",
-        """{"op":"PaddingModifier","left":1,"top":2,"right":3,"bottom":4}""",
-        """{"op":"ModifierDrawContent"}""",
-        """{"op":"LayoutContent","componentId":-4}""",
-        """{"op":"ComponentValue","type":0,"componentId":-4,"valueId":42}""",
-        """{"op":"CanvasOperations"}""",
-        """{"op":"DrawRect","first":0,"second":0,"third":"@42","fourth":10}""",
-        """{"op":"DrawContent"}""",
-        """{"op":"ContainerEnd"}""",
-        """{"op":"ContainerEnd"}""",
-        """{"op":"ContainerEnd"}""",
-        """{"op":"ContainerEnd"}""",
-      )
+      val local = FakeIo("a.rc" to moved, "b.png" to byteArrayOf(1))
+      val file = listOf("-e", "file:///b.png=b.png", "-i", "embed", "a.rc")
+      assertEquals(0, run("rcedit", file, local), local.errors.value)
+      assertEquals(listOf("font google:Lobster"), elsewhere(local.files.getValue("a.rc")))
     }
-
-    fun shown(document: ByteArray) = ok("rccat", "-q", input = document).lines.map { it.trim() }
 
     test("a background is drawn by a canvas behind its component, in a box of its size") {
-      val lines = shown(ok("rcedit", "backgrounds", input = painted).bytes)
+      val lines = shown(ok("rcedit", "backgrounds", input = painted()).bytes)
       val canvas = lines.indexOfFirst { it.startsWith("CanvasLayout") }
       val component = lines.indexOfFirst { it.startsWith("BoxLayout componentId=-3") }
       val box = lines.indexOfFirst { it.startsWith("BoxLayout") }
@@ -367,8 +378,50 @@ val EditToolsTest by testSuite {
       assertEquals(false, lines.any { "DrawContent" in it })
     }
 
+    val save = """{"op":"MatrixSave"}"""
+    val clip = """{"op":"ClipRect","first":0,"second":0,"third":9,"fourth":9}"""
+    val restore = """{"op":"MatrixRestore"}"""
+    for ((how, drawing) in
+      listOf(
+        "a clip" to arrayOf(save, clip, DRAW_CONTENT, restore),
+        "a clip that nothing ends" to arrayOf(clip, DRAW_CONTENT),
+      )) {
+      test("content that is drawn in $how stays there, and is no widget's") {
+        val around = painted(*drawing)
+        assertContentEquals(around, ok("rcedit", "backgrounds", input = around).bytes)
+        val ran = tool("rcedit", "appwidget36", input = around)
+        assertEquals(1, ran.status)
+        assertContains(ran.error, "recursive-draw-content")
+      }
+    }
+
+    test("a clip that ends before the content is no matter") {
+      val around = painted(save, clip, DRAW_RECT, restore, DRAW_CONTENT, DRAW_RECT)
+      val lines = shown(ok("rcedit", "backgrounds", input = around).bytes)
+      assertEquals(false, "DrawContent" in lines)
+      assertEquals(2, lines.count { it.startsWith("CanvasLayout") })
+    }
+
+    test("a color of the theme is the fallback that -t asks for") {
+      val themed =
+        document(
+          """{"op":"ColorTheme","outId":43,"colorGroupId":0,"lightModeIndex":0,"darkModeIndex":0,"lightModeFallback":-65536,"darkModeFallback":-16711936}""",
+          """{"op":"TextData","id":44,"text":"Hello"}""",
+          """{"op":"RootLayout","componentId":-2}""",
+          """{"op":"BoxLayout","componentId":-3,"animationId":-1,"horizontalPositioning":2,"verticalPositioning":2}""",
+          """{"op":"BackgroundModifier","flags":2,"colorId":43,"reserved1":0,"reserved2":0,"red":0,"green":0,"blue":0,"alpha":0,"shapeType":0}""",
+          """{"op":"ContainerEnd"}""",
+          """{"op":"ContainerEnd"}""",
+        )
+      for ((theme, color) in listOf("light" to "red=1 green=0", "dark" to "red=0 green=1")) {
+        val lines = shown(tool("rcedit", "-t", theme, "colors", input = themed).bytes)
+        val background = lines.single { it.startsWith("BackgroundModifier") }
+        assertContains(background, "$color blue=0 alpha=1")
+      }
+    }
+
     test("a widget's sizes come after the layout, and its values before it") {
-      val ran = tool("rcedit", "appwidget36", input = painted)
+      val ran = tool("rcedit", "appwidget36", input = painted())
       assertEquals(0, ran.status, ran.error)
       assertEquals("ComponentValue", shown(ran.bytes).last().substringBefore(' '))
       val card = shown(tool("rcedit", "appwidget36", input = CARD).bytes)
