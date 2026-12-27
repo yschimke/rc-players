@@ -78,7 +78,7 @@ override fun createExpansion() = object : RcExtensionExpansion {
 It runs in composition, so when Compose state it read changes, the player expands the document again
 (`RcDocumentExpander`, in `rc-player-runtime`) and plays the result as its next version. A copy with
 the same `key` keeps its ids, and so its state and its place in the composition, wherever it moves
-to. One that goes and comes back starts again. `RcComposePlayer`, `RcStreamPlayer` and
+to, also when a streamed document changes in the same frame. One that goes and comes back starts again. `RcComposePlayer`, `RcStreamPlayer` and
 `RcEmbeddedPlayer` all do this.
 
 ## Players without the extension
@@ -109,6 +109,8 @@ A changeset treats the operations as any others: a value keeps its state while i
   operations; they pass over the ones a `Skip` guards.
 - **Expansion inside a macro.** A container in a macro's definition is expanded by its own `expand`
   only, not by the host's.
+- **A first container in a stream.** A streamed document that gains its first such container, or
+  loses its last, starts its state afresh.
 - **Part of a document.** A host's change that alters the copies expands the whole document again.
 - **AndroidX's writer and player** have the format (`remote-generator`) and nothing on top of it yet
   (December 2026). The names here are ours and may move to theirs.

@@ -2077,8 +2077,8 @@ public final class ee/schimke/composeai/rcplayer/protocol/RcIdRemapper {
 }
 
 public final class ee/schimke/composeai/rcplayer/protocol/RcIdRemapper$Companion {
-	public final fun allocating (Ljava/util/Map;Lkotlin/jvm/functions/Function0;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
-	public static synthetic fun allocating$default (Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper$Companion;Ljava/util/Map;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
+	public final fun allocating (Ljava/util/Map;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
+	public static synthetic fun allocating$default (Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper$Companion;Ljava/util/Map;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
 	public final fun expanding (Ljava/util/Map;Ljava/util/Set;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
 	public static synthetic fun expanding$default (Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper$Companion;Ljava/util/Map;Ljava/util/Set;ILjava/lang/Object;)Lee/schimke/composeai/rcplayer/protocol/RcIdRemapper;
 }

@@ -987,7 +987,11 @@ final class ee.schimke.composeai.rcplayer.runtime/RcDocumentCapabilities { // ee
 final class ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander { // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander|null[0]
     constructor <init>(ee.schimke.composeai.rcplayer.protocol/RcDocument, ee.schimke.composeai.rcplayer.protocol/RcWireLimits = ...) // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.<init>|<init>(ee.schimke.composeai.rcplayer.protocol.RcDocument;ee.schimke.composeai.rcplayer.protocol.RcWireLimits){}[0]
 
+    final val movedIds // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.movedIds|{}movedIds[0]
+        final fun <get-movedIds>(): kotlin.collections/Map<kotlin/Int, kotlin/Int> // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.movedIds.<get-movedIds>|<get-movedIds>(){}[0]
+
     final fun expand(kotlin.collections/Map<kotlin/String, ee.schimke.composeai.rcplayer.runtime/RcExtensionExpansion>): ee.schimke.composeai.rcplayer.protocol/RcDocument // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.expand|expand(kotlin.collections.Map<kotlin.String,ee.schimke.composeai.rcplayer.runtime.RcExtensionExpansion>){}[0]
+    final fun next(ee.schimke.composeai.rcplayer.protocol/RcDocument, kotlin/Function1<kotlin/Int, kotlin/Int>): ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander // ee.schimke.composeai.rcplayer.runtime/RcDocumentExpander.next|next(ee.schimke.composeai.rcplayer.protocol.RcDocument;kotlin.Function1<kotlin.Int,kotlin.Int>){}[0]
 }
 
 final class ee.schimke.composeai.rcplayer.runtime/RcFloatExpressionEvaluator { // ee.schimke.composeai.rcplayer.runtime/RcFloatExpressionEvaluator|null[0]
