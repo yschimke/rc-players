@@ -303,6 +303,38 @@ val RcDocumentExpanderTest by testSuite {
     assertEquals(before, show(shared = true))
   }
 
+  test("a copy's body follows what is declared ahead of it, and only while it is") {
+    val expander =
+      RcDocumentExpander(
+        document(RcTextData(45, "shared"), Rows(43), Rows(44), RcTextMerge(46, 44, 45), End, End),
+      )
+    fun show(local: Boolean): List<RcOperation> =
+      expander
+        .expand(
+          mapOf(
+            EXTENSION to
+              object : RcExtensionExpansion {
+                private var outer = true
+
+                override fun expand(operation: RcExtensionOperation, body: RcExtensionBody) {
+                  val declared = RcTextData((operation as Rows).itemId, "a ")
+                  val own = if (outer && local) listOf(RcTextData(45, "local")) else emptyList()
+                  outer = false
+                  body.repeat(declarations = listOf(declared) + own, key = "row")
+                }
+              },
+          ),
+        )
+        .operations
+    val before = show(local = false)
+    assertEquals(listOf("a shared"), before.merged())
+    val after = show(local = true)
+    assertEquals(listOf("a local"), after.merged())
+    assertEquals(before.merges().single().outId, after.merges().single().outId)
+    assertEquals(before, show(local = false))
+    assertEquals(after, show(local = true))
+  }
+
   test("a body can be placed once, with the ids it has") {
     assertEquals(rows.operations.filterNot { it is Rows || it == End }, expanding { it.play() })
     assertFailsWith<RcLinkException> {
