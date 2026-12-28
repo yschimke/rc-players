@@ -58,6 +58,10 @@ val RcPatternsTest by testSuite {
       Written("en-u-ca-chinese", "M MM", "6bis 06bis", 1_754_006_400_000L),
       // The first day of an era, 1 May 2019, which isn't the first of a year.
       Written("en-u-ca-japanese", "y D", "1 121", 1_556_668_800_000L),
+      Written("ja-u-ca-japanese", "y yy", "1 01", 1_556_668_800_000L),
+      Written("ja-u-ca-chinese", "M/d", "3/4"),
+      // Where a browser has a name for the month and no number.
+      Written("he-u-ca-hebrew", "MM", "08"),
       Written("en-u-nu-deva", "HH:mm", "१४:०५"),
     )
   for (case in patterns) {

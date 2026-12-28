@@ -211,9 +211,12 @@ private fun intlField(
           parts.find((it) => type === 'year' && it.type === 'relatedYear');
         return found ? found.value : '';
       };
-      const number = (type, options) => {
-        options.numberingSystem = 'latn';
-        return parseInt(part(type, options), 10);
+      const calendar = new Intl.DateTimeFormat(language).resolvedOptions().calendar;
+      // In English, as some languages have a word for a number: in Japanese, for an era's first year.
+      const number = (type) => {
+        const options = { calendar: calendar, numberingSystem: 'latn' };
+        options[type] = 'numeric';
+        return Number(part(type, options, 'en'));
       };
       const clock = (type) => {
         const options = { hourCycle: 'h23', numberingSystem: 'latn' };
@@ -237,16 +240,17 @@ private fun intlField(
       switch (symbol) {
         case 'G': return part('era', { era: width });
         case 'y': {
-          let year = number('year', { year: 'numeric' });
+          let year = number('year');
           // China's and Korea's calendars count years in cycles of 60, and Intl tells the Gregorian.
-          const calendar = new Intl.DateTimeFormat(language).resolvedOptions().calendar;
           if (calendar === 'chinese' || calendar === 'dangi') year = (year + 56) % 60 + 1;
           return length === 2 ? digits(year % 100, 2) : digits(year, length);
         }
         case 'M':
         case 'L': {
           if (length < 3) {
-            // Not always a number: the Hebrew calendar's have names, and China's leap months a mark.
+            const month = number('month');
+            if (!isNaN(month)) return digits(month, length);
+            // China's leap months have a mark beside their number.
             return part('month', { month: 'numeric', numberingSystem: 'latn' })
               .replace(/[0-9]+/, (month) => digits(Number(month), length));
           }
@@ -259,15 +263,13 @@ private fun intlField(
           const dated = part('month', { month: width, day: 'numeric' });
           return /^\p{N}+$/u.test(dated) ? alone : dated;
         }
-        case 'd': return digits(number('day', { day: 'numeric' }), length);
+        case 'd': return digits(number('day'), length);
         case 'D': {
           // Counted back to the year before, since the year is that of the language's calendar. In
           // UTC, where every day has 24 hours.
           const options = { year: 'numeric', numberingSystem: 'latn', timeZone: 'UTC' };
           // Japan's years are the Gregorian ones, but are numbered again as an era begins.
-          if (new Intl.DateTimeFormat(language).resolvedOptions().calendar === 'japanese') {
-            options.calendar = 'gregory';
-          }
+          if (calendar === 'japanese') options.calendar = 'gregory';
           const year = new Intl.DateTimeFormat(language, options);
           const local = millis + offset() * 1000;
           const shown = year.format(local);
