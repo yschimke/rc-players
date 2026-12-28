@@ -158,35 +158,32 @@ val RcMediaPlayerTest by testSuite {
     }
   }
 
-  test("a document's buttons know what the player takes, and give it no more") {
-    val performed = mutableListOf<Pair<RcMediaCommand, Float>>()
-    lateinit var output: RcMediaOutput
-    val playback =
-      RcMediaPlayback(
-        RcMediaPlaybackState.Ready,
-        playWhenReady = true,
-        setOf(RcMediaCommand.PlayPause, RcMediaCommand.SeekInCurrentMediaItem),
-        duration = 60.seconds,
-        title = "A talk",
-      )
-    fun update(playback: RcMediaPlayback) =
-      output.update(playback) { command, value -> performed += command to value }
-    val players = RcMediaProvider { _, to ->
-      output = to
-      update(playback)
-      awaitCancellation()
+  for ((button, performed) in
+    mapOf(
+      "pause on" to listOf(RcMediaCommand.PlayPause to 0f),
+      "next off" to emptyList(),
+      "half on" to listOf(RcMediaCommand.SeekInCurrentMediaItem to 30f),
+    )) {
+    test("a tap on '$button' gives the player $performed") {
+      val talk = TestTalk()
+      controls(talk) {
+        tap(button)
+        assertEquals(performed, talk.performed)
+      }
     }
-    controls(players) {
-      onNodeWithText("A talk of 60").assertExists()
-      for (button in listOf("pause on", "next off", "half on")) tap(button)
-      assertEquals(
-        listOf(RcMediaCommand.PlayPause to 0f, RcMediaCommand.SeekInCurrentMediaItem to 30f),
-        performed,
-      )
-      update(playback.copy(playWhenReady = false, availableCommands = emptySet()))
+  }
+
+  test("a document shows what its player says of itself") {
+    controls(TestTalk()) { onNodeWithText("A talk of 60").assertExists() }
+  }
+
+  test("a button is off once the player stops taking its command") {
+    val talk = TestTalk()
+    controls(talk) {
+      talk.update(talk.first.copy(playWhenReady = false, availableCommands = emptySet()))
       waitForIdle()
       tap("play off")
-      assertEquals(2, performed.size)
+      assertEquals(emptyList(), talk.performed)
     }
   }
 
@@ -301,6 +298,29 @@ private fun played(
     waitForIdle()
     check(camera)
   }
+
+/** A player with nothing to go on to next, that notes what it is asked for. */
+private class TestTalk : RcMediaProvider {
+  val performed = mutableListOf<Pair<RcMediaCommand, Float>>()
+  val first =
+    RcMediaPlayback(
+      RcMediaPlaybackState.Ready,
+      playWhenReady = true,
+      setOf(RcMediaCommand.PlayPause, RcMediaCommand.SeekInCurrentMediaItem),
+      duration = 60.seconds,
+      title = "A talk",
+    )
+  private lateinit var output: RcMediaOutput
+
+  fun update(playback: RcMediaPlayback) =
+    output.update(playback) { command, value -> performed += command to value }
+
+  override suspend fun play(source: String, output: RcMediaOutput) {
+    this.output = output
+    update(first)
+    awaitCancellation()
+  }
+}
 
 /** Plays a document that draws its own controls, with [provider]'s player if there is one. */
 private fun controls(provider: RcMediaProvider?, check: SkikoComposeUiTest.() -> Unit) =
