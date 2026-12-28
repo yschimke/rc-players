@@ -113,6 +113,13 @@ val RcTimeGraphTest by testSuite {
     }
   }
 
+  for ((time, expected) in listOf(4L to 0, 9L to 0, 10L to -1, 11L to -1, 19L to -1, 20L to 2)) {
+    test("the reading nearest to $time, with none from 10 to 20, is number $expected") {
+      val readings = readings(0L to 1f, 10L to Float.NaN, 20L to 2f)
+      assertEquals(expected, readings.nearest(time, 0, 20))
+    }
+  }
+
   test("a reading outside the graph is not the nearest") {
     val readings = readings(0L to 1f, 10L to 2f, 20L to 3f)
     assertEquals(1, readings.nearest(6, 6, 14))
@@ -125,6 +132,13 @@ val RcTimeGraphTest by testSuite {
     val (a, b) = bandRuns(low, high, RcTimeFrame(0, 20, 0f, 10f), 100).single()
     assertEquals(listOf(0.25f, 0.5f, 0.75f), List(a.size, a::x))
     assertEquals(listOf(2f, 4f), b.values())
+  }
+
+  test("a band that starts at a step has the value after it") {
+    val low = readings(0L to 0f, 10L to 10f, holds = true)
+    val high = readings(10L to 20f, 20L to 20f)
+    val (a, _) = bandRuns(low, high, RcTimeFrame(0, 20, 0f, 20f), 100).single()
+    assertEquals(listOf(10f, 10f), a.values())
   }
 }
 

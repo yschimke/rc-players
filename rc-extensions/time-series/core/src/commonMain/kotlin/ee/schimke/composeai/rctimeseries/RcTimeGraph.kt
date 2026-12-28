@@ -60,12 +60,15 @@ public class RcTimeReadings(
       // The end of the graph is still the last bucket's.
       return if (time < until || time == until && time == to) before else -1
     }
+    // There is no value from a NaN until the next reading, however near that one is.
+    if (before >= 0 && points.value(before).isNaN()) return -1
     val near =
       listOf(before, before + 1)
         .filter { it in 0..<points.size && points.time(it) in from..to }
+        .filterNot { points.value(it).isNaN() }
         .minByOrNull { abs(points.time(it) - time) } ?: return -1
     val far = gapMillis > 0 && abs(points.time(near) - time) > gapMillis / 2
-    return if (far || points.value(near).isNaN()) -1 else near
+    return if (far) -1 else near
   }
 }
 
@@ -304,7 +307,9 @@ public fun bandRuns(
 /** The part of this from [from] to [to], which starts and ends there. */
 private fun RcTimeRun.between(from: Float, to: Float): RcTimeRun {
   val part = RcTimeRun()
-  part.add(from, valueAt(from))
+  // Of a step at the start, what is after it.
+  val start = (0..<size).lastOrNull { x(it) == from }
+  part.add(from, if (start != null) value(start) else valueAt(from))
   for (i in 0..<size) if (x(i) > from && x(i) < to) part.add(x(i), value(i))
   part.add(to, valueAt(to))
   return part
