@@ -51,8 +51,13 @@ A part can have a name of its own, so that content reads as it would over the cl
 val RemoteData<Item>.title by Item::title
 val RemoteData<Item>.quantity by Item::quantity
 
-RemoteText(item.title.value) // item[Item::title].value
+RemoteText(item.title) // item[Item::title].value
 ```
+
+A string, a number or a boolean is then its value, and an object or a list is still a part, whose own
+fields can be named too: `order.customer.name`. Two classes that have a property of one name need
+their names in two files, or a `@get:JvmName`, as both are `getName(RemoteData)` on the JVM. A `var`
+can be assigned in an action that makes changes ([optimistic updates](RC_REACTIVE_DATA.md)).
 
 A state the loop's content makes, `remember { MutableRemoteBoolean(false) }`, is one for each row,
 such as whether it is open. One made outside the loop is shared by all of them, such as which is

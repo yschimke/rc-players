@@ -139,6 +139,8 @@ internal constructor(internal val part: RemotePart, internal val names: RcDataNa
  */
 internal class RemotePart(
   val id: RemoteInt,
+  /** Shared by all the parts of a source, those of its loops' items too. */
+  val changes: PendingChanges,
   base: RemotePart? = null,
   private val steps: List<RcDataStep> = emptyList(),
 ) {
@@ -151,7 +153,7 @@ internal class RemotePart(
     val from = base
     val path = steps + more
     return from.parts.getOrPut(path) {
-      RemotePart(remoteExtensionInt { RcDataRef(it, id(from.id), path) }, from, path)
+      RemotePart(remoteExtensionInt { RcDataRef(it, id(from.id), path) }, changes, from, path)
     }
   }
 
@@ -161,7 +163,9 @@ internal class RemotePart(
     fallback: String,
     create: (RemoteExtensionScope.(id: Int) -> RcExtensionOperation) -> V,
   ): V =
-    values.getOrPut(type to fallback) { create { RcDataValue(it, id(id), type, fallback) } } as V
+    changes.of(this, type) as V?
+      ?: values.getOrPut(type to fallback) { create { RcDataValue(it, id(id), type, fallback) } }
+        as V
 }
 
 private val NoData = byteArrayOf()
@@ -186,7 +190,7 @@ public fun <T : Any> rememberDataSource(
   // A source as a key compares the bytes it starts with.
   remember(format, names, RcDataSource(0, name, format.id, initial)) {
     val source = remoteExtensionInt { RcDataSource(it, name, format.id, initial) }
-    RemoteData(RemotePart(source), names)
+    RemoteData(RemotePart(source, PendingChanges()), names)
   }
 
 /** The part [property] is. */
@@ -196,14 +200,203 @@ public operator fun <T : Any, R : Any> RemoteData<T>.get(
 ): RemoteData<R> = part(listOf(names.step(property)))
 
 /**
- * The part this property is, under a name of its own: `val RemoteData<Talk>.votes by Talk::votes`
- * makes `talk.votes` the same as `talk[Talk::votes]`.
+ * What this property is, under a name of its own. A string, a number or a boolean is its value:
+ * ```
+ * var RemoteData<Talk>.votes by Talk::votes   // talk.votes is talk[Talk::votes].value
+ * val RemoteData<Talk>.speaker by Talk::speaker // talk.speaker is talk[Talk::speaker]
+ * ```
+ *
+ * A `var` can be assigned in an action that takes changes, such as an `optimisticUpdate`; anywhere
+ * else that fails as the document is recorded.
  */
 @ExperimentalRcStructuredData
 public operator fun <T : Any, R : Any> KProperty1<T, R?>.getValue(
   data: RemoteData<T>,
   property: KProperty<*>,
 ): RemoteData<R> = data[this]
+
+@ExperimentalRcStructuredData
+@JvmName("getTextProperty")
+public operator fun <T : Any> KProperty1<T, String?>.getValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+): RemoteString = data[this].value
+
+@ExperimentalRcStructuredData
+@JvmName("getIntProperty")
+public operator fun <T : Any> KProperty1<T, Int?>.getValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+): RemoteInt = data[this].value
+
+@ExperimentalRcStructuredData
+@JvmName("getBooleanProperty")
+public operator fun <T : Any> KProperty1<T, Boolean?>.getValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+): RemoteBoolean = data[this].value
+
+@ExperimentalRcStructuredData
+@JvmName("getFloatProperty")
+public operator fun <T : Any> KProperty1<T, Float?>.getValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+): RemoteFloat = data[this].value
+
+@ExperimentalRcStructuredData
+@JvmName("getDoubleProperty")
+public operator fun <T : Any> KProperty1<T, Double?>.getValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+): RemoteFloat = data[this].value
+
+@ExperimentalRcStructuredData
+@JvmName("setTextProperty")
+public operator fun <T : Any> KProperty1<T, String?>.setValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+  value: RemoteString,
+) {
+  data[this] = value
+}
+
+@ExperimentalRcStructuredData
+@JvmName("setIntProperty")
+public operator fun <T : Any> KProperty1<T, Int?>.setValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+  value: RemoteInt,
+) {
+  data[this] = value
+}
+
+@ExperimentalRcStructuredData
+@JvmName("setBooleanProperty")
+public operator fun <T : Any> KProperty1<T, Boolean?>.setValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+  value: RemoteBoolean,
+) {
+  data[this] = value
+}
+
+@ExperimentalRcStructuredData
+@JvmName("setFloatProperty")
+public operator fun <T : Any> KProperty1<T, Float?>.setValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+  value: RemoteFloat,
+) {
+  data[this] = value
+}
+
+@ExperimentalRcStructuredData
+@JvmName("setDoubleProperty")
+public operator fun <T : Any> KProperty1<T, Double?>.setValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+  value: RemoteFloat,
+) {
+  data[this] = value
+}
+
+/** Changes the part [property] is, as assigning a name of its own does. */
+@ExperimentalRcStructuredData
+@JvmName("setText")
+public operator fun <T : Any> RemoteData<T>.set(
+  property: KProperty1<T, String?>,
+  value: RemoteString,
+) {
+  change(property, RcDataType.Text, value)
+}
+
+@ExperimentalRcStructuredData
+@JvmName("setInt")
+public operator fun <T : Any> RemoteData<T>.set(property: KProperty1<T, Int?>, value: RemoteInt) {
+  change(property, RcDataType.Integer, value)
+}
+
+@ExperimentalRcStructuredData
+@JvmName("setBoolean")
+public operator fun <T : Any> RemoteData<T>.set(
+  property: KProperty1<T, Boolean?>,
+  value: RemoteBoolean,
+) {
+  change(property, RcDataType.Boolean, value)
+}
+
+@ExperimentalRcStructuredData
+@JvmName("setFloat")
+public operator fun <T : Any> RemoteData<T>.set(
+  property: KProperty1<T, Float?>,
+  value: RemoteFloat,
+) {
+  change(property, RcDataType.Float, value)
+}
+
+@ExperimentalRcStructuredData
+@JvmName("setDouble")
+public operator fun <T : Any> RemoteData<T>.set(
+  property: KProperty1<T, Double?>,
+  value: RemoteFloat,
+) {
+  change(property, RcDataType.Float, value)
+}
+
+private fun <T : Any> RemoteData<T>.change(
+  property: KProperty1<T, *>,
+  type: RcDataType,
+  value: RemoteValue<*>,
+) {
+  val data = part<Any>(listOf(names.step(property)))
+  part.changes.add(RemoteDataChange(data, type, value))
+}
+
+/** A [value] that [recordChanges] was given for [data]. */
+@ExperimentalRcStructuredData
+public class RemoteDataChange
+internal constructor(
+  public val data: RemoteData<*>,
+  public val type: RcDataType,
+  public val value: RemoteValue<*>,
+)
+
+/**
+ * What [block] assigns to parts of this one's source, for an action that makes changes of them. In
+ * [block] a part that was assigned reads as what it was assigned, as a variable does, so each is
+ * here once, with its last value.
+ */
+@ExperimentalRcStructuredData
+public fun RemoteData<*>.recordChanges(block: () -> Unit): List<RemoteDataChange> =
+  part.changes.record(block)
+
+/** What an action being recorded has assigned to a source's parts, if one is. */
+internal class PendingChanges {
+  private var made: LinkedHashMap<RemotePart, RemoteDataChange>? = null
+
+  fun of(part: RemotePart, type: RcDataType): RemoteValue<*>? =
+    made?.get(part)?.takeIf { it.type == type }?.value
+
+  fun add(change: RemoteDataChange) {
+    val changes =
+      checkNotNull(made) {
+        "Data can only be assigned in an action that changes its source, such as optimisticUpdate"
+      }
+    changes[change.data.part] = change
+  }
+
+  fun record(block: () -> Unit): List<RemoteDataChange> {
+    val before = made
+    val changes = LinkedHashMap<RemotePart, RemoteDataChange>()
+    made = changes
+    try {
+      block()
+    } finally {
+      made = before
+    }
+    return changes.values.toList()
+  }
+}
 
 /** The element at [index]. */
 @ExperimentalRcStructuredData
@@ -342,7 +535,8 @@ internal fun <E : Any> ForEach(
   index: RemoteInt?,
   content: @RemoteComposable @Composable (item: RemoteData<E>) -> Unit,
 ) {
-  val item = remember(list) { RemoteData<E>(RemotePart(remoteItemInt()), list.names) }
+  val item =
+    remember(list) { RemoteData<E>(RemotePart(remoteItemInt(), list.part.changes), list.names) }
   val steps = listOfNotNull((key ?: list.names.key(type))?.let(list.names::step))
   RemoteExtensionContainer(
     remember(list, steps, index) {

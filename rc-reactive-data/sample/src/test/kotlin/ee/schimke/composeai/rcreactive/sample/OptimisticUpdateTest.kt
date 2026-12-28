@@ -7,6 +7,9 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.performTouchInput
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rccreation.common.RcPlatformProfiles
+import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
+import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
@@ -18,8 +21,11 @@ import ee.schimke.composeai.rcdata.compose.RcDataExtension
 import ee.schimke.composeai.rcdata.compose.RcDataSources
 import ee.schimke.composeai.rcdata.creation.RemoteData
 import ee.schimke.composeai.rcdata.creation.RemoteForEach
+import ee.schimke.composeai.rcdata.creation.get
 import ee.schimke.composeai.rcdata.creation.getValue
 import ee.schimke.composeai.rcdata.creation.rememberDataSource
+import ee.schimke.composeai.rcdata.creation.set
+import ee.schimke.composeai.rcdata.creation.setValue
 import ee.schimke.composeai.rcdata.creation.value
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
@@ -32,7 +38,9 @@ import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import ee.schimke.composeai.rcreactive.RcReactiveData
 import ee.schimke.composeai.rcreactive.compose.RcReactivePlayer
 import ee.schimke.composeai.rcreactive.creation.optimisticUpdate
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -55,7 +63,7 @@ val OptimisticUpdateTest by testSuite {
           player.live.sources.revisions.values.first().revision > 1
         }
         shows("A", "2", "Saving", "2")
-        val seen = LinkedHashSet<List<String>>()
+        val seen = linkedSetOf(texts())
         db.answerOne()
         waitUntil(timeoutMillis = 10_000) {
           seen += texts()
@@ -124,6 +132,40 @@ val OptimisticUpdateTest by testSuite {
     }
   }
 
+  test("what is assigned twice counts from the first") {
+    val twice: @Composable () -> Unit = {
+      Talks { talk ->
+        talk.votes += 1.ri
+        talk[Session::votes] = talk[Session::votes].value + 1.ri
+      }
+    }
+    talks(twice) { db ->
+      db.answers = false
+      play(player(db)) {
+        shows("A", "2", "B", "1")
+        tap(row = 1)
+        shows("A", "2", "B", "3")
+        db.answerOne()
+        shows("A", "2", "B", "2")
+      }
+    }
+  }
+
+  test("data can't be assigned outside such an action") {
+    val failure =
+      assertFailsWith<IllegalStateException> {
+        captureCommonRemoteDocument(
+          RemoteCreationDisplayInfo(360, 260, 160),
+          profile = RcPlatformProfiles.ANDROIDX.withVendorExtensions(),
+        ) {
+          val session = rememberDataSource<Session>(SESSIONS, RcJson)
+          session.votes = 1.ri
+          RemoteText(session.title)
+        }
+      }
+    assertContains(failure.message.orEmpty(), "optimisticUpdate")
+  }
+
   val lacking =
     mapOf(
       "either extension" to RcPlayerExtensions.None,
@@ -169,32 +211,34 @@ private fun ComposeUiTest.tap(row: Int) {
 }
 
 private val RemoteData<Sessions>.rows by Sessions::rows
-private val RemoteData<Session>.title by Session::title
-private val RemoteData<Session>.votes by Session::votes
+private var RemoteData<Session>.title by Session::title
+private var RemoteData<Session>.votes by Session::votes
+
+private fun saving(talk: RemoteData<Session>) {
+  talk.votes = talk.votes + 1.ri
+  talk.title = "Saving".rs
+}
 
 @Composable
-private fun Talks() {
+private fun Talks(meanwhile: (RemoteData<Session>) -> Unit = ::saving) {
   val sessions = rememberDataSource<Sessions>(SESSIONS, RcJson)
   RemoteColumn {
     RemoteForEach(sessions.rows, key = Session::id) { talk ->
-      RemoteText(talk.title.value)
+      RemoteText(talk.title)
       RemoteText(
-        talk.votes.value.toRemoteString(),
+        talk.votes.toRemoteString(),
         RemoteModifier.clickable(
-          optimisticUpdate(VOTE, talk) {
-            talk.votes set talk.votes.value + 1.ri
-            talk.title set "Saving".rs
-          },
+          optimisticUpdate(VOTE, talk) { meanwhile(talk) },
         ),
       )
     }
   }
 }
 
-private fun talks(block: (Database) -> Unit) {
+private fun talks(content: @Composable () -> Unit = { Talks() }, block: (Database) -> Unit) {
   val scope = CoroutineScope(Dispatchers.Default)
   try {
-    block(Database(scope, delays = null) { Talks() })
+    block(Database(scope, delays = null, content))
   } finally {
     scope.cancel()
   }

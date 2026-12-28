@@ -54,16 +54,45 @@ simulated one.
 host's action, and undoes the changes if the host refuses it or fails:
 
 ```kotlin
-val RemoteData<Talk>.votes by Talk::votes
-val RemoteData<Talk>.voted by Talk::voted
+var RemoteData<Talk>.votes by Talk::votes
+var RemoteData<Talk>.voted by Talk::voted
 
 RemoteModifier.clickable(
   optimisticUpdate("vote", talk) {
-    talk.votes set talk.votes.value + 1.ri
-    talk.voted set true.rb
+    talk.votes = talk.votes + 1.ri
+    talk.voted = true.rb
   }
 )
 ```
+
+It goes as deep as the data does: a field of an object in the row, or an element of a list in it with
+the row around it.
+
+```kotlin
+val RemoteData<Talk>.poll by Talk::poll
+val RemoteData<Talk>.options by Talk::options
+var RemoteData<Poll>.votes by Poll::votes
+var RemoteData<Option>.count by Option::count
+
+RemoteForEach(talk.options, key = Option::id) { option ->
+  RemoteText(
+    option.count.toRemoteString(),
+    RemoteModifier.clickable(
+      optimisticUpdate("choose", option) {
+        option.count = option.count + 1.ri
+        talk.poll.votes = talk.poll.votes + 1.ri
+      }
+    ),
+  )
+}
+```
+
+The host is asked for `choose` at `.talks[id=b].options[id=n]`.
+
+- Kotlin can't let only a property's setter ask for a scope, so an assignment anywhere else compiles,
+  and fails when the document is recorded.
+- In the block a part that was assigned reads as what it was assigned, as a variable does.
+- Only strings, numbers and booleans can be assigned, one by one, not an object or a list.
 
 The app then needs no `expect`, and a design can change what shows meanwhile without a new app. The
 host gets the same mutation as from `hostAction("vote", talk)`, and is not told what was shown.
