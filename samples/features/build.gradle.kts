@@ -18,6 +18,7 @@ kotlin {
       "ee.schimke.composeai.rclocalised.ExperimentalRcLocalisedText",
       "ee.schimke.composeai.rcplayer.compose.ExperimentalRcPlayerApi",
       "ee.schimke.composeai.rcplayer.protocol.ExperimentalRcWireExtension",
+      "ee.schimke.composeai.rctimeseries.ExperimentalRcTimeSeries",
     )
   }
 }
@@ -32,6 +33,8 @@ dependencies {
   implementation(project(":rc-localised-text-compose"))
   implementation(project(":rc-reactive-data-creation"))
   implementation(project(":rc-reactive-data-compose"))
+  implementation(project(":rc-time-series-creation"))
+  implementation(project(":rc-time-series-compose"))
   @Suppress("DEPRECATION") implementation(compose.desktop.currentOs)
   testImplementation(kotlin("test"))
   testImplementation(libs.jetbrains.compose.ui.test)

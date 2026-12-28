@@ -103,6 +103,14 @@ val SamplesTest by testSuite {
     }
   }
 
+  test("TimeSeries shows each new reading") {
+    sample("TimeSeries", { TimeSeries() }) {
+      shows("Living room", "20.5 °C at 14:00")
+      tap("Open a window")
+      shows("Living room", "16.0 °C at 14:05")
+    }
+  }
+
   for ((language, expected) in localised) {
     test("LocalisedText is in $language, and counts down") {
       sample("LocalisedText-$language", { Ticking { LocalisedText() } }) {
