@@ -109,7 +109,8 @@ RcComposePlayer(document, RcPlayerExtensions(RcMediaExtension(players)))
 
 An app keeps one `RcMediaPlayers` for all the documents it shows. It plays a source once however many
 of them show it, for five seconds after the last one goes, and tries a lost one again after thirty.
-Pictures that come faster than they are shown are dropped.
+A source stops, after the same five seconds, when what draws it is scrolled or clipped away or made
+invisible, also inside one long document. Pictures that come faster than they are shown are dropped.
 
 A new picture redraws the canvas it is in. It doesn't compose or lay out the document, which happens
 only when the status or the age, in whole seconds, changes and the document reads it.
@@ -245,9 +246,10 @@ still opens.
 
 ## What it doesn't do
 
-- **Notice what is off screen.** A source plays from when it is first drawn until its document
-  leaves composition. In a lazy list that is when its card scrolls away; in one long document it is
-  not. The part visibility extension's placement hook is what this will use.
+- **Notice the app in the background**, or something drawn over it. The app's provider has to stop
+  then.
+- **Play on out of sight.** A player that has sound stops with its picture, and its controls are then
+  off. An app that plays on keeps the player itself, and hands the same one over again.
 - **Give video a surface of its own.** Each picture is drawn on the canvas, as an `ImageBitmap`. A
   decoder that only renders to a surface, protected video included, needs a custom component.
 - **Playlists, tracks and captions.** A document can go to the next item, but can't list them, pick a

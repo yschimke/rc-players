@@ -24,6 +24,7 @@ import ee.schimke.composeai.rcmedia.RcMediaSource
 import ee.schimke.composeai.rcmedia.RcMediaStatus
 import ee.schimke.composeai.rcmedia.RcMediaValue
 import ee.schimke.composeai.rcplayer.compose.RcExtensionDrawScope
+import ee.schimke.composeai.rcplayer.compose.RcExtensionPlacement
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
@@ -57,6 +58,20 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
     var paused = false
     /** The picture it was paused at. Another document may be playing the same source on. */
     var pausedAt: ImageBitmap? = null
+
+    /** Where it is drawn, and whether that is on the screen; null until the player says. */
+    var placements: MutableMap<RcExtensionPlacement, Boolean>? = null
+
+    /** A document drawn without components has no placements: its media plays once it is drawn. */
+    private val onScreen: Boolean
+      get() = placements?.containsValue(true) ?: true
+
+    /** Follows the source while there is one, it is to play and it is on the screen. */
+    fun follow(players: RcMediaPlayers) {
+      val name = source
+      if (name == null || paused || !onScreen) close()
+      else if (follower == null) follower = players.follow(name)
+    }
 
     fun close() {
       follower?.close()
@@ -183,15 +198,43 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
       if (!now.paused) {
         now.paused = true
         now.pausedAt = players.picture(name)?.kept()
-        now.close()
+        now.follow(players)
       }
       return now.pausedAt
     }
-    if (now.follower == null)
-      now.follower = players.follow(name).also { if (now.paused) it.again() }
+    val again = now.paused
     now.paused = false
     now.pausedAt = null
+    now.follow(players)
+    if (again) now.follower?.again()
     return players.picture(name)
+  }
+
+  override val tracksPlacement: Boolean
+    get() = true
+
+  override fun placed(placement: RcExtensionPlacement) {
+    place(placement) { it[placement] = !placement.visible.isEmpty }
+  }
+
+  override fun removed(placement: RcExtensionPlacement) {
+    place(placement) { it -= placement }
+  }
+
+  // What comes back on the screen may not be drawn again, so it is followed from here too.
+  private fun place(
+    placement: RcExtensionPlacement,
+    change: (MutableMap<RcExtensionPlacement, Boolean>) -> Unit,
+  ) {
+    for (operation in placement.operations) {
+      if (operation !is RcDrawMedia) continue
+      val media = shown.getOrPut(operation.mediaId) { Shown() }
+      change(
+        media.placements
+          ?: mutableMapOf<RcExtensionPlacement, Boolean>().also { media.placements = it },
+      )
+      media.follow(players)
+    }
   }
 
   override fun dispose() {

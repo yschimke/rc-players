@@ -2,10 +2,14 @@
 
 package ee.schimke.composeai.rcmedia.compose
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +29,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rccreation.common.RcPlatformProfiles
@@ -148,6 +153,34 @@ val RcMediaPlayerTest by testSuite {
       mainClock.advanceTimeBy(6_000)
       waitForIdle()
       assertEquals(0, camera.playing)
+    }
+  }
+
+  test("a camera stops while it is scrolled off the screen, and plays when it is back") {
+    val scroll = ScrollState(0)
+    played(below = 600.dp, scroll = scroll) { camera ->
+      camera.show(Color.Red)
+      assertEquals(Color.Red, pixel(50, 150))
+      scroll.dispatchRawDelta(300f)
+      waitForIdle()
+      mainClock.advanceTimeBy(6_000)
+      waitForIdle()
+      assertEquals(0, camera.playing)
+      scroll.dispatchRawDelta(-300f)
+      waitForIdle()
+      camera.show(Color.Green)
+      assertEquals(Color.Green, pixel(50, 150))
+      assertEquals(2, camera.plays)
+    }
+  }
+
+  test("a camera that starts off the screen is not played until it is on it") {
+    val scroll = ScrollState(0)
+    played(above = 500.dp, scroll = scroll) { camera ->
+      assertEquals(0, camera.plays)
+      scroll.dispatchRawDelta(300f)
+      waitForIdle()
+      assertEquals(1, camera.plays)
     }
   }
 
@@ -328,6 +361,9 @@ private fun DoorCard() {
 private fun played(
   count: () -> Int = { 1 },
   extension: (RcMediaExtension) -> RcPlayerExtension = { it },
+  above: Dp = 0.dp,
+  below: Dp = 0.dp,
+  scroll: ScrollState = ScrollState(0),
   check: suspend SkikoComposeUiTest.(TestCamera) -> Unit,
 ) =
   runSkikoComposeUiTest(Size(200f, 400f), Density(1f)) {
@@ -336,11 +372,13 @@ private fun played(
     setContent {
       val scope = rememberCoroutineScope()
       val players = remember { RcMediaPlayers(scope, provider = camera) }
-      Column(Modifier.fillMaxSize().background(Color.White)) {
+      Column(Modifier.fillMaxSize().background(Color.White).verticalScroll(scroll)) {
+        Spacer(Modifier.height(above))
         repeat(count()) {
           val extensions = remember { RcPlayerExtensions(extension(RcMediaExtension(players))) }
           RcComposePlayer(document, extensions, Modifier.size(200.dp))
         }
+        Spacer(Modifier.height(below))
       }
     }
     waitForIdle()
