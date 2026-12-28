@@ -12,16 +12,16 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.runtime.RcDocumentRewriter
 
 /**
- * [document] as the installed extensions rewrite it ([RcPlayerExtension.createRewriter]), as the
- * version after the one last returned; null when none does, and it is played as it is. [source] is
- * the version [document] is of, whose renumbering says how it continues the one before.
+ * [document] as [extensions] rewrite it ([RcPlayerExtension.createRewriter]), as the version after
+ * the one last returned; null when none does, and it is played as it is. [source] is the version
+ * [document] is of, whose renumbering says how it continues the one before.
  */
 @Composable
 internal fun rememberRcRewritten(
   document: () -> RcDocument,
   source: RcPreparedDocument,
+  extensions: RcPlayerExtensions,
 ): RcDocumentVersion? {
-  val extensions = LocalRcPlayerExtensions.current
   if (extensions.extensions.isEmpty()) return null
   val rewritten = remember(extensions) { RcRewrittenVersions(extensions) }
   val version = rewritten.show(document(), source)
