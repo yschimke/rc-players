@@ -64,14 +64,21 @@ private fun List<RcOperation>.actions() =
       }
   }
 
-/** [titles] where a text may be put together from others. */
-private fun List<RcOperation>.joinedTitles(): List<String> {
-  val merges = filterIsInstance<RcTextMerge>()
+/** [texts], and those that are put together from others. */
+private fun List<RcOperation>.joinedTexts(): Map<Int, String> {
   val texts = texts().toMutableMap()
-  for (merge in merges) {
+  for (merge in filterIsInstance<RcTextMerge>()) {
     texts[merge.outId] = texts.getValue(merge.leftId) + texts.getValue(merge.rightId)
   }
-  return merges.map { texts.getValue(it.outId) }.filter { it.startsWith("- ") }
+  return texts
+}
+
+/** [titles] where a text may be put together from others. */
+private fun List<RcOperation>.joinedTitles(): List<String> {
+  val texts = joinedTexts()
+  return filterIsInstance<RcTextMerge>()
+    .map { texts.getValue(it.outId) }
+    .filter { it.startsWith("- ") }
 }
 
 private fun titled(text: String, first: String = "a", second: String = "b") =
@@ -150,6 +157,16 @@ val RcDataFlattenerTest by testSuite {
         moved.filterIsInstance<RcTextMerge>().toSet(),
       )
     }
+  }
+
+  test("a row with a key longer than one text is in a document that can be read") {
+    val key = "k".repeat(4_001)
+    val made = Flat().show(titled("A", first = key))
+    val read = RcDocumentCodec.decode(RcDocumentCodec.encode(RcDocument(testHeader, made)))
+    val texts = read.operations.joinedTexts()
+    val opened = read.operations.filterIsInstance<RcHostNamedAction>().first()
+    val place = (opened.value as RcHostNamedActionValue.TextValue).valueId
+    assertEquals("order.items[id=$key]", texts[place])
   }
 
   val sources = listOf("order", "order.old")
