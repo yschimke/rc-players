@@ -90,42 +90,47 @@ val LocalisedTextPlayerTest by testSuite {
     }
   }
 
-  test("a time counts on with the clock, and nothing is sent to it") {
-    val reader = Reader("en-GB")
-    played(
-      reader,
-      {
-        val time = RemoteInstant.ofEpochMillis(START)
-        RemoteText(rememberRelativeTime(time, RcTextWidth.Long))
-      },
-    ) {
-      val seen =
-        listOf(-10 * MINUTE, 0L, 1 * MINUTE, 3 * HOUR, 2 * DAY, 8 * DAY).map {
-          reader.now = START + it
-          texts(afterMillis = 61_000).single()
-        }
-      val expected =
-        listOf("in 10 minutes", "now", "1 minute ago", "3 hours ago", "2 days ago", "20 Apr 2026")
-      assertEquals(expected, seen)
+  val distances =
+    mapOf(
+      -10 * MINUTE to "in 10 minutes",
+      0L to "now",
+      1 * MINUTE to "1 minute ago",
+      3 * HOUR to "3 hours ago",
+      2 * DAY to "2 days ago",
+      8 * DAY to "20 Apr 2026",
+    )
+  for ((after, expected) in distances) {
+    test("5 minutes ago becomes $expected as the clock moves, and nothing is sent to it") {
+      val reader = Reader("en-GB")
+      played(
+        reader,
+        {
+          val time = RemoteInstant.ofEpochMillis(START)
+          RemoteText(rememberRelativeTime(time, RcTextWidth.Long))
+        },
+      ) {
+        assertEquals(listOf("5 minutes ago"), texts())
+        reader.now = START + after
+        assertEquals(listOf(expected), texts(afterMillis = 61_000))
+      }
     }
   }
 
-  test("a phase follows the clock") {
-    val reader = Reader("en-GB")
-    played(
-      reader,
-      {
-        val end = RemoteInstant.ofEpochMillis(START + 45 * MINUTE)
-        val phase = rememberTimePhase(RemoteInstant.ofEpochMillis(START), end)
-        RemoteText(phase.toRemoteString())
-      },
-    ) {
-      val seen =
-        listOf(-1L, 0L, 44 * MINUTE, 45 * MINUTE).map {
-          reader.now = START + it
-          texts(afterMillis = 61_000).single()
-        }
-      assertEquals(listOf("0", "1", "1", "2"), seen)
+  for ((after, phase) in mapOf(-1L to 0, 0L to 1, 44 * MINUTE to 1, 45 * MINUTE to 2)) {
+    test("$after ms after the start is phase $phase") {
+      val reader = Reader("en-GB")
+      played(
+        reader,
+        {
+          val end = RemoteInstant.ofEpochMillis(START + 45 * MINUTE)
+          val shown = rememberTimePhase(RemoteInstant.ofEpochMillis(START), end)
+          RemoteText(shown.toRemoteString())
+        },
+      ) {
+        assertEquals(listOf("1"), texts())
+        reader.now = START + after
+        assertEquals(listOf("$phase"), texts(afterMillis = 61_000))
+      }
     }
   }
 
@@ -186,31 +191,37 @@ val LocalisedTextPlayerTest by testSuite {
     }
   }
 
-  test("a plural follows its own language's grammar, and its reader's numbers") {
-    val reader = Reader("en-GB")
-    val forms =
-      RemotePlurals(
-        "pl",
-        "# minuty".rs,
-        one = "# minuta".rs,
-        few = "# minuty".rs,
-        many = "# minut".rs,
-      )
-    played(
-      reader,
-      {
-        val count = remember { RemoteFloat.createNamedRemoteFloat("count", 1f) }
-        RemoteText(rememberPlural(count, forms))
-      },
-    ) {
-      val seen =
-        listOf(1f, 2f, 5f, 22f, 1.5f, 1200f).map {
-          reader.values["USER:count"] = RcNamedValue.FloatValue(it)
-          texts().single()
-        }
-      val expected =
-        listOf("1 minuta", "2 minuty", "5 minut", "22 minuty", "1.5 minuty", "1,200 minut")
-      assertEquals(expected, seen)
+  val minutes =
+    mapOf(
+      1f to "1 minuta",
+      2f to "2 minuty",
+      5f to "5 minut",
+      22f to "22 minuty",
+      1.5f to "1.5 minuty",
+      1200f to "1,200 minut",
+    )
+  for ((count, expected) in minutes) {
+    test("a plural in Polish for a British reader is $expected") {
+      val reader = Reader("en-GB")
+      val forms =
+        RemotePlurals(
+          "pl",
+          "# minuty".rs,
+          one = "# minuta".rs,
+          few = "# minuty".rs,
+          many = "# minut".rs,
+        )
+      played(
+        reader,
+        {
+          val value = remember { RemoteFloat.createNamedRemoteFloat("count", 0f) }
+          RemoteText(rememberPlural(value, forms))
+        },
+      ) {
+        assertEquals(listOf("0 minut"), texts())
+        reader.values["USER:count"] = RcNamedValue.FloatValue(count)
+        assertEquals(listOf(expected), texts())
+      }
     }
   }
 

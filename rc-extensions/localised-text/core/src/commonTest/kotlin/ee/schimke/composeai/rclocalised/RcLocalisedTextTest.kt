@@ -132,6 +132,21 @@ val RcLocalisedTextTest by testSuite {
     }
   }
 
+  val zeroInPortuguese =
+    mapOf(
+      "pt" to RcPluralCategory.One,
+      "pt-BR" to RcPluralCategory.One,
+      "pt-PT" to RcPluralCategory.Other,
+      "pt_PT" to RcPluralCategory.Other,
+      "pt-Latn-PT-u-nu-latn" to RcPluralCategory.Other,
+      "pt-u-nu-pt" to RcPluralCategory.One,
+    )
+  for ((language, category) in zeroInPortuguese) {
+    test("0 is $category in $language") {
+      assertEquals(category, RcPluralRules.category(language, 0.0))
+    }
+  }
+
   test("a plural needs a form for every number") {
     assertFailsWith<IllegalArgumentException> {
       RcPlural(50, RcFloatWord.literal(1f), "en", mapOf(RcPluralCategory.One to 51))

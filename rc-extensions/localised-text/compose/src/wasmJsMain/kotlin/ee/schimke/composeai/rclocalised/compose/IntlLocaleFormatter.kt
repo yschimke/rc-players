@@ -238,7 +238,11 @@ private fun intlField(
         }
         case 'M':
         case 'L': {
-          if (length < 3) return digits(number('month', { month: 'numeric' }), length);
+          if (length < 3) {
+            // Some calendars' months have names and no number here, as the Hebrew one's.
+            const month = number('month', { month: 'numeric' });
+            return isNaN(month) ? part('month', { month: 'numeric' }) : digits(month, length);
+          }
           // All of it: in Japanese the month is a number, and what says so isn't in its part.
           const options = { month: width };
           if (zone) options.timeZone = zone;

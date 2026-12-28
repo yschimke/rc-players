@@ -29,8 +29,10 @@ public object RcPluralRules {
 
   /** The form [value] takes in [language], a BCP 47 tag such as `pt-BR`. */
   public fun category(language: String, value: Double): RcPluralCategory {
-    val tag = language.replace('_', '-').lowercase()
-    val rule = RULES[tag] ?: RULES[tag.substringBefore('-')] ?: ::onlyOne
+    val subtags = language.replace('_', '-').lowercase().split('-')
+    // The region is before any extension, which starts with a single letter.
+    val region = subtags.drop(1).takeWhile { it.length > 1 }.firstOrNull { it.length == 2 }
+    val rule = RULES["${subtags[0]}-$region"] ?: RULES[subtags[0]] ?: ::onlyOne
     return rule(Operands.of(value))
   }
 
