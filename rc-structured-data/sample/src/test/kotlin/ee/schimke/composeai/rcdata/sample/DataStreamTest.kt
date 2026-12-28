@@ -1,7 +1,6 @@
 package ee.schimke.composeai.rcdata.sample
 
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,7 +48,6 @@ import ee.schimke.composeai.rcdata.creation.rememberDataSource
 import ee.schimke.composeai.rcdata.creation.value
 import ee.schimke.composeai.rcdata.creation.valueChangeAction
 import ee.schimke.composeai.rcdata.rcDataPath
-import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
@@ -429,9 +427,12 @@ private fun votes(
 private fun play(player: Player, block: ComposeUiTest.() -> Unit) =
   runSkikoComposeUiTest(Size(720f, 520f), Density(2f)) {
     setContent {
-      CompositionLocalProvider(LocalRcPlayerExtensions provides player.extensions) {
-        RcStreamPlayer(player.stream, { player.up.trySend(it) }, Modifier.fillMaxSize())
-      }
+      RcStreamPlayer(
+        player.stream,
+        { player.up.trySend(it) },
+        player.extensions,
+        Modifier.fillMaxSize(),
+      )
     }
     block()
   }

@@ -1,7 +1,6 @@
 package ee.schimke.composeai.rcdata.compose
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -34,7 +33,6 @@ import ee.schimke.composeai.rcdata.readOr
 import ee.schimke.composeai.rcdata.set
 import ee.schimke.composeai.rcdata.with
 import ee.schimke.composeai.rcexpansion.RcExpansionRewriter
-import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcExtensionConnection
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
@@ -262,9 +260,9 @@ public class RcDataDocument(
 }
 
 /**
- * The player's half of structured data, over the host's [data]: installed in
- * [LocalRcPlayerExtensions] it makes any player of a document follow it, a stream's included, as
- * [RcDataPlayer] does. [onEvent] hears what the document did with the data.
+ * The player's half of structured data, over the host's [data]: any player given it in its
+ * [RcPlayerExtensions], a stream's included, makes the document follow the data as [RcDataPlayer]
+ * does. [onEvent] hears what the document did with the data.
  *
  * Over a stream it takes the creator's [RcDataUpdate]s, tells it which revisions [data] holds, and
  * what the document did with the data. The same updates may come another way too
@@ -384,8 +382,7 @@ private class RcDataSession(
 }
 
 /**
- * Plays [document]: [RcComposePlayer] with an [RcDataExtension] installed beside whatever
- * [LocalRcPlayerExtensions] has. This is the opt-in.
+ * Plays [document]: [RcComposePlayer] with an [RcDataExtension] over its data. This is the opt-in.
  *
  * [onDataEvent] hears what the document did with its data: a value it wrote, which is already in
  * [RcDataDocument.data], or a part of the data it called the host with. [onEvent] hears every other
@@ -401,16 +398,9 @@ public fun RcDataPlayer(
   onDataEvent: (RcDataEvent) -> Unit = {},
 ) {
   val latestOnDataEvent by rememberUpdatedState(onDataEvent)
-  val installed = LocalRcPlayerExtensions.current
   val extensions =
-    remember(document, installed) {
-      RcPlayerExtensions(
-        // Not the one of a player this document is embedded in, which has other data.
-        installed.extensions.filter { it.wire !== RcStructuredData } +
-          RcDataExtension(document.sources) { latestOnDataEvent(it) },
-      )
+    remember(document) {
+      RcPlayerExtensions(RcDataExtension(document.sources) { latestOnDataEvent(it) })
     }
-  CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-    RcComposePlayer(document.document, modifier, theme, onEvent = onEvent)
-  }
+  RcComposePlayer(document.document, extensions, modifier, theme, onEvent = onEvent)
 }
