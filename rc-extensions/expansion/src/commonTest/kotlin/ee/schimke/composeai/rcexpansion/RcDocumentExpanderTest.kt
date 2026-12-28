@@ -95,6 +95,14 @@ private fun document(vararg operations: RcOperation) =
 private val rows =
   document(RcTextData(42, "- "), Rows(43), RcTextMerge(44, 42, 43), End, RcTextData(50, "after"))
 
+/** A shared text, and a container of [body] whose row is 46. */
+private fun container(vararg body: RcOperation) =
+  document(RcTextData(42, "- "), Rows(46), *body, End)
+
+/** Version [index] of a document, with a merge of its own in a row that stays. */
+private fun mergeVersion(index: Int) =
+  document(RcTextData(42, "- "), Rows(43), RcTextMerge(100 + index, 42, 43), End)
+
 /** Repeats each container for each of [names]. */
 private fun repeating(names: () -> List<String>) =
   object : RcExtensionExpansion {
@@ -241,23 +249,18 @@ val RcDocumentExpanderTest by testSuite {
   }
 
   test("an operation that goes from a body leaves its id to none of those after it") {
-    fun body(vararg operations: RcOperation) =
-      document(RcTextData(42, "- "), Rows(46), *operations, End)
-    val first = RcDocumentExpander(body(RcTextData(47, "in row"), RcTextMerge(48, 42, 46)))
+    val first = RcDocumentExpander(container(RcTextData(47, "in row"), RcTextMerge(48, 42, 46)))
     val before = first.show("a", "b").merges()
     // The merge takes the id of the text that went, which itself moves as the id below it does.
-    val second = first.next(body(RcTextMerge(47, 42, 46))) { if (it >= 48) it - 1 else it }
+    val second = first.next(container(RcTextMerge(47, 42, 46))) { if (it >= 48) it - 1 else it }
     assertEquals(before.map { it.outId }, second.show("a", "b").merges().map { it.outId })
   }
 
   test("ids of what a changing document's body no longer declares are given out again") {
-    // Each version has a merge of its own, in a row that stays.
-    fun version(id: Int) =
-      document(RcTextData(42, "- "), Rows(43), RcTextMerge(100 + id, 42, 43), End)
-    var expander = RcDocumentExpander(version(0))
+    var expander = RcDocumentExpander(mergeVersion(0))
     val used =
       List(12) { index ->
-        if (index > 0) expander = expander.next(version(index)) { it }
+        if (index > 0) expander = expander.next(mergeVersion(index)) { it }
         expander.show("a").merges().single().outId
       }
     assertTrue(used.toSet().size <= 3, "$used")
