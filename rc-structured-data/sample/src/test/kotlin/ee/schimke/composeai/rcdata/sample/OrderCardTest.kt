@@ -8,7 +8,6 @@ package ee.schimke.composeai.rcdata.sample
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,7 +64,6 @@ import ee.schimke.composeai.rcdata.creation.get
 import ee.schimke.composeai.rcdata.creation.rememberDataSource
 import ee.schimke.composeai.rcdata.creation.value
 import ee.schimke.composeai.rcdata.creation.valueChangeAction
-import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
@@ -269,9 +267,7 @@ val OrderCardTest by testSuite {
       val extensions = remember {
         RcPlayerExtensions(RcDataExtension(RcDataSources()), MarkExtension)
       }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(bytes, Modifier.fillMaxSize())
-      }
+      RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
     }) {
       assertEquals(listOf("2", "1"), texts())
     }
@@ -329,9 +325,7 @@ val OrderCardTest by testSuite {
     }
     playing({
       val extensions = remember { RcPlayerExtensions(RcDataExtension(sources)) }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(document, Modifier.fillMaxSize())
-      }
+      RcComposePlayer(document, extensions, Modifier.fillMaxSize())
     }) {
       assertEquals(listOf("2", "1"), texts())
       onAllNodes(hasClickAction())[0].performTouchInput { click() }
@@ -361,9 +355,7 @@ val OrderCardTest by testSuite {
     val sources = RcDataSources()
     playing({
       val extensions = remember { RcPlayerExtensions(RcDataExtension(sources)) }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(document, Modifier.fillMaxSize())
-      }
+      RcComposePlayer(document, extensions, Modifier.fillMaxSize())
     }) {
       onAllNodes(hasClickAction())[0].performTouchInput { click() }
       waitForIdle()
@@ -418,9 +410,7 @@ val OrderCardTest by testSuite {
     val downstream = host.connect(oneWay = true)
     playing({
       val extensions = remember { RcPlayerExtensions(RcDataExtension(RcDataSources())) }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcStreamPlayer(downstream, {}, Modifier.fillMaxSize())
-      }
+      RcStreamPlayer(downstream, {}, extensions, Modifier.fillMaxSize())
     }) {
       waitUntil(timeoutMillis = 10_000) { texts() == listOf("Aa") }
       initial = second

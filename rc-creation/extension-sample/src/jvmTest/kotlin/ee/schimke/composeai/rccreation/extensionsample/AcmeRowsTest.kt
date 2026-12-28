@@ -4,7 +4,6 @@ package ee.schimke.composeai.rccreation.extensionsample
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -32,7 +31,6 @@ import ee.schimke.composeai.rcexpansion.RcExpansionBody
 import ee.schimke.composeai.rcexpansion.RcExpansionRewriter
 import ee.schimke.composeai.rcexpansion.RcExtensionExpansion
 import ee.schimke.composeai.rcplayer.compose.ExperimentalRcPlayerApi
-import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
@@ -63,13 +61,11 @@ val AcmeRowsTest by testSuite {
       }
       playing({
         val extensions = remember { RcPlayerExtensions(PickedRows { shown.value }) }
-        CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-          if (live) {
-            val document = remember { RcLiveDocument(bytes, AcmeExtension.wire) }
-            RcComposePlayer(document, Modifier.fillMaxSize())
-          } else {
-            RcComposePlayer(bytes, Modifier.fillMaxSize())
-          }
+        if (live) {
+          val document = remember { RcLiveDocument(bytes, AcmeExtension.wire) }
+          RcComposePlayer(document, extensions, Modifier.fillMaxSize())
+        } else {
+          RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
         }
       }) {
         assertEquals(listOf("AL 0", "GH 0"), texts())
@@ -102,9 +98,7 @@ val AcmeRowsTest by testSuite {
     val document = RcLiveDocument(versions[0], AcmeExtension.wire)
     playing({
       val extensions = remember { RcPlayerExtensions(PickedRows { shown.value }) }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(document, Modifier.fillMaxSize())
-      }
+      RcComposePlayer(document, extensions, Modifier.fillMaxSize())
     }) {
       onNode(hasText("MJ 0")).performTouchInput { click() }
       waitForIdle()

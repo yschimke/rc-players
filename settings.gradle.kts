@@ -183,7 +183,7 @@ include(":rc-player-compose")
 project(":rc-player-compose").projectDir = file("rc-player/compose")
 
 // The draft 3D operations (AndroidX ag/4108133, opcodes 110-120) as an opt-in player extension. Not
-// part of the default stack: a host adds `Rc3DExtension` to `LocalRcPlayerExtensions`.
+// part of the default stack: a host passes `Rc3DExtension` to the player.
 include(":rc-player-3d")
 
 project(":rc-player-3d").projectDir = file("rc-player/three-d")
@@ -480,6 +480,11 @@ project(":rc-creation-live-sample").projectDir = file("rc-creation/live-sample")
 include(":rc-creation-extension-sample")
 
 project(":rc-creation-extension-sample").projectDir = file("rc-creation/extension-sample")
+
+// Unix-style command-line tools for documents and streams, as one native program. Not on Maven.
+include(":rc-tools")
+
+project(":rc-tools").projectDir = file("rc-tools")
 
 // Snapshot the project paths that carry ktfmt (every project except the root, which applies no
 // convention plugin) for the root build's `ktfmtCheckAll` / `ktfmtFormatAll` aggregate tasks. We

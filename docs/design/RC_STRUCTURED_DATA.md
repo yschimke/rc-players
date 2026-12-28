@@ -61,8 +61,8 @@ RcDataPlayer(card) { event ->
 card.update("order", newJson)
 ```
 
-`RcDataPlayer` is `RcComposePlayer` with an `RcDataExtension` installed. A host that plays documents
-another way, or uses several extensions, installs that itself in `LocalRcPlayerExtensions`, over an
+`RcDataPlayer` is `RcComposePlayer` with an `RcDataExtension` in its `extensions`. A host that plays
+documents another way, or uses several extensions, passes that to the player itself, over an
 `RcDataSources` that holds the data by name. That is how a stream shows data: its versions may add a
 source or change one's initial value. A value the host gave wins over an initial one, and what the
 document wrote to an initial value lasts until a version changes that value.
