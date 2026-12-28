@@ -44,8 +44,12 @@ private class IntlLocaleFormatter(private val settings: RcLocaleSettings) : RcLo
         format.parts.joinToString("") {
           when (it) {
             is RcTimePattern.Part.Literal -> it.text
-            is RcTimePattern.Part.Field ->
-              intlField(language, epochMillis.toDouble(), zone, it.symbol.toString(), it.length)
+            is RcTimePattern.Part.Field -> {
+              val millis = epochMillis.toDouble()
+              // Only these need it, and it is a date more to have formatted.
+              val offset = if (it.symbol in "DxX") intlOffset(millis, zone) else 0
+              intlField(language, millis, zone, offset, it.symbol.toString(), it.length)
+            }
           }
         }
       }
@@ -180,15 +184,18 @@ private fun intlDateTime(
 private fun intlOffset(millis: Double, zone: String): Int =
   js(
     """{
-      const options = { hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
-        hour: 'numeric', minute: 'numeric', second: 'numeric' };
+      const options = { hourCycle: 'h23', era: 'short', year: 'numeric', month: 'numeric',
+        day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' };
       if (zone) options.timeZone = zone;
       const at = {};
-      for (const part of new Intl.DateTimeFormat('en-u-ca-iso8601-nu-latn', options).formatToParts(millis)) {
-        at[part.type] = Number(part.value);
+      for (const part of new Intl.DateTimeFormat('en-u-ca-gregory-nu-latn', options).formatToParts(millis)) {
+        at[part.type] = part.type === 'era' ? part.value : Number(part.value);
       }
-      const local = Date.UTC(at.year, at.month - 1, at.day, at.hour, at.minute, at.second);
-      return Math.round(local / 1000 - Math.floor(millis / 1000));
+      const local = new Date(0);
+      // Not Date.UTC, for which the year 26 is 1926. The year 1 BC is 0.
+      local.setUTCFullYear(at.era === 'BC' ? 1 - at.year : at.year, at.month - 1, at.day);
+      local.setUTCHours(at.hour, at.minute, at.second);
+      return Math.round(local.getTime() / 1000 - Math.floor(millis / 1000));
     }""",
   )
 
@@ -200,6 +207,7 @@ private fun intlField(
   language: String,
   millis: Double,
   zone: String,
+  offset: Int,
   symbol: String,
   length: Int,
 ): String =
@@ -227,19 +235,6 @@ private fun intlField(
         return parseInt(part(type, options, 'en'), 10);
       };
       const width = length === 4 ? 'long' : length === 5 ? 'narrow' : 'short';
-      const offset = () => {
-        const local = (utc) => {
-          const options = { hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
-            hour: 'numeric', minute: 'numeric', second: 'numeric' };
-          options.timeZone = utc;
-          const at = {};
-          for (const it of new Intl.DateTimeFormat('en', options).formatToParts(millis)) {
-            at[it.type] = Number(it.value);
-          }
-          return Date.UTC(at.year, at.month - 1, at.day, at.hour, at.minute, at.second) / 1000;
-        };
-        return local(zone || undefined) - local('UTC');
-      };
       switch (symbol) {
         case 'G': return part('era', { era: width });
         case 'y': {
@@ -274,7 +269,7 @@ private fun intlField(
           // Japan's years are the Gregorian ones, but are numbered again as an era begins.
           if (calendar === 'japanese') options.calendar = 'gregory';
           const year = new Intl.DateTimeFormat(language, options);
-          const local = millis + offset() * 1000;
+          const local = millis + offset * 1000;
           const shown = year.format(local);
           let day = 1;
           while (day < 400 && year.format(local - day * 86400000) === shown) day++;
@@ -299,13 +294,12 @@ private fun intlField(
         case 'v':
           return part('timeZoneName', { timeZoneName: length === 4 ? 'longGeneric' : 'shortGeneric' });
         default: {
-          const seconds = offset();
-          if (symbol === 'X' && seconds === 0) return 'Z';
+          if (symbol === 'X' && offset === 0) return 'Z';
           const two = (value) => String(Math.floor(value)).padStart(2, '0');
-          const ahead = Math.abs(seconds);
+          const ahead = Math.abs(offset);
           const colon = length === 3 || length === 5 ? ':' : '';
           const minutes = (ahead / 60) % 60;
-          return (seconds < 0 ? '-' : '+') + two(ahead / 3600) +
+          return (offset < 0 ? '-' : '+') + two(ahead / 3600) +
             (length === 1 && Math.floor(minutes) === 0 ? '' : colon + two(minutes)) +
             // Which zones had until they were made whole, about a century ago.
             (length < 4 || ahead % 60 === 0 ? '' : colon + two(ahead % 60));

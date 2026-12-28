@@ -72,6 +72,8 @@ val RcRelativeDistanceTest by testSuite {
       // In the middle of the day that the clocks change, and in the other half of the year.
       Triple("2026-03-29T12:00", "Europe/Rome", 1_774_778_400_000),
       Triple("2026-01-05T09:30:15", "America/New_York", 1_767_623_415_000),
+      Triple("0026-04-20T14:05", "UTC", -61_337_210_100_000),
+      Triple("0000-04-20T14:05", "UTC", -62_157_664_500_000),
       Triple("2026-04-20", null, null),
       Triple("tomorrow", null, null),
       Triple("", null, null),
