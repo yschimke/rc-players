@@ -13,6 +13,7 @@ and the player that shows it. Nothing is shared between them, so any one can be 
 | [`LiveQuery`](src/main/kotlin/ee/schimke/composeai/rcsamples/LiveQuery.kt) | A query's rows, kept up to date, and a tap that shows at once and is then taken or refused |
 | [`LiveMedia`](src/main/kotlin/ee/schimke/composeai/rcsamples/LiveMedia.kt) | A camera that plays inside a card, under the card's own text and pause button |
 | [`MediaControls`](src/main/kotlin/ee/schimke/composeai/rcsamples/MediaControls.kt) | A video with buttons and a seek bar the card draws itself, over the player's commands |
+| [`LocalisedText`](src/main/kotlin/ee/schimke/composeai/rcsamples/LocalisedText.kt) | One document that is in each reader's language: times that count down, dates, numbers and patterns |
 | [`TimeSeries`](src/main/kotlin/ee/schimke/composeai/rcsamples/TimeSeries.kt) | A graph of a room's temperature that takes one new reading at a time, and shows the value under a finger |
 
 ![Five of the samples, after some taps](../../renders/feature-samples/samples.png)
