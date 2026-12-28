@@ -13,6 +13,7 @@ import ee.schimke.composeai.rclocalised.RcTimePattern
 import ee.schimke.composeai.rclocalised.RcTimePrecision
 import ee.schimke.composeai.rclocalised.RcUnits
 import ee.schimke.composeai.rclocalised.RcYearStyle
+import ee.schimke.composeai.rclocalised.RcZoneStyle
 import kotlin.test.assertEquals
 
 /** ICU4X's patterns and field sets, which every platform's formatter has to write the same. */
@@ -77,6 +78,22 @@ val RcPatternsTest by testSuite {
   for ((format, expected) in fields) {
     test("the fields ${format.skeleton} are $expected") {
       assertEquals(expected, written("en-US", format, moment, null).plainSpaces())
+    }
+  }
+
+  val zones =
+    mapOf(
+      RcZoneStyle.SpecificShort to "EDT",
+      RcZoneStyle.SpecificLong to "Eastern Daylight Time",
+      RcZoneStyle.LocalizedOffsetShort to "GMT-4",
+      RcZoneStyle.LocalizedOffsetLong to "GMT-04:00",
+      RcZoneStyle.GenericShort to "ET",
+      RcZoneStyle.GenericLong to "Eastern Time",
+    )
+  for ((style, expected) in zones) {
+    test("the zone alone, $style, is $expected") {
+      val format = RcTimeFields.of(zone = style)
+      assertEquals(expected, written("en-US", format, moment, "America/New_York"))
     }
   }
 

@@ -165,6 +165,10 @@ private fun intlDateTime(
       if (has('j') && hourCycle) options.hourCycle = hourCycle;
       if (zone) options.timeZone = zone;
       const format = new Intl.DateTimeFormat(language, options);
+      // Asked for a zone alone, it adds a date.
+      if (!/[yMEdj]/.test(skeleton)) {
+        return format.formatToParts(start).find((it) => it.type === 'timeZoneName').value;
+      }
       return start === end ? format.format(start) : format.formatRange(start, end);
     }""",
   )
