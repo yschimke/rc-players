@@ -99,11 +99,10 @@ val ReactiveTest by testSuite {
       play(player) {
         shows("A", "2", "0", "B", "1", "0")
         db.answers = false
-        fun look() = seen.add(texts()[1].toInt())
         repeat(5) {
           vote(row = 0)
           waitForIdle()
-          look()
+          seen += texts()[1].toInt()
         }
         assertEquals(listOf(3, 4, 5, 6, 7), seen)
         assertEquals(5, player.live.status.pending)
@@ -116,11 +115,11 @@ val ReactiveTest by testSuite {
           val until = System.nanoTime() + 60_000_000
           while (System.nanoTime() < until) {
             waitForIdle()
-            look()
+            seen += texts()[1].toInt()
           }
         }
         shows("A", "12", "0", "B", "1", "0")
-        look()
+        seen += texts()[1].toInt()
         waitUntil(timeoutMillis = 10_000) { player.live.status.pending == 0 }
       }
       assertEquals(seen.sorted(), seen)

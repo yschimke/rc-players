@@ -24,6 +24,14 @@ private fun row(key: String, n: Int, fields: Boolean = true) =
     if (fields) mapOf(N to RcDataScalar.Integer(n)) else null,
   )
 
+/** A row that says no more than its number as a field, though it has [inner] too. */
+private fun nested(n: Int, inner: String) =
+  RcRow(
+    "a",
+    """{"id":"a","n":$n,"more":{"x":"$inner"}}""".encodeToByteArray(),
+    mapOf(N to RcDataScalar.Integer(n)),
+  )
+
 private fun rows(vararg rows: Pair<String, Int>) = rows.map { (key, n) -> row(key, n) }
 
 private fun value(rows: List<RcRow>) =
@@ -79,16 +87,10 @@ val RcRowsTest by testSuite {
 
   for ((name, n) in listOf("alone" to 1, "with a field" to 2)) {
     test("a change outside the fields, $name, puts the row again whole") {
-      fun row(n: Int, inner: String) =
-        RcRow(
-          "a",
-          """{"id":"a","n":$n,"more":{"x":"$inner"}}""".encodeToByteArray(),
-          mapOf(N to RcDataScalar.Integer(n)),
-        )
-      val after = listOf(row(n, "new"))
+      val after = listOf(nested(n, "new"))
       assertEquals(
         listOf<RcDataChange>(RcDataChange.Put(at("a"), after[0].bytes)),
-        changes(listOf(row(1, "old")), after),
+        changes(listOf(nested(1, "old")), after),
       )
     }
   }

@@ -1,6 +1,7 @@
 package ee.schimke.composeai.rcreactive.sample
 
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.disable
@@ -143,6 +144,60 @@ private fun median(times: Int = 30, warm: Int = 40, block: () -> Unit): Double {
     .sorted()[times / 2]
 }
 
+/** Says how many bytes come until rows have changed, plain and compressed. */
+private fun Raw.next(wire: Wire, what: String, reads: Boolean) = runBlocking {
+  withTimeout(20_000) {
+    var plain = 0
+    var packed = 0
+    while (true) {
+      val message = down.receive()
+      val bytes = message.encode()
+      plain += bytes.size
+      packed += wire.size(bytes)
+      if (message.changesRows(reads)) break
+    }
+    say(" bytes $what: $plain / $packed")
+  }
+}
+
+private fun RcStreamMessage.changesRows(reads: Boolean): Boolean =
+  if (reads) this is RcStreamMessage.ToExtension && id == RcStructuredData.id
+  else this is RcStreamMessage.Changeset || this is RcStreamMessage.Document
+
+/** Makes a vote, and returns once each of [everybody] has it. */
+private fun Server.voteSeenBy(everybody: List<Raw>) {
+  val latch = CountDownLatch(everybody.size)
+  everybody.forEach { raw ->
+    raw.got = { if (it.changesRows(reads = true)) latch.countDown() }
+  }
+  vote(50)
+  check(latch.await(20, TimeUnit.SECONDS))
+}
+
+/** The time until a vote's news is here and nothing is left to compose, lay out or draw. */
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.frame(server: Server, player: Player): Double {
+  val before = player.down.size
+  val start = System.nanoTime()
+  server.vote(0)
+  while (player.down.size == before) {
+    Snapshot.sendApplyNotifications()
+    waitForIdle()
+    check(System.nanoTime() - start < 5_000_000_000) { "Nothing came" }
+  }
+  waitForIdle()
+  return (System.nanoTime() - start) / 1e6
+}
+
+/** When the data and the answer came, by extension: either may be here first. */
+private fun Channel<Pair<String, Long>>.both(): Map<String, Long> = runBlocking {
+  withTimeout(5_000) {
+    val got = HashMap<String, Long>()
+    while (got.size < 2) receive().let { got[it.first] = it.second }
+    got
+  }
+}
+
 @OptIn(ExperimentalTestApi::class)
 val MeasureTest by
   testSuite(
@@ -155,45 +210,26 @@ val MeasureTest by
         for (reads in listOf(true, false)) {
           val raw = Raw(scope, server, reads)
           val wire = Wire()
-          fun next(what: String, wanted: (RcStreamMessage) -> Boolean) = runBlocking {
-            withTimeout(20_000) {
-              var plain = 0
-              var packed = 0
-              while (true) {
-                val message = raw.down.receive()
-                val bytes = message.encode()
-                plain += bytes.size
-                packed += wire.size(bytes)
-                if (wanted(message)) break
-              }
-              say(
-                " bytes $count ${if (reads) "extension" else "flattened"} $what: $plain / $packed",
-              )
-            }
-          }
-          val change = { m: RcStreamMessage ->
-            if (reads) m is RcStreamMessage.ToExtension && m.id == RcStructuredData.id
-            else m is RcStreamMessage.Changeset || m is RcStreamMessage.Document
-          }
-          next("first", change)
+          val name = "$count ${if (reads) "extension" else "flattened"}"
+          raw.next(wire, "$name first", reads)
           Thread.sleep(300)
           while (raw.down.tryReceive().isSuccess) Unit
           repeat(3) {
             server.vote(count / 2)
-            next("vote $it", change)
+            raw.next(wire, "$name vote $it", reads)
           }
           repeat(3) {
             server.vote(it + 2)
-            next("vote another $it", change)
+            raw.next(wire, "$name vote another $it", reads)
           }
           server.show(server.rows.toMutableList().also { it.add(0, it.removeAt(count / 2)) })
-          next("move", change)
+          raw.next(wire, "$name move", reads)
           server.show(
             listOf(Session(5000 + if (reads) 1 else 2, "a brand new talk", 0)) + server.rows,
           )
-          next("insert", change)
+          raw.next(wire, "$name insert", reads)
           server.show(server.rows.drop(1))
-          next("remove", change)
+          raw.next(wire, "$name remove", reads)
         }
         val wire = Wire()
         say(" bytes $count least vote: " + List(4) { wire.size(least(count / 2 + it, 500 + it)) })
@@ -225,25 +261,14 @@ val MeasureTest by
         val server = Server(scope, rows(100))
         val everybody = List(players) { Raw(scope, server, reads = true) }
         Thread.sleep(1500)
-        var latch = CountDownLatch(players)
-        everybody.forEach { raw ->
-          raw.got = {
-            if (it is RcStreamMessage.ToExtension && it.id == RcStructuredData.id) latch.countDown()
-          }
-        }
         val threads =
           ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean
-        fun once() {
-          latch = CountDownLatch(players)
-          server.vote(50)
-          check(latch.await(20, TimeUnit.SECONDS))
-        }
-        repeat(60) { once() }
+        repeat(60) { server.voteSeenBy(everybody) }
         val cpu = threads.processCpuTime
         val times =
           List(40) {
             val t = System.nanoTime()
-            once()
+            server.voteSeenBy(everybody)
             (System.nanoTime() - t) / 1e6
           }
         say(
@@ -286,20 +311,7 @@ val MeasureTest by
             waitUntil(timeoutMillis = 20_000) { texts().isNotEmpty() }
             Thread.sleep(500)
             waitForIdle()
-            // The time until its news is here and nothing is left to compose, lay out or draw.
-            fun frame(): Double {
-              val before = player.down.size
-              val start = System.nanoTime()
-              server.vote(0)
-              while (player.down.size == before) {
-                Snapshot.sendApplyNotifications()
-                waitForIdle()
-                check(System.nanoTime() - start < 5_000_000_000) { "Nothing came" }
-              }
-              waitForIdle()
-              return (System.nanoTime() - start) / 1e6
-            }
-            val times = List(60) { frame() }
+            val times = List(60) { frame(server, player) }
             // The last news may be here and not yet applied.
             Thread.sleep(300)
             Snapshot.sendApplyNotifications()
@@ -344,14 +356,6 @@ val MeasureTest by
         Thread.sleep(500)
         while (here.tryReceive().isSuccess) Unit
         val path = ROWS + RcDataStep.Key(ID, "5")
-        // Either may be here first.
-        fun both() = runBlocking {
-          withTimeout(5_000) {
-            val got = HashMap<String, Long>()
-            while (got.size < 2) here.receive().let { got[it.first] = it.second }
-            got
-          }
-        }
         val asked =
           List(140) {
               val start = System.nanoTime()
@@ -362,16 +366,19 @@ val MeasureTest by
                   RcDataMessage.Action(VOTE, SESSIONS, path),
                 )
               up.trySend(RcStreamMessage.FromExtension(RcReactiveData.id, vote.encode()))
-              val got = both()
+              val got = here.both()
               val data = got.getValue(RcStructuredData.id)
               val answer = got.getValue(RcReactiveData.id)
               Triple((db.showing - start) / 1e6, (data - start) / 1e6, (answer - start) / 1e6)
             }
             .drop(40)
-        fun middle(of: (Triple<Double, Double, Double>) -> Double) = asked.map(of).sorted()[50]
         say(
           "real: ms from asking to the server hearing the database %.2f, to the player's data %.2f, answer %.2f"
-            .format(middle { it.first }, middle { it.second }, middle { it.third }),
+            .format(
+              asked.map { it.first }.sorted()[50],
+              asked.map { it.second }.sorted()[50],
+              asked.map { it.third }.sorted()[50],
+            ),
         )
         scope.cancel()
       }
