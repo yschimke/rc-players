@@ -587,6 +587,8 @@ jobs:
             :rc-creation-expression:jvmTest \
             :rc-player-embedded:jvmTest \
             :rc-extension-expansion:jvmTest \
+            :rc-part-visibility:jvmTest \
+            :rc-part-visibility-compose:jvmTest \
             :rc-structured-data:jvmTest \
             :rc-structured-data-compose:jvmTest \
             :rc-structured-data-sample:test \
@@ -710,6 +712,8 @@ jobs:
             third_party/remote-creation-compose/expression:jvmTest \
             rc-player/embedded:jvmTest \
             rc-extensions/expansion:jvmTest \
+            rc-extensions/part-visibility/core:jvmTest \
+            rc-extensions/part-visibility/compose:jvmTest \
             rc-structured-data/core:jvmTest \
             rc-structured-data/compose:jvmTest \
             rc-structured-data/sample:test \
@@ -844,6 +848,8 @@ jobs:
             :rc-player-embedded:compileKotlinWasmJs \
             :rc-structured-data-creation:compileKotlinWasmJs \
             :rc-structured-data-compose:compileKotlinWasmJs \
+            :rc-part-visibility-creation:compileKotlinWasmJs \
+            :rc-part-visibility-compose:compileKotlinWasmJs \
             :rc-reactive-data-creation:compileKotlinWasmJs \
             :rc-reactive-data-compose:compileKotlinWasmJs \
             :rc-widget-core:checkKotlinAbi \

@@ -251,6 +251,20 @@ include(":rc-extension-expansion")
 
 project(":rc-extension-expansion").projectDir = file("rc-extensions/expansion")
 
+// Which parts of a document were on the screen, and for how long, as an extension: its operation, a
+// modifier that writes it, and the player's half. Not published. See docs/design/RC_PART_VISIBILITY.md.
+include(":rc-part-visibility")
+
+project(":rc-part-visibility").projectDir = file("rc-extensions/part-visibility/core")
+
+include(":rc-part-visibility-creation")
+
+project(":rc-part-visibility-creation").projectDir = file("rc-extensions/part-visibility/creation")
+
+include(":rc-part-visibility-compose")
+
+project(":rc-part-visibility-compose").projectDir = file("rc-extensions/part-visibility/compose")
+
 // Experimental operations that read JSON, protobuf and XML inside a document, as an AndroidX OEM
 // extension: the operations and the binder, a recorder over the creation library, a player, and a
 // sample. None of it is published. See docs/design/RC_STRUCTURED_DATA.md.

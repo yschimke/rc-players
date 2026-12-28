@@ -24,6 +24,8 @@ dependencies {
   implementation(project(":rc-creation-bridge"))
   implementation(project(":rc-creation-compose-ui"))
   implementation(project(":rc-extension-expansion"))
+  implementation(project(":rc-part-visibility-creation"))
+  implementation(project(":rc-part-visibility-compose"))
   implementation(project(":rc-reactive-data-creation"))
   implementation(project(":rc-reactive-data-compose"))
   @Suppress("DEPRECATION") implementation(compose.desktop.currentOs)
