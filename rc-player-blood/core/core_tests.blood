@@ -254,7 +254,10 @@ test "RPN float expression, color interpolation, and text formatting" {
     let txt = rc_core.expr.format_float_text(12.345f32, 2, 2, 0)
     assert txt == "12.35"
     assert rc_core.expr.slice_subtext("RemoteCompose", 6.0f32, 7.0f32) == "Compose"
-    assert rc_core.expr.transform_text("blood", 0.0f32, 5.0f32, 1) == "BLOOD"
+    assert rc_core.expr.transform_text("blood", 0.0f32, 5.0f32, 2) == "BLOOD"
+    assert rc_core.expr.transform_text("BLOOD", 0.0f32, 5.0f32, 1) == "blood"
+    assert rc_core.expr.transform_text("remote compose ui", 0.0f32, 0.0f32, 4) == "Remote Compose Ui"
+    assert rc_core.expr.transform_text("remote compose ui", 0.0f32, 0.0f32, 5) == "Remote compose ui"
 }
 
 // ============================================================================

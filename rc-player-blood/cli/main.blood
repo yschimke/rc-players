@@ -14,7 +14,7 @@ priv fn println_out(text: str) needs { std.sys.Stdio } {
 }
 
 priv fn usage() -> str {
-    "rc-player-blood — experimental Remote Compose (.rc) player in Blood\n\nUsage:\n  rc-player-blood <file.rc> --dump\n  rc-player-blood <file.rc> --json\n  rc-player-blood <file.rc> --ascii [--cols N] [--rows N] [--width W] [--height H] [--time T] [--theme light|dark]\n  rc-player-blood <file.rc> --render-png <out.png> [--width W] [--height H] [--time T] [--theme light|dark] [--ahem]\n  rc-player-blood --verify-all [--json] [--width W] [--height H] [--time T] [--theme light|dark] <file1.rc> [...]\n"
+    "rc-player-blood — experimental Remote Compose (.rc) player in Blood\n\nUsage:\n  rc-player-blood <file.rc> --dump\n  rc-player-blood <file.rc> --json\n  rc-player-blood <file.rc> --ascii [--cols N] [--rows N] [--width W] [--height H] [--time T] [--theme light|dark]\n  rc-player-blood <file.rc> --render-png <out.png> [--width W] [--height H] [--time T] [--theme light|dark] [--ahem]\n  rc-player-blood --verify-all [--json] [--width W] [--height H] [--time T] [--theme light|dark] <file1.rc> [...]\n  rc-player-blood --conformance-daemon\n  rc-player-blood --conformance-batch <job.json>\n"
 }
 
 @derive(Copy, Eq)
@@ -25,12 +25,15 @@ priv enum Mode {
     Ascii
     RenderPng
     VerifyAll
+    ConformanceDaemon
+    ConformanceBatch
 }
 
 priv struct CliConfig {
     pub mode: Mode = .Help
     pub files: Vec<str> = []
     pub out_png: str = ""
+    pub conformance_job: str = ""
     pub width: Option<u32> = .None
     pub height: Option<u32> = .None
     pub cols: u32 = 80u32
@@ -93,6 +96,16 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
             cfg.mode = .Ascii
         } else if arg == "--verify-all" {
             cfg.mode = .VerifyAll
+        } else if arg == "--conformance-daemon" {
+            cfg.mode = .ConformanceDaemon
+        } else if arg == "--conformance-batch" {
+            i = i + 1
+            if i >= args.len() {
+                cfg.error = .Some("--conformance-batch requires a job JSON file path")
+                return cfg
+            }
+            cfg.mode = .ConformanceBatch
+            cfg.conformance_job = args[i].clone()
         } else if arg == "--ahem" {
             cfg.ahem = true
         } else if arg == "--render-png" {
@@ -525,6 +538,8 @@ priv fn dispatch_cli(cfg: CliConfig) -> i32 needs { std.sys.Fs, std.sys.Stdio } 
             run_render_png(cfg.files[0], cfg)
         }
         .VerifyAll => run_verify_all(cfg)
+        .ConformanceDaemon => run_conformance_daemon()
+        .ConformanceBatch => run_conformance_batch(cfg.conformance_job)
     }
 }
 

@@ -50,6 +50,9 @@ priv enum RawOp {
     NamedVariable { var_def: rc_core.model.RcNamedVar }
     IdList { id: i32, ids: Vec<i32> }
     FloatList { id: i32, words: Vec<rc_core.wire.FloatWord> }
+    DynamicFloatList { id: i32, max_len: rc_core.wire.FloatWord }
+    UpdateDynamicFloatList { list_id: i32, index: rc_core.wire.FloatWord, value: rc_core.wire.FloatWord }
+    TimeAttribute { out_id: i32, time_id: i32, attr_type: i32, arg_ids: Vec<i32> }
     IdMap { map: rc_core.model.RcIdMap }
     IdLookup { out_id: i32, list_id: i32, index: rc_core.wire.FloatWord }
     DataMapLookup { out_id: i32, map_id: i32, key_text_id: i32 }
@@ -57,7 +60,12 @@ priv enum RawOp {
     DataPath { path: rc_core.model.RcPath }
     PathCreate { id: i32, sx: rc_core.wire.FloatWord, sy: rc_core.wire.FloatWord }
     PathAppend { id: i32, words: Vec<rc_core.wire.FloatWord> }
+    PathTween { out_id: i32 }
     TextOp { op: rc_core.model.RcTextOp }
+    TextAttribute { out_id: i32, text_id: i32, attr_type: i32 }
+    ImpulseStart { spec: rc_core.model.RcImpulseSpec }
+    ShaderData { info: rc_core.model.RcShaderInfo }
+    AnimationSpec { spec: rc_core.model.RcAnimationSpec }
     ComponentValue { cv: rc_core.model.RcComponentValue }
     TextStyle { style: RawTextStyle }
     // Layout components
@@ -175,9 +183,9 @@ pub fn decode_document_with_options(
         let expanded_count: u64 = 0
         let out = expand_nodes(
             linked,
-            refs,
-            macros,
-            arrays,
+            mut refs,
+            mut macros,
+            mut arrays,
             options,
             mut op_budget,
             mut next_alloc,
@@ -208,10 +216,48 @@ pub fn decode_document_with_options(
         uses_moving_system_vars: uses_moving
         raw_opcodes: move raw_opcodes
     }
+    collect_drawn_components(expanded, mut doc.drawn_components)
+    collect_conditionals(expanded, mut doc.conditionals)
     let text_styles: Map<i32, RawTextStyle> = Map.new()
     let current_theme: i32 = rc_core.wire.THEME_UNSPECIFIED
     lower_top_level(expanded, mut doc, mut text_styles, mut current_theme)
     doc
+}
+
+priv fn collect_drawn_components(nodes: Vec<LinkedNode>, mut out: Vec<str>) {
+    for node in nodes {
+        match node {
+            .Op { op } => {
+                let name = rc_core.wire.opcode_name(op.opcode)
+                if name.starts_with("Draw") {
+                    out.push(name)
+                }
+            }
+            .Container { children, .. } => {
+                collect_drawn_components(children, mut out)
+            }
+        }
+    }
+}
+
+priv fn collect_conditionals(nodes: Vec<LinkedNode>, mut out: Vec<rc_core.model.RcConditionalNode>) {
+    for node in nodes {
+        if node is .Container { op, children } {
+            if op.payload is .Conditional { cond_type, left, right } {
+                let sub: Vec<rc_core.model.RcConditionalNode> = []
+                collect_conditionals(children, mut sub)
+                out.push(rc_core.model.RcConditionalNode {
+                    cond_type
+                    left
+                    right
+                    raw_child_count: children.len()
+                    children: move sub
+                })
+            } else {
+                collect_conditionals(children, mut out)
+            }
+        }
+    }
 }
 
 priv fn decode_header(
@@ -587,18 +633,30 @@ priv fn decode_one_op(
         rc_core.wire.OP_HAPTIC_FEEDBACK => .HapticFeedback { haptic_type: r.read_i32("haptic")? }
 
         rc_core.wire.OP_ANIMATION_SPEC => {
-            let _anim_id = r.read_i32("anim.id")?
-            let _md = r.read_float_word("anim.md")?
-            let _me = r.read_i32("anim.me")?
-            let _vd = r.read_float_word("anim.vd")?
-            let _ve = r.read_i32("anim.ve")?
+            let anim_id = r.read_i32("anim.id")?
+            let md = r.read_float_word("anim.md")?
+            let me = r.read_i32("anim.me")?
+            let vd = r.read_float_word("anim.vd")?
+            let ve = r.read_i32("anim.ve")?
             let enter_anim = r.read_i32("anim.enter")?
             let exit_anim = r.read_i32("anim.exit")?
             if (enter_anim & 0xff) == 8 || (exit_anim & 0xff) == 8 {
                 let _ = r.read_id("anim.enter_fn")?
                 let _ = r.read_id("anim.exit_fn")?
             }
-            .NoOp
+            let enter_ax = enter_anim & 0xff
+            let exit_ax = exit_anim & 0xff
+            .AnimationSpec {
+                spec: rc_core.model.RcAnimationSpec {
+                    animation_id: anim_id
+                    motion_duration: md
+                    motion_easing: me
+                    visibility_duration: vd
+                    visibility_easing: ve
+                    enter_animation: if enter_ax >= 0 && enter_ax <= 8 { enter_ax } else { 0 }
+                    exit_animation: if exit_ax >= 0 && exit_ax <= 8 { exit_ax } else { 0 }
+                }
+            }
         }
 
         // --- Data definitions ---
@@ -761,16 +819,16 @@ priv fn decode_one_op(
         }
 
         rc_core.wire.OP_DYNAMIC_FLOAT_LIST => {
-            let _id = r.read_declared_id("dyn_float_list.id")?
-            let _len = r.read_float_word("dyn_float_list.len")?
-            .NoOp
+            let id = r.read_declared_id("dyn_float_list.id")?
+            let max_len = r.read_float_word("dyn_float_list.len")?
+            .DynamicFloatList { id, max_len }
         }
 
         rc_core.wire.OP_UPDATE_DYNAMIC_FLOAT_LIST => {
-            let _lid = r.read_id("upd_dyn.id")?
-            let _idx = r.read_float_word("upd_dyn.idx")?
-            let _val = r.read_float_word("upd_dyn.val")?
-            .NoOp
+            let list_id = r.read_id("upd_dyn.id")?
+            let index = r.read_float_word("upd_dyn.idx")?
+            let value = r.read_float_word("upd_dyn.val")?
+            .UpdateDynamicFloatList { list_id, index, value }
         }
 
         rc_core.wire.OP_ID_MAP => {
@@ -922,11 +980,11 @@ priv fn decode_one_op(
         }
 
         rc_core.wire.OP_PATH_TWEEN => {
-            let _out = r.read_declared_id("ptween.out")?
+            let out_id = r.read_declared_id("ptween.out")?
             let _p1 = r.read_id("ptween.p1")?
             let _p2 = r.read_id("ptween.p2")?
             let _t = r.read_float_word("ptween.t")?
-            .NoOp
+            .PathTween { out_id }
         }
 
         rc_core.wire.OP_PATH_COMBINE => {
@@ -1131,11 +1189,11 @@ priv fn decode_one_op(
         }
 
         rc_core.wire.OP_ATTRIBUTE_TEXT => {
-            let _out = r.read_declared_id("at.out")?
-            let _tid = r.read_id("at.tid")?
-            let _ty = r.read_i16("at.ty")?
+            let out_id = r.read_declared_id("at.out")?
+            let text_id = r.read_id("at.tid")?
+            let attr_type = r.read_i16("at.ty")?.to_i32()
             let _res = r.read_u16("at.res")?
-            .NoOp
+            .TextAttribute { out_id, text_id, attr_type }
         }
 
         rc_core.wire.OP_ATTRIBUTE_IMAGE => {
@@ -1148,13 +1206,14 @@ priv fn decode_one_op(
         }
 
         rc_core.wire.OP_ATTRIBUTE_TIME => {
-            let _out = r.read_declared_id("atm.out")?
-            let _tid = r.read_id("atm.tid")?
-            let _ty = r.read_i16("atm.ty")?
+            let out_id = r.read_declared_id("atm.out")?
+            let time_id = r.read_id("atm.tid")?
+            let attr_type = r.read_i16("atm.ty")?.to_i32()
             let raw_argc = r.read_i16("atm.argc")?
             let argc: u64 = if raw_argc > 0i16 { raw_argc.to_u64() } else { 0 }
-            for _ in 0..argc { let _ = r.read_id("atm.arg")? }
-            .NoOp
+            let arg_ids: Vec<i32> = Vec.with_capacity(argc)
+            for _ in 0..argc { arg_ids.push(r.read_id("atm.arg")?) }
+            .TimeAttribute { out_id, time_id, attr_type, arg_ids: move arg_ids }
         }
 
         rc_core.wire.OP_COMPONENT_VALUE => .ComponentValue {
@@ -1629,9 +1688,9 @@ priv fn decode_one_op(
         }
 
         rc_core.wire.OP_IMPULSE_START => {
-            let _d = r.read_float_word("imp.d")?
-            let _s = r.read_float_word("imp.s")?
-            .NoOp
+            let duration = r.read_float_word("imp.d")?
+            let start_at = r.read_float_word("imp.s")?
+            .ImpulseStart { spec: rc_core.model.RcImpulseSpec { duration, start_at } }
         }
 
         rc_core.wire.OP_IMPULSE_PROCESS => .NoOp
@@ -1951,27 +2010,31 @@ priv fn decode_one_op(
         }
 
         rc_core.wire.OP_DATA_SHADER => {
-            let _sid = r.read_declared_id("sh.id")?
+            let shader_id = r.read_declared_id("sh.id")?
             let _tid = r.read_id("sh.tid")?
             let sizes = r.read_u32("sh.sizes")?
             let fc = (sizes & 0xffu32).to_u64()
             let ic = ((sizes >> 8u32) & 0xffu32).to_u64()
             let bc = ((sizes >> 16u32) & 0xffu32).to_u64()
+            let names: Vec<str> = []
             for _ in 0..fc {
-                let _name = r.read_utf8("sh.fn")?
+                let name = r.read_utf8("sh.fn")?
+                names.push(name)
                 let n = r.read_count("sh.fc", 1024)?
                 for _ in 0..n { let _ = r.read_float_word("sh.fv")? }
             }
             for _ in 0..ic {
-                let _name = r.read_utf8("sh.in")?
+                let name = r.read_utf8("sh.in")?
+                names.push(name)
                 let n = r.read_count("sh.ic", 1024)?
                 for _ in 0..n { let _ = r.read_i32("sh.iv")? }
             }
             for _ in 0..bc {
-                let _name = r.read_utf8("sh.bn")?
+                let name = r.read_utf8("sh.bn")?
+                names.push(name)
                 let _id = r.read_id("sh.bid")?
             }
-            .NoOp
+            .ShaderData { info: rc_core.model.RcShaderInfo { shader_id, uniform_names: move names } }
         }
 
         rc_core.wire.OP_MATRIX_CONSTANT => {
@@ -2032,11 +2095,115 @@ priv struct StackFrame {
     children: Vec<LinkedNode> = []
 }
 
+priv fn is_empty_macro_define(op: WireOp) -> bool {
+    match op.payload {
+        .MacroDefine { body, .. } => body.is_empty()
+        _ => false
+    }
+}
+
+priv fn is_non_empty_macro_define(op: WireOp) -> bool {
+    match op.payload {
+        .MacroDefine { body, .. } => !body.is_empty()
+        _ => false
+    }
+}
+
+priv fn drop_macro_body_terminators(move ops: Vec<WireOp>) -> Vec<WireOp> {
+    let n = ops.len()
+    let term_indices: Set<u64> = Set.new()
+    let starts: u64 = 0
+    let ends: u64 = 0
+    for i in 0..n {
+        let op = ops[i]
+        if rc_core.wire.is_container_start(op.opcode) || is_empty_macro_define(op) {
+            starts = starts + 1
+        }
+        if op.opcode == rc_core.wire.OP_CONTAINER_END {
+            ends = ends + 1
+        }
+        if is_non_empty_macro_define(op) && i + 1 < n && ops[i + 1].opcode == rc_core.wire.OP_CONTAINER_END {
+            term_indices.insert(i + 1)
+        }
+    }
+    if term_indices.is_empty() || ends < starts || (ends - starts) != term_indices.len() {
+        return ops
+    }
+    let out: Vec<WireOp> = Vec.with_capacity(n - term_indices.len())
+    let idx: u64 = 0
+    for op in move ops {
+        if !term_indices.contains(idx) {
+            out.push(move op)
+        }
+        idx = idx + 1
+    }
+    out
+}
+
+priv fn fold_macro_bodies(move raw_ops: Vec<WireOp>) -> Vec<WireOp> fails { rc_core.wire.RcWireError } {
+    let ops = drop_macro_body_terminators(move raw_ops)
+    let has_empty = false
+    for op in ops {
+        if is_empty_macro_define(op) {
+            has_empty = true
+            break
+        }
+    }
+    if !has_empty {
+        return ops
+    }
+    let out: Vec<WireOp> = []
+    let n = ops.len()
+    let i: u64 = 0
+    while i < n {
+        let op = ops[i]
+        if op.payload is .MacroDefine { id, param_ids, body } && body.is_empty() {
+            let folded_bytes: Vec<u8> = []
+            let depth: u64 = 0
+            let cursor = i + 1
+            let closed = false
+            while cursor < n {
+                let cand = ops[cursor]
+                if cand.opcode == rc_core.wire.OP_CONTAINER_END {
+                    if depth == 0 {
+                        closed = true
+                        break
+                    }
+                    depth = depth - 1
+                } else if rc_core.wire.is_container_start(cand.opcode) || is_empty_macro_define(cand) {
+                    depth = depth + 1
+                }
+                for b in cand.raw_bytes {
+                    folded_bytes.push(b)
+                }
+                cursor = cursor + 1
+            }
+            if !closed {
+                fail rc_core.wire.RcWireError.Malformed {
+                    offset: 0
+                    reason: "unclosed MacroDefine container at end of document"
+                }
+            }
+            out.push(WireOp {
+                opcode: op.opcode
+                raw_bytes: op.raw_bytes.clone()
+                payload: .MacroDefine { id, param_ids: param_ids.clone(), body: move folded_bytes }
+            })
+            i = cursor + 1
+        } else {
+            out.push(op.clone())
+            i = i + 1
+        }
+    }
+    out
+}
+
 priv fn link_nodes(move raw_ops: Vec<WireOp>) -> Vec<LinkedNode> fails { rc_core.wire.RcWireError } {
+    let ops = fold_macro_bodies(move raw_ops)?
     let stack: Vec<StackFrame> = []
     let root: Vec<LinkedNode> = []
 
-    for op in move raw_ops {
+    for op in move ops {
         if rc_core.wire.is_container_start(op.opcode) {
             if stack.len() >= rc_core.wire.MAX_NESTING_DEPTH {
                 fail rc_core.wire.RcWireError.Malformed {
@@ -2148,9 +2315,9 @@ priv fn serialize_linked_nodes(nodes: Vec<LinkedNode>, mut out: Vec<u8>) {
 
 priv fn expand_nodes(
     nodes: Vec<LinkedNode>,
-    refs: Map<i32, Vec<LinkedNode>>,
-    macros: Map<i32, MacroDef>,
-    arrays: Map<i32, Vec<i32>>,
+    mut refs: Map<i32, Vec<LinkedNode>>,
+    mut macros: Map<i32, MacroDef>,
+    mut arrays: Map<i32, Vec<i32>>,
     options: DecodeOptions,
     mut op_budget: u64,
     mut next_alloc: i32,
@@ -2170,9 +2337,10 @@ priv fn expand_nodes(
             .Container { op, children } => {
                 match op.payload {
                     .ReferencedOperations { .. } => ()
+                    .MacroBlock { .. } => ()
                     .ComponentStart => {
                         let sub = expand_nodes(
-                            children, refs, macros, arrays, options, mut op_budget,
+                            children, mut refs, mut macros, mut arrays, options, mut op_budget,
                             mut next_alloc, mut expanded_count, mut saw_moving, depth,
                             active_refs, active_macros, blocks
                         )?
@@ -2209,10 +2377,11 @@ priv fn expand_nodes(
                         next_alloc = br.next_alloc_id
                         if br.saw_moving_system_var { saw_moving = true }
                         let linked_body = link_nodes(move bops)?
+                        collect_definitions(linked_body, mut refs, mut macros, mut arrays)
                         let next_active = active_macros.clone()
                         next_active.insert(id)
                         let sub = expand_nodes(
-                            linked_body, refs, macros, arrays, options, mut op_budget,
+                            linked_body, mut refs, mut macros, mut arrays, options, mut op_budget,
                             mut next_alloc, mut expanded_count, mut saw_moving, depth + 1,
                             active_refs, next_active, call_blocks
                         )?
@@ -2236,8 +2405,9 @@ priv fn expand_nodes(
                                 next_alloc = ir.next_alloc_id
                                 if ir.saw_moving_system_var { saw_moving = true }
                                 let linked_iter = link_nodes(move iops)?
+                                collect_definitions(linked_iter, mut refs, mut macros, mut arrays)
                                 let sub = expand_nodes(
-                                    linked_iter, refs, macros, arrays, options, mut op_budget,
+                                    linked_iter, mut refs, mut macros, mut arrays, options, mut op_budget,
                                     mut next_alloc, mut expanded_count, mut saw_moving, depth + 1,
                                     active_refs, active_macros, blocks
                                 )?
@@ -2247,7 +2417,7 @@ priv fn expand_nodes(
                     }
                     _ => {
                         let exp_children = expand_nodes(
-                            children, refs, macros, arrays, options, mut op_budget,
+                            children, mut refs, mut macros, mut arrays, options, mut op_budget,
                             mut next_alloc, mut expanded_count, mut saw_moving, depth,
                             active_refs, active_macros, blocks
                         )?
@@ -2266,7 +2436,7 @@ priv fn expand_nodes(
                             let next_refs = active_refs.clone()
                             next_refs.insert(id)
                             let sub = expand_nodes(
-                                def_children.to_owned(), refs, macros, arrays, options, mut op_budget,
+                                def_children.to_owned(), mut refs, mut macros, mut arrays, options, mut op_budget,
                                 mut next_alloc, mut expanded_count, mut saw_moving, depth + 1,
                                 next_refs, active_macros, blocks
                             )?
@@ -2276,7 +2446,7 @@ priv fn expand_nodes(
                     .MacroArgument { param_index } => {
                         if blocks.get_view(param_index) is .Some(body) {
                             let sub = expand_nodes(
-                                body.to_owned(), refs, macros, arrays, options, mut op_budget,
+                                body.to_owned(), mut refs, mut macros, mut arrays, options, mut op_budget,
                                 mut next_alloc, mut expanded_count, mut saw_moving, depth + 1,
                                 active_refs, active_macros, blocks
                             )?
@@ -2367,17 +2537,31 @@ priv fn apply_raw_text_style(raw: RawTextStyle, mut props: rc_core.model.RcTextP
     }
 }
 
-priv fn collect_actions(children: Vec<LinkedNode>) -> Vec<rc_core.model.RcAction> {
+priv fn push_unique_i32(mut vec: Vec<i32>, val: i32) {
+    for v in vec {
+        if v == val { return }
+    }
+    vec.push(val)
+}
+
+priv fn collect_actions(
+    children: Vec<LinkedNode>,
+    mut doc: rc_core.model.RcDocument,
+    mut styles: Map<i32, RawTextStyle>,
+    mut current_theme: i32
+) -> Vec<rc_core.model.RcAction> {
     let actions: Vec<rc_core.model.RcAction> = []
     for ch in children {
         match ch {
             .Op { op } => {
                 if op.payload is .Action { action } {
                     actions.push(action)
+                } else {
+                    lower_data_op(op.payload, mut doc, mut styles, mut current_theme)
                 }
             }
             .Container { children: sub, .. } => {
-                let nested = collect_actions(sub)
+                let nested = collect_actions(sub, mut doc, mut styles, mut current_theme)
                 for a in move nested { actions.push(a) }
             }
         }
@@ -2417,8 +2601,12 @@ priv fn lower_draw_list(
                         let sub = lower_draw_list(children, mut doc, mut styles, mut current_theme)
                         for c in move sub { cmds.push(move c) }
                     }
+                    .ImpulseStart { spec } => {
+                        doc.impulses.push(spec)
+                        let _ = lower_draw_list(children, mut doc, mut styles, mut current_theme)
+                    }
                     .RunAction => {
-                        let acts = collect_actions(children)
+                        let acts = collect_actions(children, mut doc, mut styles, mut current_theme)
                         doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .RunActions { actions: move acts } })
                     }
                     _ => ()
@@ -2465,6 +2653,9 @@ priv fn lower_data_op(
         .TextOp { op } => {
             doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .TextOp { op } })
         }
+        .TextAttribute { out_id, text_id, attr_type } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .TextAttribute { out_id, text_id, attr_type } })
+        }
         .ColorConstant { id, argb } => {
             doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .ColorConst { id, argb } })
         }
@@ -2483,6 +2674,15 @@ priv fn lower_data_op(
         }
         .FloatList { id, words } => {
             doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .FloatList { id, words: words.clone() } })
+        }
+        .DynamicFloatList { id, max_len } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .DynamicFloatList { id, max_len } })
+        }
+        .UpdateDynamicFloatList { list_id, index, value } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .UpdateDynamicFloatList { list_id, index, value } })
+        }
+        .TimeAttribute { out_id, time_id, attr_type, arg_ids } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .TimeAttribute { out_id, time_id, attr_type, arg_ids: arg_ids.clone() } })
         }
         .IdList { id, ids } => {
             doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .IdList { id, ids: ids.clone() } })
@@ -2503,13 +2703,31 @@ priv fn lower_data_op(
             doc.bitmaps.insert(bitmap.id, bitmap.clone())
         }
         .DataPath { path } => {
+            push_unique_i32(mut doc.path_ids, path.id)
             doc.paths.insert(path.id, path.clone())
         }
         .PathCreate { id, sx, sy } => {
+            push_unique_i32(mut doc.path_ids, id)
             doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .PathCreate { id, sx, sy } })
         }
         .PathAppend { id, words } => {
+            push_unique_i32(mut doc.path_ids, id)
             doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .PathAppend { id, words: words.clone() } })
+        }
+        .PathTween { out_id } => {
+            push_unique_i32(mut doc.tween_ids, out_id)
+        }
+        .Semantics { sem } => {
+            doc.semantics.push(sem)
+        }
+        .ImpulseStart { spec } => {
+            doc.impulses.push(spec)
+        }
+        .ShaderData { info } => {
+            doc.shaders.push(info.clone())
+        }
+        .AnimationSpec { spec } => {
+            doc.animation_specs.push(spec)
         }
         .ClickArea { area } => {
             doc.click_areas.push(area)
@@ -2575,7 +2793,14 @@ priv fn lower_layout_node(
             .Op { op: cop } => {
                 match cop.payload {
                     .Modifier { modifier } => node.modifiers.push(modifier.clone())
-                    .Semantics { sem } => { node.semantics = .Some(sem) }
+                    .Semantics { sem } => {
+                        doc.semantics.push(sem)
+                        node.semantics = .Some(sem)
+                    }
+                    .AnimationSpec { spec } => {
+                        doc.animation_specs.push(spec.clone())
+                        node.animation_spec = .Some(spec)
+                    }
                     .Draw { cmd } => node.draw_commands.push(cmd.clone())
                     .DebugMessage { text_id, value, flags } =>
                         node.draw_commands.push(.DebugMessage { text_id, value, flags })
@@ -2588,20 +2813,24 @@ priv fn lower_layout_node(
             }
             .Container { op: cop, children: cchildren } => {
                 match cop.payload {
-                    .ModifierClick | .ModifierMultiClick { .. } => {
-                        let acts = collect_actions(cchildren)
+                    .ModifierClick => {
+                        let acts = collect_actions(cchildren, mut doc, mut styles, mut current_theme)
                         node.modifiers.push(.Click { actions: move acts })
                     }
+                    .ModifierMultiClick { click_type } => {
+                        let acts = collect_actions(cchildren, mut doc, mut styles, mut current_theme)
+                        node.modifiers.push(.MultiClick { click_type, actions: move acts })
+                    }
                     .ModifierTouchDown => {
-                        let acts = collect_actions(cchildren)
+                        let acts = collect_actions(cchildren, mut doc, mut styles, mut current_theme)
                         node.modifiers.push(.TouchDown { actions: move acts })
                     }
                     .ModifierTouchUp => {
-                        let acts = collect_actions(cchildren)
+                        let acts = collect_actions(cchildren, mut doc, mut styles, mut current_theme)
                         node.modifiers.push(.TouchUp { actions: move acts })
                     }
                     .ModifierTouchCancel => {
-                        let acts = collect_actions(cchildren)
+                        let acts = collect_actions(cchildren, mut doc, mut styles, mut current_theme)
                         node.modifiers.push(.TouchCancel { actions: move acts })
                     }
                     .ModifierScroll { modifier } => {
@@ -2611,8 +2840,12 @@ priv fn lower_layout_node(
                         let cmds = lower_draw_list(cchildren, mut doc, mut styles, mut current_theme)
                         for c in move cmds { node.draw_commands.push(move c) }
                     }
+                    .ImpulseStart { spec } => {
+                        doc.impulses.push(spec)
+                        let _ = lower_draw_list(cchildren, mut doc, mut styles, mut current_theme)
+                    }
                     .RunAction => {
-                        let acts = collect_actions(cchildren)
+                        let acts = collect_actions(cchildren, mut doc, mut styles, mut current_theme)
                         doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .RunActions { actions: move acts } })
                     }
                     .Conditional { cond_type, left, right } if is_canvas_node => {
@@ -2630,6 +2863,9 @@ priv fn lower_layout_node(
                         if lower_layout_node(cop, cchildren, mut doc, mut styles, mut current_theme) is .Some(content_node) {
                             for aid in content_node.aux_ids { node.aux_ids.push(aid) }
                             for m in content_node.modifiers { node.modifiers.push(m.clone()) }
+                            if content_node.animation_spec is .Some(aspec) {
+                                node.animation_spec = .Some(aspec)
+                            }
                             for dc in content_node.draw_commands { node.draw_commands.push(dc.clone()) }
                             for cc in content_node.children { node.children.push(cc.clone()) }
                         }
@@ -2685,8 +2921,12 @@ priv fn lower_top_level(
                         let cmds = lower_draw_list(children, mut doc, mut styles, mut current_theme)
                         doc.top_level_draws.push(.Loop { index_id, from, step, until, commands: move cmds })
                     }
+                    .ImpulseStart { spec } => {
+                        doc.impulses.push(spec)
+                        let _ = lower_draw_list(children, mut doc, mut styles, mut current_theme)
+                    }
                     .RunAction => {
-                        let acts = collect_actions(children)
+                        let acts = collect_actions(children, mut doc, mut styles, mut current_theme)
                         doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .RunActions { actions: move acts } })
                     }
                     _ => {

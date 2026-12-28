@@ -83,6 +83,10 @@ priv fn fmt_modifier(m: rc_core.model.RcModifier) -> str {
             let n = actions.len()
             "Click($n actions)"
         }
+        .MultiClick { click_type, actions } => {
+            let n = actions.len()
+            "MultiClick(type=$click_type, $n actions)"
+        }
         .TouchDown { actions } => {
             let n = actions.len()
             "TouchDown($n actions)"

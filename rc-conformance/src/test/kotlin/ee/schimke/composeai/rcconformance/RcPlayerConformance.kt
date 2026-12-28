@@ -1,6 +1,7 @@
 package ee.schimke.composeai.rcconformance
 
 import ee.schimke.composeai.rcconformance.corpus.RcCorpus
+import ee.schimke.composeai.rcconformance.engine.BloodEngine
 import ee.schimke.composeai.rcconformance.engine.CmpEngine
 import ee.schimke.composeai.rcconformance.engine.GpuiEngine
 import ee.schimke.composeai.rcconformance.engine.NativeSwiftEngine
@@ -47,9 +48,10 @@ private fun engineFor(player: String, specDir: File) =
     "cmp" -> CmpEngine(specDir)
     "native-appkit" -> NativeSwiftEngine(NativeSwiftEngine.defaultBinary(), specDir)
     "gpui" -> GpuiEngine(GpuiEngine.defaultBinary(), specDir)
+    "blood" -> BloodEngine(BloodEngine.defaultBinary(), specDir)
     else ->
       error(
-        "unknown player '$player'. Known lanes: cmp, native-appkit, gpui. " +
+        "unknown player '$player'. Known lanes: cmp, native-appkit, gpui, blood. " +
           "A new lane is a new ConformanceEngine in the engine package.",
       )
   }

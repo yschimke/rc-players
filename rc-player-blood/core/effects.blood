@@ -54,6 +54,7 @@ pub struct ClockSnapshot {
     pub continuous_sec: f32 = 0.0
     pub delta_sec: f32 = 0.016
     pub epoch_sec: i64 = 1700000000
+    pub epoch_millis: i64 = 1700000000000
     pub year: i32 = 2026
     pub month: i32 = 1
     pub day_of_month: i32 = 1
@@ -83,7 +84,14 @@ pub layer RcClock.At(time_sec: f32): RcClock {
             continuous_sec: time_sec
             delta_sec: 0.016
             epoch_sec: 1700000000i64 + time_sec.to_i64()
+            epoch_millis: 1700000000000i64 + (time_sec.to_f64() * 1000.0).to_i64()
         }
+    }
+}
+
+pub layer RcClock.Snapshot(snap: ClockSnapshot): RcClock {
+    fn snapshot() -> ClockSnapshot {
+        snap
     }
 }
 
@@ -105,6 +113,7 @@ pub layer RcClock.Stepped: RcClock, RcClockControl {
             s.snap.continuous_sec = sec
             s.snap.delta_sec = if sec >= prev { sec - prev } else { 0.0 }
             s.snap.epoch_sec = 1700000000i64 + sec.to_i64()
+            s.snap.epoch_millis = 1700000000000i64 + (sec.to_f64() * 1000.0).to_i64()
         }
     }
     fn advance(delta: f32) {
@@ -112,6 +121,7 @@ pub layer RcClock.Stepped: RcClock, RcClockControl {
             s.snap.continuous_sec = s.snap.continuous_sec + delta
             s.snap.delta_sec = delta
             s.snap.epoch_sec = 1700000000i64 + s.snap.continuous_sec.to_i64()
+            s.snap.epoch_millis = 1700000000000i64 + (s.snap.continuous_sec.to_f64() * 1000.0).to_i64()
         }
     }
 }

@@ -300,6 +300,7 @@ pub enum RcModifier {
     AlignBy { line: rc_core.wire.FloatWord, flags: i32 }
     Ripple
     Click { actions: Vec<RcAction> }
+    MultiClick { click_type: i32, actions: Vec<RcAction> }
     TouchDown { actions: Vec<RcAction> }
     TouchUp { actions: Vec<RcAction> }
     TouchCancel { actions: Vec<RcAction> }
@@ -471,6 +472,55 @@ pub enum RcNodeKind {
     }
 }
 
+@derive(Copy, Eq, Show)
+pub struct RcAnimationSpec {
+    pub animation_id: i32 = -1
+    pub motion_duration: rc_core.wire.FloatWord = rc_core.wire.FloatWord.literal(300.0)
+    pub motion_easing: i32 = 1
+    pub visibility_duration: rc_core.wire.FloatWord = rc_core.wire.FloatWord.literal(300.0)
+    pub visibility_easing: i32 = 1
+    pub enter_animation: i32 = 0
+    pub exit_animation: i32 = 1
+}
+
+@derive(Copy, Eq, Show)
+pub struct RcImpulseSpec {
+    pub duration: rc_core.wire.FloatWord
+    pub start_at: rc_core.wire.FloatWord
+}
+
+@derive(Eq, Show)
+pub struct RcShaderInfo {
+    pub shader_id: i32
+    pub uniform_names: Vec<str> = []
+}
+
+@derive(Eq, Show)
+pub struct RcBranchTrace {
+    pub path: str
+    pub cond_type: u8
+    pub a: f32
+    pub b: f32
+    pub executed: bool
+    pub executed_child_ops: u64
+}
+
+@derive(Eq, Show)
+pub struct RcAnchorRun {
+    pub text: str
+    pub x: f32
+    pub y: f32
+}
+
+@derive(Eq, Show)
+pub struct RcConditionalNode {
+    pub cond_type: u8
+    pub left: rc_core.wire.FloatWord
+    pub right: rc_core.wire.FloatWord
+    pub raw_child_count: u64
+    pub children: Vec<RcConditionalNode> = []
+}
+
 @derive(Eq, Show)
 pub struct RcNode {
     pub id: i32 = -1
@@ -479,6 +529,7 @@ pub struct RcNode {
     pub kind: RcNodeKind
     pub modifiers: Vec<RcModifier> = []
     pub semantics: Option<RcSemantics> = .None
+    pub animation_spec: Option<RcAnimationSpec> = .None
     pub draw_commands: Vec<RcDrawCommand> = []
     pub children: Vec<RcNode> = []
 }
@@ -498,11 +549,15 @@ pub enum RcEvalStepKind {
     LongConst { id: i32, value: i64 }
     TextConst { id: i32, text: str }
     TextOp { op: RcTextOp }
+    TextAttribute { out_id: i32, text_id: i32, attr_type: i32 }
     ColorConst { id: i32, argb: u32 }
     ColorExpr { expr: RcColorExpr }
     ColorTheme { theme_color: RcColorTheme }
     ColorAttr { attr: RcColorAttr }
     FloatList { id: i32, words: Vec<rc_core.wire.FloatWord> }
+    DynamicFloatList { id: i32, max_len: rc_core.wire.FloatWord }
+    UpdateDynamicFloatList { list_id: i32, index: rc_core.wire.FloatWord, value: rc_core.wire.FloatWord }
+    TimeAttribute { out_id: i32, time_id: i32, attr_type: i32, arg_ids: Vec<i32> }
     IdList { id: i32, ids: Vec<i32> }
     IdMap { map: RcIdMap }
     IdLookup { out_id: i32, list_id: i32, index: rc_core.wire.FloatWord }
@@ -527,6 +582,14 @@ pub struct RcDocument {
     pub named_vars: Vec<RcNamedVar> = []
     pub bitmaps: Map<i32, RcBitmap> = Map.new()
     pub paths: Map<i32, RcPath> = Map.new()
+    pub path_ids: Vec<i32> = []
+    pub tween_ids: Vec<i32> = []
+    pub semantics: Vec<RcSemantics> = []
+    pub impulses: Vec<RcImpulseSpec> = []
+    pub shaders: Vec<RcShaderInfo> = []
+    pub animation_specs: Vec<RcAnimationSpec> = []
+    pub drawn_components: Vec<str> = []
+    pub conditionals: Vec<RcConditionalNode> = []
     pub click_areas: Vec<RcClickArea> = []
     pub top_level_draws: Vec<RcDrawCommand> = []
     pub root: Option<RcNode> = .None

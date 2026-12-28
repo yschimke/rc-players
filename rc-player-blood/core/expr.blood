@@ -129,9 +129,19 @@ priv fn push_f32(mut stack: Vec<f32>, mut arr_ids: Vec<Option<i32>>, v: f32, aid
 
 priv fn resolve_array(aid: Option<i32>, arrays: Map<i32, Vec<f32>>) -> Vec<f32> {
     match aid {
-        .Some(id) => match arrays.get_view(id) {
-            .Some(a) => a.to_owned()
-            .None => []
+        .Some(id) => {
+            if arrays.get_view(id) is .Some(a) {
+                return a.to_owned()
+            }
+            let masked = id | 0x0020_0000
+            if arrays.get_view(masked) is .Some(a) {
+                return a.to_owned()
+            }
+            let raw = id & 0x000f_ffff
+            if arrays.get_view(raw) is .Some(a) {
+                return a.to_owned()
+            }
+            []
         }
         .None => []
     }
@@ -276,12 +286,11 @@ pub fn eval_float_expr(
                     push_f32(mut stack, mut arr_ids, if cond > 0.0 { if_true } else { if_false }, .None)
                 }
                 rc_core.wire.OP_F_CLAMP => {
+                    let v = pop_array_id(mut stack, mut arr_ids).0
                     let max_v = pop_array_id(mut stack, mut arr_ids).0
                     let min_v = pop_array_id(mut stack, mut arr_ids).0
-                    let v = pop_array_id(mut stack, mut arr_ids).0
-                    let lo = min_v.min(max_v)
-                    let hi = min_v.max(max_v)
-                    push_f32(mut stack, mut arr_ids, v.clamp(lo, hi), .None)
+                    let clamped = v.max(min_v).min(max_v)
+                    push_f32(mut stack, mut arr_ids, clamped, .None)
                 }
                 rc_core.wire.OP_F_CBRT => {
                     let a = pop_array_id(mut stack, mut arr_ids).0
@@ -299,7 +308,7 @@ pub fn eval_float_expr(
                     let a = pop_array_id(mut stack, mut arr_ids).0
                     push_f32(mut stack, mut arr_ids, a.ceil(), .None)
                 }
-                rc_core.wire.OP_F_ARRAY_DEREF | rc_core.wire.OP_F_ARRAY_LOOKUP => {
+                rc_core.wire.OP_F_ARRAY_DEREF => {
                     let idx_f = pop_array_id(mut stack, mut arr_ids).0
                     let pair = pop_array_id(mut stack, mut arr_ids)
                     let arr = resolve_array(pair.1, arrays)
@@ -308,6 +317,28 @@ pub fn eval_float_expr(
                     } else {
                         let i = std.num.clamp(idx_f.to_i64(), 0, (arr.len() - 1).to_i64()).to_u64()
                         arr[i]
+                    }
+                    push_f32(mut stack, mut arr_ids, res, .None)
+                }
+                rc_core.wire.OP_F_ARRAY_LOOKUP => {
+                    let t = pop_array_id(mut stack, mut arr_ids).0
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    let res: f32 = if arr.is_empty() {
+                        0.0
+                    } else if arr.len() == 1 {
+                        arr[0]
+                    } else {
+                        let pos = t * (arr.len() - 1).to_f32()
+                        let idx = pos.to_i64()
+                        if idx < 0 {
+                            arr[0]
+                        } else if idx.to_u64() >= arr.len() - 1 {
+                            arr[arr.len() - 1]
+                        } else {
+                            let i = idx.to_u64()
+                            arr[i] + (pos - idx.to_f32()) * (arr[i + 1] - arr[i])
+                        }
                     }
                     push_f32(mut stack, mut arr_ids, res, .None)
                 }
@@ -366,12 +397,15 @@ pub fn eval_float_expr(
                     push_f32(mut stack, mut arr_ids, eval_array_spline(arr, t, true), .None)
                 }
                 rc_core.wire.OP_F_ARRAY_SUM_TILL => {
-                    let count_f = pop_array_id(mut stack, mut arr_ids).0
+                    let last_f = pop_array_id(mut stack, mut arr_ids).0
                     let pair = pop_array_id(mut stack, mut arr_ids)
                     let arr = resolve_array(pair.1, arrays)
-                    let limit = std.num.clamp(count_f.to_i64(), 0, arr.len().to_i64()).to_u64()
+                    let last = last_f.to_i64()
                     let sum: f32 = 0.0
-                    for i in 0..limit { sum = sum + arr[i] }
+                    if !arr.is_empty() && last >= 0 {
+                        let end = std.num.clamp(last + 1, 0, arr.len().to_i64()).to_u64()
+                        for i in 0..end { sum = sum + arr[i] }
+                    }
                     push_f32(mut stack, mut arr_ids, sum, .None)
                 }
                 rc_core.wire.OP_F_ARRAY_SUM_SQ => {
@@ -413,9 +447,9 @@ pub fn eval_float_expr(
                     push_f32(mut stack, mut arr_ids, a * a + b * b, .None)
                 }
                 rc_core.wire.OP_F_STEP => {
-                    let x = pop_array_id(mut stack, mut arr_ids).0
                     let edge = pop_array_id(mut stack, mut arr_ids).0
-                    push_f32(mut stack, mut arr_ids, if x >= edge { 1.0 } else { 0.0 }, .None)
+                    let x = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, if x > edge { 1.0 } else { 0.0 }, .None)
                 }
                 rc_core.wire.OP_F_SQUARE => {
                     let a = pop_array_id(mut stack, mut arr_ids).0
@@ -448,11 +482,20 @@ pub fn eval_float_expr(
                     push_f32(mut stack, mut arr_ids, a + (b - a) * t, .None)
                 }
                 rc_core.wire.OP_F_SMOOTH_STEP => {
-                    let x = pop_array_id(mut stack, mut arr_ids).0
-                    let e1 = pop_array_id(mut stack, mut arr_ids).0
-                    let e0 = pop_array_id(mut stack, mut arr_ids).0
-                    let t = if e1 == e0 { 0.0 } else { ((x - e0) / (e1 - e0)).clamp(0.0, 1.0) }
-                    push_f32(mut stack, mut arr_ids, t * t * (3.0 - 2.0 * t), .None)
+                    let min_v = pop_array_id(mut stack, mut arr_ids).0
+                    let max_v = pop_array_id(mut stack, mut arr_ids).0
+                    let val_v = pop_array_id(mut stack, mut arr_ids).0
+                    let res: f32 = if val_v < min_v {
+                        0.0
+                    } else if val_v > max_v {
+                        1.0
+                    } else if max_v == min_v {
+                        0.0
+                    } else {
+                        let t = (val_v - min_v) / (max_v - min_v)
+                        t * t * (3.0 - 2.0 * t)
+                    }
+                    push_f32(mut stack, mut arr_ids, res, .None)
                 }
                 rc_core.wire.OP_F_LOG2 => {
                     let a = pop_array_id(mut stack, mut arr_ids).0
@@ -464,17 +507,17 @@ pub fn eval_float_expr(
                 }
                 rc_core.wire.OP_F_FRACT => {
                     let a = pop_array_id(mut stack, mut arr_ids).0
-                    push_f32(mut stack, mut arr_ids, a.fract(), .None)
+                    push_f32(mut stack, mut arr_ids, a - a.trunc(), .None)
                 }
                 rc_core.wire.OP_F_PING_PONG => {
-                    let t = pop_array_id(mut stack, mut arr_ids).0
                     let len = pop_array_id(mut stack, mut arr_ids).0
-                    let res: f32 = if len <= 0.0 {
+                    let val_v = pop_array_id(mut stack, mut arr_ids).0
+                    let res: f32 = if len == 0.0 {
                         0.0
                     } else {
-                        let period = len * 2.0
-                        let m = t - (t / period).floor() * period
-                        if m > len { period - m } else { m }
+                        let doubled = len * 2.0
+                        let m = val_v - (val_v / doubled).trunc() * doubled
+                        if m < len { m } else { doubled - m }
                     }
                     push_f32(mut stack, mut arr_ids, res, .None)
                 }
@@ -897,16 +940,9 @@ pub fn slice_subtext(s: str, start_f: f32, len_f: f32) -> str {
 }
 
 pub fn transform_text(s: str, start_f: f32, len_f: f32, op: i32) -> str {
-    let sub = slice_subtext(s, start_f, len_f)
+    let eff_len = if len_f <= 0.0 { -1.0 } else { len_f }
+    let sub = slice_subtext(s, start_f, eff_len)
     if op == 1 {
-        // UPPERCASE (ASCII)
-        let out = std.bytes.Bytes.new()
-        for i in 0..sub.len() {
-            let b = sub.byte(i)
-            out.push_byte(if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b })
-        }
-        try { out.to_str()? } catch { Malformed { .. } => sub }
-    } else if op == 2 {
         // LOWERCASE (ASCII)
         let out = std.bytes.Bytes.new()
         for i in 0..sub.len() {
@@ -914,8 +950,48 @@ pub fn transform_text(s: str, start_f: f32, len_f: f32, op: i32) -> str {
             out.push_byte(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b })
         }
         try { out.to_str()? } catch { Malformed { .. } => sub }
+    } else if op == 2 {
+        // UPPERCASE (ASCII)
+        let out = std.bytes.Bytes.new()
+        for i in 0..sub.len() {
+            let b = sub.byte(i)
+            out.push_byte(if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b })
+        }
+        try { out.to_str()? } catch { Malformed { .. } => sub }
     } else if op == 3 {
         sub.trim()
+    } else if op == 4 {
+        // TITLE CASE (capitalize first letter of each word)
+        let out = std.bytes.Bytes.new()
+        let at_word_start = true
+        for i in 0..sub.len() {
+            let b = sub.byte(i)
+            let is_space = b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+            if is_space {
+                out.push_byte(b)
+                at_word_start = true
+            } else if at_word_start {
+                out.push_byte(if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b })
+                at_word_start = false
+            } else {
+                out.push_byte(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b })
+            }
+        }
+        try { out.to_str()? } catch { Malformed { .. } => sub }
+    } else if op == 5 {
+        // CAPITALIZE FIRST CHARACTER
+        let out = std.bytes.Bytes.new()
+        let seen_first = false
+        for i in 0..sub.len() {
+            let b = sub.byte(i)
+            if !seen_first {
+                out.push_byte(if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b })
+                seen_first = true
+            } else {
+                out.push_byte(b)
+            }
+        }
+        try { out.to_str()? } catch { Malformed { .. } => sub }
     } else {
         sub
     }

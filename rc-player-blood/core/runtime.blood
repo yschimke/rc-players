@@ -20,6 +20,32 @@ pub struct LayoutBox {
     pub click_actions: Vec<rc_core.model.RcAction> = []
 }
 
+@derive(Eq, Show)
+pub struct ClickHitBox {
+    pub id: i32
+    pub click_type: i32 // 0 = single, 1 = long, 2 = double
+    pub x: f32
+    pub y: f32
+    pub width: f32
+    pub height: f32
+    pub actions: Vec<rc_core.model.RcAction> = []
+}
+
+@derive(Eq, Show)
+pub struct TreeNodeSnapshot {
+    pub id: i32
+    pub kind: str
+    pub depth: i32
+    pub x: f32
+    pub y: f32
+    pub width: f32
+    pub height: f32
+    pub is_gone: bool
+    pub visibility: str
+    pub scroll_x: f32 = 0.0
+    pub scroll_y: f32 = 0.0
+}
+
 @derive(Copy, Eq, Show)
 pub struct MeasuredSize {
     pub width: f32
@@ -59,6 +85,7 @@ priv struct NodeLayoutInfo {
 pub struct RcRuntime {
     pub doc: rc_core.model.RcDocument
     pub theme: RcTheme = .Light
+    pub host_density: f32 = 1.0
     pub floats: Map<i32, f32> = Map.new()
     pub ints: Map<i32, i32> = Map.new()
     pub bools: Map<i32, bool> = Map.new()
@@ -76,10 +103,23 @@ pub struct RcRuntime {
     pub text_overrides: Map<i32, str> = Map.new()
     pub component_widths: Map<i32, f32> = Map.new()
     pub component_heights: Map<i32, f32> = Map.new()
+    pub component_local_x: Map<i32, f32> = Map.new()
+    pub component_local_y: Map<i32, f32> = Map.new()
+    pub component_root_x: Map<i32, f32> = Map.new()
+    pub component_root_y: Map<i32, f32> = Map.new()
+    pub component_content_w: Map<i32, f32> = Map.new()
+    pub component_content_h: Map<i32, f32> = Map.new()
     pub last_layout_boxes: Vec<LayoutBox> = []
+    pub last_click_boxes: Vec<ClickHitBox> = []
+    pub last_tree_nodes: Vec<TreeNodeSnapshot> = []
+    pub last_branches: Vec<rc_core.model.RcBranchTrace> = []
+    pub last_anchor_runs: Vec<rc_core.model.RcAnchorRun> = []
+    pub branches_observable: bool = true
     pub last_viewport_w: f32 = 0.0
     pub last_viewport_h: f32 = 0.0
     pub frame_count: u64 = 0
+    pub doc_load_epoch_millis: Option<i64> = .None
+    pub last_anim_time: Option<f32> = .None
     pub rng: rc_core.expr.JavaRandom = rc_core.expr.JavaRandom { seed: 0u64 }
 }
 
@@ -139,6 +179,43 @@ pub fn RcRuntime.toggle_theme(mut rt: RcRuntime) {
         .Light => .Dark
         .Dark => .Light
     }
+}
+
+pub fn RcRuntime.set_theme_code(mut rt: RcRuntime, code: i32) {
+    if code == -2 {
+        rt.theme = .Dark
+    } else {
+        rt.theme = .Light
+    }
+}
+
+pub fn RcRuntime.set_density(mut rt: RcRuntime, density: f32) {
+    if is_finite_f32(density) && density > 0.0 {
+        rt.host_density = density
+    }
+}
+
+pub fn RcRuntime.set_touch(mut rt: RcRuntime, x: f32, y: f32, vx: f32, vy: f32) {
+    rt.floats.insert(rc_core.wire.SYS_TOUCH_POS_X, x)
+    rt.floats.insert(rc_core.wire.SYS_TOUCH_POS_Y, y)
+    rt.floats.insert(rc_core.wire.SYS_TOUCH_VEL_X, vx)
+    rt.floats.insert(rc_core.wire.SYS_TOUCH_VEL_Y, vy)
+}
+
+pub fn RcRuntime.clear_touch(mut rt: RcRuntime) {
+    rt.floats.insert(rc_core.wire.SYS_TOUCH_POS_X, 0.0)
+    rt.floats.insert(rc_core.wire.SYS_TOUCH_POS_Y, 0.0)
+    rt.floats.insert(rc_core.wire.SYS_TOUCH_VEL_X, 0.0)
+    rt.floats.insert(rc_core.wire.SYS_TOUCH_VEL_Y, 0.0)
+}
+
+pub fn RcRuntime.find_named_var_id(rt: RcRuntime, name: str) -> Option<i32> {
+    for nv in rt.doc.named_vars {
+        if nv.name == name {
+            return .Some(nv.id)
+        }
+    }
+    .None
 }
 
 pub fn RcRuntime.get_float(rt: RcRuntime, id: i32) -> f32 {
@@ -212,6 +289,66 @@ priv fn node_matches_theme(node_theme: i32, active: RcTheme) -> bool {
     }
 }
 
+priv fn days_from_civil_rt(y_in: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2i64 { y_in - 1i64 } else { y_in }
+    let era = if y >= 0i64 { y / 400i64 } else { (y - 399i64) / 400i64 }
+    let yoe = y - era * 400i64
+    let mp = if m > 2i64 { m - 3i64 } else { m + 9i64 }
+    let doy = (153i64 * mp + 2i64) / 5i64 + d - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+/// Returns (year, month 1..12, day_of_month 1..31, iso_dow 1=Mon..7=Sun, day_of_year 1..366, hour, minute, second).
+priv fn civil_from_epoch_millis(millis: i64, utc_offset_sec: i32) -> (i32, i32, i32, i32, i32, i32, i32, i32) {
+    let sec_utc = if millis >= 0i64 {
+        millis / 1000i64
+    } else {
+        (millis - 999i64) / 1000i64
+    }
+    let local_sec = sec_utc + utc_offset_sec.to_i64()
+    let days = if local_sec >= 0i64 {
+        local_sec / 86400i64
+    } else {
+        (local_sec - 86399i64) / 86400i64
+    }
+    let rem = local_sec - days * 86400i64
+    let hour = (rem / 3600i64).to_i32()
+    let min = ((rem % 3600i64) / 60i64).to_i32()
+    let sec = (rem % 60i64).to_i32()
+
+    let z = days + 719468i64
+    let era = if z >= 0i64 { z / 146097i64 } else { (z - 146096i64) / 146097i64 }
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y = yoe + era * 400i64
+    let doy_mar = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy_mar + 2i64) / 153i64
+    let d = doy_mar - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
+    let yr = if m <= 2i64 { y + 1i64 } else { y }
+    let jan1 = days_from_civil_rt(yr, 1i64, 1i64)
+    let doy = (days - jan1 + 1i64).to_i32()
+    let wd_raw = (days + 3i64) % 7i64
+    let wd = (if wd_raw < 0i64 { wd_raw + 7i64 } else { wd_raw } + 1i64).to_i32()
+    (yr.to_i32(), m.to_i32(), d.to_i32(), wd, doy, hour, min, sec)
+}
+
+priv fn find_float_list_key(lists: Map<i32, Vec<f32>>, id: i32) -> Option<i32> {
+    if lists.get_view(id) is .Some(_) {
+        return .Some(id)
+    }
+    let masked = id | 0x0020_0000
+    if lists.get_view(masked) is .Some(_) {
+        return .Some(masked)
+    }
+    let raw = id & 0x000f_ffff
+    if lists.get_view(raw) is .Some(_) {
+        return .Some(raw)
+    }
+    .None
+}
+
 // ============================================================================
 // Frame Expression Evaluation
 // ============================================================================
@@ -220,7 +357,7 @@ pub fn RcRuntime.evaluate_frame(
     mut rt: RcRuntime,
     viewport_w: f32,
     viewport_h: f32
-) needs { rc_core.effects.RcClock, rc_core.effects.RcHost } {
+) needs { rc_core.effects.RcClock, rc_core.effects.RcHost, rc_core.effects.RcTextMeasurer } {
     let vw = safe_non_neg(viewport_w)
     let vh = safe_non_neg(viewport_h)
     rt.last_viewport_w = vw
@@ -228,37 +365,58 @@ pub fn RcRuntime.evaluate_frame(
     rt.frame_count = rt.frame_count + 1
 
     let snap = rc_core.effects.RcClock.snapshot()
-    let density = if rt.doc.header.density_at_generation > 0.0 {
+    let load_ms = match rt.doc_load_epoch_millis {
+        .Some(m) => m
+        .None => {
+            rt.doc_load_epoch_millis = .Some(snap.epoch_millis)
+            snap.epoch_millis
+        }
+    }
+    let density = if rt.host_density > 0.0 && rt.host_density != 1.0 {
+        rt.host_density
+    } else if rt.doc.header.density_at_generation > 0.0 {
         rt.doc.header.density_at_generation
     } else {
-        1.0
+        rt.host_density
     }
 
-    // Populate standard Remote Compose system variables
-    let secs_in_day = (snap.epoch_sec % 86400i64)
-    let secs_pos = if secs_in_day < 0i64 { secs_in_day + 86400i64 } else { secs_in_day }
-    let cur_sec = (secs_pos % 60i64).to_f32()
-    let cur_min = ((secs_pos / 60i64) % 60i64).to_f32()
-    let cur_hr = ((secs_pos / 3600i64) % 24i64).to_f32()
+    // Populate standard Remote Compose system variables matching AndroidX RemoteContext
+    let now_cal = civil_from_epoch_millis(snap.epoch_millis, snap.utc_offset_sec)
+    let ms_rem = snap.epoch_millis % 1000i64
+    let millis_of_sec = if ms_rem < 0i64 { ms_rem + 1000i64 } else { ms_rem }
+    let seconds_into_hour = now_cal.6.to_f32() * 60.0 + now_cal.7.to_f32()
+    let continuous_sec = seconds_into_hour + millis_of_sec.to_f32() * 0.001
+    let minutes_of_day = now_cal.5.to_f32() * 60.0 + now_cal.6.to_f32()
+    let anim_delta = match rt.last_anim_time {
+        .Some(prev) => snap.continuous_sec - prev
+        .None => 0.0
+    }
+    rt.last_anim_time = .Some(snap.continuous_sec)
+    let epoch_sec_floor = if snap.epoch_millis >= 0i64 {
+        snap.epoch_millis / 1000i64
+    } else {
+        (snap.epoch_millis - 999i64) / 1000i64
+    }
 
-    rt.floats.insert(rc_core.wire.SYS_CONTINUOUS_SEC, snap.continuous_sec)
-    rt.floats.insert(rc_core.wire.SYS_TIME_IN_SEC, cur_sec)
-    rt.floats.insert(rc_core.wire.SYS_TIME_IN_MIN, cur_min)
-    rt.floats.insert(rc_core.wire.SYS_TIME_IN_HR, cur_hr)
+    rt.floats.insert(rc_core.wire.SYS_CONTINUOUS_SEC, continuous_sec)
+    rt.floats.insert(rc_core.wire.SYS_TIME_IN_SEC, seconds_into_hour)
+    rt.floats.insert(rc_core.wire.SYS_TIME_IN_MIN, minutes_of_day)
+    rt.floats.insert(rc_core.wire.SYS_TIME_IN_HR, now_cal.5.to_f32())
     rt.floats.insert(rc_core.wire.SYS_WINDOW_WIDTH, vw)
     rt.floats.insert(rc_core.wire.SYS_WINDOW_HEIGHT, vh)
-    rt.floats.insert(rc_core.wire.SYS_CALENDAR_MONTH, snap.month.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_CALENDAR_MONTH, now_cal.1.to_f32())
     rt.floats.insert(rc_core.wire.SYS_OFFSET_TO_UTC, snap.utc_offset_sec.to_f32())
-    rt.floats.insert(rc_core.wire.SYS_WEEK_DAY, snap.week_day.to_f32())
-    rt.floats.insert(rc_core.wire.SYS_DAY_OF_MONTH, snap.day_of_month.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_WEEK_DAY, now_cal.3.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_DAY_OF_MONTH, now_cal.2.to_f32())
     rt.floats.insert(rc_core.wire.SYS_DENSITY, density)
     rt.floats.insert(rc_core.wire.SYS_ANIMATION_TIME, snap.continuous_sec)
-    rt.floats.insert(rc_core.wire.SYS_ANIMATION_DELTA_TIME, snap.delta_sec)
-    rt.floats.insert(rc_core.wire.SYS_EPOCH_SECOND, snap.epoch_sec.to_f32())
-    rt.floats.insert(rc_core.wire.SYS_FONT_SIZE, 16.0)
-    rt.floats.insert(rc_core.wire.SYS_DAY_OF_YEAR, snap.day_of_year.to_f32())
-    rt.floats.insert(rc_core.wire.SYS_YEAR, snap.year.to_f32())
-    rt.longs.insert(rc_core.wire.SYS_EPOCH_SECOND, snap.epoch_sec)
+    rt.floats.insert(rc_core.wire.SYS_ANIMATION_DELTA_TIME, anim_delta)
+    rt.floats.insert(rc_core.wire.SYS_EPOCH_SECOND, epoch_sec_floor.to_f32())
+    rt.ints.insert(rc_core.wire.SYS_EPOCH_SECOND, epoch_sec_floor.to_i32())
+    rt.floats.insert(rc_core.wire.SYS_FONT_SIZE, 14.0 * density)
+    rt.floats.insert(rc_core.wire.SYS_DAY_OF_YEAR, now_cal.4.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_YEAR, now_cal.0.to_f32())
+    rt.longs.insert(rc_core.wire.SYS_EPOCH_SECOND, epoch_sec_floor)
 
     // Evaluate document steps in wire order
     let steps = rt.doc.eval_steps.clone()
@@ -314,6 +472,26 @@ pub fn RcRuntime.evaluate_frame(
             .TextOp { op } => {
                 eval_text_op(mut rt, op)
             }
+            .TextAttribute { out_id, text_id, attr_type } => {
+                let txt = rt.get_text(text_id)
+                let base_ty = attr_type & 0xff
+                let fs: f32 = 16.0
+                let w = rc_core.effects.RcTextMeasurer.measure_width(txt, fs, 0.0)
+                let h = rc_core.effects.RcTextMeasurer.measure_height(txt, fs, 1.0)
+                let val_opt: Option<f32> = match base_ty {
+                    0 => .Some(w)
+                    1 => .Some(h)
+                    2 => .Some(0.0)
+                    3 => .Some(w)
+                    4 => .Some(-h * 0.8)
+                    5 => .Some(h * 0.2)
+                    6 => .Some(txt.len().to_f32())
+                    _ => .None
+                }
+                if val_opt is .Some(v) {
+                    rt.floats.insert(out_id, v)
+                }
+            }
             .ColorConst { id, argb } => {
                 rt.colors.insert(id, argb)
             }
@@ -339,6 +517,80 @@ pub fn RcRuntime.evaluate_frame(
                     vals.push(rt.resolve_word(w))
                 }
                 rt.float_lists.insert(id, move vals)
+            }
+            .DynamicFloatList { id, max_len } => {
+                let raw_len = rt.resolve_word(max_len).to_i64()
+                let len_clamped = if raw_len < 0i64 {
+                    0u64
+                } else if raw_len > 20000i64 {
+                    20000u64
+                } else {
+                    raw_len.to_u64()
+                }
+                let need_init = match rt.float_lists.get_view(id) {
+                    .Some(existing) => existing.len() != len_clamped
+                    .None => true
+                }
+                if need_init {
+                    let vals = Vec.with_capacity<f32>(len_clamped)
+                    for _ in 0u64..len_clamped {
+                        vals.push(0.0)
+                    }
+                    rt.float_lists.insert(id, move vals)
+                }
+            }
+            .UpdateDynamicFloatList { list_id, index, value } => {
+                if find_float_list_key(rt.float_lists, list_id) is .Some(key) {
+                    if rt.float_lists.get_view(key) is .Some(lv) {
+                        let vals = lv.to_owned()
+                        let idx = rt.resolve_word(index).to_i64()
+                        if idx >= 0i64 && idx.to_u64() < vals.len() {
+                            vals[idx.to_u64()] = rt.resolve_word(value)
+                            rt.float_lists.insert(key, move vals)
+                        }
+                    }
+                }
+            }
+            .TimeAttribute { out_id, time_id, attr_type, arg_ids } => {
+                let t = attr_type & 0xff
+                let selected_ms = match rt.longs.get_view(time_id) {
+                    .Some(lv) => lv.to_owned()
+                    .None => snap.epoch_millis
+                }
+                let sel = civil_from_epoch_millis(selected_ms, snap.utc_offset_sec)
+                let delta_ms: i64 = match t {
+                    0 | 1 | 2 => selected_ms - snap.epoch_millis
+                    3 | 4 | 5 => {
+                        let arg_ms = if !arg_ids.is_empty() {
+                            match rt.longs.get_view(arg_ids[0]) {
+                                .Some(lv) => lv.to_owned()
+                                .None => snap.epoch_millis
+                            }
+                        } else {
+                            snap.epoch_millis
+                        }
+                        selected_ms - arg_ms
+                    }
+                    _ => 0i64
+                }
+                let val_opt: Option<f32> = match t {
+                    0 | 3 => .Some(delta_ms.to_f32() * 0.001)
+                    1 | 4 => .Some((delta_ms.to_f64() * 0.001 / 60.0).to_f32())
+                    2 | 5 => .Some((delta_ms.to_f64() * 0.001 / 3600.0).to_f32())
+                    6 => .Some(sel.7.to_f32())
+                    7 => .Some(sel.6.to_f32())
+                    8 => .Some(sel.5.to_f32())
+                    9 => .Some(sel.2.to_f32())
+                    10 => .Some((sel.1 - 1).to_f32())
+                    11 => .Some((sel.3 - 1).to_f32())
+                    12 => .Some(sel.0.to_f32())
+                    14 => .Some((selected_ms - load_ms).to_f32() * 0.001)
+                    15 => .Some(sel.4.to_f32())
+                    _ => .None
+                }
+                if val_opt is .Some(v) {
+                    rt.floats.insert(out_id, v)
+                }
             }
             .IdList { id, ids } => {
                 rt.id_lists.insert(id, ids.clone())
@@ -419,13 +671,43 @@ pub fn RcRuntime.evaluate_frame(
             }
             .ComponentValue { cv } => {
                 let v = match cv.value_type {
-                    0 | 6 => match rt.component_widths.get_view(cv.component_id) {
+                    0 => match rt.component_widths.get_view(cv.component_id) {
                         .Some(w) => w.to_owned()
                         .None => 0.0
                     }
-                    1 | 7 => match rt.component_heights.get_view(cv.component_id) {
+                    1 => match rt.component_heights.get_view(cv.component_id) {
                         .Some(h) => h.to_owned()
                         .None => 0.0
+                    }
+                    2 => match rt.component_local_x.get_view(cv.component_id) {
+                        .Some(x) => x.to_owned()
+                        .None => 0.0
+                    }
+                    3 => match rt.component_local_y.get_view(cv.component_id) {
+                        .Some(y) => y.to_owned()
+                        .None => 0.0
+                    }
+                    4 => match rt.component_root_x.get_view(cv.component_id) {
+                        .Some(x) => x.to_owned()
+                        .None => 0.0
+                    }
+                    5 => match rt.component_root_y.get_view(cv.component_id) {
+                        .Some(y) => y.to_owned()
+                        .None => 0.0
+                    }
+                    6 => match rt.component_content_w.get_view(cv.component_id) {
+                        .Some(w) => w.to_owned()
+                        .None => match rt.component_widths.get_view(cv.component_id) {
+                            .Some(w2) => w2.to_owned()
+                            .None => 0.0
+                        }
+                    }
+                    7 => match rt.component_content_h.get_view(cv.component_id) {
+                        .Some(h) => h.to_owned()
+                        .None => match rt.component_heights.get_view(cv.component_id) {
+                            .Some(h2) => h2.to_owned()
+                            .None => 0.0
+                        }
                     }
                     _ => 0.0
                 }
@@ -551,9 +833,6 @@ pub fn RcRuntime.dispatch_actions(
                     let expr = ev.to_owned()
                     let val = rc_core.expr.eval_int_expr(expr, rt.ints)
                     rt.set_int_override(target_id, val)
-                } else {
-                    let val = rt.get_int(expr_id)
-                    rt.set_int_override(target_id, val)
                 }
             }
             .ValueFloatChange { target_id, value } => {
@@ -571,11 +850,57 @@ pub fn RcRuntime.dispatch_actions(
                 }
             }
             .ValueStringChange { target_id, value_id } => {
-                let s = rt.get_text(value_id)
-                rt.set_text_override(target_id, s)
+                if rt.texts.get_view(value_id) is .Some(tv) {
+                    rt.set_text_override(target_id, tv.to_owned())
+                }
             }
         }
     }
+}
+
+/// Hit-tests laid-out clickable components (topmost first) for a specific click_type
+/// (0 = single click, 1 = long press, 2 = double click) and legacy ClickAreas (for single clicks).
+/// Returns the number of handlers triggered.
+pub fn RcRuntime.click_at_kind(
+    mut rt: RcRuntime,
+    x: f32,
+    y: f32,
+    click_type: i32
+) -> u64 needs { rc_core.effects.RcHost } {
+    let triggered: u64 = 0
+    let boxes = rt.last_click_boxes.clone()
+    let i = boxes.len()
+    while i > 0 {
+        i = i - 1
+        let b = boxes[i]
+        if b.click_type == click_type && !b.actions.is_empty() {
+            if x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height {
+                rt.dispatch_actions(b.actions)
+                triggered = triggered + 1
+                break
+            }
+        }
+    }
+    // Check document-level ClickAreas on single click
+    if click_type == 0 {
+        let areas = rt.doc.click_areas.clone()
+        for area in areas {
+            let l = rt.resolve_word(area.left)
+            let t = rt.resolve_word(area.top)
+            let r = rt.resolve_word(area.right)
+            let b = rt.resolve_word(area.bottom)
+            if x >= l && x <= r && y >= t && y <= b {
+                let meta = if area.metadata_id >= 0 { rt.get_text(area.metadata_id) } else { "" }
+                if meta.len() > 0 {
+                    rc_core.effects.RcHost.on_metadata_action(area.id, meta)
+                } else {
+                    rc_core.effects.RcHost.on_host_action(area.id)
+                }
+                triggered = triggered + 1
+            }
+        }
+    }
+    triggered
 }
 
 /// Hit-tests laid-out clickable components (topmost first) and legacy ClickAreas.
@@ -585,50 +910,32 @@ pub fn RcRuntime.click_at(
     x: f32,
     y: f32
 ) -> u64 needs { rc_core.effects.RcHost } {
-    let triggered: u64 = 0
-    // Check component click modifiers from topmost (last drawn) to bottom
-    let boxes = rt.last_layout_boxes.clone()
-    let i = boxes.len()
-    while i > 0 {
-        i = i - 1
-        let b = boxes[i]
-        if !b.click_actions.is_empty() {
-            if x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height {
-                rt.dispatch_actions(b.click_actions)
-                triggered = triggered + 1
-                break
-            }
-        }
-    }
-    // Check document-level ClickAreas
-    let areas = rt.doc.click_areas.clone()
-    for area in areas {
-        let l = rt.resolve_word(area.left)
-        let t = rt.resolve_word(area.top)
-        let r = rt.resolve_word(area.right)
-        let b = rt.resolve_word(area.bottom)
-        if x >= l && x <= r && y >= t && y <= b {
-            let meta = if area.metadata_id >= 0 { rt.get_text(area.metadata_id) } else { "" }
-            if meta.len() > 0 {
-                rc_core.effects.RcHost.on_metadata_action(area.id, meta)
-            } else {
-                rc_core.effects.RcHost.on_host_action(area.id)
-            }
-            triggered = triggered + 1
-        }
-    }
-    triggered
+    rt.click_at_kind(x, y, 0)
 }
 
 // ============================================================================
 // Compositional Measure & Layout Engine
 // ============================================================================
 
-priv fn dp_scale(doc: rc_core.model.RcDocument) -> f32 {
-    if doc.header.density_behavior == rc_core.wire.DENSITY_DP && doc.header.density_at_generation > 0.0 {
-        doc.header.density_at_generation
+priv const UNBOUNDED_DIM: f32 = 1.0e12
+
+priv fn is_bounded(v: f32) -> bool {
+    v == v && v < 1.0e11
+}
+
+priv fn dp_scale(rt: RcRuntime) -> f32 {
+    if rt.doc.header.density_behavior == rc_core.wire.DENSITY_DP {
+        rt.host_density
     } else {
         1.0
+    }
+}
+
+priv fn dim_constraint_scale(rt: RcRuntime) -> f32 {
+    if rt.doc.header.density_behavior == rc_core.wire.DENSITY_PIXELS {
+        1.0
+    } else {
+        rt.host_density
     }
 }
 
@@ -675,6 +982,57 @@ priv fn child_weight(rt: RcRuntime, node: rc_core.model.RcNode, horizontal: bool
     w
 }
 
+priv fn child_collapsible_priority(rt: RcRuntime, node: rc_core.model.RcNode, horizontal: bool) -> f32 {
+    let prio: f32 = 3.4e38
+    let want_ori: i32 = if horizontal { 0 } else { 1 }
+    for m in node.modifiers {
+        if m is .CollapsiblePriority { orientation, priority } {
+            if orientation == want_ori {
+                prio = rt.resolve_word(priority)
+            }
+        }
+    }
+    prio
+}
+
+priv fn child_min_main_cost(rt: RcRuntime, node: rc_core.model.RcNode, horizontal: bool) -> f32 {
+    let d_scale = dim_constraint_scale(rt)
+    let min_c: f32 = 0.0
+    for m in node.modifiers {
+        match m {
+            .WidthIn { min, .. } => {
+                if horizontal {
+                    let lo = rt.resolve_word(min)
+                    if lo > 0.0 { min_c = fmax(min_c, lo * d_scale) }
+                }
+            }
+            .HeightIn { min, .. } => {
+                if !horizontal {
+                    let lo = rt.resolve_word(min)
+                    if lo > 0.0 { min_c = fmax(min_c, lo * d_scale) }
+                }
+            }
+            _ => ()
+        }
+    }
+    min_c
+}
+
+priv fn is_same_axis_collapsible(node: rc_core.model.RcNode, horizontal: bool) -> bool {
+    if horizontal {
+        node.kind is .Row { collapsible: true, .. }
+    } else {
+        node.kind is .Column { collapsible: true, .. }
+    }
+}
+
+priv fn effective_spacing(pos: i32, gap: f32) -> f32 {
+    match pos {
+        rc_core.wire.POS_SPACE_BETWEEN | rc_core.wire.POS_SPACE_EVENLY | rc_core.wire.POS_SPACE_AROUND => 0.0
+        _ => gap
+    }
+}
+
 priv fn compute_node_visibility(rt: RcRuntime, node: rc_core.model.RcNode) -> (bool, bool) {
     if !node_matches_theme(node.theme, rt.theme) {
         return (false, false)
@@ -684,25 +1042,52 @@ priv fn compute_node_visibility(rt: RcRuntime, node: rc_core.model.RcNode) -> (b
             return (false, false)
         }
     }
+    let has_vis = false
     let vis = rc_core.wire.VIS_VISIBLE
     for m in node.modifiers {
         if m is .Visibility { visibility_id } {
+            has_vis = true
             vis = rt.get_int(visibility_id)
         }
     }
-    let gone = if (vis >> 4) > 0 { (vis & 16) == 16 } else { vis == rc_core.wire.VIS_GONE }
-    let inv = if (vis >> 4) > 0 { (vis & 64) == 64 } else { vis == rc_core.wire.VIS_INVISIBLE }
-    (!gone, inv)
+    if !has_vis {
+        return (true, false)
+    }
+    let resolved: i32 = if (vis & 32) == 32 {
+        1
+    } else if (vis & 16) == 16 {
+        0
+    } else if (vis & 64) == 64 {
+        2
+    } else if vis == 1 {
+        1
+    } else if vis == 2 {
+        2
+    } else {
+        0
+    }
+    (resolved != 0, resolved == 2)
 }
 
-priv fn apply_size_modifiers(
+@derive(Copy)
+priv struct ModFrame {
+    kind: u8 // 0 = Padding, 1 = Clamp/Scroll
+    pad_h: f32 = 0.0
+    pad_v: f32 = 0.0
+    outer_c: BoxConstraints = BoxConstraints { min_w: 0.0, max_w: 0.0, min_h: 0.0, max_h: 0.0 }
+}
+
+priv fn apply_modifiers_down(
     rt: RcRuntime,
     node: rc_core.model.RcNode,
     outer: BoxConstraints,
     parent_w: f32,
     parent_h: f32
-) -> (BoxConstraints, PaddingInsets, f32, f32, f32) {
-    let scale = dp_scale(rt.doc)
+) -> (BoxConstraints, PaddingInsets, f32, f32, f32, Vec<ModFrame>) {
+    let scale = dp_scale(rt)
+    let d_scale = dim_constraint_scale(rt)
+    let host_d = rt.host_density
+    let is_state = node.kind is .State { .. }
     let c = BoxConstraints {
         min_w: outer.min_w
         max_w: outer.max_w
@@ -713,90 +1098,150 @@ priv fn apply_size_modifiers(
     let ox: f32 = 0.0
     let oy: f32 = 0.0
     let z: f32 = 0.0
+    let frames: Vec<ModFrame> = []
 
     for m in node.modifiers {
         match m {
             .Width { dim_type, value } => {
-                let raw = rt.resolve_word(value)
-                match dim_type {
-                    rc_core.wire.DIM_EXACT => {
-                        let px = fclamp(safe_non_neg(raw * scale), c.min_w, c.max_w)
-                        c.min_w = px
-                        c.max_w = px
-                    }
-                    rc_core.wire.DIM_EXACT_DP => {
-                        let px = fclamp(safe_non_neg(raw * scale), c.min_w, c.max_w)
-                        c.min_w = px
-                        c.max_w = px
-                    }
-                    rc_core.wire.DIM_FILL => {
-                        let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
-                        if is_finite_f32(c.max_w) {
-                            let target = fclamp(c.max_w * frac, c.min_w, c.max_w)
-                            c.min_w = target
-                            c.max_w = target
+                if !is_state {
+                    let raw = rt.resolve_word(value)
+                    match dim_type {
+                        rc_core.wire.DIM_EXACT => {
+                            let px = fclamp(safe_non_neg(raw * scale), c.min_w, c.max_w)
+                            c.min_w = px
+                            c.max_w = px
+                            frames.push(ModFrame { kind: 1u8, outer_c: c })
                         }
+                        rc_core.wire.DIM_EXACT_DP => {
+                            let px = fclamp(safe_non_neg(raw * host_d), c.min_w, c.max_w)
+                            c.min_w = px
+                            c.max_w = px
+                            frames.push(ModFrame { kind: 1u8, outer_c: c })
+                        }
+                        rc_core.wire.DIM_FILL => {
+                            let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
+                            if is_bounded(c.max_w) {
+                                let target = fclamp(c.max_w * frac, c.min_w, c.max_w)
+                                c.min_w = target
+                                c.max_w = target
+                                frames.push(ModFrame { kind: 1u8, outer_c: c })
+                            }
+                        }
+                        rc_core.wire.DIM_FILL_PARENT_MAX_WIDTH => {
+                            let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
+                            if is_bounded(parent_w) {
+                                let target = fclamp(parent_w * frac, c.min_w, c.max_w)
+                                c.min_w = target
+                                c.max_w = target
+                                frames.push(ModFrame { kind: 1u8, outer_c: c })
+                            }
+                        }
+                        _ => ()
                     }
-                    rc_core.wire.DIM_FILL_PARENT_MAX_WIDTH => {
-                        let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
-                        let target = fclamp(parent_w * frac, c.min_w, c.max_w)
-                        c.min_w = target
-                        c.max_w = target
-                    }
-                    _ => ()
                 }
             }
             .Height { dim_type, value } => {
-                let raw = rt.resolve_word(value)
-                match dim_type {
-                    rc_core.wire.DIM_EXACT => {
-                        let px = fclamp(safe_non_neg(raw * scale), c.min_h, c.max_h)
-                        c.min_h = px
-                        c.max_h = px
-                    }
-                    rc_core.wire.DIM_EXACT_DP => {
-                        let px = fclamp(safe_non_neg(raw * scale), c.min_h, c.max_h)
-                        c.min_h = px
-                        c.max_h = px
-                    }
-                    rc_core.wire.DIM_FILL => {
-                        let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
-                        if is_finite_f32(c.max_h) {
-                            let target = fclamp(c.max_h * frac, c.min_h, c.max_h)
-                            c.min_h = target
-                            c.max_h = target
+                if !is_state {
+                    let raw = rt.resolve_word(value)
+                    match dim_type {
+                        rc_core.wire.DIM_EXACT => {
+                            let px = fclamp(safe_non_neg(raw * scale), c.min_h, c.max_h)
+                            c.min_h = px
+                            c.max_h = px
+                            frames.push(ModFrame { kind: 1u8, outer_c: c })
                         }
+                        rc_core.wire.DIM_EXACT_DP => {
+                            let px = fclamp(safe_non_neg(raw * host_d), c.min_h, c.max_h)
+                            c.min_h = px
+                            c.max_h = px
+                            frames.push(ModFrame { kind: 1u8, outer_c: c })
+                        }
+                        rc_core.wire.DIM_FILL => {
+                            let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
+                            if is_bounded(c.max_h) {
+                                let target = fclamp(c.max_h * frac, c.min_h, c.max_h)
+                                c.min_h = target
+                                c.max_h = target
+                                frames.push(ModFrame { kind: 1u8, outer_c: c })
+                            }
+                        }
+                        rc_core.wire.DIM_FILL_PARENT_MAX_HEIGHT => {
+                            let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
+                            if is_bounded(parent_h) {
+                                let target = fclamp(parent_h * frac, c.min_h, c.max_h)
+                                c.min_h = target
+                                c.max_h = target
+                                frames.push(ModFrame { kind: 1u8, outer_c: c })
+                            }
+                        }
+                        _ => ()
                     }
-                    rc_core.wire.DIM_FILL_PARENT_MAX_HEIGHT => {
-                        let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
-                        let target = fclamp(parent_h * frac, c.min_h, c.max_h)
-                        c.min_h = target
-                        c.max_h = target
-                    }
-                    _ => ()
                 }
             }
             .WidthIn { min, max } => {
                 let lo = rt.resolve_word(min)
                 let hi = rt.resolve_word(max)
-                if lo >= 0.0 { c.min_w = fclamp(lo * scale, c.min_w, c.max_w) }
-                if hi >= 0.0 && is_finite_f32(hi) { c.max_w = fclamp(hi * scale, c.min_w, c.max_w) }
+                if lo >= 0.0 { c.min_w = fclamp(lo * d_scale, c.min_w, c.max_w) }
+                if hi >= 0.0 && is_bounded(hi) { c.max_w = fclamp(hi * d_scale, c.min_w, c.max_w) }
+                frames.push(ModFrame { kind: 1u8, outer_c: c })
             }
             .HeightIn { min, max } => {
                 let lo = rt.resolve_word(min)
                 let hi = rt.resolve_word(max)
-                if lo >= 0.0 { c.min_h = fclamp(lo * scale, c.min_h, c.max_h) }
-                if hi >= 0.0 && is_finite_f32(hi) { c.max_h = fclamp(hi * scale, c.min_h, c.max_h) }
+                if lo >= 0.0 { c.min_h = fclamp(lo * d_scale, c.min_h, c.max_h) }
+                if hi >= 0.0 && is_bounded(hi) { c.max_h = fclamp(hi * d_scale, c.min_h, c.max_h) }
+                frames.push(ModFrame { kind: 1u8, outer_c: c })
+            }
+            .DimensionConstraints { constraint_type, min, max } => {
+                let lo = rt.resolve_word(min)
+                let hi = rt.resolve_word(max)
+                match constraint_type {
+                    0u8 => {
+                        if lo >= 0.0 { c.min_w = fclamp(lo * d_scale, c.min_w, c.max_w) }
+                        if hi >= 0.0 && is_bounded(hi) { c.max_w = fclamp(hi * d_scale, c.min_w, c.max_w) }
+                    }
+                    1u8 => {
+                        if lo >= 0.0 { c.min_h = fclamp(lo * d_scale, c.min_h, c.max_h) }
+                        if hi >= 0.0 && is_bounded(hi) { c.max_h = fclamp(hi * d_scale, c.min_h, c.max_h) }
+                    }
+                    2u8 => {
+                        if lo >= 0.0 { c.min_w = safe_non_neg(lo * d_scale) }
+                        if hi >= 0.0 && is_bounded(hi) {
+                            let mx = safe_non_neg(hi * d_scale)
+                            c.max_w = mx
+                            if c.min_w > mx { c.min_w = mx }
+                        }
+                    }
+                    3u8 => {
+                        if lo >= 0.0 { c.min_h = safe_non_neg(lo * d_scale) }
+                        if hi >= 0.0 && is_bounded(hi) {
+                            let mx = safe_non_neg(hi * d_scale)
+                            c.max_h = mx
+                            if c.min_h > mx { c.min_h = mx }
+                        }
+                    }
+                    _ => ()
+                }
+                frames.push(ModFrame { kind: 1u8, outer_c: c })
             }
             .Padding { left, top, right, bottom } => {
-                let pl = safe_non_neg(rt.resolve_word(left) * scale)
-                let pt = safe_non_neg(rt.resolve_word(top) * scale)
-                let pr = safe_non_neg(rt.resolve_word(right) * scale)
-                let pb = safe_non_neg(rt.resolve_word(bottom) * scale)
-                pad.left = pad.left + pl
-                pad.top = pad.top + pt
-                pad.right = pad.right + pr
-                pad.bottom = pad.bottom + pb
+                if !is_state {
+                    let pl = safe_non_neg(rt.resolve_word(left) * scale)
+                    let pt = safe_non_neg(rt.resolve_word(top) * scale)
+                    let pr = safe_non_neg(rt.resolve_word(right) * scale)
+                    let pb = safe_non_neg(rt.resolve_word(bottom) * scale)
+                    let ph = pl + pr
+                    let pv = pt + pb
+                    frames.push(ModFrame { kind: 0u8, pad_h: ph, pad_v: pv, outer_c: c })
+                    c.min_w = fmax(0.0, c.min_w - ph)
+                    if is_bounded(c.max_w) { c.max_w = fmax(0.0, c.max_w - ph) }
+                    c.min_h = fmax(0.0, c.min_h - pv)
+                    if is_bounded(c.max_h) { c.max_h = fmax(0.0, c.max_h - pv) }
+                    pad.left = pad.left + pl
+                    pad.top = pad.top + pt
+                    pad.right = pad.right + pr
+                    pad.bottom = pad.bottom + pb
+                }
             }
             .Offset { x, y } => {
                 ox = ox + rt.resolve_word(x) * scale
@@ -806,17 +1251,43 @@ priv fn apply_size_modifiers(
                 z = rt.resolve_word(value)
             }
             .Scroll { direction, .. } => {
+                frames.push(ModFrame { kind: 1u8, outer_c: c })
                 if direction == 0 {
-                    c.max_h = 1.0e12
+                    c.max_h = UNBOUNDED_DIM
                 } else {
-                    c.max_w = 1.0e12
+                    c.max_w = UNBOUNDED_DIM
                 }
             }
             _ => ()
         }
     }
 
-    (c, pad, ox, oy, z)
+    (c, pad, ox, oy, z, move frames)
+}
+
+priv fn unwind_modifiers_up(
+    frames: Vec<ModFrame>,
+    outer: BoxConstraints,
+    w_in: f32,
+    h_in: f32
+) -> (f32, f32) {
+    let w = w_in
+    let h = h_in
+    let i = frames.len()
+    while i > 0 {
+        i = i - 1
+        let f = frames[i]
+        if f.kind == 0u8 {
+            w = fclamp(w + f.pad_h, f.outer_c.min_w, f.outer_c.max_w)
+            h = fclamp(h + f.pad_v, f.outer_c.min_h, f.outer_c.max_h)
+        } else {
+            w = fclamp(w, f.outer_c.min_w, f.outer_c.max_w)
+            h = fclamp(h, f.outer_c.min_h, f.outer_c.max_h)
+        }
+    }
+    w = safe_non_neg(fclamp(w, outer.min_w, outer.max_w))
+    h = safe_non_neg(fclamp(h, outer.min_h, outer.max_h))
+    (w, h)
 }
 
 priv fn align_offset(pos: i32, container_span: f32, child_span: f32) -> f32 {
@@ -826,6 +1297,96 @@ priv fn align_offset(pos: i32, container_span: f32, child_span: f32) -> f32 {
         rc_core.wire.POS_END | rc_core.wire.POS_BOTTOM => slack
         _ => 0.0
     }
+}
+
+priv fn select_collapsible_children(
+    mut rt: RcRuntime,
+    children: Vec<rc_core.model.RcNode>,
+    horizontal: bool,
+    main_pos: i32,
+    gap: f32,
+    inner: BoxConstraints,
+    depth: u32
+) -> (Vec<bool>, u64) needs { rc_core.effects.RcTextMeasurer } {
+    let n = children.len()
+    let kept_flags: Vec<bool> = []
+    let order: Vec<u64> = []
+    let prios: Vec<f32> = []
+    for idx in 0..n {
+        kept_flags.push(false)
+        let ch = children[idx]
+        prios.push(child_collapsible_priority(rt, ch, horizontal))
+        if compute_node_visibility(rt, ch).0 {
+            order.push(idx)
+        }
+    }
+    // Stable descending insertion sort by priority
+    let ord_len = order.len()
+    if ord_len > 1 {
+        for i in 1..ord_len {
+            let j = i
+            while j > 0 && prios[order[j - 1]] < prios[order[j]] {
+                let tmp = order[j - 1]
+                order[j - 1] = order[j]
+                order[j] = tmp
+                j = j - 1
+            }
+        }
+    }
+
+    let sp = effective_spacing(main_pos, gap)
+    let main_max = if horizontal { inner.max_w } else { inner.max_h }
+    let cross_max = if horizontal { inner.max_h } else { inner.max_w }
+    let bounded = is_bounded(main_max)
+    let used: f32 = 0.0
+    let kept: u64 = 0
+    let overflow = false
+
+    for idx in order {
+        if overflow {
+            continue
+        }
+        let ch = children[idx]
+        let g = if kept > 0 { sp } else { 0.0 }
+        let remaining = if bounded { fmax(0.0, main_max - used - g) } else { UNBOUNDED_DIM }
+        let w = child_weight(rt, ch, horizontal)
+        let cost: f32 = 0.0
+        if w > 0.0 {
+            cost = child_min_main_cost(rt, ch, horizontal)
+        } else if is_same_axis_collapsible(ch, horizontal) {
+            let probe_c = if horizontal {
+                BoxConstraints { min_w: 0.0, max_w: remaining, min_h: 0.0, max_h: cross_max }
+            } else {
+                BoxConstraints { min_w: 0.0, max_w: cross_max, min_h: 0.0, max_h: remaining }
+            }
+            let pr = measure_node(mut rt, ch, probe_c, inner.max_w, inner.max_h, depth + 1u32)
+            if !pr.visible || (pr.w == 0.0 && pr.h == 0.0) {
+                overflow = true
+                continue
+            }
+            cost = if horizontal { pr.w } else { pr.h }
+        } else {
+            let probe_c = if horizontal {
+                BoxConstraints { min_w: 0.0, max_w: UNBOUNDED_DIM, min_h: 0.0, max_h: cross_max }
+            } else {
+                BoxConstraints { min_w: 0.0, max_w: cross_max, min_h: 0.0, max_h: UNBOUNDED_DIM }
+            }
+            let pr = measure_node(mut rt, ch, probe_c, inner.max_w, inner.max_h, depth + 1u32)
+            if !pr.visible {
+                continue
+            }
+            cost = if horizontal { pr.w } else { pr.h }
+        }
+        let next = used + g + cost
+        if bounded && next > main_max {
+            overflow = true
+        } else {
+            kept_flags[idx] = true
+            used = next
+            kept = kept + 1
+        }
+    }
+    (move kept_flags, kept)
 }
 
 priv fn measure_node(
@@ -848,24 +1409,17 @@ priv fn measure_node(
         return NodeLayoutInfo { w: 0.0, h: 0.0, visible: false }
     }
 
-    let mod_res = apply_size_modifiers(rt, node, outer, parent_w, parent_h)
-    let c = mod_res.0
+    let mod_res = apply_modifiers_down(rt, node, outer, parent_w, parent_h)
+    let inner = mod_res.0
     let pad = mod_res.1
     let ox = mod_res.2
     let oy = mod_res.3
     let z = mod_res.4
-
-    let pad_h = pad.left + pad.right
-    let pad_v = pad.top + pad.bottom
-    let inner = BoxConstraints {
-        min_w: fmax(0.0, c.min_w - pad_h)
-        max_w: fmax(0.0, c.max_w - pad_h)
-        min_h: fmax(0.0, c.min_h - pad_v)
-        max_h: fmax(0.0, c.max_h - pad_v)
-    }
+    let frames = mod_res.5
 
     let content_w: f32 = 0.0
     let content_h: f32 = 0.0
+    let collapsed_gone = false
     let child_layouts: Vec<NodeLayoutInfo> = []
 
     match node.kind {
@@ -907,220 +1461,389 @@ priv fn measure_node(
                 }
             }
         }
-        .Row { h_pos, v_pos, spaced_by, .. } => {
-            let gap = safe_non_neg(rt.resolve_word(spaced_by) * dp_scale(rt.doc))
-            let total_weight: f32 = 0.0
-            let vis_count: u64 = 0
-            for ch in node.children {
-                let cv = compute_node_visibility(rt, ch)
-                if cv.0 {
-                    vis_count = vis_count + 1
-                    total_weight = total_weight + child_weight(rt, ch, true)
+        .Row { h_pos, v_pos, spaced_by, collapsible } => {
+            let gap = effective_spacing(h_pos, safe_non_neg(rt.resolve_word(spaced_by) * dp_scale(rt)))
+            let allowed: Vec<bool> = []
+            if collapsible {
+                let sel = select_collapsible_children(mut rt, node.children, true, h_pos, gap, inner, depth)
+                allowed = sel.0
+                if sel.1 == 0 {
+                    collapsed_gone = true
                 }
+            } else {
+                for _ in 0..node.children.len() { allowed.push(true) }
             }
-            let total_gap = if vis_count > 1 { gap * (vis_count - 1).to_f32() } else { 0.0 }
-            let fixed_w: f32 = 0.0
-            let max_ch: f32 = 0.0
-            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
 
-            // First pass: measure non-weighted children
-            for ch in node.children {
-                let w = child_weight(rt, ch, true)
-                if w > 0.0 {
-                    child_layouts.push(NodeLayoutInfo {})
-                } else {
-                    let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
-                    if cl.visible {
-                        fixed_w = fixed_w + cl.w
-                        max_ch = fmax(max_ch, cl.h)
-                    }
-                    child_layouts.push(move cl)
+            if collapsed_gone {
+                for _ in 0..node.children.len() {
+                    child_layouts.push(NodeLayoutInfo { visible: false })
                 }
-            }
-            // Second pass: measure weighted children with remaining width
-            let rem_w = fmax(0.0, inner.max_w - fixed_w - total_gap)
-            if total_weight > 0.0 {
+                content_w = 0.0
+                content_h = 0.0
+            } else {
+                let total_weight: f32 = 0.0
+                let vis_count: u64 = 0
                 for idx in 0..node.children.len() {
-                    let ch = node.children[idx]
-                    let w = child_weight(rt, ch, true)
-                    if w > 0.0 {
-                        let slot_w = rem_w * (w / total_weight)
-                        let wc = BoxConstraints { min_w: slot_w, max_w: slot_w, min_h: 0.0, max_h: inner.max_h }
-                        let cl = measure_node(mut rt, ch, wc, inner.max_w, inner.max_h, depth + 1u32)
-                        if cl.visible {
-                            max_ch = fmax(max_ch, cl.h)
+                    if allowed[idx] {
+                        let ch = node.children[idx]
+                        let cv = compute_node_visibility(rt, ch)
+                        if cv.0 {
+                            vis_count = vis_count + 1
+                            total_weight = total_weight + child_weight(rt, ch, true)
                         }
-                        child_layouts[idx] = move cl
                     }
                 }
-            }
+                let total_gap = if vis_count > 1 { gap * (vis_count - 1).to_f32() } else { 0.0 }
+                let fixed_w: f32 = 0.0
+                let max_ch: f32 = 0.0
+                let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
 
-            let sum_w: f32 = 0.0
-            for cl in child_layouts {
-                if cl.visible { sum_w = sum_w + cl.w }
-            }
-            let used_w = sum_w + total_gap
-            content_w = fclamp(used_w, inner.min_w, inner.max_w)
-            content_h = fclamp(max_ch, inner.min_h, inner.max_h)
-
-            let slack = fmax(0.0, content_w - used_w)
-            let cursor_x: f32 = 0.0
-            let extra_gap: f32 = gap
-            match h_pos {
-                rc_core.wire.POS_CENTER => { cursor_x = slack * 0.5 }
-                rc_core.wire.POS_END => { cursor_x = slack }
-                rc_core.wire.POS_SPACE_BETWEEN => {
-                    if vis_count > 1 { extra_gap = gap + slack / (vis_count - 1).to_f32() }
-                }
-                rc_core.wire.POS_SPACE_EVENLY => {
-                    if vis_count > 0 {
-                        let step = slack / (vis_count + 1).to_f32()
-                        cursor_x = step
-                        extra_gap = gap + step
+                for idx in 0..node.children.len() {
+                    if !allowed[idx] {
+                        child_layouts.push(NodeLayoutInfo { visible: false })
+                    } else {
+                        let ch = node.children[idx]
+                        let w = child_weight(rt, ch, true)
+                        if w > 0.0 {
+                            child_layouts.push(NodeLayoutInfo {})
+                        } else {
+                            let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
+                            if cl.visible {
+                                fixed_w = fixed_w + cl.w
+                                max_ch = fmax(max_ch, cl.h)
+                            }
+                            child_layouts.push(move cl)
+                        }
                     }
                 }
-                rc_core.wire.POS_SPACE_AROUND => {
-                    if vis_count > 0 {
-                        let step = slack / vis_count.to_f32()
-                        cursor_x = step * 0.5
-                        extra_gap = gap + step
+                let rem_w = if is_bounded(inner.max_w) { fmax(0.0, inner.max_w - fixed_w - total_gap) } else { 0.0 }
+                if total_weight > 0.0 {
+                    for idx in 0..node.children.len() {
+                        if allowed[idx] {
+                            let ch = node.children[idx]
+                            let w = child_weight(rt, ch, true)
+                            if w > 0.0 {
+                                let slot_w = rem_w * (w / total_weight)
+                                let wc = BoxConstraints { min_w: slot_w, max_w: slot_w, min_h: 0.0, max_h: inner.max_h }
+                                let cl = measure_node(mut rt, ch, wc, inner.max_w, inner.max_h, depth + 1u32)
+                                if cl.visible {
+                                    max_ch = fmax(max_ch, cl.h)
+                                }
+                                child_layouts[idx] = move cl
+                            }
+                        }
                     }
                 }
-                _ => ()
-            }
 
-            for idx in 0..child_layouts.len() {
-                if child_layouts[idx].visible {
-                    let cw = child_layouts[idx].w
-                    let ch = child_layouts[idx].h
-                    child_layouts[idx].x = cursor_x
-                    child_layouts[idx].y = align_offset(v_pos, content_h, ch)
-                    cursor_x = cursor_x + cw + extra_gap
+                let actual_vis: u64 = 0
+                let sum_w: f32 = 0.0
+                for cl in child_layouts {
+                    if cl.visible {
+                        sum_w = sum_w + cl.w
+                        actual_vis = actual_vis + 1
+                    }
+                }
+                let actual_gap = if actual_vis > 1 { gap * (actual_vis - 1).to_f32() } else { 0.0 }
+                let used_w = sum_w + actual_gap
+                content_w = fclamp(used_w, inner.min_w, inner.max_w)
+                content_h = fclamp(max_ch, inner.min_h, inner.max_h)
+
+                let slack = fmax(0.0, content_w - used_w)
+                let cursor_x: f32 = 0.0
+                let extra_gap: f32 = gap
+                match h_pos {
+                    rc_core.wire.POS_CENTER => { cursor_x = slack * 0.5 }
+                    rc_core.wire.POS_END => { cursor_x = slack }
+                    rc_core.wire.POS_SPACE_BETWEEN => {
+                        if actual_vis > 1 { extra_gap = slack / (actual_vis - 1).to_f32() }
+                    }
+                    rc_core.wire.POS_SPACE_EVENLY => {
+                        if actual_vis > 0 {
+                            let step = slack / (actual_vis + 1).to_f32()
+                            cursor_x = step
+                            extra_gap = step
+                        }
+                    }
+                    rc_core.wire.POS_SPACE_AROUND => {
+                        if actual_vis > 0 {
+                            let step = slack / actual_vis.to_f32()
+                            cursor_x = step * 0.5
+                            extra_gap = step
+                        }
+                    }
+                    _ => ()
+                }
+
+                for idx in 0..child_layouts.len() {
+                    if child_layouts[idx].visible {
+                        let cw = child_layouts[idx].w
+                        let ch = child_layouts[idx].h
+                        child_layouts[idx].x = cursor_x
+                        child_layouts[idx].y = align_offset(v_pos, content_h, ch)
+                        cursor_x = cursor_x + cw + extra_gap
+                    }
                 }
             }
         }
-        .Column { h_pos, v_pos, spaced_by, .. } => {
-            let gap = safe_non_neg(rt.resolve_word(spaced_by) * dp_scale(rt.doc))
-            let total_weight: f32 = 0.0
-            let vis_count: u64 = 0
-            for ch in node.children {
-                let cv = compute_node_visibility(rt, ch)
-                if cv.0 {
-                    vis_count = vis_count + 1
-                    total_weight = total_weight + child_weight(rt, ch, false)
+        .Column { h_pos, v_pos, spaced_by, collapsible } => {
+            let gap = effective_spacing(v_pos, safe_non_neg(rt.resolve_word(spaced_by) * dp_scale(rt)))
+            let allowed: Vec<bool> = []
+            if collapsible {
+                let sel = select_collapsible_children(mut rt, node.children, false, v_pos, gap, inner, depth)
+                allowed = sel.0
+                if sel.1 == 0 {
+                    collapsed_gone = true
                 }
+            } else {
+                for _ in 0..node.children.len() { allowed.push(true) }
             }
-            let total_gap = if vis_count > 1 { gap * (vis_count - 1).to_f32() } else { 0.0 }
-            let fixed_h: f32 = 0.0
-            let max_cw: f32 = 0.0
-            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
 
-            for ch in node.children {
-                let w = child_weight(rt, ch, false)
-                if w > 0.0 {
-                    child_layouts.push(NodeLayoutInfo {})
-                } else {
-                    let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
-                    if cl.visible {
-                        fixed_h = fixed_h + cl.h
-                        max_cw = fmax(max_cw, cl.w)
-                    }
-                    child_layouts.push(move cl)
+            if collapsed_gone {
+                for _ in 0..node.children.len() {
+                    child_layouts.push(NodeLayoutInfo { visible: false })
                 }
-            }
-            let rem_h = fmax(0.0, inner.max_h - fixed_h - total_gap)
-            if total_weight > 0.0 {
+                content_w = 0.0
+                content_h = 0.0
+            } else {
+                let total_weight: f32 = 0.0
+                let vis_count: u64 = 0
                 for idx in 0..node.children.len() {
-                    let ch = node.children[idx]
-                    let w = child_weight(rt, ch, false)
-                    if w > 0.0 {
-                        let slot_h = rem_h * (w / total_weight)
-                        let wc = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: slot_h, max_h: slot_h }
-                        let cl = measure_node(mut rt, ch, wc, inner.max_w, inner.max_h, depth + 1u32)
-                        if cl.visible {
-                            max_cw = fmax(max_cw, cl.w)
+                    if allowed[idx] {
+                        let ch = node.children[idx]
+                        let cv = compute_node_visibility(rt, ch)
+                        if cv.0 {
+                            vis_count = vis_count + 1
+                            total_weight = total_weight + child_weight(rt, ch, false)
                         }
-                        child_layouts[idx] = move cl
                     }
                 }
-            }
+                let total_gap = if vis_count > 1 { gap * (vis_count - 1).to_f32() } else { 0.0 }
+                let fixed_h: f32 = 0.0
+                let max_cw: f32 = 0.0
+                let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
 
-            let sum_h: f32 = 0.0
-            for cl in child_layouts {
-                if cl.visible { sum_h = sum_h + cl.h }
-            }
-            let used_h = sum_h + total_gap
-            content_w = fclamp(max_cw, inner.min_w, inner.max_w)
-            content_h = fclamp(used_h, inner.min_h, inner.max_h)
-
-            let slack = fmax(0.0, content_h - used_h)
-            let cursor_y: f32 = 0.0
-            let extra_gap: f32 = gap
-            match v_pos {
-                rc_core.wire.POS_CENTER => { cursor_y = slack * 0.5 }
-                rc_core.wire.POS_BOTTOM | rc_core.wire.POS_END => { cursor_y = slack }
-                rc_core.wire.POS_SPACE_BETWEEN => {
-                    if vis_count > 1 { extra_gap = gap + slack / (vis_count - 1).to_f32() }
-                }
-                rc_core.wire.POS_SPACE_EVENLY => {
-                    if vis_count > 0 {
-                        let step = slack / (vis_count + 1).to_f32()
-                        cursor_y = step
-                        extra_gap = gap + step
+                for idx in 0..node.children.len() {
+                    if !allowed[idx] {
+                        child_layouts.push(NodeLayoutInfo { visible: false })
+                    } else {
+                        let ch = node.children[idx]
+                        let w = child_weight(rt, ch, false)
+                        if w > 0.0 {
+                            child_layouts.push(NodeLayoutInfo {})
+                        } else {
+                            let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
+                            if cl.visible {
+                                fixed_h = fixed_h + cl.h
+                                max_cw = fmax(max_cw, cl.w)
+                            }
+                            child_layouts.push(move cl)
+                        }
                     }
                 }
-                rc_core.wire.POS_SPACE_AROUND => {
-                    if vis_count > 0 {
-                        let step = slack / vis_count.to_f32()
-                        cursor_y = step * 0.5
-                        extra_gap = gap + step
+                let rem_h = if is_bounded(inner.max_h) { fmax(0.0, inner.max_h - fixed_h - total_gap) } else { 0.0 }
+                if total_weight > 0.0 {
+                    for idx in 0..node.children.len() {
+                        if allowed[idx] {
+                            let ch = node.children[idx]
+                            let w = child_weight(rt, ch, false)
+                            if w > 0.0 {
+                                let slot_h = rem_h * (w / total_weight)
+                                let wc = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: slot_h, max_h: slot_h }
+                                let cl = measure_node(mut rt, ch, wc, inner.max_w, inner.max_h, depth + 1u32)
+                                if cl.visible {
+                                    max_cw = fmax(max_cw, cl.w)
+                                }
+                                child_layouts[idx] = move cl
+                            }
+                        }
                     }
                 }
-                _ => ()
-            }
 
-            for idx in 0..child_layouts.len() {
-                if child_layouts[idx].visible {
-                    let cw = child_layouts[idx].w
-                    let ch = child_layouts[idx].h
-                    child_layouts[idx].x = align_offset(h_pos, content_w, cw)
-                    child_layouts[idx].y = cursor_y
-                    cursor_y = cursor_y + ch + extra_gap
+                let actual_vis: u64 = 0
+                let sum_h: f32 = 0.0
+                for cl in child_layouts {
+                    if cl.visible {
+                        sum_h = sum_h + cl.h
+                        actual_vis = actual_vis + 1
+                    }
+                }
+                let actual_gap = if actual_vis > 1 { gap * (actual_vis - 1).to_f32() } else { 0.0 }
+                let used_h = sum_h + actual_gap
+                content_w = fclamp(max_cw, inner.min_w, inner.max_w)
+                content_h = fclamp(used_h, inner.min_h, inner.max_h)
+
+                let slack = fmax(0.0, content_h - used_h)
+                let cursor_y: f32 = 0.0
+                let extra_gap: f32 = gap
+                match v_pos {
+                    rc_core.wire.POS_CENTER => { cursor_y = slack * 0.5 }
+                    rc_core.wire.POS_BOTTOM | rc_core.wire.POS_END => { cursor_y = slack }
+                    rc_core.wire.POS_SPACE_BETWEEN => {
+                        if actual_vis > 1 { extra_gap = slack / (actual_vis - 1).to_f32() }
+                    }
+                    rc_core.wire.POS_SPACE_EVENLY => {
+                        if actual_vis > 0 {
+                            let step = slack / (actual_vis + 1).to_f32()
+                            cursor_y = step
+                            extra_gap = step
+                        }
+                    }
+                    rc_core.wire.POS_SPACE_AROUND => {
+                        if actual_vis > 0 {
+                            let step = slack / actual_vis.to_f32()
+                            cursor_y = step * 0.5
+                            extra_gap = step
+                        }
+                    }
+                    _ => ()
+                }
+
+                for idx in 0..child_layouts.len() {
+                    if child_layouts[idx].visible {
+                        let cw = child_layouts[idx].w
+                        let ch = child_layouts[idx].h
+                        child_layouts[idx].x = align_offset(h_pos, content_w, cw)
+                        child_layouts[idx].y = cursor_y
+                        cursor_y = cursor_y + ch + extra_gap
+                    }
                 }
             }
         }
-        .Flow { spaced_by, max_items_per_row, .. } => {
-            let gap = safe_non_neg(rt.resolve_word(spaced_by) * dp_scale(rt.doc))
+        .Flow { h_pos, v_pos, spaced_by, max_items_per_row, max_lines } => {
+            let gap = effective_spacing(h_pos, safe_non_neg(rt.resolve_word(spaced_by) * dp_scale(rt)))
             let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
-            let cur_x: f32 = 0.0
-            let cur_y: f32 = 0.0
-            let row_h: f32 = 0.0
-            let row_count: i32 = 0
-            let max_w_used: f32 = 0.0
+            let unbounded_w = !is_bounded(inner.max_w)
+            let unbounded_h = !is_bounded(inner.max_h)
 
-            for ch in node.children {
+            let rows: Vec<Vec<u64>> = []
+            let row_heights: Vec<f32> = []
+            let row_widths: Vec<f32> = []
+            let cur_row: Vec<u64> = []
+            let cur_w: f32 = 0.0
+            let cur_row_h: f32 = 0.0
+            let cur_total_h: f32 = 0.0
+            let overflow = false
+
+            for idx in 0..node.children.len() {
+                let ch = node.children[idx]
+                let cv = compute_node_visibility(rt, ch)
+                if !cv.0 {
+                    child_layouts.push(NodeLayoutInfo { visible: false })
+                    continue
+                }
+                if overflow {
+                    child_layouts.push(NodeLayoutInfo { visible: false })
+                    continue
+                }
                 let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
-                if cl.visible {
-                    let exceeds_w = cur_x > 0.0 && (cur_x + gap + cl.w > inner.max_w)
-                    let exceeds_n = max_items_per_row > 0 && row_count >= max_items_per_row
-                    if exceeds_w || exceeds_n {
-                        cur_x = 0.0
-                        cur_y = cur_y + row_h + gap
-                        row_h = 0.0
-                        row_count = 0
-                    }
-                    if cur_x > 0.0 { cur_x = cur_x + gap }
-                    cl.x = cur_x
-                    cl.y = cur_y
-                    cur_x = cur_x + cl.w
-                    row_h = fmax(row_h, cl.h)
-                    max_w_used = fmax(max_w_used, cur_x)
-                    row_count = row_count + 1
+                if !cl.visible {
+                    child_layouts.push(move cl)
+                    continue
                 }
+                let cw = cl.w
+                let ch_h = cl.h
+                let cand_w = if cur_row.is_empty() { cw } else { cur_w + gap + cw }
+                let row_len_i32 = cur_row.len().to_i32()
+                let needs_wrap = !cur_row.is_empty() && (
+                    (!unbounded_w && cand_w > inner.max_w) ||
+                    (max_items_per_row >= 0 && row_len_i32 >= max_items_per_row)
+                )
+                if needs_wrap {
+                    let exceeds_vert = !unbounded_h && (cur_total_h + cur_row_h + ch_h > inner.max_h)
+                    let cur_rows_i32 = (rows.len() + 1).to_i32()
+                    if (max_lines >= 0 && cur_rows_i32 >= max_lines) || exceeds_vert {
+                        overflow = true
+                        cl.visible = false
+                        child_layouts.push(move cl)
+                        continue
+                    }
+                    rows.push(move cur_row)
+                    row_heights.push(cur_row_h)
+                    row_widths.push(cur_w)
+                    cur_total_h = cur_total_h + cur_row_h
+                    cur_row = []
+                    cur_w = 0.0
+                    cur_row_h = 0.0
+                } else if cur_row.is_empty() {
+                    let empty_blocked = (max_lines <= 0) || (max_items_per_row <= 0) ||
+                        (!unbounded_h && (cur_total_h + ch_h > inner.max_h))
+                    if empty_blocked {
+                        overflow = true
+                        cl.visible = false
+                        child_layouts.push(move cl)
+                        continue
+                    }
+                }
+                cur_w = if cur_row.is_empty() { cw } else { cur_w + gap + cw }
+                cur_row.push(idx)
+                cur_row_h = fmax(cur_row_h, ch_h)
                 child_layouts.push(move cl)
             }
-            content_w = fclamp(max_w_used, inner.min_w, inner.max_w)
-            content_h = fclamp(cur_y + row_h, inner.min_h, inner.max_h)
+            if !cur_row.is_empty() {
+                rows.push(move cur_row)
+                row_heights.push(cur_row_h)
+                row_widths.push(cur_w)
+            }
+
+            let max_row_w: f32 = 0.0
+            let rows_total_h: f32 = 0.0
+            for r in 0..rows.len() {
+                max_row_w = fmax(max_row_w, row_widths[r])
+                rows_total_h = rows_total_h + row_heights[r]
+            }
+            content_w = fclamp(max_row_w, inner.min_w, inner.max_w)
+            content_h = fclamp(rows_total_h, inner.min_h, inner.max_h)
+
+            let block_y: f32 = match v_pos {
+                rc_core.wire.POS_CENTER => fmax(0.0, (content_h - rows_total_h) * 0.5)
+                rc_core.wire.POS_BOTTOM | rc_core.wire.POS_END => fmax(0.0, content_h - rows_total_h)
+                _ => 0.0
+            }
+            let cur_y = block_y
+            for r in 0..rows.len() {
+                let row_indices = rows[r]
+                let rh = row_heights[r]
+                let rn = row_indices.len()
+                let row_sum_w: f32 = 0.0
+                for idx in row_indices {
+                    row_sum_w = row_sum_w + child_layouts[idx].w
+                }
+                let row_gap_total = if rn > 1 { gap * (rn - 1).to_f32() } else { 0.0 }
+                let row_used_w = row_sum_w + row_gap_total
+                let slack = fmax(0.0, content_w - row_used_w)
+                let cx: f32 = 0.0
+                let extra_gap: f32 = gap
+                match h_pos {
+                    rc_core.wire.POS_CENTER => { cx = slack * 0.5 }
+                    rc_core.wire.POS_END => { cx = slack }
+                    rc_core.wire.POS_SPACE_BETWEEN => {
+                        if rn > 1 { extra_gap = slack / (rn - 1).to_f32() }
+                    }
+                    rc_core.wire.POS_SPACE_EVENLY => {
+                        if rn > 0 {
+                            let step = slack / (rn + 1).to_f32()
+                            cx = step
+                            extra_gap = step
+                        }
+                    }
+                    rc_core.wire.POS_SPACE_AROUND => {
+                        if rn > 0 {
+                            let step = slack / rn.to_f32()
+                            cx = step * 0.5
+                            extra_gap = step
+                        }
+                    }
+                    _ => ()
+                }
+                for idx in row_indices {
+                    let cw = child_layouts[idx].w
+                    let ch_h = child_layouts[idx].h
+                    child_layouts[idx].x = cx
+                    child_layouts[idx].y = cur_y + align_offset(v_pos, rh, ch_h)
+                    cx = cx + cw + extra_gap
+                }
+                cur_y = cur_y + rh
+            }
         }
         .State { h_pos, v_pos, index_id } => {
             let n = node.children.len()
@@ -1154,35 +1877,43 @@ priv fn measure_node(
             }
         }
         .FitBox { h_pos, v_pos } => {
-            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
+            let probe = BoxConstraints { min_w: 0.0, max_w: UNBOUNDED_DIM, min_h: 0.0, max_h: UNBOUNDED_DIM }
             let picked: Option<u64> = .None
             for idx in 0..node.children.len() {
-                let cl = measure_node(mut rt, node.children[idx], loose, inner.max_w, inner.max_h, depth + 1u32)
+                let cl = measure_node(mut rt, node.children[idx], probe, inner.max_w, inner.max_h, depth + 1u32)
                 if picked is .None && cl.visible && cl.w <= inner.max_w && cl.h <= inner.max_h {
                     picked = .Some(idx)
                 }
                 child_layouts.push(move cl)
             }
-            let chosen_idx = match picked {
-                .Some(i) => i
-                .None => if child_layouts.len() > 0 { child_layouts.len() - 1 } else { 0u64 }
-            }
-            for idx in 0..child_layouts.len() {
-                if idx == chosen_idx && child_layouts[idx].visible {
-                    let cw = child_layouts[idx].w
-                    let ch = child_layouts[idx].h
-                    content_w = fclamp(cw, inner.min_w, inner.max_w)
-                    content_h = fclamp(ch, inner.min_h, inner.max_h)
-                    child_layouts[idx].x = align_offset(h_pos, content_w, cw)
-                    child_layouts[idx].y = align_offset(v_pos, content_h, ch)
-                } else {
-                    child_layouts[idx].visible = false
+            match picked {
+                .Some(chosen_idx) => {
+                    for idx in 0..child_layouts.len() {
+                        if idx == chosen_idx && child_layouts[idx].visible {
+                            let cw = child_layouts[idx].w
+                            let ch = child_layouts[idx].h
+                            content_w = fclamp(cw, inner.min_w, inner.max_w)
+                            content_h = fclamp(ch, inner.min_h, inner.max_h)
+                            child_layouts[idx].x = align_offset(h_pos, content_w, cw)
+                            child_layouts[idx].y = align_offset(v_pos, content_h, ch)
+                        } else {
+                            child_layouts[idx].visible = false
+                        }
+                    }
+                }
+                .None => {
+                    for idx in 0..child_layouts.len() {
+                        child_layouts[idx].visible = false
+                    }
+                    collapsed_gone = true
+                    content_w = 0.0
+                    content_h = 0.0
                 }
             }
         }
         .Canvas | .CanvasContent => {
-            content_w = if inner.min_w > 0.0 { inner.min_w } else if is_finite_f32(inner.max_w) { inner.max_w } else { 0.0 }
-            content_h = if inner.min_h > 0.0 { inner.min_h } else if is_finite_f32(inner.max_h) { inner.max_h } else { 0.0 }
+            content_w = if inner.min_w > 0.0 { inner.min_w } else if is_bounded(inner.max_w) { inner.max_w } else { 0.0 }
+            content_h = if inner.min_h > 0.0 { inner.min_h } else if is_bounded(inner.max_h) { inner.max_h } else { 0.0 }
             let loose = BoxConstraints { min_w: 0.0, max_w: content_w, min_h: 0.0, max_h: content_h }
             for ch in node.children {
                 let cl = measure_node(mut rt, ch, loose, content_w, content_h, depth + 1u32)
@@ -1191,8 +1922,13 @@ priv fn measure_node(
         }
         .Text { props } => {
             let txt = rt.get_text(props.text_id)
-            let fs = safe_non_neg(rt.resolve_word(props.font_size))
-            let size = if fs > 0.0 { fs } else { 16.0 }
+            let raw_fs = rt.resolve_word(props.font_size)
+            let scaled_fs = if props.font_size.reference_id() is .Some(_) {
+                safe_non_neg(raw_fs)
+            } else {
+                safe_non_neg(raw_fs * dp_scale(rt))
+            }
+            let size = if scaled_fs > 0.0 { scaled_fs } else { 16.0 }
             let ls = rt.resolve_word(props.letter_spacing)
             let lhm = rt.resolve_word(props.line_height_multiplier)
             let tw = rc_core.effects.RcTextMeasurer.measure_width(txt, size, ls)
@@ -1228,8 +1964,25 @@ priv fn measure_node(
         }
     }
 
-    let final_w = safe_non_neg(fclamp(content_w + pad_h, c.min_w, c.max_w))
-    let final_h = safe_non_neg(fclamp(content_h + pad_v, c.min_h, c.max_h))
+    if collapsed_gone {
+        return NodeLayoutInfo {
+            x: 0.0
+            y: 0.0
+            w: 0.0
+            h: 0.0
+            pad
+            visible: false
+            invisible: vis_pair.1
+            offset_x: ox
+            offset_y: oy
+            z_index: z
+            child_layouts: move child_layouts
+        }
+    }
+
+    let final_pair = unwind_modifiers_up(frames, outer, content_w, content_h)
+    let final_w = final_pair.0
+    let final_h = final_pair.1
     if node.id != 0 {
         rt.component_widths.insert(node.id, final_w)
         rt.component_heights.insert(node.id, final_h)
@@ -1546,15 +2299,31 @@ priv fn execute_draw_commands(
                 let st = resolve_paint_to_style(rt, paint)
                 rc_core.effects.RcCanvas.draw_text(slice, rt.resolve_word(x), rt.resolve_word(y), st)
             }
-            .DrawTextAnchored { text_id, x, y, pan_x, pan_y, .. } => {
+            .DrawTextAnchored { text_id, x, y, pan_x, pan_y, flags } => {
                 let txt = rt.get_text(text_id)
                 let st = resolve_paint_to_style(rt, paint)
                 let tw = rc_core.effects.RcTextMeasurer.measure_width(txt, st.text_size, 0.0)
                 let th = rc_core.effects.RcTextMeasurer.measure_height(txt, st.text_size, 1.0)
+                let ax = rt.resolve_word(x)
+                let ay = rt.resolve_word(y)
                 let px = rt.resolve_word(pan_x)
-                let py = rt.resolve_word(pan_y)
-                let dx = rt.resolve_word(x) - tw * (px + 1.0) * 0.5
-                let dy = rt.resolve_word(y) - th * (py + 1.0) * 0.5 + st.text_size * 0.8
+                let py_raw = rt.resolve_word(pan_y)
+                let pan_y_is_nan = match pan_y.reference_id() {
+                    .Some(0) => true
+                    _ => py_raw != py_raw
+                }
+                let baseline_rel = (flags & 4) != 0
+                let dx = ax - tw * (1.0 + px) * 0.5
+                let dy = if pan_y_is_nan {
+                    ay
+                } else {
+                    ay - th * (1.0 - py_raw) * 0.5 + (if baseline_rel { th * 0.5 } else { th * 0.8 })
+                }
+                rt.last_anchor_runs.push(rc_core.model.RcAnchorRun {
+                    text: txt.clone()
+                    x: dx
+                    y: dy
+                })
                 rc_core.effects.RcCanvas.draw_text(txt, dx, dy, st)
             }
             .DrawBitmap { image_id, left, top, right, bottom } => {
@@ -1657,33 +2426,12 @@ priv fn render_node(
     abs_y: f32,
     depth: u32
 ) needs { rc_core.effects.RcHost, rc_core.effects.RcTextMeasurer, rc_core.effects.RcCanvas } {
-    if !layout.visible || depth > 64u32 {
+    if !layout.visible || layout.invisible || depth > 64u32 {
         return
     }
 
     let nx = abs_x + layout.x + layout.offset_x
     let ny = abs_y + layout.y + layout.offset_y
-
-    // Record laid-out bounding box & click actions for hit testing
-    let clicks: Vec<rc_core.model.RcAction> = []
-    for m in node.modifiers {
-        if m is .Click { actions } {
-            for a in actions { clicks.push(a) }
-        }
-    }
-    rt.last_layout_boxes.push(LayoutBox {
-        id: node.id
-        x: nx
-        y: ny
-        width: layout.w
-        height: layout.h
-        kind_name: node_kind_name(node.kind)
-        click_actions: move clicks
-    })
-
-    if layout.invisible {
-        return
-    }
 
     // Linear MatrixGuard guarantees balanced push_matrix / pop_matrix at scope exit
     let mg = rc_core.effects.enter_matrix_save()
@@ -1719,7 +2467,7 @@ priv fn render_node(
     let has_clip_rect = false
     let clip_rx: f32 = 0.0
     let clip_ry: f32 = 0.0
-    let scale = dp_scale(rt.doc)
+    let scale = dp_scale(rt)
     for m in node.modifiers {
         match m {
             .ClipRect => { has_clip_rect = true }
@@ -1760,7 +2508,7 @@ priv fn render_node_body(
     gl_alpha: f32,
     depth: u32
 ) needs { rc_core.effects.RcHost, rc_core.effects.RcTextMeasurer, rc_core.effects.RcCanvas } {
-    let scale = dp_scale(rt.doc)
+    let scale = dp_scale(rt)
     // Track corner radius from rounded clip for background/border rendering
     let corner_r: f32 = 0.0
     for m in node.modifiers {
@@ -1897,6 +2645,351 @@ priv fn render_node_body(
     }
 }
 
+@derive(Copy, Eq, Show)
+pub enum FramePassMode {
+    Full
+    EvalOnly
+    MeasureOnly
+}
+
+pub fn androidx_kind_name(kind: rc_core.model.RcNodeKind) -> str {
+    match kind {
+        .Root => "RootLayoutComponent"
+        .Content => "LayoutComponentContent"
+        .Box { .. } => "BoxLayout"
+        .Row { collapsible, .. } => if collapsible { "CollapsibleRowLayout" } else { "RowLayout" }
+        .Column { collapsible, .. } => if collapsible { "CollapsibleColumnLayout" } else { "ColumnLayout" }
+        .Flow { .. } => "FlowLayout"
+        .State { .. } => "StateLayout"
+        .FitBox { .. } => "FitBoxLayout"
+        .Canvas => "CanvasLayout"
+        .CanvasContent => "CanvasContent"
+        .Text { props } => if props.is_core_text { "CoreText" } else { "TextLayout" }
+        .Image { .. } => "ImageLayout"
+        .Custom { .. } => "CustomLayout"
+        .RcDoc { .. } => "RcDocLayout"
+        .Conditional { .. } => "ConditionalOperations"
+        .Loop { .. } => "LoopOperation"
+    }
+}
+
+priv fn is_tree_component_kind(kind: rc_core.model.RcNodeKind) -> bool {
+    match kind {
+        .Content | .CanvasContent | .Conditional { .. } | .Loop { .. } => false
+        _ => true
+    }
+}
+
+priv fn collect_tree_nodes(
+    mut out: Vec<TreeNodeSnapshot>,
+    node: rc_core.model.RcNode,
+    layout: NodeLayoutInfo,
+    depth: i32,
+    parent_gone: bool,
+    parent_invisible: bool
+) {
+    let gone = parent_gone || !layout.visible
+    let inv = parent_invisible || layout.invisible
+    let vis = if gone {
+        "GONE"
+    } else if inv {
+        "INVISIBLE"
+    } else {
+        "VISIBLE"
+    }
+    let next_depth = if is_tree_component_kind(node.kind) {
+        if node.id != 0 {
+            out.push(TreeNodeSnapshot {
+                id: node.id
+                kind: androidx_kind_name(node.kind)
+                depth
+                x: layout.x
+                y: layout.y
+                width: layout.w
+                height: layout.h
+                is_gone: gone
+                visibility: vis
+            })
+        }
+        depth + 1
+    } else {
+        depth
+    }
+
+    let n_children = node.children.len()
+    let n_layouts = layout.child_layouts.len()
+    for i in 0..n_children {
+        if i < n_layouts {
+            collect_tree_nodes(mut out, node.children[i], layout.child_layouts[i], next_depth, gone, inv)
+        } else {
+            // Child not placed (e.g., dropped by Collapsible / StateLayout) -> GONE
+            let empty_l = NodeLayoutInfo { visible: false }
+            collect_tree_nodes(mut out, node.children[i], empty_l, next_depth, true, inv)
+        }
+    }
+}
+
+priv fn record_component_id_geometry(
+    mut rt: RcRuntime,
+    cid: i32,
+    w: f32,
+    h: f32,
+    lx: f32,
+    ly: f32,
+    rx: f32,
+    ry: f32,
+    cw: f32,
+    ch: f32
+) {
+    if cid == 0 { return }
+    rt.component_widths.insert(cid, w)
+    rt.component_heights.insert(cid, h)
+    rt.component_local_x.insert(cid, lx)
+    rt.component_local_y.insert(cid, ly)
+    rt.component_root_x.insert(cid, rx)
+    rt.component_root_y.insert(cid, ry)
+    rt.component_content_w.insert(cid, cw)
+    rt.component_content_h.insert(cid, ch)
+}
+
+priv fn record_layout_geometry_and_hits(
+    mut rt: RcRuntime,
+    node: rc_core.model.RcNode,
+    layout: NodeLayoutInfo,
+    parent_abs_x: f32,
+    parent_abs_y: f32,
+    parent_gone: bool,
+    parent_invisible: bool,
+    depth: u32
+) {
+    let gone = parent_gone || !layout.visible
+    let inv = parent_invisible || layout.invisible
+    if gone || depth > 64u32 {
+        return
+    }
+    let scale = dp_scale(rt)
+    let nx = parent_abs_x + layout.x + layout.offset_x
+    let ny = parent_abs_y + layout.y + layout.offset_y
+    let cw = fmax(0.0, layout.w - layout.pad.left - layout.pad.right)
+    let ch = fmax(0.0, layout.h - layout.pad.top - layout.pad.bottom)
+
+    record_component_id_geometry(mut rt, node.id, layout.w, layout.h, layout.x, layout.y, nx, ny, cw, ch)
+    for aid in node.aux_ids {
+        record_component_id_geometry(mut rt, aid, layout.w, layout.h, layout.x, layout.y, nx, ny, cw, ch)
+    }
+
+    let clicks: Vec<rc_core.model.RcAction> = []
+    for m in node.modifiers {
+        if m is .Click { actions } {
+            for a in actions { clicks.push(a) }
+        }
+    }
+    rt.last_layout_boxes.push(LayoutBox {
+        id: node.id
+        x: nx
+        y: ny
+        width: layout.w
+        height: layout.h
+        kind_name: node_kind_name(node.kind)
+        click_actions: move clicks
+    })
+
+    if !inv {
+        let is_state = node.kind is .State { .. }
+        let mod_ox: f32 = 0.0
+        let mod_oy: f32 = 0.0
+        let pad_l: f32 = 0.0
+        let pad_t: f32 = 0.0
+        let pad_r: f32 = 0.0
+        let pad_b: f32 = 0.0
+        for m in node.modifiers {
+            match m {
+                .Offset { x, y } => {
+                    mod_ox = mod_ox + rt.resolve_word(x) * scale
+                    mod_oy = mod_oy + rt.resolve_word(y) * scale
+                }
+                .Padding { left, top, right, bottom } => {
+                    if !is_state {
+                        pad_l = pad_l + safe_non_neg(rt.resolve_word(left) * scale)
+                        pad_t = pad_t + safe_non_neg(rt.resolve_word(top) * scale)
+                        pad_r = pad_r + safe_non_neg(rt.resolve_word(right) * scale)
+                        pad_b = pad_b + safe_non_neg(rt.resolve_word(bottom) * scale)
+                    }
+                }
+                .Click { actions } => {
+                    let hx = parent_abs_x + layout.x + mod_ox + pad_l
+                    let hy = parent_abs_y + layout.y + mod_oy + pad_t
+                    let hw = fmax(0.0, layout.w - pad_l - pad_r)
+                    let hh = fmax(0.0, layout.h - pad_t - pad_b)
+                    rt.last_click_boxes.push(ClickHitBox {
+                        id: node.id
+                        click_type: 0
+                        x: hx
+                        y: hy
+                        width: hw
+                        height: hh
+                        actions: actions.clone()
+                    })
+                }
+                .MultiClick { click_type, actions } => {
+                    let hx = parent_abs_x + layout.x + mod_ox + pad_l
+                    let hy = parent_abs_y + layout.y + mod_oy + pad_t
+                    let hw = fmax(0.0, layout.w - pad_l - pad_r)
+                    let hh = fmax(0.0, layout.h - pad_t - pad_b)
+                    rt.last_click_boxes.push(ClickHitBox {
+                        id: node.id
+                        click_type
+                        x: hx
+                        y: hy
+                        width: hw
+                        height: hh
+                        actions: actions.clone()
+                    })
+                }
+                _ => ()
+            }
+        }
+    }
+
+    let n_children = if node.children.len() < layout.child_layouts.len() {
+        node.children.len()
+    } else {
+        layout.child_layouts.len()
+    }
+    let child_abs_x = nx + layout.pad.left
+    let child_abs_y = ny + layout.pad.top
+    for idx in 0..n_children {
+        record_layout_geometry_and_hits(
+            mut rt,
+            node.children[idx],
+            layout.child_layouts[idx],
+            child_abs_x,
+            child_abs_y,
+            gone,
+            inv,
+            depth + 1u32
+        )
+    }
+}
+
+priv fn collect_branch_traces_rec(
+    rt: RcRuntime,
+    nodes: Vec<rc_core.model.RcConditionalNode>,
+    prefix: str,
+    parent_ran: bool,
+    mut out: Vec<rc_core.model.RcBranchTrace>,
+    mut observable: bool
+) {
+    let idx: u64 = 0
+    for c in nodes {
+        let path = if prefix.len() == 0 {
+            "$idx"
+        } else {
+            "$prefix.$idx"
+        }
+        idx = idx + 1
+        let a = rt.resolve_word(c.left)
+        let b = rt.resolve_word(c.right)
+        let holds = match c.cond_type {
+            0u8 => a == b
+            1u8 => a != b
+            2u8 => a < b
+            3u8 => a <= b
+            4u8 => a > b
+            5u8 => a >= b
+            _ => {
+                observable = false
+                false
+            }
+        }
+        let ran = parent_ran && holds
+        out.push(rc_core.model.RcBranchTrace {
+            path: path.clone()
+            cond_type: c.cond_type
+            a
+            b
+            executed: ran
+            executed_child_ops: if ran { c.raw_child_count } else { 0u64 }
+        })
+        collect_branch_traces_rec(rt, c.children, path, ran, mut out, mut observable)
+    }
+}
+
+priv fn collect_branch_traces(mut rt: RcRuntime) {
+    let out: Vec<rc_core.model.RcBranchTrace> = []
+    let observable = true
+    collect_branch_traces_rec(rt, rt.doc.conditionals, "", true, mut out, mut observable)
+    rt.last_branches = move out
+    rt.branches_observable = observable
+}
+
+priv fn sort_tree_nodes_by_id(mut nodes: Vec<TreeNodeSnapshot>) {
+    let n = nodes.len()
+    if n < 2 { return }
+    // Insertion sort (small N, stable)
+    for i in 1..n {
+        let j = i
+        while j > 0 && nodes[j - 1].id > nodes[j].id {
+            let tmp = nodes[j - 1].clone()
+            nodes[j - 1] = nodes[j].clone()
+            nodes[j] = move tmp
+            j = j - 1
+        }
+    }
+}
+
+/// Evaluates variables, optionally lays out the document tree, and optionally renders one frame
+/// into the active `RcCanvas` effect layer.
+pub fn RcRuntime.render_frame_pass(
+    mut rt: RcRuntime,
+    viewport_w: f32,
+    viewport_h: f32,
+    mode: FramePassMode
+) needs {
+    rc_core.effects.RcClock,
+    rc_core.effects.RcHost,
+    rc_core.effects.RcTextMeasurer,
+    rc_core.effects.RcCanvas
+} {
+    let vw = safe_non_neg(viewport_w)
+    let vh = safe_non_neg(viewport_h)
+    rt.evaluate_frame(vw, vh)
+
+    let do_measure = mode != .EvalOnly
+    let do_paint = mode == .Full
+
+    if do_paint {
+        rt.last_anchor_runs.clear()
+        if !rt.doc.top_level_draws.is_empty() {
+            let paint = rc_core.model.RcPaint.default()
+            execute_draw_commands(mut rt, rt.doc.top_level_draws.clone(), mut paint, 0u32)
+        }
+    }
+
+    if do_measure {
+        rt.last_layout_boxes.clear()
+        rt.last_click_boxes.clear()
+        if rt.doc.root is .Some(root_node) {
+            let root_c = BoxConstraints { min_w: 0.0, max_w: vw, min_h: 0.0, max_h: vh }
+            let root_layout = measure_node(mut rt, root_node, root_c, vw, vh, 0u32)
+            record_layout_geometry_and_hits(mut rt, root_node, root_layout, 0.0, 0.0, false, false, 0u32)
+            if !rt.component_widths.is_empty() {
+                rt.evaluate_frame(vw, vh)
+            }
+            let tree: Vec<TreeNodeSnapshot> = []
+            collect_tree_nodes(mut tree, root_node, root_layout, 0, false, false)
+            sort_tree_nodes_by_id(mut tree)
+            rt.last_tree_nodes = move tree
+            if do_paint {
+                render_node(mut rt, root_node, root_layout, 0.0, 0.0, 0u32)
+            }
+        } else {
+            rt.last_tree_nodes.clear()
+        }
+    }
+    collect_branch_traces(mut rt)
+}
+
 /// Evaluates variables, lays out the document tree, and renders one complete frame
 /// into the active `RcCanvas` effect layer.
 pub fn RcRuntime.render_frame(
@@ -1909,24 +3002,5 @@ pub fn RcRuntime.render_frame(
     rc_core.effects.RcTextMeasurer,
     rc_core.effects.RcCanvas
 } {
-    let vw = safe_non_neg(viewport_w)
-    let vh = safe_non_neg(viewport_h)
-    rt.evaluate_frame(vw, vh)
-    rt.last_layout_boxes.clear()
-
-    // Execute any document-level (canvas-mode) draw commands first
-    if !rt.doc.top_level_draws.is_empty() {
-        let paint = rc_core.model.RcPaint.default()
-        execute_draw_commands(mut rt, rt.doc.top_level_draws.clone(), mut paint, 0u32)
-    }
-
-    // Measure and render layout tree if present
-    if rt.doc.root is .Some(root_node) {
-        let root_c = BoxConstraints { min_w: 0.0, max_w: vw, min_h: 0.0, max_h: vh }
-        let root_layout = measure_node(mut rt, root_node, root_c, vw, vh, 0u32)
-        if !rt.component_widths.is_empty() {
-            rt.evaluate_frame(vw, vh)
-        }
-        render_node(mut rt, root_node, root_layout, 0.0, 0.0, 0u32)
-    }
+    rt.render_frame_pass(viewport_w, viewport_h, .Full)
 }

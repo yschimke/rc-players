@@ -586,6 +586,57 @@ pub fn opcode_name(op: u8) -> str {
     }
 }
 
+/// Alternate AndroidX / stable operation class name for conformance `ops:present`/`ops:counts` checks.
+pub fn opcode_alt_name(op: u8) -> str {
+    match op {
+        OP_ACCESSIBILITY_SEMANTICS => "AccessibilitySemantics"
+        OP_CANVAS_OPERATIONS => "CanvasOperationsOp"
+        OP_MODIFIER_DIMENSION_CONSTRAINTS => "DimensionConstraintsModifier"
+        OP_MODIFIER_DRAW_CONTENT => "DrawContentModifier"
+        OP_PARTICLE_COMPARE => "ParticlesCompareOp"
+        OP_MODIFIER_RIPPLE => "RippleModifier"
+        OP_MODIFIER_TOUCH_CANCEL => "TouchCancelModifier"
+        OP_MODIFIER_TOUCH_DOWN => "TouchDownModifier"
+        OP_MODIFIER_TOUCH_UP => "TouchUpModifier"
+        OP_VALUE_FLOAT_CHANGE_ACTION => "ValueFloatChangeAction"
+        OP_VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => "ValueIntegerExpressionChangeAction"
+        OP_VALUE_STRING_CHANGE_ACTION => "ValueStringChangeAction"
+        _ => ""
+    }
+}
+
+/// Portable draw_log:commands name for a wire opcode (empty string if non-drawing).
+pub fn draw_log_name(op: u8) -> str {
+    match op {
+        OP_PAINT_VALUES => "paint"
+        OP_MATRIX_SAVE => "save"
+        OP_MATRIX_RESTORE => "restore"
+        OP_MATRIX_TRANSLATE => "translate"
+        OP_MATRIX_SCALE => "scale"
+        OP_MATRIX_ROTATE => "rotate"
+        OP_MATRIX_SKEW => "skew"
+        OP_CLIP_RECT => "clipRect"
+        OP_CLIP_PATH => "clipPath"
+        OP_DRAW_RECT => "drawRect"
+        OP_DRAW_ROUND_RECT => "drawRoundRect"
+        OP_DRAW_CIRCLE => "drawCircle"
+        OP_DRAW_OVAL => "drawOval"
+        OP_DRAW_LINE => "drawLine"
+        OP_DRAW_ARC => "drawArc"
+        OP_DRAW_SECTOR => "drawSector"
+        OP_DRAW_PATH => "drawPath"
+        OP_DRAW_TWEEN_PATH => "drawTweenPath"
+        OP_DRAW_TEXT_RUN => "drawText"
+        OP_DRAW_TEXT_ANCHOR => "drawTextAnchored"
+        OP_DRAW_TEXT_ON_PATH => "drawTextOnPath"
+        OP_DRAW_TEXT_ON_CIRCLE => "drawTextOnCircle"
+        OP_DRAW_BITMAP => "drawBitmap"
+        OP_DRAW_BITMAP_INT => "drawBitmapInt"
+        OP_DRAW_BITMAP_SCALED => "drawBitmapScaled"
+        _ => ""
+    }
+}
+
 // --- System Variables ---
 
 pub const SYS_CONTINUOUS_SEC: i32 = 1

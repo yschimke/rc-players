@@ -1,0 +1,1008 @@
+namespace rc_player_blood
+
+// Conformance daemon (`--conformance-daemon`) and single-job batch runner
+// (`--conformance-batch <job.json>`) speaking the line-delimited JSON protocol
+// consumed by `rc-conformance`'s `BloodEngine`.
+//
+// Each request decodes a base64 `.rc` document, executes the requested timeline
+// frames using `rc_core.runtime.RcRuntime` and `rc_raster.canvas.RasterCanvas`
+// wrapped by `rc_core.effects.RcCanvas.Auditor` and `rc_core.effects.RcHost.Recording`,
+// writes optional `<frame_id>.png` rasters to `output`, and returns the observed
+// `tree`, `values`, `records`, and `input_handled` per frame.
+
+priv struct ConfValueRequests {
+    floats: Vec<str> = []
+    integers: Vec<str> = []
+    texts: Vec<str> = []
+    colors: Vec<str> = []
+    matrices: Vec<str> = []
+    float_arrays_dynamic: Vec<str> = []
+    float_arrays_data: Vec<str> = []
+}
+
+priv struct ConfInputStep {
+    kind: str = ""
+    x: Option<f32> = .None
+    y: Option<f32> = .None
+    dx: Option<f32> = .None
+    dy: Option<f32> = .None
+    at: Option<f64> = .None
+}
+
+@derive(Copy, Eq, Show)
+priv struct ConfWallClock {
+    has_clock: bool = false
+    epoch_sec: i64 = 1700000000
+    epoch_millis: i64 = 1700000000000
+    year: i32 = 2026
+    month: i32 = 1
+    day_of_month: i32 = 1
+    week_day: i32 = 4
+    day_of_year: i32 = 1
+    utc_offset_sec: i32 = 0
+}
+
+priv struct ConfFrameRequest {
+    id: str = ""
+    width: u32 = 400u32
+    height: u32 = 400u32
+    time: f64 = 0.0
+    wall_clock: ConfWallClock = ConfWallClock {}
+    theme: Option<i32> = .None
+    reset_doc: bool = false
+    capture_raster: bool = false
+    repaint: bool = true
+    measure: bool = true
+    paint_frames: u32 = 1u32
+    new_steps: Vec<ConfInputStep> = []
+}
+
+priv struct ConfJob {
+    document: str = ""
+    output: str = ""
+    text_metrics: str = ""
+    density: f32 = 1.0
+    animations_enabled: bool = true
+    values: ConfValueRequests = ConfValueRequests {}
+    frames: Vec<ConfFrameRequest> = []
+}
+
+priv fn days_from_civil(y_in: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2i64 { y_in - 1i64 } else { y_in }
+    let era = if y >= 0i64 { y / 400i64 } else { (y - 399i64) / 400i64 }
+    let yoe = y - era * 400i64
+    let mp = if m > 2i64 { m - 3i64 } else { m + 9i64 }
+    let doy = (153i64 * mp + 2i64) / 5i64 + d - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+priv fn civil_from_days(z_in: i64) -> (i32, i32, i32, i32, i32) {
+    // Returns (year, month 1..12, day_of_month 1..31, week_day 1=Mon..7=Sun, day_of_year 1..366)
+    let z = z_in + 719468i64
+    let era = if z >= 0i64 { z / 146097i64 } else { (z - 146096i64) / 146097i64 }
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y = yoe + era * 400i64
+    let doy_mar = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy_mar + 2i64) / 153i64
+    let d = doy_mar - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
+    let yr = if m <= 2i64 { y + 1i64 } else { y }
+    let jan1 = days_from_civil(yr, 1i64, 1i64)
+    let doy = (z_in - jan1 + 1i64).to_i32()
+    // 1970-01-01 was Thursday (4 in ISO 1=Mon..7=Sun)
+    let wd_raw = (z_in + 3i64) % 7i64
+    let wd = (if wd_raw < 0i64 { wd_raw + 7i64 } else { wd_raw } + 1i64).to_i32()
+    (yr.to_i32(), m.to_i32(), d.to_i32(), wd, doy)
+}
+
+priv fn wall_clock_from_epoch_millis(epoch_millis: i64, utc_offset_sec: i32) -> ConfWallClock {
+    let sec_utc = if epoch_millis >= 0i64 {
+        epoch_millis / 1000i64
+    } else {
+        (epoch_millis - 999i64) / 1000i64
+    }
+    let local_sec = sec_utc + utc_offset_sec.to_i64()
+    let days = if local_sec >= 0i64 {
+        local_sec / 86400i64
+    } else {
+        (local_sec - 86399i64) / 86400i64
+    }
+    let cal = civil_from_days(days)
+    ConfWallClock {
+        has_clock: true
+        epoch_sec: sec_utc
+        epoch_millis
+        year: cal.0
+        month: cal.1
+        day_of_month: cal.2
+        week_day: cal.3
+        day_of_year: cal.4
+        utc_offset_sec
+    }
+}
+
+priv fn parse_str_array(c: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let mut_c = c
+    while mut_c.next_elem()? is .Some(elem) {
+        out.push(elem.as_str()?)
+    }
+    out
+}
+
+priv fn parse_wall_clock(c: std.json.Cursor) -> ConfWallClock fails { std.json.Bad } {
+    if c.kind()? != .Object {
+        return ConfWallClock {}
+    }
+    let utc_off = c.i64_or("utc_offset_sec", c.i64_or("offset_to_utc", 0i64)? )?.to_i32()
+    if c.get_field("timestamp_millis")? is .Some(ms_c) {
+        let ms = ms_c.as_f64()?
+        return wall_clock_from_epoch_millis(ms.to_i64(), utc_off)
+    }
+    if c.get_field("epoch_millis")? is .Some(ms_c) {
+        let ms = ms_c.as_f64()?
+        return wall_clock_from_epoch_millis(ms.to_i64(), utc_off)
+    }
+    if c.get_field("epoch_seconds")? is .Some(sec_c) {
+        let sec = sec_c.as_i64()?
+        return wall_clock_from_epoch_millis(sec * 1000i64, utc_off)
+    }
+    if c.get_field("continuous_seconds")? is .Some(cont_c) {
+        let ms = (cont_c.as_f64()? * 1000.0).to_i64()
+        return wall_clock_from_epoch_millis(ms, utc_off)
+    }
+    let year = c.i64_or("year", 2026i64)?
+    let month = c.i64_or("month", 1i64)?
+    let day = c.i64_or("day_of_month", c.i64_or("day", 1i64)?)?
+    let hour = c.f64_or("hour", 0.0)?
+    let minute = c.f64_or("minute", 0.0)?
+    let second = c.f64_or("second", 0.0)?
+    let days = days_from_civil(year, month, day)
+    let tod_ms = (hour * 3600000.0 + minute * 60000.0 + second * 1000.0).to_i64()
+    let epoch_ms = days * 86400000i64 + tod_ms - utc_off.to_i64() * 1000i64
+    wall_clock_from_epoch_millis(epoch_ms, utc_off)
+}
+
+priv fn parse_input_step(c: std.json.Cursor) -> ConfInputStep fails { std.json.Bad } {
+    let step = ConfInputStep {}
+    step.kind = c.str_or("kind", "")?
+    if c.opt_f64("x")? is .Some(v) { step.x = .Some(v.to_f32()) }
+    if c.opt_f64("y")? is .Some(v) { step.y = .Some(v.to_f32()) }
+    if c.opt_f64("dx")? is .Some(v) { step.dx = .Some(v.to_f32()) }
+    if c.opt_f64("dy")? is .Some(v) { step.dy = .Some(v.to_f32()) }
+    if c.opt_f64("at")? is .Some(v) { step.at = .Some(v) }
+    step
+}
+
+priv fn parse_frame_request(c: std.json.Cursor) -> ConfFrameRequest fails { std.json.Bad } {
+    let f = ConfFrameRequest {}
+    f.id = c.str_or("id", "")?
+    f.width = c.u64_or("width", 400u64)?.to_u32()
+    f.height = c.u64_or("height", 400u64)?.to_u32()
+    f.time = c.f64_or("time", 0.0)?
+    if c.opt_field("wall_clock")? is .Some(wc_c) {
+        f.wall_clock = parse_wall_clock(wc_c)?
+    }
+    if c.opt_i64("theme")? is .Some(th) {
+        f.theme = .Some(th.to_i32())
+    }
+    f.reset_doc = c.bool_or("reset_doc", false)?
+    f.capture_raster = c.bool_or("capture_raster", false)?
+    f.repaint = c.bool_or("repaint", true)?
+    f.measure = c.bool_or("measure", true)?
+    let default_pf: u64 = if f.repaint { 1u64 } else { 0u64 }
+    f.paint_frames = c.u64_or("paint_frames", default_pf)?.to_u32()
+    if c.opt_field("new_steps")? is .Some(steps_c) {
+        let mut_s = steps_c
+        while mut_s.next_elem()? is .Some(elem) {
+            f.new_steps.push(parse_input_step(elem)?)
+        }
+    }
+    f
+}
+
+priv fn parse_conformance_job(raw: str) -> ConfJob fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(raw)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let job = ConfJob {}
+    job.document = c.str_or("document", "")?
+    job.output = c.str_or("output", "")?
+    job.text_metrics = c.str_or("textMetrics", "")?
+    job.density = c.f64_or("density", 1.0)?.to_f32()
+    job.animations_enabled = c.bool_or("animationsEnabled", true)?
+    if c.opt_field("values")? is .Some(vc) {
+        if vc.opt_field("floats")? is .Some(a) { job.values.floats = parse_str_array(a)? }
+        if vc.opt_field("integers")? is .Some(a) { job.values.integers = parse_str_array(a)? }
+        if vc.opt_field("texts")? is .Some(a) { job.values.texts = parse_str_array(a)? }
+        if vc.opt_field("colors")? is .Some(a) { job.values.colors = parse_str_array(a)? }
+        if vc.opt_field("matrices")? is .Some(a) { job.values.matrices = parse_str_array(a)? }
+        if vc.opt_field("float_arrays_dynamic")? is .Some(a) { job.values.float_arrays_dynamic = parse_str_array(a)? }
+        if vc.opt_field("float_arrays_data")? is .Some(a) { job.values.float_arrays_data = parse_str_array(a)? }
+    }
+    if c.opt_field("frames")? is .Some(fc) {
+        let mut_fc = fc
+        while mut_fc.next_elem()? is .Some(elem) {
+            job.frames.push(parse_frame_request(elem)?)
+        }
+    }
+    job
+}
+
+priv fn clean_f32_for_json(v: f32) -> f64 {
+    if v == v && v < 1.0e30 && v > -1.0e30 { v.to_f64() } else { 0.0 }
+}
+
+priv fn parse_i32_target(s: str) -> Option<i32> {
+    if s.len() == 0 { return .None }
+    let neg = s.byte(0) == 45u8
+    let idx: u64 = if neg { 1 } else { 0 }
+    if idx >= s.len() { return .None }
+    let acc: i64 = 0
+    while idx < s.len() {
+        let b = s.byte(idx)
+        if b < 48u8 || b > 57u8 { return .None }
+        acc = acc * 10 + (b - 48u8).to_i64()
+        idx = idx + 1
+    }
+    let signed = if neg { -acc } else { acc }
+    .Some(signed.to_i32())
+}
+
+priv fn resolve_conf_target(rt: rc_core.runtime.RcRuntime, target: str) -> (Option<i32>, bool) {
+    if parse_i32_target(target) is .Some(n) {
+        return (.Some(n), true)
+    }
+    (rt.find_named_var_id(target), false)
+}
+
+priv fn write_tree_json(mut w: std.json.Writer, rt: rc_core.runtime.RcRuntime) {
+    w.field_array("tree") { mut w =>
+        for n in rt.last_tree_nodes {
+            w.object() { mut w =>
+                w.field_i64("id", n.id.to_i64())
+                w.field_str("kind", n.kind)
+                w.field_i64("depth", n.depth.to_i64())
+                w.field_f64("x", clean_f32_for_json(n.x))
+                w.field_f64("y", clean_f32_for_json(n.y))
+                w.field_f64("width", clean_f32_for_json(n.width))
+                w.field_f64("height", clean_f32_for_json(n.height))
+                w.field_bool("isGone", n.is_gone)
+                w.field_str("visibility", n.visibility)
+                if n.scroll_x > 0.0001 || n.scroll_x < -0.0001 {
+                    w.field_f64("scroll_x", clean_f32_for_json(n.scroll_x))
+                }
+                if n.scroll_y > 0.0001 || n.scroll_y < -0.0001 {
+                    w.field_f64("scroll_y", clean_f32_for_json(n.scroll_y))
+                }
+            }
+        }
+    }
+}
+
+priv fn write_values_json(
+    mut w: std.json.Writer,
+    rt: rc_core.runtime.RcRuntime,
+    req: ConfValueRequests
+) {
+    w.field_object("values") { mut w =>
+        if !req.floats.is_empty() {
+            w.field_object("floats") { mut w =>
+                for target in req.floats {
+                    let res = resolve_conf_target(rt, target)
+                    if res.0 is .Some(id) {
+                        if rt.floats.get_view(id) is .Some(fv) {
+                            w.field_f64(target, clean_f32_for_json(fv.to_owned()))
+                        } else if res.1 {
+                            w.field_null(target)
+                        }
+                    }
+                }
+            }
+        }
+        if !req.integers.is_empty() {
+            w.field_object("integers") { mut w =>
+                for target in req.integers {
+                    let res = resolve_conf_target(rt, target)
+                    if res.0 is .Some(id) {
+                        if rt.ints.get_view(id) is .Some(iv) {
+                            w.field_i64(target, iv.to_owned().to_i64())
+                        } else if res.1 {
+                            w.field_i64(target, 0i64)
+                        }
+                    }
+                }
+            }
+        }
+        if !req.texts.is_empty() {
+            w.field_object("texts") { mut w =>
+                for target in req.texts {
+                    let res = resolve_conf_target(rt, target)
+                    if res.0 is .Some(id) {
+                        if rt.texts.get_view(id) is .Some(tv) {
+                            w.field_str(target, tv.to_owned())
+                        } else if res.1 {
+                            w.field_null(target)
+                        }
+                    }
+                }
+            }
+        }
+        if !req.colors.is_empty() {
+            w.field_object("colors") { mut w =>
+                for target in req.colors {
+                    let res = resolve_conf_target(rt, target)
+                    if res.0 is .Some(id) {
+                        if rt.colors.get_view(id) is .Some(cv) {
+                            w.field_u64(target, cv.to_owned().to_u64())
+                        } else if res.1 {
+                            w.field_u64(target, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+        if !req.float_arrays_data.is_empty() {
+            w.field_object("float_arrays_data") { mut w =>
+                for target in req.float_arrays_data {
+                    let res = resolve_conf_target(rt, target)
+                    if res.0 is .Some(id) {
+                        let found: Option<Vec<f32>> = if rt.float_lists.get_view(id) is .Some(lv) {
+                            .Some(lv.to_owned())
+                        } else if rt.float_lists.get_view(id | 0x0020_0000) is .Some(lv) {
+                            .Some(lv.to_owned())
+                        } else if rt.float_lists.get_view(id & 0x000f_ffff) is .Some(lv) {
+                            .Some(lv.to_owned())
+                        } else {
+                            .None
+                        }
+                        if found is .Some(list) {
+                            w.field_array(target) { mut w =>
+                                for x in list { w.f64(clean_f32_for_json(x)) }
+                            }
+                        } else if res.1 {
+                            w.field_null(target)
+                        }
+                    }
+                }
+            }
+        }
+        if !req.float_arrays_dynamic.is_empty() {
+            w.field_object("float_arrays_dynamic") { mut w =>
+                for target in req.float_arrays_dynamic {
+                    let res = resolve_conf_target(rt, target)
+                    if res.0 is .Some(id) {
+                        let found: Option<Vec<f32>> = if rt.float_lists.get_view(id) is .Some(lv) {
+                            .Some(lv.to_owned())
+                        } else if rt.float_lists.get_view(id | 0x0020_0000) is .Some(lv) {
+                            .Some(lv.to_owned())
+                        } else if rt.float_lists.get_view(id & 0x000f_ffff) is .Some(lv) {
+                            .Some(lv.to_owned())
+                        } else {
+                            .None
+                        }
+                        if found is .Some(list) {
+                            w.field_array(target) { mut w =>
+                                for x in list { w.f64(clean_f32_for_json(x)) }
+                            }
+                        } else if res.1 {
+                            w.field_null(target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn write_records_json(
+    mut w: std.json.Writer,
+    doc: rc_core.model.RcDocument,
+    rt: rc_core.runtime.RcRuntime,
+    host_events: Vec<rc_core.effects.HostEvent>
+) {
+    // Build opcode census (dual primary + alternate AndroidX names)
+    let names_order: Vec<str> = []
+    let counts: Map<str, u64> = Map.new()
+
+    // Header always counts as present
+    counts.insert("Header", 1u64)
+    names_order.push("Header")
+
+    for op in doc.raw_opcodes {
+        let primary = rc_core.wire.opcode_name(op)
+        if primary != "Unknown" && primary != "Header" {
+            let cur = match counts.get_view(primary) {
+                .Some(c) => c.to_owned()
+                .None => {
+                    names_order.push(primary.clone())
+                    0u64
+                }
+            }
+            counts.insert(primary, cur + 1u64)
+        }
+        let alt = rc_core.wire.opcode_alt_name(op)
+        if alt.len() > 0 {
+            let cur = match counts.get_view(alt) {
+                .Some(c) => c.to_owned()
+                .None => {
+                    names_order.push(alt.clone())
+                    0u64
+                }
+            }
+            counts.insert(alt, cur + 1u64)
+        }
+    }
+
+    // Component count & distinct IDs
+    let comp_count: u64 = 0
+    let seen_ids: Map<i32, bool> = Map.new()
+    let all_distinct = true
+    for n in rt.last_tree_nodes {
+        if n.kind != "RootLayoutComponent" {
+            comp_count = comp_count + 1
+        }
+        if seen_ids.get_view(n.id) is .Some(_) {
+            all_distinct = false
+        } else {
+            seen_ids.insert(n.id, true)
+        }
+    }
+    write_records_json_inner(mut w, doc, rt, host_events, names_order, counts, comp_count, all_distinct)
+}
+
+priv fn clamp_layout_anim(wire_v: i32) -> i32 {
+    let lo = wire_v & 0xFF
+    if lo >= 0 && lo <= 8 { lo } else { 0 }
+}
+
+priv fn write_anim_spec_fields(
+    mut w: std.json.Writer,
+    rt: rc_core.runtime.RcRuntime,
+    spec: rc_core.model.RcAnimationSpec
+) {
+    w.field_i64("animationId", spec.animation_id.to_i64())
+    w.field_bool("animationEnabled", spec.animation_id != 0)
+    w.field_f64("motionDuration", rt.resolve_word(spec.motion_duration).to_f64())
+    w.field_i64("motionEasingType", spec.motion_easing.to_i64())
+    w.field_f64("visibilityDuration", rt.resolve_word(spec.visibility_duration).to_f64())
+    w.field_i64("visibilityEasingType", spec.visibility_easing.to_i64())
+    w.field_i64("enterAnimation", clamp_layout_anim(spec.enter_animation).to_i64())
+    w.field_i64("exitAnimation", clamp_layout_anim(spec.exit_animation).to_i64())
+}
+
+priv fn is_binding_component(kind: rc_core.model.RcNodeKind) -> bool {
+    match kind {
+        .Root | .Content | .CanvasContent | .Conditional { .. } | .Loop { .. } | .RcDoc { .. } => false
+        _ => true
+    }
+}
+
+priv fn has_binding_component_below(node: rc_core.model.RcNode) -> bool {
+    for ch in node.children {
+        if is_binding_component(ch.kind) || has_binding_component_below(ch) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn write_component_bindings_rec(
+    mut w: std.json.Writer,
+    rt: rc_core.runtime.RcRuntime,
+    node: rc_core.model.RcNode,
+    mut comp_index: i64
+) {
+    if is_binding_component(node.kind) && !has_binding_component_below(node) {
+        let idx = comp_index
+        comp_index = comp_index + 1i64
+        w.object() { mut w =>
+            w.field_i64("componentIndex", idx)
+            w.field_str("componentType", rc_core.runtime.androidx_kind_name(node.kind))
+            match node.animation_spec {
+                .None => {
+                    w.field_bool("usesDefaultSpec", true)
+                    w.field_i64("animationId", -1i64)
+                    w.field_bool("animationEnabled", true)
+                    w.field_i64("motionDuration", 300i64)
+                    w.field_i64("motionEasingType", 1i64)
+                    w.field_i64("visibilityDuration", 300i64)
+                    w.field_i64("visibilityEasingType", 1i64)
+                    w.field_i64("enterAnimation", 0i64)
+                    w.field_i64("exitAnimation", 1i64)
+                }
+                .Some(spec) => {
+                    w.field_bool("usesDefaultSpec", false)
+                    write_anim_spec_fields(mut w, rt, spec)
+                    w.field_i64("componentAnimationId", spec.animation_id.to_i64())
+                }
+            }
+        }
+    }
+    for ch in node.children {
+        write_component_bindings_rec(mut w, rt, ch, mut comp_index)
+    }
+}
+
+priv fn branch_type_name(cond_type: u8) -> str {
+    match cond_type {
+        0u8 => "eq"
+        1u8 => "neq"
+        2u8 => "lt"
+        3u8 => "lte"
+        4u8 => "gt"
+        5u8 => "gte"
+        _ => "changed"
+    }
+}
+
+priv fn write_records_json_inner(
+    mut w: std.json.Writer,
+    doc: rc_core.model.RcDocument,
+    rt: rc_core.runtime.RcRuntime,
+    host_events: Vec<rc_core.effects.HostEvent>,
+    names_order: Vec<str>,
+    counts: Map<str, u64>,
+    comp_count: u64,
+    all_distinct: bool
+) {
+    w.field_object("records") { mut w =>
+        w.field_u64("ops_count", doc.linked_op_count)
+        w.field_array("ops_present") { mut w =>
+            for nm in names_order { w.str(nm) }
+        }
+        w.field_object("ops_counts") { mut w =>
+            for nm in names_order {
+                let cnt = match counts.get_view(nm) {
+                    .Some(c) => c.to_owned()
+                    .None => 0u64
+                }
+                w.field_u64(nm, cnt)
+            }
+        }
+        w.field_u64("component_count", comp_count)
+        w.field_bool("distinct_ids", all_distinct)
+        w.field_array("draw_log_commands") { mut w =>
+            for op in doc.raw_opcodes {
+                let dl = rc_core.wire.draw_log_name(op)
+                if dl.len() > 0 {
+                    w.str(dl)
+                }
+            }
+        }
+        w.field_array("components") { mut w =>
+            for nm in doc.drawn_components {
+                w.str(nm)
+            }
+        }
+        w.field_object("paths") { mut w =>
+            let seen_p: Map<i32, bool> = Map.new()
+            for pid in doc.path_ids {
+                if seen_p.get_view(pid) is .None {
+                    seen_p.insert(pid, true)
+                    w.field_object("$pid") { mut w =>
+                        w.field_bool("present", true)
+                    }
+                }
+            }
+        }
+        w.field_object("tweens") { mut w =>
+            let seen_t: Map<i32, bool> = Map.new()
+            for tid in doc.tween_ids {
+                if seen_t.get_view(tid) is .None {
+                    seen_t.insert(tid, true)
+                    w.field_object("$tid") { mut w =>
+                        w.field_bool("present", true)
+                    }
+                }
+            }
+        }
+        w.field_array("semantics") { mut w =>
+            for s in doc.semantics {
+                w.object() { mut w =>
+                    w.field_i64("contentDescriptionId", s.content_description_id.to_i64())
+                    w.field_i64("role", s.role.to_i64())
+                    w.field_i64("textId", s.text_id.to_i64())
+                    w.field_i64("stateDescriptionId", s.state_description_id.to_i64())
+                    w.field_i64("mode", s.mode.to_i64())
+                    w.field_bool("enabled", s.enabled)
+                    w.field_bool("clickable", s.clickable)
+                }
+            }
+        }
+        w.field_array("impulses") { mut w =>
+            for imp in doc.impulses {
+                w.object() { mut w =>
+                    w.field_f64("duration", rt.resolve_word(imp.duration).to_f64())
+                    w.field_f64("startAt", rt.resolve_word(imp.start_at).to_f64())
+                }
+            }
+        }
+        w.field_object("uniforms") { mut w =>
+            for sh in doc.shaders {
+                w.field_object("${sh.shader_id}") { mut w =>
+                    let seen_u: Map<str, bool> = Map.new()
+                    for un in sh.uniform_names {
+                        if seen_u.get_view(un) is .None {
+                            seen_u.insert(un.clone(), true)
+                            w.field_bool(un, true)
+                        }
+                    }
+                }
+            }
+        }
+        w.field_array("animation_specs") { mut w =>
+            for spec in doc.animation_specs {
+                w.object() { mut w =>
+                    write_anim_spec_fields(mut w, rt, spec)
+                }
+            }
+        }
+        w.field_array("anchor_runs") { mut w =>
+            for ar in rt.last_anchor_runs {
+                w.object() { mut w =>
+                    w.field_str("text", ar.text)
+                    w.field_f64("x", ar.x.to_f64())
+                    w.field_f64("y", ar.y.to_f64())
+                }
+            }
+        }
+        w.field_array("component_bindings") { mut w =>
+            if doc.root is .Some(root_node) {
+                let comp_idx: i64 = 0i64
+                write_component_bindings_rec(mut w, rt, root_node, mut comp_idx)
+            }
+        }
+        if rt.branches_observable {
+            w.field_array("branches") { mut w =>
+                for b in rt.last_branches {
+                    w.object() { mut w =>
+                        w.field_str("path", b.path)
+                        w.field_str("type", branch_type_name(b.cond_type))
+                        w.field_f64("a", b.a.to_f64())
+                        w.field_f64("b", b.b.to_f64())
+                        w.field_bool("executed", b.executed)
+                        w.field_u64("executedChildOps", b.executed_child_ops)
+                    }
+                }
+            }
+        }
+        w.field_array("host_actions") { mut w =>
+            for ev in host_events {
+                match ev {
+                    .Action { action_id } => {
+                        w.object() { mut w =>
+                            w.field_str("name", "$action_id")
+                            w.field_null("value")
+                        }
+                    }
+                    .MetadataAction { action_id, metadata } => {
+                        w.object() { mut w =>
+                            w.field_str("name", "$action_id")
+                            w.field_str("value", metadata)
+                        }
+                    }
+                    .NamedAction { name, value_type, value_repr } => {
+                        w.object() { mut w =>
+                            w.field_str("name", name)
+                            if value_type == -1 {
+                                w.field_null("value")
+                            } else if value_type == 1 {
+                                let iv = try {
+                                    std.text.parse_i64(value_repr)?
+                                } catch {
+                                    _ => 0i64
+                                }
+                                w.field_i64("value", iv)
+                            } else if value_type == 0 {
+                                let fv = try {
+                                    std.num.parse_f64(value_repr)?
+                                } catch {
+                                    _ => 0.0
+                                }
+                                w.field_f64("value", fv)
+                            } else {
+                                w.field_str("value", value_repr)
+                            }
+                        }
+                    }
+                    _ => ()
+                }
+            }
+        }
+    }
+}
+
+priv fn make_clock_snapshot(frame: ConfFrameRequest) -> rc_core.effects.ClockSnapshot {
+    let t = frame.time.to_f32()
+    if frame.wall_clock.has_clock {
+        rc_core.effects.ClockSnapshot {
+            continuous_sec: t
+            delta_sec: 1.0 / 60.0
+            epoch_sec: frame.wall_clock.epoch_sec
+            epoch_millis: frame.wall_clock.epoch_millis
+            year: frame.wall_clock.year
+            month: frame.wall_clock.month
+            day_of_month: frame.wall_clock.day_of_month
+            week_day: frame.wall_clock.week_day
+            day_of_year: frame.wall_clock.day_of_year
+            utc_offset_sec: frame.wall_clock.utc_offset_sec
+        }
+    } else {
+        let ep_ms = 1700000000000i64 + (frame.time * 1000.0).to_i64()
+        rc_core.effects.ClockSnapshot {
+            continuous_sec: t
+            delta_sec: 1.0 / 60.0
+            epoch_sec: ep_ms / 1000i64
+            epoch_millis: ep_ms
+        }
+    }
+}
+
+priv fn execute_conformance_job(raw_line: str) -> str needs { std.sys.Fs } {
+    let job = try {
+        parse_conformance_job(raw_line)?
+    } catch {
+        err => {
+            let msg = err.format()
+            let w = std.json.Writer.new()
+            w.object() { mut w =>
+                w.field_str("error", "invalid job JSON: $msg")
+                w.field_array("frames") { mut _w => () }
+            }
+            return w.finish()
+        }
+    }
+
+    let doc_bytes = try {
+        let b64 = std.bytes.of_str(job.document)
+        std.enc.base64_decode_vec(b64.view_of(), .Standard)?
+    } catch {
+        Malformed { .. } => {
+            let w = std.json.Writer.new()
+            w.object() { mut w =>
+                w.field_str("error", "invalid base64 document")
+                w.field_array("frames") { mut _w => () }
+            }
+            return w.finish()
+        }
+    }
+
+    let doc = try {
+        rc_core.decoder.decode_document(doc_bytes)?
+    } catch {
+        rc_core.wire.RcWireError.Malformed { offset, reason } => {
+            let w = std.json.Writer.new()
+            w.object() { mut w =>
+                w.field_str("error", "decode error: malformed at byte $offset: $reason")
+                w.field_array("frames") { mut _w => () }
+            }
+            return w.finish()
+        }
+        rc_core.wire.RcWireError.Unsupported { opcode, name, offset, reason } => {
+            let w = std.json.Writer.new()
+            w.object() { mut w =>
+                w.field_str("error", "decode error: unsupported opcode $opcode ($name) at byte $offset: $reason")
+                w.field_array("frames") { mut _w => () }
+            }
+            return w.finish()
+        }
+    }
+
+    let use_ahem = job.text_metrics == "ahem"
+    let density = if job.density == job.density && job.density > 0.0 { job.density } else { 1.0 }
+    let rt = rc_core.runtime.RcRuntime.new(doc)
+    rt.set_density(density)
+    let all_host_events: Vec<rc_core.effects.HostEvent> = []
+
+    let w = std.json.Writer.new()
+    w.object() { mut w =>
+        w.field_array("frames") { mut w =>
+            for frame in job.frames {
+                if frame.reset_doc {
+                    rt = rc_core.runtime.RcRuntime.new(doc)
+                    rt.set_density(density)
+                    all_host_events.clear()
+                }
+                if frame.theme is .Some(th_code) {
+                    rt.set_theme_code(th_code)
+                }
+
+                let snap = make_clock_snapshot(frame)
+                let vw = (if frame.width > 0u32 { frame.width } else { 1u32 }).to_f32()
+                let vh = (if frame.height > 0u32 { frame.height } else { 1u32 }).to_f32()
+                let input_handled = false
+                let recorded_events: Vec<rc_core.effects.HostEvent> = []
+
+                // Execute input steps + evaluate/measure/paint under Recording host
+                provide {
+                    rc_core.effects.RcClock.Snapshot(snap)
+                    rc_core.effects.RcHost.Recording
+                } {
+                    for st in frame.new_steps {
+                        let sx = match st.x { .Some(v) => v, .None => 0.0 }
+                        let sy = match st.y { .Some(v) => v, .None => 0.0 }
+                        let sdx = match st.dx { .Some(v) => v, .None => 0.0 }
+                        let sdy = match st.dy { .Some(v) => v, .None => 0.0 }
+                        rt.set_touch(sx, sy, sdx, sdy)
+                        if st.kind == "click" {
+                            if rt.click_at_kind(sx, sy, 0) > 0 {
+                                input_handled = true
+                            }
+                        } else if st.kind == "longPress" {
+                            if rt.click_at_kind(sx, sy, 1) > 0 {
+                                input_handled = true
+                            }
+                        } else if st.kind == "doubleClick" {
+                            if rt.click_at_kind(sx, sy, 2) > 0 {
+                                input_handled = true
+                            }
+                        }
+                    }
+
+                    let pass_mode: rc_core.runtime.FramePassMode = if frame.repaint && frame.paint_frames > 0u32 {
+                        .Full
+                    } else if !frame.measure {
+                        .EvalOnly
+                    } else {
+                        .MeasureOnly
+                    }
+
+                    let repaints = if frame.paint_frames > 0u32 { frame.paint_frames } else { 1u32 }
+                    if frame.capture_raster && frame.width > 0u32 && frame.height > 0u32 {
+                        let w_dim_opt = rc_core.wire.CanvasDim.check(frame.width)
+                        let h_dim_opt = rc_core.wire.CanvasDim.check(frame.height)
+                        if w_dim_opt is .Some(w_dim) && h_dim_opt is .Some(h_dim) {
+                            if use_ahem {
+                                provide {
+                                    rc_core.effects.RcTextMeasurer.Ahem
+                                    rc_raster.canvas.RasterCanvas(w_dim, h_dim, true)
+                                    rc_core.effects.RcCanvas.Auditor
+                                } {
+                                    for _ in 0u32..repaints {
+                                        rc_raster.canvas.RcRasterControl.clear(0x0000_0000u32)
+                                        rt.render_frame_pass(vw, vh, pass_mode)
+                                    }
+                                    let png_res: Option<Vec<u8>> = try {
+                                        .Some(rc_raster.canvas.RcRasterControl.into_png()?)
+                                    } catch {
+                                        _ => .None
+                                    }
+                                    if png_res is .Some(png) && job.output.len() > 0 {
+                                        let out_path = "${job.output}/${frame.id}.png"
+                                        let _ = try { std.sys.Fs.write(out_path, png)? } catch { std.sys.IoError { .. } => () }
+                                    }
+                                }
+                            } else {
+                                provide {
+                                    rc_core.effects.RcTextMeasurer.Bitmap8x8
+                                    rc_raster.canvas.RasterCanvas(w_dim, h_dim, false)
+                                    rc_core.effects.RcCanvas.Auditor
+                                } {
+                                    for _ in 0u32..repaints {
+                                        rc_raster.canvas.RcRasterControl.clear(0x0000_0000u32)
+                                        rt.render_frame_pass(vw, vh, pass_mode)
+                                    }
+                                    let png_res: Option<Vec<u8>> = try {
+                                        .Some(rc_raster.canvas.RcRasterControl.into_png()?)
+                                    } catch {
+                                        _ => .None
+                                    }
+                                    if png_res is .Some(png) && job.output.len() > 0 {
+                                        let out_path = "${job.output}/${frame.id}.png"
+                                        let _ = try { std.sys.Fs.write(out_path, png)? } catch { std.sys.IoError { .. } => () }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if use_ahem {
+                            provide {
+                                rc_core.effects.RcTextMeasurer.Ahem
+                                rc_core.effects.RcCanvas.Null
+                                rc_core.effects.RcCanvas.Auditor
+                            } {
+                                for _ in 0u32..repaints {
+                                    rt.render_frame_pass(vw, vh, pass_mode)
+                                }
+                            }
+                        } else {
+                            provide {
+                                rc_core.effects.RcTextMeasurer.Bitmap8x8
+                                rc_core.effects.RcCanvas.Null
+                                rc_core.effects.RcCanvas.Auditor
+                            } {
+                                for _ in 0u32..repaints {
+                                    rt.render_frame_pass(vw, vh, pass_mode)
+                                }
+                            }
+                        }
+                    }
+
+                    if frame.repaint && !frame.new_steps.is_empty() {
+                        rt.clear_touch()
+                    }
+                    recorded_events = rc_core.effects.RcHostControl.events()
+                    rc_core.effects.RcHostControl.clear_events()
+                }
+                for ev in recorded_events {
+                    all_host_events.push(ev.clone())
+                }
+
+                w.object() { mut w =>
+                    w.field_str("id", frame.id)
+                    write_tree_json(mut w, rt)
+                    write_values_json(mut w, rt, job.values)
+                    write_records_json(mut w, doc, rt, all_host_events)
+                    w.field_bool("input_handled", input_handled)
+                }
+            }
+        }
+    }
+    w.finish()
+}
+
+pub fn run_conformance_batch(job_path: str) -> i32 needs { std.sys.Fs, std.sys.Stdio } {
+    let raw_bytes: Result<Vec<u8>, str> = try {
+        .Ok(std.sys.Fs.read(job_path)?)
+    } catch {
+        std.sys.IoError { .. } => .Err("failed to read job file: $job_path")
+    }
+    let bytes = match raw_bytes {
+        .Ok(b) => b
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("error: $msg")
+            return 1
+        }
+    }
+    let raw = try {
+        std.text.from_utf8(bytes)?
+    } catch {
+        Malformed { .. } => {
+            std.sys.Stdio.eprintln("error: job file is not valid UTF-8")
+            return 1
+        }
+    }
+    let resp = execute_conformance_job(raw)
+    println_out(resp)
+    0
+}
+
+pub fn run_conformance_daemon() -> i32 needs { std.sys.Fs, std.sys.Stdio } {
+    let opts = std.io.Options.bounded(32u64 * 1024u64 * 1024u64)
+    let reader = std.io.StdinLineReader.new(opts)
+    let out = std.io.StdoutWriter.new()
+    loop {
+        let next_res: Result<Option<str>, str> = try {
+            .Ok(reader.next_line()?)
+        } catch {
+            std.sys.IoError { .. } => .Err("stdin I/O error")
+            Malformed { .. } => .Err("invalid UTF-8 on stdin")
+            std.io.TooLong { .. } => .Err("stdin line exceeded 32 MiB limit")
+        }
+        match next_res {
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("conformance daemon error: $msg")
+                return 1
+            }
+            .Ok(.None) => break
+            .Ok(.Some(line)) => {
+                if line.len() == 0 { continue }
+                let resp = execute_conformance_job(line)
+                let write_ok: bool = try {
+                    out.write_str(resp)?
+                    out.write_byte(10u8)?
+                    out.flush()?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false
+                }
+                if !write_ok {
+                    return 1
+                }
+            }
+        }
+    }
+    0
+}

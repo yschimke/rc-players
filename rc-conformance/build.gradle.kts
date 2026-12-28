@@ -135,6 +135,18 @@ tasks.register<Test>("conformance") {
       .get(),
   )
 
+  // The Blood lane drives the experimental `rc-player-blood` binary in `--conformance-daemon` mode.
+  val bloodDefault =
+    rootProject.layout.projectDirectory.file("rc-player-blood/build/rc-player-blood").asFile
+  systemProperty(
+    "rc.bloodPlayer",
+    providers
+      .gradleProperty("rc.bloodPlayer")
+      .orElse(providers.environmentVariable("RC_BLOOD_PLAYER"))
+      .orElse(bloodDefault.absolutePath)
+      .get(),
+  )
+
   // A conformance score is a measurement, not a build artifact. Declaring outputs would make the
   // task UP-TO-DATE on the second run — exactly when a re-measure is what was asked for.
   outputs.upToDateWhen { false }
