@@ -313,7 +313,7 @@ internal class RcSkippedChildNode(
 /** Inside its bounds: nothing at all when they are empty, as a row past a full column's are. */
 internal const val DRAWS_INSIDE = 0f
 
-/** At the edge of its bounds, like a border's stroke: something even when they are empty. */
+/** At the edge of its bounds, like text and images: something even when they are empty. */
 private const val DRAWS_AT_EDGE = 1f
 
 /** Not told by its bounds, or drawing it does more than draw. */
@@ -335,7 +335,11 @@ internal fun RcLayoutNode.drawReach(): Float {
       is RcLayoutNode.Text -> textReach(operation.overflow)
       is RcLayoutNode.Image -> DRAWS_AT_EDGE
       is RcLayoutNode.Canvas ->
-        maxOf(canvasReach(canvasOperations), canvasReach(content?.operations))
+        maxOf(
+          canvasReach(canvasOperations),
+          canvasReach(content?.operations),
+          content?.drawReach() ?: 0f,
+        )
       is RcLayoutNode.CanvasContent -> canvasReach(operations)
       // A flow's lines can run past it; a state layout and the layouts that pick between children
       // animate the change; a custom or embedded component is a player, or a host's code, of its
@@ -371,10 +375,17 @@ private fun RcLayoutNode.modifierReach(): Float =
             (it.type == RcDimensionConstraintsModifier.REQUIRED_HORIZONTAL ||
               it.type == RcDimensionConstraintsModifier.REQUIRED_VERTICAL)
         } -> DRAWS_ANYWHERE
-      ordered.any { it is RcBorderModifier } -> DRAWS_AT_EDGE
-      else -> DRAWS_INSIDE
+      else ->
+        ordered.maxOfOrNull { (it as? RcBorderModifier)?.reach() ?: DRAWS_INSIDE } ?: DRAWS_INSIDE
     }
   }
+
+/**
+ * A border is inside the bounds, but version 0's is centred on them. Its width may be in dp: half
+ * of it, at a density of 8, which no screen has.
+ */
+private fun RcBorderModifier.reach(): Float =
+  if (wireVersion != 0) DRAWS_AT_EDGE else maxOf(DRAWS_AT_EDGE, borderWidth.distance() * 4f)
 
 /** A canvas stream that only repeats the component's modifiers draws nothing of its own. */
 private fun RcLayoutNode.decorationReach(operations: List<RcLinkedNode>?): Float =

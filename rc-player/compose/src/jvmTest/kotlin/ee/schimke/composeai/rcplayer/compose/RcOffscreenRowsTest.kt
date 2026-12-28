@@ -25,7 +25,10 @@ import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
+import ee.schimke.composeai.rcplayer.protocol.RcBorderModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasContent
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcColumnLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCoreText
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
@@ -163,6 +166,46 @@ val RcOffscreenRowsTest by testSuite {
     }
   }
 
+  for (flatten in listOf(false, true)) {
+    test("a canvas's content that draws into the window is drawn, flattened $flatten") {
+      val content =
+        listOf(RcCanvasLayout(9001, -1), RcLayoutContent(9002), RcCanvasContent(9003)) +
+          farDrawings.getValue("its coordinates") +
+          listOf(end, end, end)
+      compare(
+        { list(scrolls = true, contents = mapOf(50 to content), changed = it) },
+        flatten,
+      ) {
+        step {}
+        step { scroll(0f, 3f) }
+      }
+    }
+
+    test("a border centred on its row's edge is drawn as far as it reaches, flattened $flatten") {
+      val border =
+        RcBorderModifier(
+          flags = 0,
+          colorId = 0,
+          wireVersion = 0,
+          reserved = 0,
+          borderWidth = word(3900f),
+          roundedCorner = word(0f),
+          red = word(1f),
+          green = word(1f),
+          blue = word(0f),
+          alpha = word(0.5f),
+          shapeType = RcBackgroundModifier.SHAPE_RECTANGLE,
+        )
+      compare(
+        { list(scrolls = true, extra = mapOf(50 to listOf(border)), changed = it) },
+        flatten,
+      ) {
+        step {}
+        step { scroll(0f, 3f) }
+      }
+    }
+  }
+
   test("a child that touches the window is in it") {
     val window = Rect(0f, 0f, 100f, 100f)
     assertFalse(window.leavesOut(Offset(0f, 100f), IntSize(10, 10), reach = 0f))
@@ -210,6 +253,7 @@ private fun list(
   fillsHeight: Boolean = false,
   canvas: Boolean = false,
   drawings: Map<Int, List<RcOperation>> = emptyMap(),
+  contents: Map<Int, List<RcOperation>> = emptyMap(),
   changed: Int = -1,
   extra: Map<Int, List<RcOperation>> = emptyMap(),
 ): RcDocument =
@@ -256,6 +300,7 @@ private fun list(
           add(end)
         }
         add(RcLayoutContent(id + 1))
+        addAll(contents[row].orEmpty())
         if (!canvas) {
           add(
             RcCoreText(
