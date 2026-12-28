@@ -1,0 +1,1031 @@
+namespace rc_core.expr
+
+// Pure Blood Remote Compose expression evaluators:
+// - @overflow(wrap) JavaRandom 48-bit LCG (matching AndroidX java.util.Random)
+// - RPN FloatExpression evaluator (all scalar + array + spline + register ops)
+// - @overflow(wrap) RPN IntegerExpression evaluator (Java 32-bit wrapping arithmetic)
+// - ColorExpression (sRGB gamma 2.2 interpolation, HSV, ARGB) & ColorAttribute
+// - TextFromFloat, TextTransform, TextSubtext
+// - PaintBundle parser (including linear/radial/sweep gradients)
+
+pub const PI: f32 = 3.14159265
+pub const DEG_TO_RAD: f32 = 0.0174532925
+pub const RAD_TO_DEG: f32 = 57.2957795
+
+/// 48-bit Linear Congruential Generator matching java.util.Random.
+/// Annotated with @overflow(wrap) so multiplication matches Java's 64-bit wrapping semantics.
+@derive(Copy, Eq, Show)
+pub struct JavaRandom {
+    pub seed: u64
+}
+
+pub fn JavaRandom.from_seed(seed: i64) -> JavaRandom {
+    let scrambled = (seed.to_u64() ^ 0x5deece66du64) & 0x0000_ffff_ffff_ffffu64
+    JavaRandom { seed: scrambled }
+}
+
+@overflow(wrap)
+pub fn JavaRandom.next_bits(mut rng: JavaRandom, bits: u32) -> u32
+    requires bits > 0u32 && bits <= 32u32
+{
+    rng.seed = (rng.seed * 0x5deece66du64 + 0xbu64) & 0x0000_ffff_ffff_ffffu64
+    (rng.seed >> (48u32 - bits).to_u64()).to_u32()
+}
+
+pub fn JavaRandom.next_float(mut rng: JavaRandom) -> f32 {
+    rng.next_bits(24u32).to_f32() / 16777216.0
+}
+
+/// Deterministic hash noise in [0, 1) matching AndroidX FloatExpression NOISE_FROM.
+@overflow(wrap)
+pub fn noise_from(seed_val: f32) -> f32 {
+    let x: u32 = seed_val.to_bits()
+    let h1: u32 = ((x >> 16u32) ^ x) * 0x45d9f3bu32
+    let h2: u32 = ((h1 >> 16u32) ^ h1) * 0x45d9f3bu32
+    let h3: u32 = (h2 >> 16u32) ^ h2
+    (h3 & 0x00ff_ffffu32).to_f32() / 16777216.0
+}
+
+/// Evaluates a Catmull-Rom / monotonic cubic spline over array values at normalized t in [0, 1].
+pub fn eval_array_spline(arr: Vec<f32>, t: f32, looping: bool) -> f32 {
+    let n = arr.len()
+    if n == 0 { return 0.0 }
+    if n == 1 { return arr[0] }
+    let clamped = if looping {
+        let f = t - t.floor()
+        if f < 0.0 { f + 1.0 } else { f }
+    } else {
+        t.clamp(0.0, 1.0)
+    }
+    let segs = if looping { n.to_f32() } else { (n - 1).to_f32() }
+    let pos = clamped * segs
+    let idx_i = pos.floor().to_i64()
+    let u = pos - idx_i.to_f32()
+    let ni = n.to_i64()
+    let i1 = if looping {
+        ((idx_i % ni) + ni) % ni
+    } else {
+        std.num.clamp(idx_i, 0, ni - 1)
+    }
+    let i0 = if looping { (i1 + ni - 1) % ni } else { std.num.max(i1 - 1, 0) }
+    let i2 = if looping { (i1 + 1) % ni } else { std.num.min(i1 + 1, ni - 1) }
+    let i3 = if looping { (i1 + 2) % ni } else { std.num.min(i1 + 2, ni - 1) }
+    let p0 = arr[i0.to_u64()]
+    let p1 = arr[i1.to_u64()]
+    let p2 = arr[i2.to_u64()]
+    let p3 = arr[i3.to_u64()]
+    let u2 = u * u
+    let u3 = u2 * u
+    0.5 * ((2.0 * p1)
+        + (-p0 + p2) * u
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3)
+}
+
+/// Cubic Bezier easing curve matching AndroidX FloatExpression CUBIC(x1, y1, x2, y2, t).
+pub fn cubic_easing(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    let t: f32 = x
+    for _ in 0..16 {
+        t = (lo + hi) * 0.5
+        let inv = 1.0 - t
+        let cx = 3.0 * inv * inv * t * x1 + 3.0 * inv * t * t * x2 + t * t * t
+        if cx < x { lo = t } else { hi = t }
+    }
+    let inv = 1.0 - t
+    3.0 * inv * inv * t * y1 + 3.0 * inv * t * t * y2 + t * t * t
+}
+
+pub fn lookup_float_word(word: rc_core.wire.FloatWord, floats: Map<i32, f32>) -> f32 {
+    match word.as_literal_f32() {
+        .Some(v) => v
+        .None => match word.reference_id() {
+            .Some(id) => match floats.get_view(id) {
+                .Some(v) => v.to_owned()
+                .None => 0.0
+            }
+            .None => 0.0
+        }
+    }
+}
+
+priv fn pop_f32(mut stack: Vec<f32>) -> f32 {
+    try { stack.pop()? } catch { NotFound { .. } => 0.0 }
+}
+
+priv fn pop_array_id(mut stack: Vec<f32>, mut arr_ids: Vec<Option<i32>>) -> (f32, Option<i32>) {
+    let v = pop_f32(mut stack)
+    let aid = try { arr_ids.pop()? } catch { NotFound { .. } => .None }
+    (v, aid)
+}
+
+priv fn push_f32(mut stack: Vec<f32>, mut arr_ids: Vec<Option<i32>>, v: f32, aid: Option<i32>) {
+    stack.push(v)
+    arr_ids.push(aid)
+}
+
+priv fn resolve_array(aid: Option<i32>, arrays: Map<i32, Vec<f32>>) -> Vec<f32> {
+    match aid {
+        .Some(id) => match arrays.get_view(id) {
+            .Some(a) => a.to_owned()
+            .None => []
+        }
+        .None => []
+    }
+}
+
+/// Evaluates a Remote Compose RPN FloatExpression.
+pub fn eval_float_expr(
+    words: Vec<rc_core.wire.FloatWord>,
+    floats: Map<i32, f32>,
+    arrays: Map<i32, Vec<f32>>,
+    mut rng: JavaRandom
+) -> f32 {
+    let stack: Vec<f32> = Vec.with_capacity(32)
+    let arr_ids: Vec<Option<i32>> = Vec.with_capacity(32)
+    let r0: f32 = 0.0
+    let r1: f32 = 0.0
+    let r2: f32 = 0.0
+    let r3: f32 = 0.0
+
+    for w in words {
+        if w.float_operator() is .Some(op) {
+            match op {
+                rc_core.wire.OP_F_ADD => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a + b, .None)
+                }
+                rc_core.wire.OP_F_SUB => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a - b, .None)
+                }
+                rc_core.wire.OP_F_MUL => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a * b, .None)
+                }
+                rc_core.wire.OP_F_DIV => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    let res = if b == 0.0 { 0.0 } else { a / b }
+                    push_f32(mut stack, mut arr_ids, res, .None)
+                }
+                rc_core.wire.OP_F_MOD => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    let res = if b == 0.0 { 0.0 } else { a - (a / b).trunc() * b }
+                    push_f32(mut stack, mut arr_ids, res, .None)
+                }
+                rc_core.wire.OP_F_MIN => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.min(b), .None)
+                }
+                rc_core.wire.OP_F_MAX => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.max(b), .None)
+                }
+                rc_core.wire.OP_F_POW => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.pow(b), .None)
+                }
+                rc_core.wire.OP_F_SQRT => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, if a < 0.0 { 0.0 } else { a.sqrt() }, .None)
+                }
+                rc_core.wire.OP_F_ABS => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.abs(), .None)
+                }
+                rc_core.wire.OP_F_SIGN => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    let s: f32 = if a > 0.0 { 1.0 } else if a < 0.0 { -1.0 } else { 0.0 }
+                    push_f32(mut stack, mut arr_ids, s, .None)
+                }
+                rc_core.wire.OP_F_COPY_SIGN => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.copysign(b), .None)
+                }
+                rc_core.wire.OP_F_EXP => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.exp(), .None)
+                }
+                rc_core.wire.OP_F_FLOOR => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.floor(), .None)
+                }
+                rc_core.wire.OP_F_LOG => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.log10(), .None)
+                }
+                rc_core.wire.OP_F_LN => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.ln(), .None)
+                }
+                rc_core.wire.OP_F_ROUND => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.round(), .None)
+                }
+                rc_core.wire.OP_F_SIN => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.sin(), .None)
+                }
+                rc_core.wire.OP_F_COS => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.cos(), .None)
+                }
+                rc_core.wire.OP_F_TAN => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.tan(), .None)
+                }
+                rc_core.wire.OP_F_ASIN => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.asin(), .None)
+                }
+                rc_core.wire.OP_F_ACOS => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.acos(), .None)
+                }
+                rc_core.wire.OP_F_ATAN => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.atan(), .None)
+                }
+                rc_core.wire.OP_F_ATAN2 => {
+                    let x = pop_array_id(mut stack, mut arr_ids).0
+                    let y = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, y.atan2(x), .None)
+                }
+                rc_core.wire.OP_F_MAD => {
+                    let c = pop_array_id(mut stack, mut arr_ids).0
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a * b + c, .None)
+                }
+                rc_core.wire.OP_F_IF_ELSE => {
+                    let cond = pop_array_id(mut stack, mut arr_ids).0
+                    let if_true = pop_array_id(mut stack, mut arr_ids).0
+                    let if_false = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, if cond > 0.0 { if_true } else { if_false }, .None)
+                }
+                rc_core.wire.OP_F_CLAMP => {
+                    let max_v = pop_array_id(mut stack, mut arr_ids).0
+                    let min_v = pop_array_id(mut stack, mut arr_ids).0
+                    let v = pop_array_id(mut stack, mut arr_ids).0
+                    let lo = min_v.min(max_v)
+                    let hi = min_v.max(max_v)
+                    push_f32(mut stack, mut arr_ids, v.clamp(lo, hi), .None)
+                }
+                rc_core.wire.OP_F_CBRT => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.cbrt(), .None)
+                }
+                rc_core.wire.OP_F_DEG => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a * RAD_TO_DEG, .None)
+                }
+                rc_core.wire.OP_F_RAD => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a * DEG_TO_RAD, .None)
+                }
+                rc_core.wire.OP_F_CEIL => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.ceil(), .None)
+                }
+                rc_core.wire.OP_F_ARRAY_DEREF | rc_core.wire.OP_F_ARRAY_LOOKUP => {
+                    let idx_f = pop_array_id(mut stack, mut arr_ids).0
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    let res: f32 = if arr.is_empty() {
+                        0.0
+                    } else {
+                        let i = std.num.clamp(idx_f.to_i64(), 0, (arr.len() - 1).to_i64()).to_u64()
+                        arr[i]
+                    }
+                    push_f32(mut stack, mut arr_ids, res, .None)
+                }
+                rc_core.wire.OP_F_ARRAY_MAX => {
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    let res: f32 = if arr.is_empty() { 0.0 } else {
+                        let m = arr[0]
+                        for v in arr { if v > m { m = v } }
+                        m
+                    }
+                    push_f32(mut stack, mut arr_ids, res, .None)
+                }
+                rc_core.wire.OP_F_ARRAY_MIN => {
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    let res: f32 = if arr.is_empty() { 0.0 } else {
+                        let m = arr[0]
+                        for v in arr { if v < m { m = v } }
+                        m
+                    }
+                    push_f32(mut stack, mut arr_ids, res, .None)
+                }
+                rc_core.wire.OP_F_ARRAY_SUM => {
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    let sum: f32 = 0.0
+                    for v in arr { sum = sum + v }
+                    push_f32(mut stack, mut arr_ids, sum, .None)
+                }
+                rc_core.wire.OP_F_ARRAY_AVG => {
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    let res: f32 = if arr.is_empty() { 0.0 } else {
+                        let sum: f32 = 0.0
+                        for v in arr { sum = sum + v }
+                        sum / arr.len().to_f32()
+                    }
+                    push_f32(mut stack, mut arr_ids, res, .None)
+                }
+                rc_core.wire.OP_F_ARRAY_LEN => {
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    push_f32(mut stack, mut arr_ids, arr.len().to_f32(), .None)
+                }
+                rc_core.wire.OP_F_ARRAY_SPLINE => {
+                    let t = pop_array_id(mut stack, mut arr_ids).0
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    push_f32(mut stack, mut arr_ids, eval_array_spline(arr, t, false), .None)
+                }
+                rc_core.wire.OP_F_ARRAY_SPLINE_LOOP => {
+                    let t = pop_array_id(mut stack, mut arr_ids).0
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    push_f32(mut stack, mut arr_ids, eval_array_spline(arr, t, true), .None)
+                }
+                rc_core.wire.OP_F_ARRAY_SUM_TILL => {
+                    let count_f = pop_array_id(mut stack, mut arr_ids).0
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    let limit = std.num.clamp(count_f.to_i64(), 0, arr.len().to_i64()).to_u64()
+                    let sum: f32 = 0.0
+                    for i in 0..limit { sum = sum + arr[i] }
+                    push_f32(mut stack, mut arr_ids, sum, .None)
+                }
+                rc_core.wire.OP_F_ARRAY_SUM_SQ => {
+                    let pair = pop_array_id(mut stack, mut arr_ids)
+                    let arr = resolve_array(pair.1, arrays)
+                    let sum: f32 = 0.0
+                    for v in arr { sum = sum + v * v }
+                    push_f32(mut stack, mut arr_ids, sum, .None)
+                }
+                rc_core.wire.OP_F_ARRAY_DOT => {
+                    let p2 = pop_array_id(mut stack, mut arr_ids)
+                    let p1 = pop_array_id(mut stack, mut arr_ids)
+                    let a1 = resolve_array(p1.1, arrays)
+                    let a2 = resolve_array(p2.1, arrays)
+                    let n = if a1.len() < a2.len() { a1.len() } else { a2.len() }
+                    let sum: f32 = 0.0
+                    for i in 0..n { sum = sum + a1[i] * a2[i] }
+                    push_f32(mut stack, mut arr_ids, sum, .None)
+                }
+                rc_core.wire.OP_F_RAND => {
+                    push_f32(mut stack, mut arr_ids, rng.next_float(), .None)
+                }
+                rc_core.wire.OP_F_RAND_SEED => {
+                    let s = pop_array_id(mut stack, mut arr_ids).0
+                    rng = JavaRandom.from_seed(s.to_i64())
+                }
+                rc_core.wire.OP_F_NOISE_FROM => {
+                    let s = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, noise_from(s), .None)
+                }
+                rc_core.wire.OP_F_RAND_IN_RANGE => {
+                    let hi = pop_array_id(mut stack, mut arr_ids).0
+                    let lo = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, lo + (hi - lo) * rng.next_float(), .None)
+                }
+                rc_core.wire.OP_F_SQUARE_SUM => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a * a + b * b, .None)
+                }
+                rc_core.wire.OP_F_STEP => {
+                    let x = pop_array_id(mut stack, mut arr_ids).0
+                    let edge = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, if x >= edge { 1.0 } else { 0.0 }, .None)
+                }
+                rc_core.wire.OP_F_SQUARE => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a * a, .None)
+                }
+                rc_core.wire.OP_F_DUP => {
+                    if !stack.is_empty() {
+                        let last_v = stack[stack.len() - 1]
+                        let last_a = arr_ids[arr_ids.len() - 1]
+                        push_f32(mut stack, mut arr_ids, last_v, last_a)
+                    }
+                }
+                rc_core.wire.OP_F_HYPOT => {
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.hypot(b), .None)
+                }
+                rc_core.wire.OP_F_SWAP => {
+                    if stack.len() >= 2 {
+                        let b = pop_array_id(mut stack, mut arr_ids)
+                        let a = pop_array_id(mut stack, mut arr_ids)
+                        push_f32(mut stack, mut arr_ids, b.0, b.1)
+                        push_f32(mut stack, mut arr_ids, a.0, a.1)
+                    }
+                }
+                rc_core.wire.OP_F_LERP => {
+                    let t = pop_array_id(mut stack, mut arr_ids).0
+                    let b = pop_array_id(mut stack, mut arr_ids).0
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a + (b - a) * t, .None)
+                }
+                rc_core.wire.OP_F_SMOOTH_STEP => {
+                    let x = pop_array_id(mut stack, mut arr_ids).0
+                    let e1 = pop_array_id(mut stack, mut arr_ids).0
+                    let e0 = pop_array_id(mut stack, mut arr_ids).0
+                    let t = if e1 == e0 { 0.0 } else { ((x - e0) / (e1 - e0)).clamp(0.0, 1.0) }
+                    push_f32(mut stack, mut arr_ids, t * t * (3.0 - 2.0 * t), .None)
+                }
+                rc_core.wire.OP_F_LOG2 => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.log2(), .None)
+                }
+                rc_core.wire.OP_F_INV => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, if a == 0.0 { 0.0 } else { 1.0 / a }, .None)
+                }
+                rc_core.wire.OP_F_FRACT => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, a.fract(), .None)
+                }
+                rc_core.wire.OP_F_PING_PONG => {
+                    let t = pop_array_id(mut stack, mut arr_ids).0
+                    let len = pop_array_id(mut stack, mut arr_ids).0
+                    let res: f32 = if len <= 0.0 {
+                        0.0
+                    } else {
+                        let period = len * 2.0
+                        let m = t - (t / period).floor() * period
+                        if m > len { period - m } else { m }
+                    }
+                    push_f32(mut stack, mut arr_ids, res, .None)
+                }
+                rc_core.wire.OP_F_NOP => ()
+                rc_core.wire.OP_F_STORE_R0 => { r0 = pop_array_id(mut stack, mut arr_ids).0 }
+                rc_core.wire.OP_F_STORE_R1 => { r1 = pop_array_id(mut stack, mut arr_ids).0 }
+                rc_core.wire.OP_F_STORE_R2 => { r2 = pop_array_id(mut stack, mut arr_ids).0 }
+                rc_core.wire.OP_F_STORE_R3 => { r3 = pop_array_id(mut stack, mut arr_ids).0 }
+                rc_core.wire.OP_F_LOAD_R0 => { push_f32(mut stack, mut arr_ids, r0, .None) }
+                rc_core.wire.OP_F_LOAD_R1 => { push_f32(mut stack, mut arr_ids, r1, .None) }
+                rc_core.wire.OP_F_LOAD_R2 => { push_f32(mut stack, mut arr_ids, r2, .None) }
+                rc_core.wire.OP_F_LOAD_R3 => { push_f32(mut stack, mut arr_ids, r3, .None) }
+                rc_core.wire.OP_F_CHANGE_SIGN => {
+                    let a = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, -a, .None)
+                }
+                rc_core.wire.OP_F_CUBIC => {
+                    let t = pop_array_id(mut stack, mut arr_ids).0
+                    let y2 = pop_array_id(mut stack, mut arr_ids).0
+                    let x2 = pop_array_id(mut stack, mut arr_ids).0
+                    let y1 = pop_array_id(mut stack, mut arr_ids).0
+                    let x1 = pop_array_id(mut stack, mut arr_ids).0
+                    push_f32(mut stack, mut arr_ids, cubic_easing(x1, y1, x2, y2, t), .None)
+                }
+                _ => ()
+            }
+        } else if w.reference_id() is .Some(id) {
+            let v = match floats.get_view(id) {
+                .Some(fv) => fv.to_owned()
+                .None => 0.0
+            }
+            push_f32(mut stack, mut arr_ids, v, .Some(id))
+        } else {
+            push_f32(mut stack, mut arr_ids, w.as_f32(), .None)
+        }
+    }
+
+    if stack.is_empty() { 0.0 } else { stack[stack.len() - 1] }
+}
+
+priv fn pop_i32(mut stack: Vec<i32>) -> i32 {
+    try { stack.pop()? } catch { NotFound { .. } => 0 }
+}
+
+/// Evaluates a Remote Compose RPN IntegerExpression with Java 32-bit two's-complement wrapping.
+@overflow(wrap)
+pub fn eval_int_expr(expr: rc_core.model.RcIntExpr, ints: Map<i32, i32>) -> i32 {
+    let stack: Vec<i32> = Vec.with_capacity(32)
+    let mask = expr.mask.to_u32()
+    let idx: u64 = 0
+    for raw in expr.values {
+        let is_op_or_var = idx < 32 && ((mask & (1u32 << idx.to_u32())) != 0u32)
+        if is_op_or_var && raw >= rc_core.wire.INT_OP_OFFSET {
+            let op = raw - rc_core.wire.INT_OP_OFFSET
+            match op {
+                rc_core.wire.OP_I_ADD => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(a + b)
+                }
+                rc_core.wire.OP_I_SUB => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(a - b)
+                }
+                rc_core.wire.OP_I_MUL => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(a * b)
+                }
+                rc_core.wire.OP_I_DIV => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    let res = if b == 0 || (a == -2147483648 && b == -1) { 0 } else { a / b }
+                    stack.push(res)
+                }
+                rc_core.wire.OP_I_MOD => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    let res = if b == 0 || (a == -2147483648 && b == -1) { 0 } else { a % b }
+                    stack.push(res)
+                }
+                rc_core.wire.OP_I_SHL => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(a << (b & 31))
+                }
+                rc_core.wire.OP_I_SHR => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(a >> (b & 31))
+                }
+                rc_core.wire.OP_I_USHR => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push((a.to_u32() >> (b & 31).to_u32()).to_i32())
+                }
+                rc_core.wire.OP_I_OR => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(a | b)
+                }
+                rc_core.wire.OP_I_AND => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(a & b)
+                }
+                rc_core.wire.OP_I_XOR => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(a ^ b)
+                }
+                rc_core.wire.OP_I_COPY_SIGN => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    let abs_a = if a < 0 { -a } else { a }
+                    stack.push(if b < 0 { -abs_a } else { abs_a })
+                }
+                rc_core.wire.OP_I_MIN => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(if a < b { a } else { b })
+                }
+                rc_core.wire.OP_I_MAX => {
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(if a > b { a } else { b })
+                }
+                rc_core.wire.OP_I_NEG => {
+                    let a = pop_i32(mut stack)
+                    stack.push(-a)
+                }
+                rc_core.wire.OP_I_ABS => {
+                    let a = pop_i32(mut stack)
+                    stack.push(if a < 0 { -a } else { a })
+                }
+                rc_core.wire.OP_I_INCR => {
+                    let a = pop_i32(mut stack)
+                    stack.push(a + 1)
+                }
+                rc_core.wire.OP_I_DECR => {
+                    let a = pop_i32(mut stack)
+                    stack.push(a - 1)
+                }
+                rc_core.wire.OP_I_NOT => {
+                    let a = pop_i32(mut stack)
+                    stack.push(a ^ -1)
+                }
+                rc_core.wire.OP_I_SIGN => {
+                    let a = pop_i32(mut stack)
+                    stack.push(if a > 0 { 1 } else if a < 0 { -1 } else { 0 })
+                }
+                rc_core.wire.OP_I_CLAMP => {
+                    let hi = pop_i32(mut stack)
+                    let lo = pop_i32(mut stack)
+                    let v = pop_i32(mut stack)
+                    stack.push(std.num.clamp(v, lo, hi))
+                }
+                rc_core.wire.OP_I_IF_ELSE => {
+                    let cond = pop_i32(mut stack)
+                    let if_true = pop_i32(mut stack)
+                    let if_false = pop_i32(mut stack)
+                    stack.push(if cond > 0 { if_true } else { if_false })
+                }
+                rc_core.wire.OP_I_MAD => {
+                    let c = pop_i32(mut stack)
+                    let b = pop_i32(mut stack)
+                    let a = pop_i32(mut stack)
+                    stack.push(a * b + c)
+                }
+                _ => ()
+            }
+        } else if is_op_or_var {
+            let v = match ints.get_view(raw) {
+                .Some(iv) => iv.to_owned()
+                .None => 0
+            }
+            stack.push(v)
+        } else {
+            stack.push(raw)
+        }
+        idx = idx + 1
+    }
+    if stack.is_empty() { 0 } else { stack[stack.len() - 1] }
+}
+
+// --- Color Expressions & Attributes ---
+
+pub fn pack_argb(a: f32, r: f32, g: f32, b: f32) -> u32 {
+    let ai = (a.clamp(0.0, 1.0) * 255.0 + 0.5).floor().to_u32() & 0xffu32
+    let ri = (r.clamp(0.0, 1.0) * 255.0 + 0.5).floor().to_u32() & 0xffu32
+    let gi = (g.clamp(0.0, 1.0) * 255.0 + 0.5).floor().to_u32() & 0xffu32
+    let bi = (b.clamp(0.0, 1.0) * 255.0 + 0.5).floor().to_u32() & 0xffu32
+    (ai << 24u32) | (ri << 16u32) | (gi << 8u32) | bi
+}
+
+/// sRGB gamma-2.2 color interpolation matching AndroidX Utils.interpolateColor.
+pub fn interpolate_argb(c1: u32, c2: u32, t_in: f32) -> u32 {
+    let t = t_in.clamp(0.0, 1.0)
+    let a1 = ((c1 >> 24u32) & 0xffu32).to_f32() / 255.0
+    let r1 = (((c1 >> 16u32) & 0xffu32).to_f32() / 255.0).pow(2.2)
+    let g1 = (((c1 >> 8u32) & 0xffu32).to_f32() / 255.0).pow(2.2)
+    let b1 = ((c1 & 0xffu32).to_f32() / 255.0).pow(2.2)
+
+    let a2 = ((c2 >> 24u32) & 0xffu32).to_f32() / 255.0
+    let r2 = (((c2 >> 16u32) & 0xffu32).to_f32() / 255.0).pow(2.2)
+    let g2 = (((c2 >> 8u32) & 0xffu32).to_f32() / 255.0).pow(2.2)
+    let b2 = ((c2 & 0xffu32).to_f32() / 255.0).pow(2.2)
+
+    let a = a1 + (a2 - a1) * t
+    let r = (r1 + (r2 - r1) * t).max(0.0).pow(1.0 / 2.2)
+    let g = (g1 + (g2 - g1) * t).max(0.0).pow(1.0 / 2.2)
+    let b = (b1 + (b2 - b1) * t).max(0.0).pow(1.0 / 2.2)
+    pack_argb(a, r, g, b)
+}
+
+pub fn hsv_to_argb(alpha: u32, h_in: f32, s_in: f32, v_in: f32) -> u32 {
+    let h = ((h_in - h_in.floor()) + 1.0)
+    let hf = h - h.floor()
+    let s = s_in.clamp(0.0, 1.0)
+    let v = v_in.clamp(0.0, 1.0)
+    let sector = (hf * 6.0).floor().to_i32()
+    let f = hf * 6.0 - sector.to_f32()
+    let p = v * (1.0 - s)
+    let q = v * (1.0 - f * s)
+    let t = v * (1.0 - (1.0 - f) * s)
+    let rgb = match sector % 6 {
+        0 => (v, t, p)
+        1 => (q, v, p)
+        2 => (p, v, t)
+        3 => (p, q, v)
+        4 => (t, p, v)
+        _ => (v, p, q)
+    }
+    let af = (alpha & 0xffu32).to_f32() / 255.0
+    pack_argb(af, rgb.0, rgb.1, rgb.2)
+}
+
+pub fn eval_color_expr(
+    expr: rc_core.model.RcColorExpr,
+    floats: Map<i32, f32>,
+    colors: Map<i32, u32>
+) -> u32 {
+    let mode = (expr.mode_and_alpha.to_u32()) & 0xffffu32
+    let hi = (expr.mode_and_alpha.to_u32() >> 16u32) & 0xffffu32
+    match mode {
+        rc_core.wire.COLOR_MODE_COLOR_COLOR => {
+            let t = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.third.to_u32()), floats)
+            interpolate_argb(expr.first.to_u32(), expr.second.to_u32(), t)
+        }
+        rc_core.wire.COLOR_MODE_ID_COLOR => {
+            let c1 = match colors.get_view(expr.first) { .Some(c) => c.to_owned(), .None => 0xff00_0000u32 }
+            let t = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.third.to_u32()), floats)
+            interpolate_argb(c1, expr.second.to_u32(), t)
+        }
+        rc_core.wire.COLOR_MODE_COLOR_ID => {
+            let c2 = match colors.get_view(expr.second) { .Some(c) => c.to_owned(), .None => 0xff00_0000u32 }
+            let t = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.third.to_u32()), floats)
+            interpolate_argb(expr.first.to_u32(), c2, t)
+        }
+        rc_core.wire.COLOR_MODE_ID_ID => {
+            let c1 = match colors.get_view(expr.first) { .Some(c) => c.to_owned(), .None => 0xff00_0000u32 }
+            let c2 = match colors.get_view(expr.second) { .Some(c) => c.to_owned(), .None => 0xff00_0000u32 }
+            let t = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.third.to_u32()), floats)
+            interpolate_argb(c1, c2, t)
+        }
+        rc_core.wire.COLOR_MODE_HSV => {
+            let h = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.first.to_u32()), floats)
+            let s = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.second.to_u32()), floats)
+            let v = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.third.to_u32()), floats)
+            hsv_to_argb(hi & 0xffu32, h, s, v)
+        }
+        rc_core.wire.COLOR_MODE_ARGB => {
+            let a = (hi & 0xffu32).to_f32() / 255.0
+            let r = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.first.to_u32()), floats)
+            let g = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.second.to_u32()), floats)
+            let b = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.third.to_u32()), floats)
+            pack_argb(a, r, g, b)
+        }
+        rc_core.wire.COLOR_MODE_ID_ARGB => {
+            let a = match floats.get_view(hi.to_i32()) { .Some(v) => v.to_owned(), .None => 1.0 }
+            let r = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.first.to_u32()), floats)
+            let g = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.second.to_u32()), floats)
+            let b = lookup_float_word(rc_core.wire.FloatWord.from_bits(expr.third.to_u32()), floats)
+            pack_argb(a, r, g, b)
+        }
+        _ => expr.first.to_u32()
+    }
+}
+
+pub fn eval_color_attr(argb: u32, attr_type: i32) -> f32 {
+    let a = ((argb >> 24u32) & 0xffu32).to_f32() / 255.0
+    let r = ((argb >> 16u32) & 0xffu32).to_f32() / 255.0
+    let g = ((argb >> 8u32) & 0xffu32).to_f32() / 255.0
+    let b = (argb & 0xffu32).to_f32() / 255.0
+    let mx = r.max(g).max(b)
+    let mn = r.min(g).min(b)
+    let delta = mx - mn
+    match attr_type {
+        rc_core.wire.COLOR_ATTR_RED => r
+        rc_core.wire.COLOR_ATTR_GREEN => g
+        rc_core.wire.COLOR_ATTR_BLUE => b
+        rc_core.wire.COLOR_ATTR_ALPHA => a
+        rc_core.wire.COLOR_ATTR_BRIGHTNESS => mx
+        rc_core.wire.COLOR_ATTR_SATURATION => if mx == 0.0 { 0.0 } else { delta / mx }
+        rc_core.wire.COLOR_ATTR_HUE => {
+            if delta == 0.0 {
+                0.0
+            } else {
+                let raw = if mx == r {
+                    ((g - b) / delta)
+                } else if mx == g {
+                    ((b - r) / delta) + 2.0
+                } else {
+                    ((r - g) / delta) + 4.0
+                }
+                let h = raw / 6.0
+                if h < 0.0 { h + 1.0 } else { h }
+            }
+        }
+        _ => 0.0
+    }
+}
+
+// --- Text Formatting & Operations ---
+
+pub fn format_float_text(value: f32, digits_before: i16, digits_after: i16, flags: i32) -> str {
+    if !value.is_finite() {
+        return "0"
+    }
+    let neg = value < 0.0
+    let abs_v = value.abs()
+    let after = if digits_after < 0i16 { 0i32 } else if digits_after > 6i16 { 6i32 } else { digits_after.to_i32() }
+    let scale: f64 = 1.0
+    for _ in 0..after {
+        scale = scale * 10.0
+    }
+    let scaled = (abs_v.to_f64() * scale + 0.5).floor().to_u64()
+    let iscale = scale.to_u64()
+    let whole = scaled / iscale
+    let frac = scaled % iscale
+
+    let out = std.bytes.Bytes.new()
+    if neg && scaled > 0 {
+        out.push_byte(45u8) // '-'
+    }
+    let whole_buf = std.bytes.Bytes.new()
+    whole_buf.push_u64(whole)
+    let whole_str = try { whole_buf.to_str()? } catch { Malformed { .. } => "0" }
+    let pad_before = digits_before.to_i32()
+    let pad_zero = (flags & 1) == 0 // PAD_PRE_ZERO default when bit 0 not space/none
+    if pad_before > 0 && whole_str.len() < pad_before.to_u64() {
+        let missing = pad_before.to_u64() - whole_str.len()
+        let pad_ch: u8 = if pad_zero && (flags & 2) == 0 { 48u8 } else { 32u8 }
+        if (flags & 3) != 3 { // PAD_PRE_NONE = 3
+            for _ in 0..missing {
+                out.push_byte(pad_ch)
+            }
+        }
+    }
+    out.push_str(whole_str)
+    if after > 0 {
+        let frac_buf = std.bytes.Bytes.new()
+        frac_buf.push_u64(frac)
+        let frac_str = try { frac_buf.to_str()? } catch { Malformed { .. } => "0" }
+        let full_frac = std.bytes.Bytes.new()
+        if frac_str.len() < after.to_u64() {
+            for _ in 0..(after.to_u64() - frac_str.len()) {
+                full_frac.push_byte(48u8)
+            }
+        }
+        full_frac.push_str(frac_str)
+        let trim_trailing = (flags & 12) == 12 // PAD_AFTER_NONE
+        let fstr = try { full_frac.to_str()? } catch { Malformed { .. } => "" }
+        if trim_trailing {
+            let end_idx = fstr.len()
+            while end_idx > 0 && fstr.byte(end_idx - 1) == 48u8 {
+                end_idx = end_idx - 1
+            }
+            if end_idx > 0 {
+                out.push_byte(46u8) // '.'
+                out.push_str(fstr[0..end_idx])
+            }
+        } else {
+            out.push_byte(46u8)
+            out.push_str(fstr)
+        }
+    }
+    try { out.to_str()? } catch { Malformed { .. } => "0" }
+}
+
+pub fn slice_subtext(s: str, start_f: f32, len_f: f32) -> str {
+    let chars: Vec<std.text.Char> = []
+    for c in s.chars() { chars.push(c) }
+    let total = chars.len().to_i64()
+    if total == 0 { return "" }
+    let st = std.num.clamp(start_f.to_i64(), 0, total)
+    let raw_len = len_f.to_i64()
+    let end = if raw_len < 0 { total } else { std.num.clamp(st + raw_len, st, total) }
+    let out = std.bytes.Bytes.new()
+    for i in st..end {
+        let cp: u32 = chars[i.to_u64()]
+        if cp < 0x80u32 {
+            out.push_byte(cp.to_u8())
+        } else if cp < 0x800u32 {
+            out.push_byte((0xc0u32 | (cp >> 6u32)).to_u8())
+            out.push_byte((0x80u32 | (cp & 0x3fu32)).to_u8())
+        } else if cp < 0x10000u32 {
+            out.push_byte((0xe0u32 | (cp >> 12u32)).to_u8())
+            out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3fu32)).to_u8())
+            out.push_byte((0x80u32 | (cp & 0x3fu32)).to_u8())
+        } else {
+            out.push_byte((0xf0u32 | (cp >> 18u32)).to_u8())
+            out.push_byte((0x80u32 | ((cp >> 12u32) & 0x3fu32)).to_u8())
+            out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3fu32)).to_u8())
+            out.push_byte((0x80u32 | (cp & 0x3fu32)).to_u8())
+        }
+    }
+    try { out.to_str()? } catch { Malformed { .. } => "" }
+}
+
+pub fn transform_text(s: str, start_f: f32, len_f: f32, op: i32) -> str {
+    let sub = slice_subtext(s, start_f, len_f)
+    if op == 1 {
+        // UPPERCASE (ASCII)
+        let out = std.bytes.Bytes.new()
+        for i in 0..sub.len() {
+            let b = sub.byte(i)
+            out.push_byte(if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b })
+        }
+        try { out.to_str()? } catch { Malformed { .. } => sub }
+    } else if op == 2 {
+        // LOWERCASE (ASCII)
+        let out = std.bytes.Bytes.new()
+        for i in 0..sub.len() {
+            let b = sub.byte(i)
+            out.push_byte(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b })
+        }
+        try { out.to_str()? } catch { Malformed { .. } => sub }
+    } else if op == 3 {
+        sub.trim()
+    } else {
+        sub
+    }
+}
+
+// --- PaintBundle Application ---
+
+pub fn apply_paint_bundle(words: Vec<i32>, mut paint: rc_core.model.RcPaint) {
+    let i: u64 = 0
+    while i < words.len() {
+        let cmd = words[i].to_u32()
+        i = i + 1
+        let ty = cmd & 0xffffu32
+        let hi = cmd >> 16u32
+
+        if ty == rc_core.wire.PAINT_GRADIENT {
+            if i >= words.len() { break }
+            let meta = words[i].to_u32()
+            let color_count = (meta & 0xffu32).to_u64()
+            let color_register = (meta >> 16u32) & 0xffffu32
+            if i + 1 + color_count >= words.len() { break }
+            let raw_stops = words[i + 1 + color_count]
+            let stop_count = if raw_stops < 0 { 0u64 } else { raw_stops.to_u64() }
+            let coord_count: u64 = match hi {
+                0u32 => 4u64
+                1u32 => 3u64
+                _ => 2u64
+            }
+            let has_tile = hi == 0u32 || hi == 1u32
+            let tile_extra: u64 = if has_tile { 1u64 } else { 0u64 }
+            let arg_count = 1 + color_count + 1 + stop_count + coord_count + tile_extra
+            if i + arg_count > words.len() { break }
+
+            let color_words: Vec<i32> = Vec.with_capacity(color_count)
+            for c in 0..color_count {
+                color_words.push(words[i + 1 + c])
+            }
+            let stop_start = i + 2 + color_count
+            let stop_words: Vec<rc_core.wire.FloatWord> = Vec.with_capacity(stop_count)
+            for s in 0..stop_count {
+                stop_words.push(rc_core.wire.FloatWord.from_bits(words[stop_start + s].to_u32()))
+            }
+            let coord_start = stop_start + stop_count
+            let coord_words: Vec<rc_core.wire.FloatWord> = Vec.with_capacity(coord_count)
+            for c in 0..coord_count {
+                coord_words.push(rc_core.wire.FloatWord.from_bits(words[coord_start + c].to_u32()))
+            }
+            let tile_mode = if has_tile { words[coord_start + coord_count] } else { 0 }
+            paint.gradient = .Some(rc_core.model.RcGradient {
+                kind: hi
+                color_words: move color_words
+                color_register
+                stop_words: move stop_words
+                coord_words: move coord_words
+                tile_mode
+            })
+            paint.shader_id = .None
+            i = i + arg_count
+            continue
+        }
+
+        let arg_count: u64 = match ty {
+            rc_core.wire.PAINT_TEXT_SIZE | rc_core.wire.PAINT_COLOR
+            | rc_core.wire.PAINT_STROKE_WIDTH | rc_core.wire.PAINT_SHADER
+            | rc_core.wire.PAINT_ALPHA | rc_core.wire.PAINT_COLOR_FILTER
+            | rc_core.wire.PAINT_TYPEFACE | rc_core.wire.PAINT_COLOR_ID
+            | rc_core.wire.PAINT_COLOR_FILTER_ID | rc_core.wire.PAINT_SHADER_MATRIX
+            | rc_core.wire.PAINT_STROKE_MITER | rc_core.wire.PAINT_FALLBACK_TYPEFACE => 1u64
+            rc_core.wire.PAINT_TEXTURE => 3u64
+            rc_core.wire.PAINT_STROKE_CAP | rc_core.wire.PAINT_STYLE
+            | rc_core.wire.PAINT_IMAGE_FILTER_QUALITY | rc_core.wire.PAINT_ANTI_ALIAS
+            | rc_core.wire.PAINT_STROKE_JOIN | rc_core.wire.PAINT_FILTER_BITMAP
+            | rc_core.wire.PAINT_BLEND_MODE | rc_core.wire.PAINT_CLEAR_COLOR_FILTER => 0u64
+            rc_core.wire.PAINT_FONT_AXIS => hi.to_u64() * 2u64
+            rc_core.wire.PAINT_PATH_EFFECT => hi.to_u64()
+            _ => break
+        }
+        if i + arg_count > words.len() { break }
+
+        match ty {
+            rc_core.wire.PAINT_TEXT_SIZE => {
+                paint.text_size = rc_core.wire.FloatWord.from_bits(words[i].to_u32())
+            }
+            rc_core.wire.PAINT_COLOR => {
+                paint.color_argb = words[i].to_u32()
+                paint.color_id = .None
+                paint.gradient = .None
+            }
+            rc_core.wire.PAINT_COLOR_ID => {
+                paint.color_id = .Some(words[i])
+                paint.gradient = .None
+            }
+            rc_core.wire.PAINT_SHADER => {
+                paint.shader_id = if words[i] == 0 { .None } else { .Some(words[i]) }
+            }
+            rc_core.wire.PAINT_STROKE_WIDTH => {
+                paint.stroke_width = rc_core.wire.FloatWord.from_bits(words[i].to_u32())
+            }
+            rc_core.wire.PAINT_STROKE_CAP => { paint.stroke_cap = hi }
+            rc_core.wire.PAINT_STROKE_JOIN => { paint.stroke_join = hi }
+            rc_core.wire.PAINT_STROKE_MITER => {
+                paint.stroke_miter = rc_core.wire.FloatWord.from_bits(words[i].to_u32())
+            }
+            rc_core.wire.PAINT_STYLE => { paint.style = hi }
+            rc_core.wire.PAINT_ALPHA => {
+                paint.alpha = rc_core.wire.FloatWord.from_bits(words[i].to_u32())
+            }
+            rc_core.wire.PAINT_TEXTURE => { paint.gradient = .None }
+            _ => ()
+        }
+        i = i + arg_count
+    }
+}

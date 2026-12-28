@@ -1,0 +1,960 @@
+namespace rc_core.effects
+
+// Typed effect services, composable algebraic wrapping layers, and linear resource guards
+// for the Remote Compose player.
+
+// --- Shared Draw Types ---
+
+@derive(Copy, Eq, Show)
+pub struct ResolvedGradient {
+    pub kind: u32 = 0 // 0 = linear, 1 = radial, 2 = sweep
+    pub x0: f32 = 0.0
+    pub y0: f32 = 0.0
+    pub x1: f32 = 0.0
+    pub y1: f32 = 0.0
+    pub radius: f32 = 0.0
+    pub color0: u32 = 0xff00_0000
+    pub color1: u32 = 0xffff_ffff
+    pub has_third: bool = false
+    pub color2: u32 = 0xffff_ffff
+    pub tile_mode: i32 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct DrawStyle {
+    pub color_argb: u32 = 0xff00_0000
+    pub style: u32 = 0 // 0 = fill, 1 = stroke, 2 = fill_and_stroke
+    pub stroke_width: f32 = 1.0
+    pub alpha: f32 = 1.0
+    pub text_size: f32 = 16.0
+    pub gradient: Option<ResolvedGradient> = .None
+}
+
+pub fn DrawStyle.solid(argb: u32) -> DrawStyle {
+    DrawStyle { color_argb: argb }
+}
+
+@derive(Copy, Eq, Show)
+pub struct PathSegment {
+    pub kind: i32 // PATH_MOVE, PATH_LINE, PATH_QUADRATIC, PATH_CUBIC, PATH_CLOSE
+    pub x0: f32 = 0.0
+    pub y0: f32 = 0.0
+    pub x1: f32 = 0.0
+    pub y1: f32 = 0.0
+    pub x2: f32 = 0.0
+    pub y2: f32 = 0.0
+}
+
+// ============================================================================
+// 1. Clock Effect Service (RcClock + RcClockControl)
+// ============================================================================
+
+@derive(Copy, Eq, Show)
+pub struct ClockSnapshot {
+    pub continuous_sec: f32 = 0.0
+    pub delta_sec: f32 = 0.016
+    pub epoch_sec: i64 = 1700000000
+    pub year: i32 = 2026
+    pub month: i32 = 1
+    pub day_of_month: i32 = 1
+    pub week_day: i32 = 4
+    pub day_of_year: i32 = 1
+    pub utc_offset_sec: i32 = 0
+}
+
+pub service RcClock {
+    fn snapshot() -> ClockSnapshot
+}
+
+pub service RcClockControl {
+    fn set_time(sec: f32)
+    fn advance(delta: f32)
+}
+
+pub layer RcClock.Fixed: RcClock {
+    fn snapshot() -> ClockSnapshot {
+        ClockSnapshot {}
+    }
+}
+
+pub layer RcClock.At(time_sec: f32): RcClock {
+    fn snapshot() -> ClockSnapshot {
+        ClockSnapshot {
+            continuous_sec: time_sec
+            delta_sec: 0.016
+            epoch_sec: 1700000000i64 + time_sec.to_i64()
+        }
+    }
+}
+
+@derive(Copy)
+priv struct SteppedClockState {
+    snap: ClockSnapshot
+}
+
+pub layer RcClock.Stepped: RcClock, RcClockControl {
+    let state: std.sync.Shared<std.sync.Mutex<SteppedClockState>> =
+        std.sync.Shared.new_mutex<SteppedClockState>(SteppedClockState { snap: ClockSnapshot {} })
+
+    fn snapshot() -> ClockSnapshot {
+        std.sync.Shared.with_mutex(state) { mut s => s.snap }
+    }
+    fn set_time(sec: f32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let prev = s.snap.continuous_sec
+            s.snap.continuous_sec = sec
+            s.snap.delta_sec = if sec >= prev { sec - prev } else { 0.0 }
+            s.snap.epoch_sec = 1700000000i64 + sec.to_i64()
+        }
+    }
+    fn advance(delta: f32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.snap.continuous_sec = s.snap.continuous_sec + delta
+            s.snap.delta_sec = delta
+            s.snap.epoch_sec = 1700000000i64 + s.snap.continuous_sec.to_i64()
+        }
+    }
+}
+
+// ============================================================================
+// 2. Host Effect Service (RcHost + RcHostControl + RcHost.Tracing Wrapper)
+// ============================================================================
+
+@derive(Eq, Show)
+pub enum HostEvent {
+    Action { action_id: i32 }
+    NamedAction { name: str, value_type: i32, value_repr: str }
+    MetadataAction { action_id: i32, metadata: str }
+    DebugMessage { text: str, value: f32, flags: i32 }
+    Haptic { haptic_type: i32 }
+    PlaySound { sound_id: i32 }
+}
+
+pub service RcHost {
+    fn on_host_action(action_id: i32)
+    fn on_named_action(name: str, value_type: i32, value_repr: str)
+    fn on_metadata_action(action_id: i32, metadata: str)
+    fn on_debug_message(text: str, value: f32, flags: i32)
+    fn on_haptic(haptic_type: i32)
+    fn on_play_sound(sound_id: i32)
+    fn named_float(name: str) -> Option<f32>
+    fn named_int(name: str) -> Option<i32>
+    fn named_text(name: str) -> Option<str>
+    fn named_color(name: str) -> Option<u32>
+}
+
+pub service RcHostControl {
+    fn set_named_float(name: str, val: f32)
+    fn set_named_int(name: str, val: i32)
+    fn set_named_text(name: str, val: str)
+    fn set_named_color(name: str, val: u32)
+    fn events() -> Vec<HostEvent>
+    fn clear_events()
+}
+
+pub service RcHostTrace {
+    fn trace_lines() -> Vec<str>
+}
+
+pub layer RcHost.Null: RcHost {
+    fn on_host_action(_action_id: i32) { () }
+    fn on_named_action(_name: str, _value_type: i32, _value_repr: str) { () }
+    fn on_metadata_action(_action_id: i32, _metadata: str) { () }
+    fn on_debug_message(_text: str, _value: f32, _flags: i32) { () }
+    fn on_haptic(_haptic_type: i32) { () }
+    fn on_play_sound(_sound_id: i32) { () }
+    fn named_float(_name: str) -> Option<f32> { .None }
+    fn named_int(_name: str) -> Option<i32> { .None }
+    fn named_text(_name: str) -> Option<str> { .None }
+    fn named_color(_name: str) -> Option<u32> { .None }
+}
+
+priv struct RecordingHostState {
+    events: Vec<HostEvent> = []
+    floats: Map<str, f32> = Map.new()
+    ints: Map<str, i32> = Map.new()
+    texts: Map<str, str> = Map.new()
+    colors: Map<str, u32> = Map.new()
+}
+
+pub layer RcHost.Recording: RcHost, RcHostControl {
+    let state: std.sync.Shared<std.sync.Mutex<RecordingHostState>> =
+        std.sync.Shared.new_mutex<RecordingHostState>(RecordingHostState {})
+
+    fn on_host_action(action_id: i32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.events.push(.Action { action_id })
+        }
+    }
+    fn on_named_action(name: str, value_type: i32, value_repr: str) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.events.push(.NamedAction { name: name.clone(), value_type, value_repr: value_repr.clone() })
+        }
+    }
+    fn on_metadata_action(action_id: i32, metadata: str) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.events.push(.MetadataAction { action_id, metadata: metadata.clone() })
+        }
+    }
+    fn on_debug_message(text: str, value: f32, flags: i32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.events.push(.DebugMessage { text: text.clone(), value, flags })
+        }
+    }
+    fn on_haptic(haptic_type: i32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.events.push(.Haptic { haptic_type })
+        }
+    }
+    fn on_play_sound(sound_id: i32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.events.push(.PlaySound { sound_id })
+        }
+    }
+    fn named_float(name: str) -> Option<f32> {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            match s.floats.get_view(name) {
+                .Some(v) => .Some(v.to_owned())
+                .None => .None
+            }
+        }
+    }
+    fn named_int(name: str) -> Option<i32> {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            match s.ints.get_view(name) {
+                .Some(v) => .Some(v.to_owned())
+                .None => .None
+            }
+        }
+    }
+    fn named_text(name: str) -> Option<str> {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            match s.texts.get_view(name) {
+                .Some(v) => .Some(v.to_owned())
+                .None => .None
+            }
+        }
+    }
+    fn named_color(name: str) -> Option<u32> {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            match s.colors.get_view(name) {
+                .Some(v) => .Some(v.to_owned())
+                .None => .None
+            }
+        }
+    }
+    fn set_named_float(name: str, val: f32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.floats.insert(name.clone(), val) }
+    }
+    fn set_named_int(name: str, val: i32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.ints.insert(name.clone(), val) }
+    }
+    fn set_named_text(name: str, val: str) {
+        std.sync.Shared.with_mutex(state) { mut s => s.texts.insert(name.clone(), val.clone()) }
+    }
+    fn set_named_color(name: str, val: u32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.colors.insert(name.clone(), val) }
+    }
+    fn events() -> Vec<HostEvent> {
+        std.sync.Shared.with_mutex(state) { mut s => s.events.clone() }
+    }
+    fn clear_events() {
+        std.sync.Shared.with_mutex(state) { mut s => s.events.clear() }
+    }
+}
+
+priv struct HostTraceState {
+    lines: Vec<str> = []
+}
+
+/// Composable wrapping middleware layer: traces every RcHost interaction while forwarding
+/// to any underlying RcHost layer (e.g., RcHost.Recording or RcHost.Null).
+pub layer RcHost.Tracing: RcHost, RcHostTrace needs { RcHost } {
+    let state: std.sync.Shared<std.sync.Mutex<HostTraceState>> =
+        std.sync.Shared.new_mutex<HostTraceState>(HostTraceState {})
+
+    fn on_host_action(action_id: i32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.lines.push("host_action($action_id)") }
+        RcHost.on_host_action(action_id)
+    }
+    fn on_named_action(name: str, value_type: i32, value_repr: str) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.lines.push("named_action($name, type=$value_type, val=$value_repr)")
+        }
+        RcHost.on_named_action(name, value_type, value_repr)
+    }
+    fn on_metadata_action(action_id: i32, metadata: str) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.lines.push("metadata_action($action_id, $metadata)")
+        }
+        RcHost.on_metadata_action(action_id, metadata)
+    }
+    fn on_debug_message(text: str, value: f32, flags: i32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.lines.push("debug($text, $value)")
+        }
+        RcHost.on_debug_message(text, value, flags)
+    }
+    fn on_haptic(haptic_type: i32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.lines.push("haptic($haptic_type)") }
+        RcHost.on_haptic(haptic_type)
+    }
+    fn on_play_sound(sound_id: i32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.lines.push("sound($sound_id)") }
+        RcHost.on_play_sound(sound_id)
+    }
+    fn named_float(name: str) -> Option<f32> {
+        let res = RcHost.named_float(name)
+        std.sync.Shared.with_mutex(state) { mut s => s.lines.push("lookup_float($name)") }
+        res
+    }
+    fn named_int(name: str) -> Option<i32> {
+        let res = RcHost.named_int(name)
+        std.sync.Shared.with_mutex(state) { mut s => s.lines.push("lookup_int($name)") }
+        res
+    }
+    fn named_text(name: str) -> Option<str> {
+        let res = RcHost.named_text(name)
+        std.sync.Shared.with_mutex(state) { mut s => s.lines.push("lookup_text($name)") }
+        res
+    }
+    fn named_color(name: str) -> Option<u32> {
+        let res = RcHost.named_color(name)
+        std.sync.Shared.with_mutex(state) { mut s => s.lines.push("lookup_color($name)") }
+        res
+    }
+    fn trace_lines() -> Vec<str> {
+        std.sync.Shared.with_mutex(state) { mut s => s.lines.clone() }
+    }
+}
+
+// ============================================================================
+// 3. Text Measurer Service (RcTextMeasurer)
+// ============================================================================
+
+pub service RcTextMeasurer {
+    fn measure_width(text: str, font_size: f32, letter_spacing: f32) -> f32
+    fn measure_height(text: str, font_size: f32, line_height_mult: f32) -> f32
+}
+
+/// Metrics matching the built-in 8x8 bitmap font (advance = 0.625 * font_size per glyph).
+pub layer RcTextMeasurer.Bitmap8x8: RcTextMeasurer {
+    fn measure_width(text: str, font_size: f32, letter_spacing: f32) -> f32 {
+        let size = if font_size > 0.0 { font_size } else { 16.0 }
+        let char_w = size * 0.625
+        let max_w: f32 = 0.0
+        let cur_w: f32 = 0.0
+        for ch in text.chars() {
+            if ch == 10u32 {
+                if cur_w > max_w { max_w = cur_w }
+                cur_w = 0.0
+            } else {
+                cur_w = cur_w + char_w + letter_spacing
+            }
+        }
+        if cur_w > max_w { max_w = cur_w }
+        max_w
+    }
+    fn measure_height(text: str, font_size: f32, line_height_mult: f32) -> f32 {
+        let size = if font_size > 0.0 { font_size } else { 16.0 }
+        let mult = if line_height_mult > 0.0 { line_height_mult } else { 1.2 }
+        let lines: u32 = 1u32
+        for ch in text.chars() {
+            if ch == 10u32 { lines = lines + 1u32 }
+        }
+        lines.to_f32() * size * mult
+    }
+}
+
+/// Square 1-em Ahem font metrics used for deterministic layout conformance tests.
+pub layer RcTextMeasurer.Ahem: RcTextMeasurer {
+    fn measure_width(text: str, font_size: f32, letter_spacing: f32) -> f32 {
+        let size = if font_size > 0.0 { font_size } else { 16.0 }
+        let max_w: f32 = 0.0
+        let cur_w: f32 = 0.0
+        for ch in text.chars() {
+            if ch == 10u32 {
+                if cur_w > max_w { max_w = cur_w }
+                cur_w = 0.0
+            } else {
+                cur_w = cur_w + size + letter_spacing
+            }
+        }
+        if cur_w > max_w { max_w = cur_w }
+        max_w
+    }
+    fn measure_height(text: str, font_size: f32, line_height_mult: f32) -> f32 {
+        let size = if font_size > 0.0 { font_size } else { 16.0 }
+        let mult = if line_height_mult > 0.0 { line_height_mult } else { 1.0 }
+        let lines: u32 = 1u32
+        for ch in text.chars() {
+            if ch == 10u32 { lines = lines + 1u32 }
+        }
+        lines.to_f32() * size * mult
+    }
+}
+
+// ============================================================================
+// 4. Canvas Drawing Effect Service + Wrapping Auditor + Recorder + ASCII Layer
+// ============================================================================
+
+@derive(Eq, Show)
+pub enum CanvasOpRecord {
+    PushMatrix
+    PopMatrix
+    Translate { dx: f32, dy: f32 }
+    Scale { sx: f32, sy: f32, px: f32, py: f32 }
+    Rotate { deg: f32, px: f32, py: f32 }
+    Skew { kx: f32, ky: f32 }
+    PushClipRect { l: f32, t: f32, r: f32, b: f32 }
+    PushClipRoundRect { l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32 }
+    PopClip
+    DrawRect { l: f32, t: f32, r: f32, b: f32, color: u32, style: u32 }
+    DrawRoundRect { l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32, color: u32, style: u32 }
+    DrawCircle { cx: f32, cy: f32, radius: f32, color: u32, style: u32 }
+    DrawOval { l: f32, t: f32, r: f32, b: f32, color: u32, style: u32 }
+    DrawLine { x1: f32, y1: f32, x2: f32, y2: f32, color: u32 }
+    DrawArc { l: f32, t: f32, r: f32, b: f32, start_deg: f32, sweep_deg: f32, sector: bool, color: u32 }
+    DrawPath { segment_count: u64, color: u32 }
+    DrawText { text: str, x: f32, y: f32, color: u32, size: f32 }
+    DrawBitmap { bitmap_id: i32, l: f32, t: f32, r: f32, b: f32 }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct CanvasAuditStats {
+    pub draw_calls: u64 = 0
+    pub matrix_pushes: u64 = 0
+    pub matrix_pops: u64 = 0
+    pub matrix_depth: i64 = 0
+    pub max_matrix_depth: i64 = 0
+    pub matrix_underflows: u64 = 0
+    pub clip_pushes: u64 = 0
+    pub clip_pops: u64 = 0
+    pub clip_depth: i64 = 0
+    pub max_clip_depth: i64 = 0
+    pub clip_underflows: u64 = 0
+}
+
+pub fn CanvasAuditStats.is_balanced(s: CanvasAuditStats) -> bool {
+    s.matrix_depth == 0 && s.clip_depth == 0 && s.matrix_underflows == 0 && s.clip_underflows == 0
+}
+
+pub service RcCanvas {
+    fn push_matrix()
+    fn pop_matrix()
+    fn translate(dx: f32, dy: f32)
+    fn scale(sx: f32, sy: f32, px: f32, py: f32)
+    fn rotate(deg: f32, px: f32, py: f32)
+    fn skew(kx: f32, ky: f32)
+    fn push_clip_rect(l: f32, t: f32, r: f32, b: f32)
+    fn push_clip_round_rect(l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32)
+    fn pop_clip()
+    fn draw_rect(l: f32, t: f32, r: f32, b: f32, style: DrawStyle)
+    fn draw_round_rect(l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32, style: DrawStyle)
+    fn draw_circle(cx: f32, cy: f32, radius: f32, style: DrawStyle)
+    fn draw_oval(l: f32, t: f32, r: f32, b: f32, style: DrawStyle)
+    fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, style: DrawStyle)
+    fn draw_arc(l: f32, t: f32, r: f32, b: f32, start_deg: f32, sweep_deg: f32, sector: bool, style: DrawStyle)
+    fn draw_path(segments: Vec<PathSegment>, even_odd: bool, style: DrawStyle)
+    fn draw_text(text: str, x: f32, y: f32, style: DrawStyle)
+    fn draw_bitmap(bitmap: rc_core.model.RcBitmap, l: f32, t: f32, r: f32, b: f32, alpha: f32)
+}
+
+pub service RcCanvasRecorderControl {
+    fn recorded_ops() -> Vec<CanvasOpRecord>
+    fn clear_ops()
+}
+
+pub service RcCanvasAuditControl {
+    fn audit_stats() -> CanvasAuditStats
+}
+
+pub service RcAsciiControl {
+    fn render_ascii_text() -> str
+}
+
+// --- Linear Resource Guards: Compile-Time Save/Restore & Clip Balance ---
+
+/// A linear token proving that RcCanvas.push_matrix() was called and MUST be matched
+/// by exit_matrix_save(move guard) — enforced statically by Blood's linear type checker.
+pub linear struct MatrixGuard {
+    pub token: u32
+}
+
+pub fn enter_matrix_save() -> MatrixGuard needs { RcCanvas } {
+    RcCanvas.push_matrix()
+    MatrixGuard { token: 1u32 }
+}
+
+pub fn exit_matrix_save(move guard: MatrixGuard) needs { RcCanvas } {
+    let MatrixGuard { token: _ } = move guard
+    RcCanvas.pop_matrix()
+}
+
+/// A linear token proving that a clip region was pushed and MUST be popped via exit_clip.
+pub linear struct ClipGuard {
+    pub token: u32
+}
+
+pub fn enter_clip_rect(l: f32, t: f32, r: f32, b: f32) -> ClipGuard needs { RcCanvas } {
+    RcCanvas.push_clip_rect(l, t, r, b)
+    ClipGuard { token: 1u32 }
+}
+
+pub fn enter_clip_round_rect(
+    l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32
+) -> ClipGuard needs { RcCanvas } {
+    RcCanvas.push_clip_round_rect(l, t, r, b, rx, ry)
+    ClipGuard { token: 2u32 }
+}
+
+pub fn exit_clip(move guard: ClipGuard) needs { RcCanvas } {
+    let ClipGuard { token: _ } = move guard
+    RcCanvas.pop_clip()
+}
+
+// --- Null Canvas Layer ---
+
+pub layer RcCanvas.Null: RcCanvas {
+    fn push_matrix() { () }
+    fn pop_matrix() { () }
+    fn translate(_dx: f32, _dy: f32) { () }
+    fn scale(_sx: f32, _sy: f32, _px: f32, _py: f32) { () }
+    fn rotate(_deg: f32, _px: f32, _py: f32) { () }
+    fn skew(_kx: f32, _ky: f32) { () }
+    fn push_clip_rect(_l: f32, _t: f32, _r: f32, _b: f32) { () }
+    fn push_clip_round_rect(_l: f32, _t: f32, _r: f32, _b: f32, _rx: f32, _ry: f32) { () }
+    fn pop_clip() { () }
+    fn draw_rect(_l: f32, _t: f32, _r: f32, _b: f32, _style: DrawStyle) { () }
+    fn draw_round_rect(_l: f32, _t: f32, _r: f32, _b: f32, _rx: f32, _ry: f32, _style: DrawStyle) { () }
+    fn draw_circle(_cx: f32, _cy: f32, _radius: f32, _style: DrawStyle) { () }
+    fn draw_oval(_l: f32, _t: f32, _r: f32, _b: f32, _style: DrawStyle) { () }
+    fn draw_line(_x1: f32, _y1: f32, _x2: f32, _y2: f32, _style: DrawStyle) { () }
+    fn draw_arc(_l: f32, _t: f32, _r: f32, _b: f32, _s: f32, _sw: f32, _sec: bool, _style: DrawStyle) { () }
+    fn draw_path(_segments: Vec<PathSegment>, _even_odd: bool, _style: DrawStyle) { () }
+    fn draw_text(_text: str, _x: f32, _y: f32, _style: DrawStyle) { () }
+    fn draw_bitmap(_bitmap: rc_core.model.RcBitmap, _l: f32, _t: f32, _r: f32, _b: f32, _alpha: f32) { () }
+}
+
+// --- Recorder Canvas Layer ---
+
+priv struct CanvasRecorderState {
+    ops: Vec<CanvasOpRecord> = []
+}
+
+pub layer RcCanvas.Recorder: RcCanvas, RcCanvasRecorderControl {
+    let state: std.sync.Shared<std.sync.Mutex<CanvasRecorderState>> =
+        std.sync.Shared.new_mutex<CanvasRecorderState>(CanvasRecorderState {})
+
+    fn push_matrix() {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.push(.PushMatrix) }
+    }
+    fn pop_matrix() {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.push(.PopMatrix) }
+    }
+    fn translate(dx: f32, dy: f32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.push(.Translate { dx, dy }) }
+    }
+    fn scale(sx: f32, sy: f32, px: f32, py: f32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.push(.Scale { sx, sy, px, py }) }
+    }
+    fn rotate(deg: f32, px: f32, py: f32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.push(.Rotate { deg, px, py }) }
+    }
+    fn skew(kx: f32, ky: f32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.push(.Skew { kx, ky }) }
+    }
+    fn push_clip_rect(l: f32, t: f32, r: f32, b: f32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.push(.PushClipRect { l, t, r, b }) }
+    }
+    fn push_clip_round_rect(l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.PushClipRoundRect { l, t, r, b, rx, ry })
+        }
+    }
+    fn pop_clip() {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.push(.PopClip) }
+    }
+    fn draw_rect(l: f32, t: f32, r: f32, b: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.DrawRect { l, t, r, b, color: style.color_argb, style: style.style })
+        }
+    }
+    fn draw_round_rect(l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.DrawRoundRect { l, t, r, b, rx, ry, color: style.color_argb, style: style.style })
+        }
+    }
+    fn draw_circle(cx: f32, cy: f32, radius: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.DrawCircle { cx, cy, radius, color: style.color_argb, style: style.style })
+        }
+    }
+    fn draw_oval(l: f32, t: f32, r: f32, b: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.DrawOval { l, t, r, b, color: style.color_argb, style: style.style })
+        }
+    }
+    fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.DrawLine { x1, y1, x2, y2, color: style.color_argb })
+        }
+    }
+    fn draw_arc(l: f32, t: f32, r: f32, b: f32, start_deg: f32, sweep_deg: f32, sector: bool, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.DrawArc { l, t, r, b, start_deg, sweep_deg, sector, color: style.color_argb })
+        }
+    }
+    fn draw_path(segments: Vec<PathSegment>, _even_odd: bool, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.DrawPath { segment_count: segments.len(), color: style.color_argb })
+        }
+    }
+    fn draw_text(text: str, x: f32, y: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.DrawText { text: text.clone(), x, y, color: style.color_argb, size: style.text_size })
+        }
+    }
+    fn draw_bitmap(bitmap: rc_core.model.RcBitmap, l: f32, t: f32, r: f32, b: f32, _alpha: f32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.ops.push(.DrawBitmap { bitmap_id: bitmap.id, l, t, r, b })
+        }
+    }
+    fn recorded_ops() -> Vec<CanvasOpRecord> {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.clone() }
+    }
+    fn clear_ops() {
+        std.sync.Shared.with_mutex(state) { mut s => s.ops.clear() }
+    }
+}
+
+// --- Composable Wrapping Auditor Layer (RcCanvas.Auditor needs { RcCanvas }) ---
+
+priv struct CanvasAuditState {
+    stats: CanvasAuditStats = CanvasAuditStats {}
+}
+
+/// Composable middleware layer wrapping any underlying RcCanvas (Raster, Recorder, Ascii, Null).
+/// Tracks exact draw counts, matrix/clip stack nesting depths, and verifies balance.
+pub layer RcCanvas.Auditor: RcCanvas, RcCanvasAuditControl needs { RcCanvas } {
+    let state: std.sync.Shared<std.sync.Mutex<CanvasAuditState>> =
+        std.sync.Shared.new_mutex<CanvasAuditState>(CanvasAuditState {})
+
+    fn push_matrix() {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.stats.matrix_pushes = s.stats.matrix_pushes + 1
+            s.stats.matrix_depth = s.stats.matrix_depth + 1
+            if s.stats.matrix_depth > s.stats.max_matrix_depth {
+                s.stats.max_matrix_depth = s.stats.matrix_depth
+            }
+        }
+        RcCanvas.push_matrix()
+    }
+    fn pop_matrix() {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.stats.matrix_pops = s.stats.matrix_pops + 1
+            if s.stats.matrix_depth <= 0 {
+                s.stats.matrix_underflows = s.stats.matrix_underflows + 1
+            } else {
+                s.stats.matrix_depth = s.stats.matrix_depth - 1
+            }
+        }
+        RcCanvas.pop_matrix()
+    }
+    fn translate(dx: f32, dy: f32) { RcCanvas.translate(dx, dy) }
+    fn scale(sx: f32, sy: f32, px: f32, py: f32) { RcCanvas.scale(sx, sy, px, py) }
+    fn rotate(deg: f32, px: f32, py: f32) { RcCanvas.rotate(deg, px, py) }
+    fn skew(kx: f32, ky: f32) { RcCanvas.skew(kx, ky) }
+    fn push_clip_rect(l: f32, t: f32, r: f32, b: f32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.stats.clip_pushes = s.stats.clip_pushes + 1
+            s.stats.clip_depth = s.stats.clip_depth + 1
+            if s.stats.clip_depth > s.stats.max_clip_depth {
+                s.stats.max_clip_depth = s.stats.clip_depth
+            }
+        }
+        RcCanvas.push_clip_rect(l, t, r, b)
+    }
+    fn push_clip_round_rect(l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.stats.clip_pushes = s.stats.clip_pushes + 1
+            s.stats.clip_depth = s.stats.clip_depth + 1
+            if s.stats.clip_depth > s.stats.max_clip_depth {
+                s.stats.max_clip_depth = s.stats.clip_depth
+            }
+        }
+        RcCanvas.push_clip_round_rect(l, t, r, b, rx, ry)
+    }
+    fn pop_clip() {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.stats.clip_pops = s.stats.clip_pops + 1
+            if s.stats.clip_depth <= 0 {
+                s.stats.clip_underflows = s.stats.clip_underflows + 1
+            } else {
+                s.stats.clip_depth = s.stats.clip_depth - 1
+            }
+        }
+        RcCanvas.pop_clip()
+    }
+    fn draw_rect(l: f32, t: f32, r: f32, b: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats.draw_calls = s.stats.draw_calls + 1 }
+        RcCanvas.draw_rect(l, t, r, b, style)
+    }
+    fn draw_round_rect(l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats.draw_calls = s.stats.draw_calls + 1 }
+        RcCanvas.draw_round_rect(l, t, r, b, rx, ry, style)
+    }
+    fn draw_circle(cx: f32, cy: f32, radius: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats.draw_calls = s.stats.draw_calls + 1 }
+        RcCanvas.draw_circle(cx, cy, radius, style)
+    }
+    fn draw_oval(l: f32, t: f32, r: f32, b: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats.draw_calls = s.stats.draw_calls + 1 }
+        RcCanvas.draw_oval(l, t, r, b, style)
+    }
+    fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats.draw_calls = s.stats.draw_calls + 1 }
+        RcCanvas.draw_line(x1, y1, x2, y2, style)
+    }
+    fn draw_arc(l: f32, t: f32, r: f32, b: f32, start_deg: f32, sweep_deg: f32, sector: bool, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats.draw_calls = s.stats.draw_calls + 1 }
+        RcCanvas.draw_arc(l, t, r, b, start_deg, sweep_deg, sector, style)
+    }
+    fn draw_path(segments: Vec<PathSegment>, even_odd: bool, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats.draw_calls = s.stats.draw_calls + 1 }
+        RcCanvas.draw_path(segments, even_odd, style)
+    }
+    fn draw_text(text: str, x: f32, y: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats.draw_calls = s.stats.draw_calls + 1 }
+        RcCanvas.draw_text(text, x, y, style)
+    }
+    fn draw_bitmap(bitmap: rc_core.model.RcBitmap, l: f32, t: f32, r: f32, b: f32, alpha: f32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats.draw_calls = s.stats.draw_calls + 1 }
+        RcCanvas.draw_bitmap(bitmap, l, t, r, b, alpha)
+    }
+    fn audit_stats() -> CanvasAuditStats {
+        std.sync.Shared.with_mutex(state) { mut s => s.stats }
+    }
+}
+
+// --- ASCII Terminal Preview Canvas Layer ---
+
+priv struct AsciiCanvasState {
+    cols: u32
+    rows: u32
+    vw: f32
+    vh: f32
+    tx: f32 = 0.0
+    ty: f32 = 0.0
+    stack: Vec<(f32, f32)> = []
+    cells: Vec<u8> = []
+}
+
+priv fn ascii_shade(argb: u32) -> u8 {
+    let a = (argb >> 24u32) & 0xffu32
+    if a < 16u32 { return 32u8 } // space
+    let r = (argb >> 16u32) & 0xffu32
+    let g = (argb >> 8u32) & 0xffu32
+    let b = argb & 0xffu32
+    let luma = (r * 299u32 + g * 587u32 + b * 114u32) / 1000u32
+    if luma < 48u32 { 35u8 }       // '#'
+    else if luma < 100u32 { 37u8 } // '%'
+    else if luma < 155u32 { 43u8 } // '+'
+    else if luma < 210u32 { 58u8 } // ':'
+    else { 46u8 }                  // '.'
+}
+
+priv fn ascii_plot(mut s: AsciiCanvasState, x: f32, y: f32, ch: u8) {
+    if s.vw <= 0.0 || s.vh <= 0.0 { return }
+    let gx = ((x + s.tx) / s.vw * s.cols.to_f32()).floor().to_i32()
+    let gy = ((y + s.ty) / s.vh * s.rows.to_f32()).floor().to_i32()
+    if gx >= 0 && gy >= 0 && gx < s.cols.to_i32() && gy < s.rows.to_i32() {
+        let idx = (gy.to_u64() * s.cols.to_u64()) + gx.to_u64()
+        if idx < s.cells.len() {
+            s.cells[idx] = ch
+        }
+    }
+}
+
+priv fn ascii_fill_box(mut s: AsciiCanvasState, l: f32, t: f32, r: f32, b: f32, ch: u8, stroke_only: bool) {
+    if s.vw <= 0.0 || s.vh <= 0.0 { return }
+    let x0 = std.num.clamp(((l + s.tx) / s.vw * s.cols.to_f32()).floor().to_i32(), 0, s.cols.to_i32() - 1)
+    let x1 = std.num.clamp(((r + s.tx) / s.vw * s.cols.to_f32()).floor().to_i32(), 0, s.cols.to_i32() - 1)
+    let y0 = std.num.clamp(((t + s.ty) / s.vh * s.rows.to_f32()).floor().to_i32(), 0, s.rows.to_i32() - 1)
+    let y1 = std.num.clamp(((b + s.ty) / s.vh * s.rows.to_f32()).floor().to_i32(), 0, s.rows.to_i32() - 1)
+    if x1 < x0 || y1 < y0 { return }
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let on_edge = x == x0 || x == x1 || y == y0 || y == y1
+            if !stroke_only || on_edge {
+                let c: u8 = if stroke_only {
+                    if (x == x0 || x == x1) && (y == y0 || y == y1) { 43u8 } // '+'
+                    else if y == y0 || y == y1 { 45u8 } // '-'
+                    else { 124u8 } // '|'
+                } else {
+                    ch
+                }
+                let idx = (y.to_u64() * s.cols.to_u64()) + x.to_u64()
+                if idx < s.cells.len() {
+                    s.cells[idx] = c
+                }
+            }
+        }
+    }
+}
+
+priv fn new_ascii_mutex(
+    cols: rc_core.wire.PositiveDim,
+    rows: rc_core.wire.PositiveDim,
+    viewport_w: f32,
+    viewport_h: f32
+) -> std.sync.Shared<std.sync.Mutex<AsciiCanvasState>> {
+    std.sync.Shared.new_mutex<AsciiCanvasState>(AsciiCanvasState {
+        cols
+        rows
+        vw: if viewport_w > 0.0 { viewport_w } else { 1.0 }
+        vh: if viewport_h > 0.0 { viewport_h } else { 1.0 }
+        cells: Vec.filled<u8>(cols.to_u64() * rows.to_u64(), 32u8)
+    })
+}
+
+pub layer RcCanvas.Ascii(
+    cols: rc_core.wire.PositiveDim,
+    rows: rc_core.wire.PositiveDim,
+    viewport_w: f32,
+    viewport_h: f32
+): RcCanvas, RcAsciiControl {
+    let state: std.sync.Shared<std.sync.Mutex<AsciiCanvasState>> =
+        new_ascii_mutex(cols, rows, viewport_w, viewport_h)
+
+    fn push_matrix() {
+        std.sync.Shared.with_mutex(state) { mut s => s.stack.push((s.tx, s.ty)) }
+    }
+    fn pop_matrix() {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            if !s.stack.is_empty() {
+                let top: (f32, f32) = try { s.stack.pop()? } catch { NotFound { .. } => (0.0f32, 0.0f32) }
+                s.tx = top.0
+                s.ty = top.1
+            }
+        }
+    }
+    fn translate(dx: f32, dy: f32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.tx = s.tx + dx
+            s.ty = s.ty + dy
+        }
+    }
+    fn scale(_sx: f32, _sy: f32, _px: f32, _py: f32) { () }
+    fn rotate(_deg: f32, _px: f32, _py: f32) { () }
+    fn skew(_kx: f32, _ky: f32) { () }
+    fn push_clip_rect(_l: f32, _t: f32, _r: f32, _b: f32) { () }
+    fn push_clip_round_rect(_l: f32, _t: f32, _r: f32, _b: f32, _rx: f32, _ry: f32) { () }
+    fn pop_clip() { () }
+    fn draw_rect(l: f32, t: f32, r: f32, b: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            ascii_fill_box(mut s, l, t, r, b, ascii_shade(style.color_argb), style.style == 1u32)
+        }
+    }
+    fn draw_round_rect(l: f32, t: f32, r: f32, b: f32, _rx: f32, _ry: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            ascii_fill_box(mut s, l, t, r, b, ascii_shade(style.color_argb), style.style == 1u32)
+        }
+    }
+    fn draw_circle(cx: f32, cy: f32, radius: f32, style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let ch = if style.style == 1u32 { 111u8 } else { ascii_shade(style.color_argb) }
+            let steps: i32 = 24
+            for i in 0..steps {
+                let ang = (i.to_f32() / steps.to_f32()) * 6.2831853
+                ascii_plot(mut s, cx + radius * ang.cos(), cy + radius * ang.sin(), ch)
+            }
+        }
+    }
+    fn draw_oval(l: f32, t: f32, r: f32, b: f32, style: DrawStyle) {
+        let cx = (l + r) * 0.5
+        let cy = (t + b) * 0.5
+        let rx = (r - l).abs() * 0.5
+        let ry = (b - t).abs() * 0.5
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let ch = ascii_shade(style.color_argb)
+            for i in 0..24 {
+                let ang = (i.to_f32() / 24.0) * 6.2831853
+                ascii_plot(mut s, cx + rx * ang.cos(), cy + ry * ang.sin(), ch)
+            }
+        }
+    }
+    fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, _style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            for i in 0..=20 {
+                let t = i.to_f32() / 20.0
+                ascii_plot(mut s, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 42u8)
+            }
+        }
+    }
+    fn draw_arc(l: f32, t: f32, r: f32, b: f32, start_deg: f32, sweep_deg: f32, _sec: bool, _style: DrawStyle) {
+        let cx = (l + r) * 0.5
+        let cy = (t + b) * 0.5
+        let rx = (r - l).abs() * 0.5
+        let ry = (b - t).abs() * 0.5
+        std.sync.Shared.with_mutex(state) { mut s =>
+            for i in 0..=20 {
+                let deg = start_deg + sweep_deg * (i.to_f32() / 20.0)
+                let rad = deg * 0.017453292
+                ascii_plot(mut s, cx + rx * rad.cos(), cy + ry * rad.sin(), 111u8)
+            }
+        }
+    }
+    fn draw_path(segments: Vec<PathSegment>, _even_odd: bool, _style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            for seg in segments {
+                ascii_plot(mut s, seg.x0, seg.y0, 42u8)
+            }
+        }
+    }
+    fn draw_text(text: str, x: f32, y: f32, _style: DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            if s.vw <= 0.0 || s.vh <= 0.0 { return }
+            let gx = ((x + s.tx) / s.vw * s.cols.to_f32()).floor().to_i32()
+            let gy = ((y + s.ty) / s.vh * s.rows.to_f32()).floor().to_i32()
+            if gy >= 0 && gy < s.rows.to_i32() {
+                let col = gx
+                for ch in text.chars() {
+                    if col >= 0 && col < s.cols.to_i32() {
+                        let byte: u8 = if ch >= 32u32 && ch <= 126u32 { ch.to_u8() } else { 63u8 }
+                        let idx = (gy.to_u64() * s.cols.to_u64()) + col.to_u64()
+                        if idx < s.cells.len() { s.cells[idx] = byte }
+                    }
+                    col = col + 1
+                }
+            }
+        }
+    }
+    fn draw_bitmap(_bitmap: rc_core.model.RcBitmap, l: f32, t: f32, r: f32, b: f32, _alpha: f32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            ascii_fill_box(mut s, l, t, r, b, 64u8, false)
+        }
+    }
+    fn render_ascii_text() -> str {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let out = std.bytes.Bytes.new()
+            out.push_byte(43u8) // '+'
+            for _ in 0..s.cols.to_u64() { out.push_byte(45u8) }
+            out.push_byte(43u8)
+            out.push_byte(10u8)
+            for row in 0..s.rows.to_u64() {
+                out.push_byte(124u8) // '|'
+                for col in 0..s.cols.to_u64() {
+                    let idx = row * s.cols.to_u64() + col
+                    out.push_byte(s.cells[idx])
+                }
+                out.push_byte(124u8)
+                out.push_byte(10u8)
+            }
+            out.push_byte(43u8)
+            for _ in 0..s.cols.to_u64() { out.push_byte(45u8) }
+            out.push_byte(43u8)
+            try { out.to_str()? } catch { Malformed { .. } => "" }
+        }
+    }
+}

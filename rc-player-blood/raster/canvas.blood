@@ -1,0 +1,201 @@
+namespace rc_raster.canvas
+
+// Effect layer wiring `rc_core.effects.RcCanvas` to the pure-Blood CPU Framebuffer rasterizer
+// and `image.png_encode`. Zero I/O capabilities (caps: []).
+
+pub service RcRasterControl {
+    fn clear(argb: u32)
+    fn into_png() -> Vec<u8> fails { image.Error }
+    fn width() -> u32
+    fn height() -> u32
+    fn non_empty_pixels() -> u64
+    fn pixel_rgba(x: u32, y: u32) -> (u8, u8, u8, u8)
+}
+
+priv fn new_raster_mutex(
+    w: rc_core.wire.CanvasDim,
+    h: rc_core.wire.CanvasDim,
+    ahem: bool
+) -> std.sync.Shared<std.sync.Mutex<rc_raster.framebuffer.Framebuffer>> {
+    std.sync.Shared.new_mutex<rc_raster.framebuffer.Framebuffer>(
+        rc_raster.framebuffer.Framebuffer.new(w, h, ahem)
+    )
+}
+
+/// Concrete `RcCanvas` effect layer backed by the pure-Blood software `Framebuffer`.
+pub layer RasterCanvas(
+    w: rc_core.wire.CanvasDim,
+    h: rc_core.wire.CanvasDim,
+    ahem: bool
+): rc_core.effects.RcCanvas, RcRasterControl {
+    let state: std.sync.Shared<std.sync.Mutex<rc_raster.framebuffer.Framebuffer>> =
+        new_raster_mutex(w, h, ahem)
+
+    fn push_matrix() {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.push_matrix() }
+    }
+    fn pop_matrix() {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.pop_matrix() }
+    }
+    fn translate(dx: f32, dy: f32) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.translate(dx, dy) }
+    }
+    fn scale(sx: f32, sy: f32, px: f32, py: f32) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.scale(sx, sy, px, py) }
+    }
+    fn rotate(deg: f32, px: f32, py: f32) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.rotate(deg, px, py) }
+    }
+    fn skew(kx: f32, ky: f32) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.skew(kx, ky) }
+    }
+    fn push_clip_rect(l: f32, t: f32, r: f32, b: f32) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.push_clip_rect(l, t, r, b) }
+    }
+    fn push_clip_round_rect(l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.push_clip_round_rect(l, t, r, b, rx, ry) }
+    }
+    fn pop_clip() {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.pop_clip() }
+    }
+    fn draw_rect(l: f32, t: f32, r: f32, b: f32, style: rc_core.effects.DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.draw_rect(l, t, r, b, style) }
+    }
+    fn draw_round_rect(l: f32, t: f32, r: f32, b: f32, rx: f32, ry: f32, style: rc_core.effects.DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.draw_round_rect(l, t, r, b, rx, ry, style) }
+    }
+    fn draw_circle(cx: f32, cy: f32, radius: f32, style: rc_core.effects.DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.draw_circle(cx, cy, radius, style) }
+    }
+    fn draw_oval(l: f32, t: f32, r: f32, b: f32, style: rc_core.effects.DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.draw_oval(l, t, r, b, style) }
+    }
+    fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, style: rc_core.effects.DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.draw_line(x1, y1, x2, y2, style) }
+    }
+    fn draw_arc(
+        l: f32,
+        t: f32,
+        r: f32,
+        b: f32,
+        start_deg: f32,
+        sweep_deg: f32,
+        sector: bool,
+        style: rc_core.effects.DrawStyle
+    ) {
+        std.sync.Shared.with_mutex(state) { mut fb =>
+            fb.draw_arc(l, t, r, b, start_deg, sweep_deg, sector, style)
+        }
+    }
+    fn draw_path(segments: Vec<rc_core.effects.PathSegment>, even_odd: bool, style: rc_core.effects.DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.draw_path(segments, even_odd, style) }
+    }
+    fn draw_text(text: str, x: f32, y: f32, style: rc_core.effects.DrawStyle) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.draw_text(text, x, y, style) }
+    }
+    fn draw_bitmap(bitmap: rc_core.model.RcBitmap, l: f32, t: f32, r: f32, b: f32, alpha: f32) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.draw_bitmap(bitmap, l, t, r, b, alpha) }
+    }
+    fn clear(argb: u32) {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.clear(argb) }
+    }
+    fn into_png() -> Vec<u8> fails { image.Error } {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.to_png()? }
+    }
+    fn width() -> u32 {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.width }
+    }
+    fn height() -> u32 {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.height }
+    }
+    fn non_empty_pixels() -> u64 {
+        std.sync.Shared.with_mutex(state) { mut fb => fb.non_empty_pixels() }
+    }
+    fn pixel_rgba(x: u32, y: u32) -> (u8, u8, u8, u8) {
+        std.sync.Shared.with_mutex(state) { mut fb =>
+            if x >= fb.width || y >= fb.height {
+                (0u8, 0u8, 0u8, 0u8)
+            } else {
+                let idx = (y.to_u64() * fb.width.to_u64() + x.to_u64()) * 4u64
+                if idx + 3 < fb.pixels.len() {
+                    (fb.pixels[idx], fb.pixels[idx + 1], fb.pixels[idx + 2], fb.pixels[idx + 3])
+                } else {
+                    (0u8, 0u8, 0u8, 0u8)
+                }
+            }
+        }
+    }
+}
+
+pub struct RenderOutput {
+    pub png: Vec<u8>
+    pub stats: rc_core.effects.CanvasAuditStats
+    pub layout_boxes: u64
+    pub non_empty_pixels: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct RenderOptions {
+    pub time_sec: f32 = 0.0
+    pub theme: rc_core.runtime.RcTheme = .Light
+    pub ahem: bool = false
+}
+
+/// Renders an `RcDocument` to PNG bytes by composing `RasterCanvas` underneath the
+/// `RcCanvas.Auditor` wrapping layer — guaranteeing both visual output and runtime
+/// matrix/clip stack balance auditing in a single pass.
+pub fn render_document_to_png(
+    doc: rc_core.model.RcDocument,
+    w: rc_core.wire.CanvasDim,
+    h: rc_core.wire.CanvasDim,
+    opts: RenderOptions
+) -> RenderOutput fails { image.Error } {
+    let rt = rc_core.runtime.RcRuntime.new(doc)
+    rt.set_theme(opts.theme)
+    let bg: u32 = match opts.theme {
+        .Dark => 0xff12_1212u32
+        .Light => 0xffff_ffffu32
+    }
+
+    if opts.ahem {
+        provide {
+            rc_core.effects.RcClock.At(opts.time_sec)
+            rc_core.effects.RcHost.Null
+            rc_core.effects.RcTextMeasurer.Ahem
+            RasterCanvas(w, h, true)
+            rc_core.effects.RcCanvas.Auditor
+        } {
+            RcRasterControl.clear(bg)
+            rt.render_frame(w.to_f32(), h.to_f32())
+            let stats = rc_core.effects.RcCanvasAuditControl.audit_stats()
+            let non_empty = RcRasterControl.non_empty_pixels()
+            let png = RcRasterControl.into_png()?
+            RenderOutput {
+                png: move png
+                stats
+                layout_boxes: rt.last_layout_boxes.len()
+                non_empty_pixels: non_empty
+            }
+        }
+    } else {
+        provide {
+            rc_core.effects.RcClock.At(opts.time_sec)
+            rc_core.effects.RcHost.Null
+            rc_core.effects.RcTextMeasurer.Bitmap8x8
+            RasterCanvas(w, h, false)
+            rc_core.effects.RcCanvas.Auditor
+        } {
+            RcRasterControl.clear(bg)
+            rt.render_frame(w.to_f32(), h.to_f32())
+            let stats = rc_core.effects.RcCanvasAuditControl.audit_stats()
+            let non_empty = RcRasterControl.non_empty_pixels()
+            let png = RcRasterControl.into_png()?
+            RenderOutput {
+                png: move png
+                stats
+                layout_boxes: rt.last_layout_boxes.len()
+                non_empty_pixels: non_empty
+            }
+        }
+    }
+}

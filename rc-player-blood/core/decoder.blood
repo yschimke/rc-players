@@ -1,0 +1,2704 @@
+namespace rc_core.decoder
+
+// Binary .rc stream decoder, container linker, LOOM expander, and RcDocument lowerer.
+// Zero traps on malformed/truncated/hostile inputs: all decode errors return typed
+// `fails { rc_core.wire.RcWireError }`.
+
+@derive(Copy, Eq, Show)
+pub struct DecodeOptions {
+    pub enable_3d: bool = true
+    pub default_measure_version: i32 = 5
+}
+
+pub fn DecodeOptions.default() -> DecodeOptions {
+    DecodeOptions {}
+}
+
+priv struct RawTextStyle {
+    ints: Map<u8, i32> = Map.new()
+    floats: Map<u8, rc_core.wire.FloatWord> = Map.new()
+    bools: Map<u8, bool> = Map.new()
+}
+
+priv struct WireOp {
+    opcode: u8
+    raw_bytes: Vec<u8>
+    payload: RawOp
+}
+
+priv enum RawOp {
+    ContainerEnd
+    Skip
+    NoOp
+    Theme { theme: i32 }
+    RootContentBehavior { behavior: rc_core.model.RcRootContentBehavior }
+    DebugMessage { text_id: i32, value: rc_core.wire.FloatWord, flags: i32 }
+    HapticFeedback { haptic_type: i32 }
+    PlaySound { sound_id: i32 }
+    // Data ops
+    DataText { id: i32, text: str }
+    DataFloat { id: i32, word: rc_core.wire.FloatWord }
+    AnimatedFloat { expr: rc_core.model.RcFloatExpr }
+    DataInt { id: i32, value: i32 }
+    IntExpr { expr: rc_core.model.RcIntExpr }
+    DataBoolean { id: i32, value: bool }
+    DataLong { id: i32, value: i64 }
+    ColorConstant { id: i32, argb: u32 }
+    ColorExpr { expr: rc_core.model.RcColorExpr }
+    ColorTheme { theme_color: rc_core.model.RcColorTheme }
+    ColorAttr { attr: rc_core.model.RcColorAttr }
+    NamedVariable { var_def: rc_core.model.RcNamedVar }
+    IdList { id: i32, ids: Vec<i32> }
+    FloatList { id: i32, words: Vec<rc_core.wire.FloatWord> }
+    IdMap { map: rc_core.model.RcIdMap }
+    IdLookup { out_id: i32, list_id: i32, index: rc_core.wire.FloatWord }
+    DataMapLookup { out_id: i32, map_id: i32, key_text_id: i32 }
+    DataBitmap { bitmap: rc_core.model.RcBitmap }
+    DataPath { path: rc_core.model.RcPath }
+    PathCreate { id: i32, sx: rc_core.wire.FloatWord, sy: rc_core.wire.FloatWord }
+    PathAppend { id: i32, words: Vec<rc_core.wire.FloatWord> }
+    TextOp { op: rc_core.model.RcTextOp }
+    ComponentValue { cv: rc_core.model.RcComponentValue }
+    TextStyle { style: RawTextStyle }
+    // Layout components
+    ComponentStart
+    LayoutRoot { id: i32 }
+    LayoutContent { id: i32 }
+    LayoutBox { id: i32, h_pos: i32, v_pos: i32 }
+    LayoutRow { id: i32, h_pos: i32, v_pos: i32, spaced_by: rc_core.wire.FloatWord, collapsible: bool }
+    LayoutColumn { id: i32, h_pos: i32, v_pos: i32, spaced_by: rc_core.wire.FloatWord, collapsible: bool }
+    LayoutFlow {
+        id: i32
+        h_pos: i32
+        v_pos: i32
+        spaced_by: rc_core.wire.FloatWord
+        max_items_per_row: i32
+        max_lines: i32
+    }
+    LayoutState { id: i32, h_pos: i32, v_pos: i32, index_id: i32 }
+    LayoutFitBox { id: i32, h_pos: i32, v_pos: i32 }
+    LayoutCanvas { id: i32 }
+    LayoutCanvasContent { id: i32 }
+    LayoutText { id: i32, props: rc_core.model.RcTextProps }
+    CoreText { text_id: i32, style: RawTextStyle }
+    LayoutImage { id: i32, bitmap_id: i32, scale_type: i32, alpha: rc_core.wire.FloatWord }
+    LayoutCustom { id: i32, config_id: i32 }
+    LayoutRcDoc { id: i32, url_id: i32 }
+    // Modifiers & Actions
+    Modifier { modifier: rc_core.model.RcModifier }
+    Semantics { sem: rc_core.model.RcSemantics }
+    ModifierClick
+    ModifierMultiClick { click_type: i32 }
+    ModifierTouchDown
+    ModifierTouchUp
+    ModifierTouchCancel
+    ModifierScroll { modifier: rc_core.model.RcModifier }
+    RunAction
+    ClickArea { area: rc_core.model.RcClickArea }
+    Action { action: rc_core.model.RcAction }
+    // Structural containers
+    CanvasOperations
+    Conditional { cond_type: u8, left: rc_core.wire.FloatWord, right: rc_core.wire.FloatWord }
+    Loop {
+        index_id: i32
+        from: rc_core.wire.FloatWord
+        step: rc_core.wire.FloatWord
+        until: rc_core.wire.FloatWord
+    }
+    // LOOM
+    ReferencedOperations { id: i32 }
+    IncludeReferencedOperations { id: i32 }
+    MacroDefine { id: i32, param_ids: Vec<i32>, body: Vec<u8> }
+    MacroCall { id: i32, arg_ids: Vec<i32> }
+    MacroForEach { collection_id: i32, local_item_id: i32 }
+    MacroArgument { param_index: i32 }
+    MacroBlock { param_index: i32 }
+    // Draw commands
+    Draw { cmd: rc_core.model.RcDrawCommand }
+}
+
+priv enum LinkedNode {
+    Op { op: WireOp }
+    Container { op: WireOp, children: Vec<LinkedNode> }
+}
+
+priv fn linked_op(node: LinkedNode) -> WireOp {
+    match node {
+        .Op { op } => op.clone()
+        .Container { op, .. } => op.clone()
+    }
+}
+
+/// Decodes a Remote Compose (.rc) binary stream into an immutable RcDocument.
+pub fn decode_document(bytes: [u8]) -> rc_core.model.RcDocument fails { rc_core.wire.RcWireError } {
+    decode_document_with_options(bytes, DecodeOptions.default())?
+}
+
+/// Decodes a Remote Compose (.rc) binary stream with explicit DecodeOptions.
+pub fn decode_document_with_options(
+    bytes: [u8],
+    options: DecodeOptions
+) -> rc_core.model.RcDocument fails { rc_core.wire.RcWireError } {
+    let r = rc_core.wire.WireReader.new(bytes)
+    let first_op = r.read_u8("header opcode")?
+    if first_op != rc_core.wire.OP_HEADER {
+        fail r.malformed("document must start with Header (0), got opcode $first_op")
+    }
+    let header = decode_header(mut r, options.default_measure_version)?
+
+    let op_budget: u64 = rc_core.wire.MAX_OPERATIONS - 1
+    let flat_ops = decode_flat_ops(mut r, options, mut op_budget)?
+    let uses_moving = r.saw_moving_system_var
+
+    let raw_opcodes: Vec<u8> = Vec.with_capacity(flat_ops.len())
+    let ref_ops_decl_count: u64 = 0
+    for op in flat_ops {
+        if op.opcode != rc_core.wire.OP_SKIP {
+            raw_opcodes.push(op.opcode)
+        }
+        if op.opcode == rc_core.wire.OP_REFERENCED_OPERATIONS {
+            ref_ops_decl_count = ref_ops_decl_count + 1
+        }
+    }
+    let operation_count = 1u64 + flat_ops.len()
+
+    let linked = link_nodes(move flat_ops)?
+    let expanded = if has_expandable_ops(linked) {
+        let refs: Map<i32, Vec<LinkedNode>> = Map.new()
+        let macros: Map<i32, MacroDef> = Map.new()
+        let arrays: Map<i32, Vec<i32>> = Map.new()
+        collect_definitions(linked, mut refs, mut macros, mut arrays)
+        let active_refs: Set<i32> = Set.new()
+        let active_macros: Set<i32> = Set.new()
+        let empty_blocks: Map<i32, Vec<LinkedNode>> = Map.new()
+        let next_alloc: i32 = 100000
+        let expanded_count: u64 = 0
+        let out = expand_nodes(
+            linked,
+            refs,
+            macros,
+            arrays,
+            options,
+            mut op_budget,
+            mut next_alloc,
+            mut expanded_count,
+            mut uses_moving,
+            0,
+            active_refs,
+            active_macros,
+            empty_blocks
+        )?
+        out
+    } else {
+        linked
+    }
+
+    let linked_op_count: u64 = 1u64 + ref_ops_decl_count
+    for n in expanded {
+        let op = linked_op(n)
+        if !(op.payload is .MacroDefine { .. }) {
+            linked_op_count = linked_op_count + 1
+        }
+    }
+
+    let doc = rc_core.model.RcDocument {
+        header
+        operation_count
+        linked_op_count
+        uses_moving_system_vars: uses_moving
+        raw_opcodes: move raw_opcodes
+    }
+    let text_styles: Map<i32, RawTextStyle> = Map.new()
+    let current_theme: i32 = rc_core.wire.THEME_UNSPECIFIED
+    lower_top_level(expanded, mut doc, mut text_styles, mut current_theme)
+    doc
+}
+
+priv fn decode_header(
+    mut r: rc_core.wire.WireReader,
+    default_measure_version: i32
+) -> rc_core.model.RcHeader fails { rc_core.wire.RcWireError } {
+    let encoded_major = r.read_u32("header.major")?
+    let minor = r.read_i32("header.minor")?
+    let patch = r.read_i32("header.patch")?
+
+    if encoded_major < 0x10000u32 {
+        let width = r.read_i32("header.width")?
+        let height = r.read_i32("header.height")?
+        let _caps = r.read_i64("header.capabilities")?
+        rc_core.model.RcHeader {
+            major: encoded_major.to_i32()
+            minor
+            patch
+            width: if width > 0 { width } else { 1 }
+            height: if height > 0 { height } else { 1 }
+            density_at_generation: 1.0
+            density_behavior: rc_core.wire.DENSITY_LEGACY
+            modern: false
+            measure_version: default_measure_version
+        }
+    } else {
+        let magic = encoded_major & 0xffff_0000u32
+        if magic != rc_core.wire.HEADER_MAGIC {
+            fail r.malformed("invalid modern header magic: $magic")
+        }
+        let major = (encoded_major & 0xffffu32).to_i32()
+        let prop_count = r.read_count("header.properties", 2000)?
+        let width: Option<i32> = .None
+        let height: Option<i32> = .None
+        let density: f32 = 1.0
+        let density_behavior: i32 = rc_core.wire.DENSITY_LEGACY
+        let measure_version: i32 = default_measure_version
+
+        for _ in 0..prop_count {
+            let tag = r.read_u16("header.prop.tag")?
+            let item_len = r.read_u16("header.prop.len")?.to_u64()
+            let ty = tag >> 10u16
+            let key = tag & 0x03ffu16
+            match ty {
+                0u16 => {
+                    if item_len != 4 {
+                        fail r.malformed("invalid int header property length")
+                    }
+                    let v = r.read_i32("header.prop.int")?
+                    match key {
+                        rc_core.wire.HEADER_DOC_WIDTH => { width = .Some(v) }
+                        rc_core.wire.HEADER_DOC_HEIGHT => { height = .Some(v) }
+                        rc_core.wire.HEADER_DENSITY_BEHAVIOR => { density_behavior = v }
+                        rc_core.wire.HEADER_MEASURE_VERSION => { measure_version = v }
+                        _ => ()
+                    }
+                }
+                1u16 => {
+                    if item_len != 4 {
+                        fail r.malformed("invalid float header property length")
+                    }
+                    let v = std.f32.from_bits(r.read_u32("header.prop.float")?)
+                    if key == rc_core.wire.HEADER_DENSITY_AT_GENERATION && v.is_finite() && v > 0.0 {
+                        density = v
+                    }
+                }
+                2u16 => {
+                    if item_len != 8 {
+                        fail r.malformed("invalid long header property length")
+                    }
+                    let _ = r.read_i64("header.prop.long")?
+                }
+                3u16 => {
+                    if item_len < 4 {
+                        fail r.malformed("invalid string header property length")
+                    }
+                    let _ = r.read_utf8("header.prop.str")?
+                }
+                _ => fail r.malformed("unknown header property type $ty")
+            }
+        }
+        let w_val = width ?? 320
+        let h_val = height ?? 240
+        rc_core.model.RcHeader {
+            major
+            minor
+            patch
+            width: if w_val > 0 { w_val } else { 1 }
+            height: if h_val > 0 { h_val } else { 1 }
+            density_at_generation: density
+            density_behavior
+            modern: true
+            measure_version
+        }
+    }
+}
+
+priv fn decode_flat_ops(
+    mut r: rc_core.wire.WireReader,
+    options: DecodeOptions,
+    mut budget: u64
+) -> Vec<WireOp> fails { rc_core.wire.RcWireError } {
+    let out: Vec<WireOp> = []
+    while !r.is_at_end() {
+        if budget == 0 {
+            fail r.malformed("operation count limit exceeded")
+        }
+        budget = budget - 1
+        let op_start = r.offset
+        let op = r.read_u8("opcode")?
+        r.layout_animation_id = .None
+        let payload = decode_one_op(op, mut r, options, op_start)?
+        let op_end = r.offset
+        if payload is .Skip {
+            continue
+        }
+        let span_len = op_end - op_start
+        let raw_bytes: Vec<u8> = Vec.with_capacity(span_len)
+        for i in 0..span_len {
+            raw_bytes.push(r.bytes[op_start + i])
+        }
+        out.push(WireOp { opcode: op, raw_bytes: move raw_bytes, payload: move payload })
+    }
+    out
+}
+
+priv fn remap_float_bits(bits: u32, mut r: rc_core.wire.WireReader) -> u32 {
+    let word = rc_core.wire.FloatWord.from_bits(bits)
+    match word.reference_id() {
+        .Some(ref_id) => {
+            let mapped = r.resolve_id(ref_id)
+            if rc_core.wire.is_moving_system_var(mapped) {
+                r.saw_moving_system_var = true
+            }
+            (bits & 0xffc0_0000u32) | (mapped.to_u32() & rc_core.wire.FLOAT_REFERENCE_MASK)
+        }
+        .None => bits
+    }
+}
+
+priv fn read_flagged_spacing(
+    mut r: rc_core.wire.WireReader,
+    field: str,
+    id_mask: i32
+) -> (i32, rc_core.wire.FloatWord) fails { rc_core.wire.RcWireError } {
+    let flagged = r.read_i32(field)?
+    if flagged < 0 {
+        let id = r.resolve_id(flagged & id_mask)
+        let spacing = r.read_float_word("glyph_spacing")?
+        (id, spacing)
+    } else {
+        (r.resolve_id(flagged), rc_core.wire.FloatWord.literal(0.0))
+    }
+}
+
+priv fn read_text_style_properties(
+    mut r: rc_core.wire.WireReader
+) -> RawTextStyle fails { rc_core.wire.RcWireError } {
+    let count = r.read_u16("text_style.count")?.to_u64()
+    if count > 26 {
+        fail r.malformed("invalid text property count $count")
+    }
+    let style = RawTextStyle {}
+    for _ in 0..count {
+        let id = r.read_u8("text_style.prop.id")?
+        match id {
+            rc_core.wire.TEXT_PROP_COMPONENT_ID | rc_core.wire.TEXT_PROP_ANIMATION_ID => {
+                let v = r.read_declared_id("text_style.prop.id")?
+                style.ints.insert(id, v)
+            }
+            rc_core.wire.TEXT_PROP_COLOR_ID | rc_core.wire.TEXT_PROP_FONT_FAMILY
+            | rc_core.wire.TEXT_PROP_TEXT_STYLE_ID => {
+                let v = r.read_id("text_style.prop.ref")?
+                style.ints.insert(id, v)
+            }
+            3u8 | 6u8 | 9u8 | 10u8 | 11u8 | 15u8 | 16u8 | 17u8 | 23u8 => {
+                let v = r.read_i32("text_style.prop.int")?
+                style.ints.insert(id, v)
+            }
+            5u8 | 7u8 | 12u8 | 13u8 | 14u8 | 25u8 | 26u8 => {
+                let v = r.read_float_word("text_style.prop.float")?
+                style.floats.insert(id, v)
+            }
+            18u8 | 19u8 | 22u8 => {
+                let v = r.read_bool("text_style.prop.bool")?
+                style.bools.insert(id, v)
+            }
+            20u8 => {
+                let n = r.read_u16("text_style.axis.count")?.to_u64()
+                for _ in 0..n { let _ = r.read_i32("text_style.axis.tag")? }
+            }
+            21u8 => {
+                let n = r.read_u16("text_style.axis_val.count")?.to_u64()
+                for _ in 0..n { let _ = r.read_float_word("text_style.axis.val")? }
+            }
+            _ => fail r.malformed("unknown CoreText property id $id")
+        }
+    }
+    style
+}
+
+priv fn read_3d_words(
+    mut r: rc_core.wire.WireReader,
+    field: str,
+    max: u64
+) -> () fails { rc_core.wire.RcWireError } {
+    let n = r.read_count(field, max)?
+    for _ in 0..n { let _ = r.read_float_word(field)? }
+}
+
+priv fn read_3d_group(
+    mut r: rc_core.wire.WireReader,
+    field: str
+) -> () fails { rc_core.wire.RcWireError } {
+    let count = r.read_count(field, 16)?
+    for _ in 0..count {
+        read_3d_words(mut r, field, 64)?
+    }
+}
+
+priv fn skip_3d_op(
+    op: u8,
+    mut r: rc_core.wire.WireReader,
+    options: DecodeOptions,
+    op_offset: u64
+) -> RawOp fails { rc_core.wire.RcWireError } {
+    if !options.enable_3d {
+        fail rc_core.wire.RcWireError.Unsupported {
+            opcode: op
+            name: rc_core.wire.opcode_name(op)
+            offset: op_offset
+            reason: "draft 3D extension disabled"
+        }
+    }
+    match op {
+        rc_core.wire.OP_DEFINE_MESH_3D => {
+            let _id = r.read_declared_id("mesh3d.id")?
+            let ic = r.read_count("mesh3d.indices", 65536)?
+            for _ in 0..ic { let _ = r.read_i32("mesh3d.idx")? }
+            let vc = r.read_count("mesh3d.verts", 196608)?
+            for _ in 0..vc { let _ = r.read_u32("mesh3d.v")? }
+            let nc = r.read_count("mesh3d.norms", 196608)?
+            for _ in 0..nc { let _ = r.read_u32("mesh3d.n")? }
+            let uc = r.read_count("mesh3d.uv", 196608)?
+            for _ in 0..uc { let _ = r.read_u32("mesh3d.u")? }
+            .NoOp
+        }
+        rc_core.wire.OP_SET_CAMERA_3D => {
+            let _proj = r.read_i32("cam3d.proj")?
+            read_3d_words(mut r, "cam3d.p", 16)?
+            read_3d_words(mut r, "cam3d.v", 16)?
+            .NoOp
+        }
+        rc_core.wire.OP_MATRIX_3D_OP => {
+            let _sub = r.read_i32("mat3d.sub")?
+            read_3d_words(mut r, "mat3d.args", 16)?
+            .NoOp
+        }
+        rc_core.wire.OP_DRAW_MESH_3D => {
+            let _mid = r.read_id("draw3d.mid")?
+            let _mode = r.read_i32("draw3d.mode")?
+            .NoOp
+        }
+        rc_core.wire.OP_PAINT_3D_STATE => {
+            let _sub = r.read_i32("paint3d.sub")?
+            read_3d_words(mut r, "paint3d.params", 8)?
+            .NoOp
+        }
+        rc_core.wire.OP_SET_LIGHTS_3D => {
+            let count = r.read_count("lights3d.count", 16)?
+            for _ in 0..count {
+                let _ty = r.read_i32("lights3d.ty")?
+                let _col = r.read_u32("lights3d.col")?
+            }
+            read_3d_words(mut r, "lights3d.params", 64)?
+            .NoOp
+        }
+        rc_core.wire.OP_VECTOR_EXPRESSION => {
+            let _id = r.read_declared_id("vec_expr.id")?
+            let _dim = r.read_u8("vec_expr.dim")?
+            let _flags = r.read_u8("vec_expr.flags")?
+            let len = r.read_u16("vec_expr.len")?.to_u64()
+            for _ in 0..len { let _ = r.read_float_word("vec_expr.w")? }
+            .NoOp
+        }
+        rc_core.wire.OP_MESH_EXPRESSION_3D => {
+            let _id = r.read_declared_id("mexpr3d.id")?
+            let _st = r.read_i32("mexpr3d.st")?
+            let _fl = r.read_i32("mexpr3d.fl")?
+            read_3d_words(mut r, "mexpr3d.params", 64)?
+            read_3d_group(mut r, "mexpr3d.pos")?
+            read_3d_group(mut r, "mexpr3d.norm")?
+            read_3d_group(mut r, "mexpr3d.uv")?
+            .NoOp
+        }
+        rc_core.wire.OP_SET_TEXTURE_3D => {
+            let _bid = r.read_id("tex3d.bid")?
+            .NoOp
+        }
+        rc_core.wire.OP_MESH_PRIMITIVE_3D => {
+            let _id = r.read_declared_id("prim3d.id")?
+            let _pt = r.read_i32("prim3d.pt")?
+            let _seg = r.read_float_word("prim3d.seg")?
+            let _fl = r.read_i32("prim3d.fl")?
+            let cc = r.read_count("prim3d.cc", 16)?
+            for _ in 0..cc { read_3d_words(mut r, "prim3d.ch", 196608)? }
+            .NoOp
+        }
+        _ => .NoOp
+    }
+}
+
+priv fn decode_one_op(
+    op: u8,
+    mut r: rc_core.wire.WireReader,
+    options: DecodeOptions,
+    op_offset: u64
+) -> RawOp fails { rc_core.wire.RcWireError } {
+    match op {
+        rc_core.wire.OP_CONTAINER_END => .ContainerEnd
+
+        rc_core.wire.OP_SKIP => {
+            let cond = r.read_i32("skip.cond")?
+            let value = r.read_i32("skip.value")?
+            let skip_len = r.read_count("skip.length", rc_core.wire.MAX_BLOB_BYTES)?
+            let should_skip = match cond {
+                1 => rc_core.wire.LIBRARY_API_LEVEL < value
+                2 => rc_core.wire.LIBRARY_API_LEVEL > value
+                3 => rc_core.wire.LIBRARY_API_LEVEL == value
+                4 => rc_core.wire.LIBRARY_API_LEVEL != value
+                5 => (rc_core.wire.PROFILE_BITS & value) != 0
+                6 => (rc_core.wire.PROFILE_BITS & value) == 0
+                _ => false
+            }
+            if should_skip {
+                r.skip_raw_bytes("skip.bytes", skip_len)?
+            }
+            .Skip
+        }
+
+        rc_core.wire.OP_THEME => .Theme { theme: r.read_i32("theme")? }
+
+        rc_core.wire.OP_ROOT_CONTENT_BEHAVIOR => .RootContentBehavior {
+            behavior: rc_core.model.RcRootContentBehavior {
+                scroll: r.read_i32("scroll")?
+                alignment: r.read_i32("alignment")?
+                sizing: r.read_i32("sizing")?
+                mode: r.read_i32("mode")?
+            }
+        }
+
+        rc_core.wire.OP_ROOT_CONTENT_DESCRIPTION => {
+            let _ = r.read_id("root_desc.id")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_REM => {
+            let _ = r.read_utf8("rem")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DEBUG_MESSAGE => .DebugMessage {
+            text_id: r.read_id("debug.text_id")?
+            value: r.read_float_word("debug.value")?
+            flags: r.read_i32("debug.flags")?
+        }
+
+        rc_core.wire.OP_WAKE_IN => {
+            let _ = r.read_float_word("wake")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_HAPTIC_FEEDBACK => .HapticFeedback { haptic_type: r.read_i32("haptic")? }
+
+        rc_core.wire.OP_ANIMATION_SPEC => {
+            let _anim_id = r.read_i32("anim.id")?
+            let _md = r.read_float_word("anim.md")?
+            let _me = r.read_i32("anim.me")?
+            let _vd = r.read_float_word("anim.vd")?
+            let _ve = r.read_i32("anim.ve")?
+            let enter_anim = r.read_i32("anim.enter")?
+            let exit_anim = r.read_i32("anim.exit")?
+            if (enter_anim & 0xff) == 8 || (exit_anim & 0xff) == 8 {
+                let _ = r.read_id("anim.enter_fn")?
+                let _ = r.read_id("anim.exit_fn")?
+            }
+            .NoOp
+        }
+
+        // --- Data definitions ---
+        rc_core.wire.OP_DATA_TEXT => .DataText {
+            id: r.read_declared_id("text.id")?
+            text: r.read_utf8("text.value")?
+        }
+
+        rc_core.wire.OP_DATA_FLOAT => .DataFloat {
+            id: r.read_declared_id("float.id")?
+            word: r.read_float_word("float.value")?
+        }
+
+        rc_core.wire.OP_ANIMATED_FLOAT => {
+            let id = r.read_declared_id("float_expr.id")?
+            let lengths = r.read_u32("float_expr.lengths")?
+            let expr_len = (lengths & 0xffffu32).to_u64()
+            let anim_len = (lengths >> 16u32).to_u64()
+            if expr_len > 64 {
+                fail r.malformed("float expression too long: $expr_len")
+            }
+            let words: Vec<rc_core.wire.FloatWord> = Vec.with_capacity(expr_len)
+            for _ in 0..expr_len {
+                words.push(r.read_float_word("float_expr.word")?)
+            }
+            let animation_words: Option<Vec<rc_core.wire.FloatWord>> = if anim_len > 0 {
+                let anim: Vec<rc_core.wire.FloatWord> = Vec.with_capacity(anim_len)
+                for _ in 0..anim_len {
+                    anim.push(r.read_float_word("float_expr.anim")?)
+                }
+                .Some(move anim)
+            } else {
+                .None
+            }
+            .AnimatedFloat {
+                expr: rc_core.model.RcFloatExpr { id, words: move words, animation_words: move animation_words }
+            }
+        }
+
+        rc_core.wire.OP_DATA_INT => .DataInt {
+            id: r.read_declared_id("int.id")?
+            value: r.read_i32("int.value")?
+        }
+
+        rc_core.wire.OP_INTEGER_EXPRESSION => {
+            let out_id = r.read_declared_id("int_expr.out_id")?
+            let mask = r.read_i32("int_expr.mask")?
+            let count = r.read_count("int_expr.count", 512)?
+            let values: Vec<i32> = Vec.with_capacity(count)
+            for idx in 0..count {
+                let raw = r.read_i32("int_expr.val")?
+                let is_op_or_var = idx < 32 && ((mask.to_u32() & (1u32 << idx.to_u32())) != 0u32)
+                let v = if is_op_or_var && raw < rc_core.wire.INT_OP_OFFSET {
+                    let mapped = r.resolve_id(raw)
+                    if rc_core.wire.is_moving_system_var(mapped) {
+                        r.saw_moving_system_var = true
+                    }
+                    mapped
+                } else {
+                    raw
+                }
+                values.push(v)
+            }
+            .IntExpr { expr: rc_core.model.RcIntExpr { out_id, mask, values: move values } }
+        }
+
+        rc_core.wire.OP_DATA_BOOLEAN => .DataBoolean {
+            id: r.read_declared_id("bool.id")?
+            value: r.read_bool("bool.val")?
+        }
+
+        rc_core.wire.OP_DATA_LONG => .DataLong {
+            id: r.read_declared_id("long.id")?
+            value: r.read_remapped_i64("long.val")?
+        }
+
+        rc_core.wire.OP_COLOR_CONSTANT => .ColorConstant {
+            id: r.read_declared_id("color.id")?
+            argb: r.read_u32("color.argb")?
+        }
+
+        rc_core.wire.OP_COLOR_EXPRESSIONS => {
+            let out_id = r.read_declared_id("color_expr.out_id")?
+            let mode_and_alpha = r.read_i32("color_expr.mode_and_alpha")?
+            let mode = mode_and_alpha.to_u32() & 0xffffu32
+            let raw_first = r.read_i32("color_expr.first")?
+            let raw_second = r.read_i32("color_expr.second")?
+            let third_word = r.read_float_word("color_expr.third")?
+            let first = match mode {
+                rc_core.wire.COLOR_MODE_ID_COLOR | rc_core.wire.COLOR_MODE_ID_ID => r.resolve_id(raw_first)
+                rc_core.wire.COLOR_MODE_HSV | rc_core.wire.COLOR_MODE_ARGB | rc_core.wire.COLOR_MODE_ID_ARGB =>
+                    remap_float_bits(raw_first.to_u32(), mut r).to_i32()
+                _ => raw_first
+            }
+            let second = match mode {
+                rc_core.wire.COLOR_MODE_COLOR_ID | rc_core.wire.COLOR_MODE_ID_ID => r.resolve_id(raw_second)
+                rc_core.wire.COLOR_MODE_HSV | rc_core.wire.COLOR_MODE_ARGB | rc_core.wire.COLOR_MODE_ID_ARGB =>
+                    remap_float_bits(raw_second.to_u32(), mut r).to_i32()
+                _ => raw_second
+            }
+            let final_ma = if mode == rc_core.wire.COLOR_MODE_ID_ARGB {
+                let alpha_id = r.resolve_id((mode_and_alpha.to_u32() >> 16u32).to_i32())
+                ((alpha_id.to_u32() << 16u32) | (mode & 0xffffu32)).to_i32()
+            } else {
+                mode_and_alpha
+            }
+            .ColorExpr {
+                expr: rc_core.model.RcColorExpr {
+                    out_id
+                    mode_and_alpha: final_ma
+                    first
+                    second
+                    third: third_word.bits.to_i32()
+                }
+            }
+        }
+
+        rc_core.wire.OP_COLOR_THEME => {
+            let out_id = r.read_declared_id("color_theme.out_id")?
+            let _group_id = r.read_id("color_theme.group_id")?
+            let _light_idx = r.read_i16("color_theme.light_idx")?
+            let _dark_idx = r.read_i16("color_theme.dark_idx")?
+            let light_fallback = r.read_u32("color_theme.light_fallback")?
+            let dark_fallback = r.read_u32("color_theme.dark_fallback")?
+            .ColorTheme {
+                theme_color: rc_core.model.RcColorTheme { out_id, light_fallback, dark_fallback }
+            }
+        }
+
+        rc_core.wire.OP_ATTRIBUTE_COLOR => .ColorAttr {
+            attr: rc_core.model.RcColorAttr {
+                out_id: r.read_declared_id("color_attr.out_id")?
+                color_id: r.read_id("color_attr.color_id")?
+                attr_type: r.read_i16("color_attr.type")?.to_i32()
+            }
+        }
+
+        rc_core.wire.OP_NAMED_VARIABLE => .NamedVariable {
+            var_def: rc_core.model.RcNamedVar {
+                id: r.read_declared_id("named_var.id")?
+                var_type: r.read_i32("named_var.type")?
+                name: r.read_utf8("named_var.name")?
+            }
+        }
+
+        rc_core.wire.OP_ID_LIST => {
+            let id = r.read_declared_id("id_list.id")?
+            let count = r.read_count("id_list.count", rc_core.wire.MAX_COLLECTION_ENTRIES)?
+            let ids: Vec<i32> = Vec.with_capacity(count)
+            for _ in 0..count { ids.push(r.read_id("id_list.item")?) }
+            .IdList { id, ids: move ids }
+        }
+
+        rc_core.wire.OP_FLOAT_LIST => {
+            let id = r.read_declared_id("float_list.id")?
+            let count = r.read_count("float_list.count", rc_core.wire.MAX_COLLECTION_ENTRIES)?
+            let words: Vec<rc_core.wire.FloatWord> = Vec.with_capacity(count)
+            for _ in 0..count { words.push(r.read_float_word("float_list.item")?) }
+            .FloatList { id, words: move words }
+        }
+
+        rc_core.wire.OP_DYNAMIC_FLOAT_LIST => {
+            let _id = r.read_declared_id("dyn_float_list.id")?
+            let _len = r.read_float_word("dyn_float_list.len")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_UPDATE_DYNAMIC_FLOAT_LIST => {
+            let _lid = r.read_id("upd_dyn.id")?
+            let _idx = r.read_float_word("upd_dyn.idx")?
+            let _val = r.read_float_word("upd_dyn.val")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_ID_MAP => {
+            let id = r.read_declared_id("id_map.id")?
+            let count = r.read_count("id_map.count", rc_core.wire.MAX_COLLECTION_ENTRIES)?
+            let entries: Vec<rc_core.model.RcIdMapEntry> = Vec.with_capacity(count)
+            for _ in 0..count {
+                let name = r.read_utf8("id_map.name")?
+                let value_type = r.read_u8("id_map.type")?
+                let value_id = r.read_id("id_map.val_id")?
+                entries.push(rc_core.model.RcIdMapEntry { name, value_type, value_id })
+            }
+            .IdMap { map: rc_core.model.RcIdMap { id, entries: move entries } }
+        }
+
+        rc_core.wire.OP_DATA_MAP_LOOKUP => .DataMapLookup {
+            out_id: r.read_declared_id("map_lookup.out")?
+            map_id: r.read_id("map_lookup.map")?
+            key_text_id: r.read_id("map_lookup.key")?
+        }
+
+        rc_core.wire.OP_ID_LOOKUP => .IdLookup {
+            out_id: r.read_declared_id("id_lookup.out")?
+            list_id: r.read_id("id_lookup.list")?
+            index: r.read_float_word("id_lookup.idx")?
+        }
+
+        rc_core.wire.OP_MODIFIER_PROPERTY_BUNDLE => {
+            let version = r.read_i32("prop_bundle.version")?
+            if version != 0 { fail r.malformed("unsupported PropertyBundle version $version") }
+            let _bid = r.read_i32("prop_bundle.bid")?
+            let _pbid = r.read_i32("prop_bundle.pbid")?
+            let count = r.read_count("prop_bundle.count", rc_core.wire.PROPERTY_BUNDLE_MAX_ENTRIES)?
+            for _ in 0..count {
+                let _k = r.read_i32("prop_bundle.k")?
+                let _v = r.read_i32("prop_bundle.v")?
+            }
+            .NoOp
+        }
+
+        rc_core.wire.OP_PROPERTY_BUNDLE_LOOKUP => {
+            let version = r.read_i32("prop_lookup.version")?
+            if version != 0 { fail r.malformed("unsupported PropertyBundleLookup version $version") }
+            let _vid = r.read_declared_id("prop_lookup.vid")?
+            let _cid = r.read_id("prop_lookup.cid")?
+            let _pid = r.read_i32("prop_lookup.pid")?
+            let _def = r.read_i32("prop_lookup.def")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DATA_BITMAP => {
+            let id = r.read_declared_id("bitmap.id")?
+            let width_and_type = r.read_u32("bitmap.width_and_type")?
+            let height_and_enc = r.read_u32("bitmap.height_and_enc")?
+            let width = width_and_type & 0xffffu32
+            let pixel_type = (width_and_type >> 16u32).to_u16()
+            let height = height_and_enc & 0xffffu32
+            let encoding = (height_and_enc >> 16u32).to_u16()
+            let data = r.read_byte_array("bitmap.data", rc_core.wire.MAX_BLOB_BYTES)?
+            .DataBitmap {
+                bitmap: rc_core.model.RcBitmap { id, width, height, pixel_type, encoding, data: move data }
+            }
+        }
+
+        rc_core.wire.OP_DATA_FONT => {
+            let _id = r.read_declared_id("font.id")?
+            let _ty = r.read_i32("font.type")?
+            let _data = r.read_byte_array("font.data", rc_core.wire.MAX_BLOB_BYTES)?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DATA_BITMAP_FONT => {
+            let _font_id = r.read_id("bmfont.id")?
+            let vc = r.read_u32("bmfont.vc")?
+            let version = vc >> 16u32
+            let count = (vc & 0xffffu32).to_u64()
+            if count > rc_core.wire.MAX_COLLECTION_ENTRIES {
+                fail r.malformed("bitmap font glyph count too large")
+            }
+            for _ in 0..count {
+                let _chars = r.read_utf8("bmfont.chars")?
+                let _bid = r.read_id("bmfont.bid")?
+                let _ml = r.read_i16("bmfont.ml")?
+                let _mt = r.read_i16("bmfont.mt")?
+                let _mr = r.read_i16("bmfont.mr")?
+                let _mb = r.read_i16("bmfont.mb")?
+                let _bw = r.read_i16("bmfont.bw")?
+                let _bh = r.read_i16("bmfont.bh")?
+            }
+            if version >= 1u32 {
+                let kc = r.read_u16("bmfont.kcount")?.to_u64()
+                for _ in 0..kc {
+                    let _pair = r.read_utf8("bmfont.kpair")?
+                    let _adj = r.read_i16("bmfont.kadj")?
+                }
+            }
+            .NoOp
+        }
+
+        rc_core.wire.OP_DATA_SOUND => {
+            let _sid = r.read_id("sound.id")?
+            let _data = r.read_byte_array("sound.data", rc_core.wire.MAX_SOUND_BYTES)?
+            .NoOp
+        }
+
+        rc_core.wire.OP_SOUND_EXPRESSION => {
+            let _id = r.read_id("sound_expr.id")?
+            let _lv = r.read_float_word("sound_expr.lv")?
+            let _rv = r.read_float_word("sound_expr.rv")?
+            let _rate = r.read_float_word("sound_expr.rate")?
+            let count = r.read_count("sound_expr.params", 64)?
+            for _ in 0..count { let _ = r.read_float_word("sound_expr.p")? }
+            .NoOp
+        }
+
+        rc_core.wire.OP_PLAY_SOUND => .PlaySound { sound_id: r.read_id("play_sound.id")? }
+
+        rc_core.wire.OP_BINARY_DATA => {
+            let _id = r.read_declared_id("bin.id")?
+            let _ty = r.read_i32("bin.type")?
+            let _fl = r.read_i32("bin.flags")?
+            let _data = r.read_byte_array("bin.data", rc_core.wire.MAX_BLOB_BYTES)?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DATA_PATH => {
+            let id_and_winding = r.read_u32("path.id_and_winding")?
+            let raw_id = (id_and_winding & 0x00ff_ffffu32).to_i32()
+            let id = r.declare_id(raw_id)
+            let even_odd = ((id_and_winding >> 24u32) & 0xffu32) == 1u32
+            let count = r.read_count("path.count", rc_core.wire.MAX_COLLECTION_ENTRIES)?
+            let words: Vec<rc_core.wire.FloatWord> = Vec.with_capacity(count)
+            for _ in 0..count { words.push(r.read_float_word("path.word")?) }
+            .DataPath { path: rc_core.model.RcPath { id, even_odd, words: move words } }
+        }
+
+        rc_core.wire.OP_PATH_CREATE => .PathCreate {
+            id: r.read_declared_id("path_create.id")?
+            sx: r.read_float_word("path_create.sx")?
+            sy: r.read_float_word("path_create.sy")?
+        }
+
+        rc_core.wire.OP_PATH_ADD => {
+            let id = r.read_id("path_add.id")?
+            let count = r.read_count("path_add.count", rc_core.wire.MAX_COLLECTION_ENTRIES)?
+            let words: Vec<rc_core.wire.FloatWord> = Vec.with_capacity(count)
+            for _ in 0..count { words.push(r.read_float_word("path_add.word")?) }
+            .PathAppend { id, words: move words }
+        }
+
+        rc_core.wire.OP_PATH_TWEEN => {
+            let _out = r.read_declared_id("ptween.out")?
+            let _p1 = r.read_id("ptween.p1")?
+            let _p2 = r.read_id("ptween.p2")?
+            let _t = r.read_float_word("ptween.t")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_PATH_COMBINE => {
+            let _out = r.read_declared_id("pcomb.out")?
+            let _p1 = r.read_id("pcomb.p1")?
+            let _p2 = r.read_id("pcomb.p2")?
+            let _op = r.read_u8("pcomb.op")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_PATH_EXPRESSION => {
+            let _id = r.read_declared_id("pexpr.id")?
+            let _fl = r.read_i32("pexpr.fl")?
+            let _mn = r.read_float_word("pexpr.mn")?
+            let _mx = r.read_float_word("pexpr.mx")?
+            let _cnt = r.read_float_word("pexpr.cnt")?
+            let xc = r.read_count("pexpr.xc", 64)?
+            for _ in 0..xc { let _ = r.read_float_word("pexpr.x")? }
+            let yc = r.read_count("pexpr.yc", 64)?
+            for _ in 0..yc { let _ = r.read_float_word("pexpr.y")? }
+            .NoOp
+        }
+
+        rc_core.wire.OP_PARTICLE_DEFINE => {
+            let _id = r.read_id("pdef.id")?
+            let _pc = r.read_count("pdef.pc", rc_core.wire.MAX_PARTICLES)?
+            let vc = r.read_count("pdef.vc", rc_core.wire.MAX_PARTICLE_VARS)?
+            for _ in 0..vc {
+                let _vid = r.read_id("pdef.vid")?
+                let el = r.read_count("pdef.el", rc_core.wire.MAX_PARTICLE_EXPR_WORDS)?
+                for _ in 0..el { let _ = r.read_float_word("pdef.e")? }
+            }
+            .NoOp
+        }
+
+        rc_core.wire.OP_PARTICLE_LOOP => {
+            let _id = r.read_id("ploop.id")?
+            let rl = r.read_count("ploop.rl", rc_core.wire.MAX_PARTICLE_EXPR_WORDS)?
+            for _ in 0..rl { let _ = r.read_float_word("ploop.r")? }
+            let uc = r.read_count("ploop.uc", rc_core.wire.MAX_PARTICLE_VARS)?
+            for _ in 0..uc {
+                let el = r.read_count("ploop.el", rc_core.wire.MAX_PARTICLE_EXPR_WORDS)?
+                for _ in 0..el { let _ = r.read_float_word("ploop.e")? }
+            }
+            .NoOp
+        }
+
+        rc_core.wire.OP_PARTICLE_COMPARE => {
+            let _id = r.read_id("pcmp.id")?
+            let _fl = r.read_u16("pcmp.fl")?
+            let _mn = r.read_float_word("pcmp.mn")?
+            let _mx = r.read_float_word("pcmp.mx")?
+            let cl = r.read_count("pcmp.cl", rc_core.wire.MAX_COMPARE_EXPR_WORDS)?
+            for _ in 0..cl { let _ = r.read_float_word("pcmp.c")? }
+            for _ in 0..2 {
+                let ec = r.read_count("pcmp.ec", rc_core.wire.MAX_PARTICLE_VARS)?
+                for _ in 0..ec {
+                    let el = r.read_count("pcmp.el", rc_core.wire.MAX_COMPARE_EXPR_WORDS)?
+                    for _ in 0..el { let _ = r.read_float_word("pcmp.e")? }
+                }
+            }
+            .NoOp
+        }
+
+        rc_core.wire.OP_ADD_MESH_2D => {
+            let _id = r.read_declared_id("m2d.id")?
+            let mtype = r.read_i32("m2d.type")?
+            let _layout = r.read_i32("m2d.layout")?
+            let u_cnt = r.read_i32("m2d.u")?
+            let v_cnt = r.read_i32("m2d.v")?
+            let flags = r.read_i32("m2d.fl")?
+            let _aux = r.read_i32("m2d.aux")?
+            if mtype == rc_core.wire.MESH2D_TYPE_EXPRESSION
+                || mtype == rc_core.wire.MESH2D_TYPE_PATH_SPLINE_STRIP
+                || mtype == rc_core.wire.MESH2D_TYPE_SPLINE_ROUND_STRIP {
+                if u_cnt.to_i64() * v_cnt.to_i64() > rc_core.wire.MESH2D_MAX_GRID {
+                    fail r.malformed("Mesh2D grid exceeds max")
+                }
+                if mtype == rc_core.wire.MESH2D_TYPE_EXPRESSION {
+                    for _ in 0..rc_core.wire.MESH2D_EXPRESSION_GROUPS {
+                        let n = r.read_count("m2d.en", rc_core.wire.MESH2D_MAX_EXPRESSION_SIZE)?
+                        for _ in 0..n { let _ = r.read_float_word("m2d.ew")? }
+                    }
+                } else {
+                    let wc = r.read_count("m2d.wc", rc_core.wire.MESH2D_MAX_WIDTH_SAMPLES)?
+                    for _ in 0..wc { let _ = r.read_float_word("m2d.w")? }
+                    let pc = r.read_count("m2d.pc", rc_core.wire.MESH2D_MAX_WIDTH_SAMPLES)?
+                    for _ in 0..pc { let _ = r.read_float_word("m2d.p")? }
+                }
+            } else {
+                let ic = r.read_count("m2d.ic", rc_core.wire.MESH2D_MAX_INDICES)?
+                for _ in 0..ic { let _ = r.read_u16("m2d.i")? }
+                let vc = r.read_count("m2d.vc", rc_core.wire.MESH2D_MAX_VERTICES * 2 + 1)?
+                let uvc = r.read_count("m2d.uvc", rc_core.wire.MESH2D_MAX_VERTICES * 2 + 1)?
+                let cc = r.read_count("m2d.cc", rc_core.wire.MESH2D_MAX_VERTICES)?
+                if mtype == rc_core.wire.MESH2D_TYPE_F16_VALUES {
+                    for _ in 0..vc { let _ = r.read_u16("m2d.v16")? }
+                    for _ in 0..uvc { let _ = r.read_u16("m2d.uv16")? }
+                } else {
+                    for _ in 0..vc { let _ = r.read_float_word("m2d.v32")? }
+                    for _ in 0..uvc { let _ = r.read_u32("m2d.uv32")? }
+                }
+                for _ in 0..cc { let _ = r.read_u32("m2d.col")? }
+            }
+            if (flags & rc_core.wire.MESH2D_FLAG_ANTIALIAS) != 0 {
+                let _ = r.read_float_word("m2d.aa")?
+            }
+            .NoOp
+        }
+
+        rc_core.wire.OP_DRAW_MESH_2D => {
+            let _mid = r.read_id("dm2d.mid")?
+            let _b = r.read_i32("dm2d.b")?
+            let _iid = r.read_id("dm2d.iid")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_MATRIX_FROM_MESH_2D => {
+            let _mid = r.read_id("mfm2d.mid")?
+            let _u = r.read_float_word("mfm2d.u")?
+            let _v = r.read_float_word("mfm2d.v")?
+            let _fl = r.read_i32("mfm2d.fl")?
+            .NoOp
+        }
+
+        // --- Text operations ---
+        rc_core.wire.OP_TEXT_FROM_FLOAT => {
+            let out_id = r.read_declared_id("tff.out")?
+            let value = r.read_float_word("tff.val")?
+            let digits = r.read_u32("tff.digits")?
+            let digits_before = (digits >> 16u32).to_i16()
+            let digits_after = (digits & 0xffffu32).to_i16()
+            let flags = r.read_i32("tff.flags")?
+            .TextOp {
+                op: .FromFloat { out_id, value, digits_before, digits_after, flags }
+            }
+        }
+
+        rc_core.wire.OP_TEXT_MERGE => .TextOp {
+            op: .Merge {
+                out_id: r.read_declared_id("tmerge.out")?
+                left_id: r.read_id("tmerge.left")?
+                right_id: r.read_id("tmerge.right")?
+            }
+        }
+
+        rc_core.wire.OP_TEXT_LOOKUP => .TextOp {
+            op: .Lookup {
+                out_id: r.read_declared_id("tlookup.out")?
+                list_id: r.read_id("tlookup.list")?
+                index: r.read_float_word("tlookup.idx")?
+            }
+        }
+
+        rc_core.wire.OP_TEXT_LOOKUP_INT => .TextOp {
+            op: .LookupInt {
+                out_id: r.read_declared_id("tlookupi.out")?
+                list_id: r.read_id("tlookupi.list")?
+                index_id: r.read_id("tlookupi.idx")?
+            }
+        }
+
+        rc_core.wire.OP_TEXT_TRANSFORM => .TextOp {
+            op: .Transform {
+                out_id: r.read_declared_id("ttrans.out")?
+                text_id: r.read_id("ttrans.text")?
+                start: r.read_float_word("ttrans.start")?
+                length: r.read_float_word("ttrans.len")?
+                op: r.read_i32("ttrans.op")?
+            }
+        }
+
+        rc_core.wire.OP_TEXT_SUBTEXT => .TextOp {
+            op: .Subtext {
+                out_id: r.read_declared_id("tsub.out")?
+                text_id: r.read_id("tsub.text")?
+                start: r.read_float_word("tsub.start")?
+                length: r.read_float_word("tsub.len")?
+            }
+        }
+
+        rc_core.wire.OP_TEXT_LENGTH => .TextOp {
+            op: .Length {
+                out_id: r.read_declared_id("tlen.out")?
+                text_id: r.read_id("tlen.text")?
+            }
+        }
+
+        rc_core.wire.OP_TEXT_MEASURE => {
+            let _out = r.read_declared_id("tm.out")?
+            let _tid = r.read_id("tm.tid")?
+            let _mt = r.read_i32("tm.mt")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_BITMAP_TEXT_MEASURE => {
+            let _pair = read_flagged_spacing(mut r, "btm.out", 0x7fff_ffff)?
+            let _tid = r.read_id("btm.tid")?
+            let _fid = r.read_id("btm.fid")?
+            let _mt = r.read_i32("btm.mt")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_ATTRIBUTE_TEXT => {
+            let _out = r.read_declared_id("at.out")?
+            let _tid = r.read_id("at.tid")?
+            let _ty = r.read_i16("at.ty")?
+            let _res = r.read_u16("at.res")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_ATTRIBUTE_IMAGE => {
+            let _out = r.read_declared_id("ai.out")?
+            let _iid = r.read_id("ai.iid")?
+            let _ty = r.read_i16("ai.ty")?
+            let argc = r.read_u16("ai.argc")?.to_u64()
+            for _ in 0..argc { let _ = r.read_id("ai.arg")? }
+            .NoOp
+        }
+
+        rc_core.wire.OP_ATTRIBUTE_TIME => {
+            let _out = r.read_declared_id("atm.out")?
+            let _tid = r.read_id("atm.tid")?
+            let _ty = r.read_i16("atm.ty")?
+            let raw_argc = r.read_i16("atm.argc")?
+            let argc: u64 = if raw_argc > 0i16 { raw_argc.to_u64() } else { 0 }
+            for _ in 0..argc { let _ = r.read_id("atm.arg")? }
+            .NoOp
+        }
+
+        rc_core.wire.OP_COMPONENT_VALUE => .ComponentValue {
+            cv: rc_core.model.RcComponentValue {
+                value_type: r.read_i32("cv.type")?
+                component_id: r.read_id("cv.cid")?
+                value_id: r.read_id("cv.vid")?
+            }
+        }
+
+        rc_core.wire.OP_TOUCH_EXPRESSION => {
+            let _id = r.read_declared_id("te.id")?
+            let _def = r.read_float_word("te.def")?
+            let _mn = r.read_float_word("te.mn")?
+            let _mx = r.read_float_word("te.mx")?
+            let _vel = r.read_float_word("te.vel")?
+            let _eff = r.read_i32("te.eff")?
+            let ec = r.read_count("te.ec", 64)?
+            for _ in 0..ec { let _ = r.read_float_word("te.e")? }
+            let smc = r.read_u32("te.smc")?
+            let sc = (smc & 0xffffu32).to_u64()
+            for _ in 0..sc { let _ = r.read_float_word("te.s")? }
+            let easc = r.read_count("te.easc", 512)?
+            for _ in 0..easc { let _ = r.read_float_word("te.eas")? }
+            .NoOp
+        }
+
+        // --- TextStyle & Layout components ---
+        rc_core.wire.OP_TEXT_STYLE => .TextStyle { style: read_text_style_properties(mut r)? }
+
+        rc_core.wire.OP_COMPONENT_START => {
+            let _ty = r.read_i32("cs.ty")?
+            let _id = r.read_id("cs.id")?
+            let _w = r.read_float_word("cs.w")?
+            let _h = r.read_float_word("cs.h")?
+            .ComponentStart
+        }
+
+        rc_core.wire.OP_LAYOUT_ROOT => .LayoutRoot { id: r.read_declared_id("root.id")? }
+        rc_core.wire.OP_LAYOUT_CONTENT => .LayoutContent { id: r.read_declared_id("content.id")? }
+
+        rc_core.wire.OP_LAYOUT_BOX => {
+            let id = r.read_declared_id("box.id")?
+            r.layout_animation_id = .Some(r.read_id("box.anim")?)
+            let h_pos = r.read_i32("box.h")?
+            let v_pos = r.read_i32("box.v")?
+            .LayoutBox { id, h_pos, v_pos }
+        }
+
+        rc_core.wire.OP_LAYOUT_ROW | rc_core.wire.OP_LAYOUT_COLLAPSIBLE_ROW => {
+            let id = r.read_declared_id("row.id")?
+            r.layout_animation_id = .Some(r.read_id("row.anim")?)
+            let h_pos = r.read_i32("row.h")?
+            let v_pos = r.read_i32("row.v")?
+            let spaced_by = r.read_float_word("row.spaced_by")?
+            .LayoutRow { id, h_pos, v_pos, spaced_by, collapsible: op == rc_core.wire.OP_LAYOUT_COLLAPSIBLE_ROW }
+        }
+
+        rc_core.wire.OP_LAYOUT_COLUMN | rc_core.wire.OP_LAYOUT_COLLAPSIBLE_COLUMN => {
+            let id = r.read_declared_id("col.id")?
+            r.layout_animation_id = .Some(r.read_id("col.anim")?)
+            let h_pos = r.read_i32("col.h")?
+            let v_pos = r.read_i32("col.v")?
+            let spaced_by = r.read_float_word("col.spaced_by")?
+            .LayoutColumn { id, h_pos, v_pos, spaced_by, collapsible: op == rc_core.wire.OP_LAYOUT_COLLAPSIBLE_COLUMN }
+        }
+
+        rc_core.wire.OP_LAYOUT_FLOW => {
+            let id = r.read_declared_id("flow.id")?
+            r.layout_animation_id = .Some(r.read_id("flow.anim")?)
+            let h_pos = r.read_i32("flow.h")?
+            let v_pos = r.read_i32("flow.v")?
+            let spaced_by = r.read_float_word("flow.spaced_by")?
+            let max_items_per_row = r.read_i32("flow.max_items")?
+            let max_lines = r.read_i32("flow.max_lines")?
+            .LayoutFlow { id, h_pos, v_pos, spaced_by, max_items_per_row, max_lines }
+        }
+
+        rc_core.wire.OP_LAYOUT_STATE => {
+            let id = r.read_declared_id("state.id")?
+            r.layout_animation_id = .Some(r.read_id("state.anim")?)
+            let h_pos = r.read_i32("state.h")?
+            let v_pos = r.read_i32("state.v")?
+            let index_id = r.read_id("state.index_id")?
+            .LayoutState { id, h_pos, v_pos, index_id }
+        }
+
+        rc_core.wire.OP_LAYOUT_FIT_BOX => {
+            let id = r.read_declared_id("fitbox.id")?
+            r.layout_animation_id = .Some(r.read_id("fitbox.anim")?)
+            let h_pos = r.read_i32("fitbox.h")?
+            let v_pos = r.read_i32("fitbox.v")?
+            .LayoutFitBox { id, h_pos, v_pos }
+        }
+
+        rc_core.wire.OP_LAYOUT_CANVAS => {
+            let id = r.read_declared_id("canvas.id")?
+            r.layout_animation_id = .Some(r.read_id("canvas.anim")?)
+            .LayoutCanvas { id }
+        }
+
+        rc_core.wire.OP_LAYOUT_CANVAS_CONTENT => .LayoutCanvasContent {
+            id: r.read_declared_id("canvas_content.id")?
+        }
+
+        rc_core.wire.OP_LAYOUT_TEXT => {
+            let id = r.read_declared_id("tl.id")?
+            r.layout_animation_id = .Some(r.read_id("tl.anim")?)
+            let text_id = r.read_id("tl.text_id")?
+            let color_raw = r.read_u32("tl.color")?
+            let font_size = r.read_float_word("tl.font_size")?
+            let font_style = r.read_i32("tl.font_style")?
+            let font_weight = r.read_float_word("tl.font_weight")?
+            let font_family_id = r.read_id("tl.font_family_id")?
+            let align_and_flags = r.read_u32("tl.align_and_flags")?
+            let overflow = r.read_i32("tl.overflow")?
+            let max_lines = r.read_i32("tl.max_lines")?
+            let is_dynamic_color = ((align_and_flags >> 16u32) & 1u32) != 0u32
+            let text_align = (align_and_flags & 0xffffu32).to_i32()
+            let props = rc_core.model.RcTextProps {
+                is_core_text: false
+                text_id
+                color_argb: if is_dynamic_color { 0xff00_0000u32 } else { color_raw }
+                color_id: if is_dynamic_color { .Some(r.resolve_id(color_raw.to_i32())) } else { .None }
+                font_size
+                font_style
+                font_weight
+                font_family_id
+                text_align
+                overflow
+                max_lines: if max_lines <= 0 { 2147483647 } else { max_lines }
+            }
+            .LayoutText { id, props }
+        }
+
+        rc_core.wire.OP_CORE_TEXT => {
+            let text_id = r.read_id("core_text.text_id")?
+            let style = read_text_style_properties(mut r)?
+            .CoreText { text_id, style: move style }
+        }
+
+        rc_core.wire.OP_LAYOUT_IMAGE => {
+            let id = r.read_declared_id("img.id")?
+            r.layout_animation_id = .Some(r.read_id("img.anim")?)
+            let bitmap_id = r.read_id("img.bitmap_id")?
+            let scale_type = r.read_i32("img.scale_type")?
+            let alpha = r.read_float_word("img.alpha")?
+            .LayoutImage { id, bitmap_id, scale_type, alpha }
+        }
+
+        rc_core.wire.OP_LAYOUT_CUSTOM => {
+            let id = r.read_declared_id("custom.id")?
+            r.layout_animation_id = .Some(r.read_id("custom.anim")?)
+            let config_id = r.read_id("custom.config_id")?
+            let prop_count = r.read_count("custom.props", 2000)?
+            for _ in 0..prop_count {
+                let _ty = r.read_i16("custom.ty")?
+                let _dt = r.read_i16("custom.dt")?
+                let _v = r.read_u32("custom.val")?
+            }
+            .LayoutCustom { id, config_id }
+        }
+
+        rc_core.wire.OP_LAYOUT_RC_DOC => {
+            let id = r.read_declared_id("rcdoc.id")?
+            r.layout_animation_id = .Some(r.read_id("rcdoc.anim")?)
+            let url_id = r.read_id("rcdoc.url_id")?
+            .LayoutRcDoc { id, url_id }
+        }
+
+        rc_core.wire.OP_MAP_RC_DOC_VARIABLES => {
+            let _doc_id = r.read_id("mrd.doc")?
+            let _mode = r.read_u8("mrd.mode")?
+            let _lid = r.read_id("mrd.lid")?
+            let _rid = r.read_id("mrd.rid")?
+            .NoOp
+        }
+
+        // --- Modifiers ---
+        rc_core.wire.OP_MODIFIER_WIDTH => .Modifier {
+            modifier: .Width {
+                dim_type: r.read_i32("width.type")?
+                value: r.read_float_word("width.value")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_HEIGHT => .Modifier {
+            modifier: .Height {
+                dim_type: r.read_i32("height.type")?
+                value: r.read_float_word("height.value")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_WIDTH_IN => .Modifier {
+            modifier: .WidthIn {
+                min: r.read_float_word("width_in.min")?
+                max: r.read_float_word("width_in.max")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_HEIGHT_IN => .Modifier {
+            modifier: .HeightIn {
+                min: r.read_float_word("height_in.min")?
+                max: r.read_float_word("height_in.max")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_DIMENSION_CONSTRAINTS => .Modifier {
+            modifier: .DimensionConstraints {
+                constraint_type: r.read_u8("dimc.type")?
+                min: r.read_float_word("dimc.min")?
+                max: r.read_float_word("dimc.max")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_PADDING => .Modifier {
+            modifier: .Padding {
+                left: r.read_float_word("pad.l")?
+                top: r.read_float_word("pad.t")?
+                right: r.read_float_word("pad.r")?
+                bottom: r.read_float_word("pad.b")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_BACKGROUND => {
+            let flags = r.read_i32("bg.flags")?
+            let color_id = r.read_id("bg.color_id")?
+            let _r1 = r.read_i32("bg.r1")?
+            let _r2 = r.read_i32("bg.r2")?
+            let red = r.read_float_word("bg.r")?
+            let green = r.read_float_word("bg.g")?
+            let blue = r.read_float_word("bg.b")?
+            let alpha = r.read_float_word("bg.a")?
+            let shape_type = r.read_i32("bg.shape")?
+            .Modifier {
+                modifier: .Background { flags, color_id, red, green, blue, alpha, shape_type }
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_BORDER => {
+            let flags = r.read_i32("border.flags")?
+            let color_id = r.read_id("border.color_id")?
+            let _wv = r.read_i32("border.wv")?
+            let _res = r.read_i32("border.res")?
+            let width = r.read_float_word("border.w")?
+            let rounded_corner = r.read_float_word("border.rc")?
+            let red = r.read_float_word("border.r")?
+            let green = r.read_float_word("border.g")?
+            let blue = r.read_float_word("border.b")?
+            let alpha = r.read_float_word("border.a")?
+            let shape_type = r.read_i32("border.shape")?
+            .Modifier {
+                modifier: .Border { flags, color_id, width, rounded_corner, red, green, blue, alpha, shape_type }
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_CLIP_RECT => .Modifier { modifier: .ClipRect }
+        rc_core.wire.OP_MODIFIER_CLIP_PATH => .Modifier { modifier: .ClipPath { path_id: r.read_id("clip_path.id")? } }
+
+        rc_core.wire.OP_MODIFIER_ROUNDED_CLIP_RECT => .Modifier {
+            modifier: .RoundedClipRect {
+                top_start: r.read_float_word("rclip.ts")?
+                top_end: r.read_float_word("rclip.te")?
+                bottom_start: r.read_float_word("rclip.bs")?
+                bottom_end: r.read_float_word("rclip.be")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_OFFSET => .Modifier {
+            modifier: .Offset {
+                x: r.read_float_word("offset.x")?
+                y: r.read_float_word("offset.y")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_ZINDEX => .Modifier {
+            modifier: .ZIndex { value: r.read_float_word("zindex.v")? }
+        }
+
+        rc_core.wire.OP_MODIFIER_VISIBILITY => .Modifier {
+            modifier: .Visibility { visibility_id: r.read_id("vis.id")? }
+        }
+
+        rc_core.wire.OP_MODIFIER_GRAPHICS_LAYER => {
+            let count = r.read_count("glayer.count", rc_core.wire.GLAYER_COUNT)?
+            let alpha: Option<rc_core.wire.FloatWord> = .None
+            let scale_x: Option<rc_core.wire.FloatWord> = .None
+            let scale_y: Option<rc_core.wire.FloatWord> = .None
+            let rotation_z: Option<rc_core.wire.FloatWord> = .None
+            let translation_x: Option<rc_core.wire.FloatWord> = .None
+            let translation_y: Option<rc_core.wire.FloatWord> = .None
+            let shadow_elevation: Option<rc_core.wire.FloatWord> = .None
+            let shape: Option<i32> = .None
+            let shape_radius: Option<rc_core.wire.FloatWord> = .None
+            for _ in 0..count {
+                let key = r.read_u32("glayer.key")?
+                let val_type = key >> 10u32
+                let attr = key & 63u32
+                match val_type {
+                    0u32 => {
+                        let iv = r.read_i32("glayer.int")?
+                        if attr == rc_core.wire.GLAYER_SHAPE { shape = .Some(iv) }
+                    }
+                    1u32 => {
+                        let fw = r.read_float_word("glayer.float")?
+                        match attr {
+                            rc_core.wire.GLAYER_SCALE_X => { scale_x = .Some(fw) }
+                            rc_core.wire.GLAYER_SCALE_Y => { scale_y = .Some(fw) }
+                            rc_core.wire.GLAYER_ROTATION_Z => { rotation_z = .Some(fw) }
+                            rc_core.wire.GLAYER_TRANSLATION_X => { translation_x = .Some(fw) }
+                            rc_core.wire.GLAYER_TRANSLATION_Y => { translation_y = .Some(fw) }
+                            rc_core.wire.GLAYER_SHADOW_ELEVATION => { shadow_elevation = .Some(fw) }
+                            rc_core.wire.GLAYER_ALPHA => { alpha = .Some(fw) }
+                            rc_core.wire.GLAYER_SHAPE_RADIUS => { shape_radius = .Some(fw) }
+                            _ => ()
+                        }
+                    }
+                    _ => { let _ = r.read_u32("glayer.unk")? }
+                }
+            }
+            .Modifier {
+                modifier: .GraphicsLayer {
+                    alpha, scale_x, scale_y, rotation_z, translation_x, translation_y,
+                    shadow_elevation, shape, shape_radius
+                }
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_SCROLL => .ModifierScroll {
+            modifier: .Scroll {
+                direction: r.read_i32("scroll.dir")?
+                position: r.read_float_word("scroll.pos")?
+                max: r.read_float_word("scroll.max")?
+                notch_max: r.read_float_word("scroll.notch")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_MARQUEE => {
+            let _i = r.read_i32("marq.i")?
+            let _m = r.read_i32("marq.m")?
+            let _rd = r.read_float_word("marq.rd")?
+            let _id = r.read_float_word("marq.id")?
+            let _sp = r.read_float_word("marq.sp")?
+            let _v = r.read_float_word("marq.v")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_MODIFIER_RIPPLE => .Modifier { modifier: .Ripple }
+
+        rc_core.wire.OP_MODIFIER_COLLAPSIBLE_PRIORITY => .Modifier {
+            modifier: .CollapsiblePriority {
+                orientation: r.read_i32("cprio.o")?
+                priority: r.read_float_word("cprio.p")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_ALIGN_BY => .Modifier {
+            modifier: .AlignBy {
+                line: r.read_float_word("align.line")?
+                flags: r.read_i32("align.flags")?
+            }
+        }
+
+        rc_core.wire.OP_MODIFIER_DRAW_CONTENT => .NoOp
+
+        rc_core.wire.OP_ACCESSIBILITY_SEMANTICS => .Semantics {
+            sem: rc_core.model.RcSemantics {
+                content_description_id: r.read_id("sem.desc")?
+                role: r.read_u8("sem.role")?.to_i8().to_i32()
+                text_id: r.read_id("sem.text")?
+                state_description_id: r.read_id("sem.sdesc")?
+                mode: r.read_u8("sem.mode")?.to_i32()
+                enabled: r.read_bool("sem.enabled")?
+                clickable: r.read_bool("sem.clickable")?
+            }
+        }
+
+        // --- Action containers & Actions ---
+        rc_core.wire.OP_MODIFIER_CLICK => .ModifierClick
+        rc_core.wire.OP_MODIFIER_MULTI_CLICK => .ModifierMultiClick { click_type: r.read_i32("mclick.ty")? }
+        rc_core.wire.OP_MODIFIER_TOUCH_DOWN => .ModifierTouchDown
+        rc_core.wire.OP_MODIFIER_TOUCH_UP => .ModifierTouchUp
+        rc_core.wire.OP_MODIFIER_TOUCH_CANCEL => .ModifierTouchCancel
+        rc_core.wire.OP_RUN_ACTION => .RunAction
+
+        rc_core.wire.OP_CLICK_AREA => .ClickArea {
+            area: rc_core.model.RcClickArea {
+                id: r.read_i32("ca.id")?
+                content_description_id: r.read_id("ca.desc")?
+                left: r.read_float_word("ca.l")?
+                top: r.read_float_word("ca.t")?
+                right: r.read_float_word("ca.r")?
+                bottom: r.read_float_word("ca.b")?
+                metadata_id: r.read_id("ca.meta")?
+            }
+        }
+
+        rc_core.wire.OP_HOST_ACTION => .Action {
+            action: .HostAction { action_id: r.read_i32("ha.id")? }
+        }
+
+        rc_core.wire.OP_HOST_NAMED_ACTION => .Action {
+            action: .HostNamedAction {
+                name_text_id: r.read_id("hna.name")?
+                value_type: r.read_i32("hna.type")?
+                value_id: r.read_id("hna.val")?
+            }
+        }
+
+        rc_core.wire.OP_HOST_METADATA_ACTION => .Action {
+            action: .HostMetadataAction {
+                action_id: r.read_i32("hma.id")?
+                metadata_text_id: r.read_id("hma.meta")?
+            }
+        }
+
+        rc_core.wire.OP_VALUE_INTEGER_CHANGE_ACTION => .Action {
+            action: .ValueIntChange {
+                target_id: r.read_id("vic.target")?
+                value: r.read_i32("vic.val")?
+            }
+        }
+
+        rc_core.wire.OP_VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => {
+            let target_id = rc_core.wire.unpack_long_id(r.read_remapped_i64("viec.target")?)
+            let expr_id = rc_core.wire.unpack_long_id(r.read_remapped_i64("viec.expr")?)
+            .Action { action: .ValueIntExprChange { target_id, expr_id } }
+        }
+
+        rc_core.wire.OP_VALUE_FLOAT_CHANGE_ACTION => .Action {
+            action: .ValueFloatChange {
+                target_id: r.read_id("vfc.target")?
+                value: r.read_float_word("vfc.val")?
+            }
+        }
+
+        rc_core.wire.OP_VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => .Action {
+            action: .ValueFloatExprChange {
+                target_id: r.read_id("vfec.target")?
+                expr_id: r.read_id("vfec.expr")?
+            }
+        }
+
+        rc_core.wire.OP_VALUE_STRING_CHANGE_ACTION => .Action {
+            action: .ValueStringChange {
+                target_id: r.read_id("vsc.target")?
+                value_id: r.read_id("vsc.val")?
+            }
+        }
+
+        // --- Structural / control flow ---
+        rc_core.wire.OP_CANVAS_OPERATIONS => .CanvasOperations
+
+        rc_core.wire.OP_CONDITIONAL_OPERATIONS => .Conditional {
+            cond_type: r.read_u8("cond.type")?
+            left: r.read_float_word("cond.left")?
+            right: r.read_float_word("cond.right")?
+        }
+
+        rc_core.wire.OP_LOOP_START => .Loop {
+            index_id: r.read_id("loop.idx")?
+            from: r.read_float_word("loop.from")?
+            step: r.read_float_word("loop.step")?
+            until: r.read_float_word("loop.until")?
+        }
+
+        rc_core.wire.OP_LAYOUT_COMPUTE => {
+            let _ct = r.read_i32("lc.type")?
+            let _bid = r.read_id("lc.bounds")?
+            let _anim = r.read_bool("lc.anim")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_IMPULSE_START => {
+            let _d = r.read_float_word("imp.d")?
+            let _s = r.read_float_word("imp.s")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_IMPULSE_PROCESS => .NoOp
+
+        rc_core.wire.OP_FUNCTION_DEFINE => {
+            let _id = r.read_id("fdef.id")?
+            let argc = r.read_count("fdef.argc", 64)?
+            for _ in 0..argc { let _ = r.read_id("fdef.arg")? }
+            .NoOp
+        }
+
+        rc_core.wire.OP_FUNCTION_CALL => {
+            let _id = r.read_id("fcall.id")?
+            let argc = r.read_count("fcall.argc", 128)?
+            for _ in 0..argc { let _ = r.read_float_word("fcall.arg")? }
+            .NoOp
+        }
+
+        // --- LOOM ---
+        rc_core.wire.OP_REFERENCED_OPERATIONS => .ReferencedOperations { id: r.read_declared_id("ref.id")? }
+        rc_core.wire.OP_INCLUDE_REFERENCED_OPERATIONS => .IncludeReferencedOperations { id: r.read_id("inc_ref.id")? }
+
+        rc_core.wire.OP_MACRO_DEFINE => {
+            let id = r.read_id("mdef.id")?
+            let pc = r.read_count("mdef.pc", rc_core.wire.MAX_COLLECTION_ENTRIES)?
+            let param_ids: Vec<i32> = Vec.with_capacity(pc)
+            for _ in 0..pc { param_ids.push(r.read_id("mdef.param")?) }
+            let body = r.read_byte_array("mdef.body", rc_core.wire.MAX_BLOB_BYTES)?
+            .MacroDefine { id, param_ids: move param_ids, body: move body }
+        }
+
+        rc_core.wire.OP_MACRO_CALL => {
+            let id = r.read_id("mcall.id")?
+            let ac = r.read_count("mcall.ac", rc_core.wire.MAX_COLLECTION_ENTRIES)?
+            let arg_ids: Vec<i32> = Vec.with_capacity(ac)
+            for _ in 0..ac { arg_ids.push(r.read_id("mcall.arg")?) }
+            .MacroCall { id, arg_ids: move arg_ids }
+        }
+
+        rc_core.wire.OP_MACRO_FOR_EACH => .MacroForEach {
+            collection_id: r.read_id("mfe.col")?
+            local_item_id: r.read_id("mfe.item")?
+        }
+
+        rc_core.wire.OP_MACRO_ARGUMENT => .MacroArgument { param_index: r.read_id("marg.idx")? }
+        rc_core.wire.OP_MACRO_BLOCK => .MacroBlock { param_index: r.read_id("mblk.idx")? }
+
+        // --- Paint & Canvas Drawing ---
+        rc_core.wire.OP_PAINT_VALUES => {
+            let count = r.read_count("paint.count", 4096)?
+            let words: Vec<i32> = Vec.with_capacity(count)
+            for _ in 0..count { words.push(r.read_i32("paint.word")?) }
+            .Draw { cmd: .PaintValues { words: move words } }
+        }
+
+        rc_core.wire.OP_MATRIX_SAVE => .Draw { cmd: .MatrixSave }
+        rc_core.wire.OP_MATRIX_RESTORE => .Draw { cmd: .MatrixRestore }
+        rc_core.wire.OP_MATRIX_TRANSLATE => .Draw {
+            cmd: .MatrixTranslate {
+                dx: r.read_float_word("mtrans.dx")?
+                dy: r.read_float_word("mtrans.dy")?
+            }
+        }
+        rc_core.wire.OP_MATRIX_SCALE => .Draw {
+            cmd: .MatrixScale {
+                sx: r.read_float_word("mscale.sx")?
+                sy: r.read_float_word("mscale.sy")?
+                px: r.read_float_word("mscale.px")?
+                py: r.read_float_word("mscale.py")?
+            }
+        }
+        rc_core.wire.OP_MATRIX_ROTATE => .Draw {
+            cmd: .MatrixRotate {
+                angle: r.read_float_word("mrot.angle")?
+                px: r.read_float_word("mrot.px")?
+                py: r.read_float_word("mrot.py")?
+            }
+        }
+        rc_core.wire.OP_MATRIX_SKEW => .Draw {
+            cmd: .MatrixSkew {
+                kx: r.read_float_word("mskew.kx")?
+                ky: r.read_float_word("mskew.ky")?
+            }
+        }
+
+        rc_core.wire.OP_CLIP_RECT => .Draw {
+            cmd: .ClipRect {
+                left: r.read_float_word("crect.l")?
+                top: r.read_float_word("crect.t")?
+                right: r.read_float_word("crect.r")?
+                bottom: r.read_float_word("crect.b")?
+            }
+        }
+
+        rc_core.wire.OP_CLIP_PATH => {
+            let raw = r.read_i32("cpath.id")?
+            let path_id = r.resolve_id(raw & 0x000f_ffff)
+            let region_op = raw >> 24
+            .Draw { cmd: .ClipPath { path_id, region_op } }
+        }
+
+        rc_core.wire.OP_DRAW_RECT => .Draw {
+            cmd: .DrawRect {
+                left: r.read_float_word("drect.l")?
+                top: r.read_float_word("drect.t")?
+                right: r.read_float_word("drect.r")?
+                bottom: r.read_float_word("drect.b")?
+            }
+        }
+
+        rc_core.wire.OP_DRAW_ROUND_RECT => .Draw {
+            cmd: .DrawRoundRect {
+                left: r.read_float_word("drrect.l")?
+                top: r.read_float_word("drrect.t")?
+                right: r.read_float_word("drrect.r")?
+                bottom: r.read_float_word("drrect.b")?
+                rx: r.read_float_word("drrect.rx")?
+                ry: r.read_float_word("drrect.ry")?
+            }
+        }
+
+        rc_core.wire.OP_DRAW_CIRCLE => .Draw {
+            cmd: .DrawCircle {
+                cx: r.read_float_word("dcirc.cx")?
+                cy: r.read_float_word("dcirc.cy")?
+                radius: r.read_float_word("dcirc.r")?
+            }
+        }
+
+        rc_core.wire.OP_DRAW_OVAL => .Draw {
+            cmd: .DrawOval {
+                left: r.read_float_word("doval.l")?
+                top: r.read_float_word("doval.t")?
+                right: r.read_float_word("doval.r")?
+                bottom: r.read_float_word("doval.b")?
+            }
+        }
+
+        rc_core.wire.OP_DRAW_LINE => .Draw {
+            cmd: .DrawLine {
+                x1: r.read_float_word("dline.x1")?
+                y1: r.read_float_word("dline.y1")?
+                x2: r.read_float_word("dline.x2")?
+                y2: r.read_float_word("dline.y2")?
+            }
+        }
+
+        rc_core.wire.OP_DRAW_ARC => .Draw {
+            cmd: .DrawArc {
+                left: r.read_float_word("darc.l")?
+                top: r.read_float_word("darc.t")?
+                right: r.read_float_word("darc.r")?
+                bottom: r.read_float_word("darc.b")?
+                start_angle: r.read_float_word("darc.sa")?
+                sweep_angle: r.read_float_word("darc.sw")?
+            }
+        }
+
+        rc_core.wire.OP_DRAW_SECTOR => .Draw {
+            cmd: .DrawSector {
+                left: r.read_float_word("dsec.l")?
+                top: r.read_float_word("dsec.t")?
+                right: r.read_float_word("dsec.r")?
+                bottom: r.read_float_word("dsec.b")?
+                start_angle: r.read_float_word("dsec.sa")?
+                sweep_angle: r.read_float_word("dsec.sw")?
+            }
+        }
+
+        rc_core.wire.OP_DRAW_PATH => .Draw { cmd: .DrawPath { path_id: r.read_id("dpath.id")? } }
+
+        rc_core.wire.OP_DRAW_TWEEN_PATH => .Draw {
+            cmd: .DrawTweenPath {
+                path1_id: r.read_id("dtp.p1")?
+                path2_id: r.read_id("dtp.p2")?
+                tween: r.read_float_word("dtp.t")?
+                start: r.read_float_word("dtp.s")?
+                stop: r.read_float_word("dtp.e")?
+            }
+        }
+
+        rc_core.wire.OP_DRAW_TEXT_RUN => {
+            let text_id = r.read_id("dtext.id")?
+            let start = r.read_i32("dtext.start")?
+            let end = r.read_i32("dtext.end")?
+            let _cs = r.read_i32("dtext.cs")?
+            let _ce = r.read_i32("dtext.ce")?
+            let x = r.read_float_word("dtext.x")?
+            let y = r.read_float_word("dtext.y")?
+            let rtl = r.read_bool("dtext.rtl")?
+            .Draw { cmd: .DrawText { text_id, start, end, x, y, rtl } }
+        }
+
+        rc_core.wire.OP_DRAW_TEXT_ANCHOR => .Draw {
+            cmd: .DrawTextAnchored {
+                text_id: r.read_id("dta.id")?
+                x: r.read_float_word("dta.x")?
+                y: r.read_float_word("dta.y")?
+                pan_x: r.read_float_word("dta.px")?
+                pan_y: r.read_float_word("dta.py")?
+                flags: r.read_i32("dta.fl")?
+            }
+        }
+
+        rc_core.wire.OP_DRAW_TEXT_ON_PATH => {
+            let _tid = r.read_id("dtop.t")?
+            let _pid = r.read_id("dtop.p")?
+            let _vo = r.read_float_word("dtop.vo")?
+            let _ho = r.read_float_word("dtop.ho")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DRAW_TEXT_ON_CIRCLE => {
+            let _tid = r.read_id("dtoc.t")?
+            let _cx = r.read_float_word("dtoc.cx")?
+            let _cy = r.read_float_word("dtoc.cy")?
+            let _rad = r.read_float_word("dtoc.rad")?
+            let _sa = r.read_float_word("dtoc.sa")?
+            let _wo = r.read_float_word("dtoc.wo")?
+            let _al = r.read_u8("dtoc.al")?
+            let _pl = r.read_u8("dtoc.pl")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DRAW_BITMAP_FONT_TEXT_RUN => {
+            let _pair = read_flagged_spacing(mut r, "dbft.t", 0x7fff_ffff)?
+            let _fid = r.read_id("dbft.f")?
+            let _s = r.read_i32("dbft.s")?
+            let _e = r.read_i32("dbft.e")?
+            let _x = r.read_float_word("dbft.x")?
+            let _y = r.read_float_word("dbft.y")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH => {
+            let _pair = read_flagged_spacing(mut r, "dbftop.t", 0x7fff_ffff)?
+            let _fid = r.read_id("dbftop.f")?
+            let _pid = r.read_id("dbftop.p")?
+            let _s = r.read_i32("dbftop.s")?
+            let _e = r.read_i32("dbftop.e")?
+            let _y = r.read_float_word("dbftop.y")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DRAW_BITMAP_TEXT_ANCHORED => {
+            let _pair = read_flagged_spacing(mut r, "dbta.t", 0xffff)?
+            let _fid = r.read_id("dbta.f")?
+            let _s = r.read_float_word("dbta.s")?
+            let _e = r.read_float_word("dbta.e")?
+            let _x = r.read_float_word("dbta.x")?
+            let _y = r.read_float_word("dbta.y")?
+            let _px = r.read_float_word("dbta.px")?
+            let _py = r.read_float_word("dbta.py")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DRAW_BITMAP => {
+            let image_id = r.read_id("dbm.id")?
+            let left = r.read_float_word("dbm.l")?
+            let top = r.read_float_word("dbm.t")?
+            let right = r.read_float_word("dbm.r")?
+            let bottom = r.read_float_word("dbm.b")?
+            let _cd = r.read_id("dbm.cd")?
+            .Draw { cmd: .DrawBitmap { image_id, left, top, right, bottom } }
+        }
+
+        rc_core.wire.OP_DRAW_BITMAP_INT => {
+            let image_id = r.read_id("dbmi.id")?
+            let sl = rc_core.wire.FloatWord.literal(r.read_i32("dbmi.sl")?.to_f32())
+            let st = rc_core.wire.FloatWord.literal(r.read_i32("dbmi.st")?.to_f32())
+            let sr = rc_core.wire.FloatWord.literal(r.read_i32("dbmi.sr")?.to_f32())
+            let sb = rc_core.wire.FloatWord.literal(r.read_i32("dbmi.sb")?.to_f32())
+            let dl = rc_core.wire.FloatWord.literal(r.read_i32("dbmi.dl")?.to_f32())
+            let dt = rc_core.wire.FloatWord.literal(r.read_i32("dbmi.dt")?.to_f32())
+            let dr = rc_core.wire.FloatWord.literal(r.read_i32("dbmi.dr")?.to_f32())
+            let db = rc_core.wire.FloatWord.literal(r.read_i32("dbmi.db")?.to_f32())
+            let _cd = r.read_id("dbmi.cd")?
+            .Draw {
+                cmd: .DrawBitmapScaled {
+                    image_id
+                    src_left: sl, src_top: st, src_right: sr, src_bottom: sb
+                    dst_left: dl, dst_top: dt, dst_right: dr, dst_bottom: db
+                    scale_type: rc_core.wire.BITMAP_SCALE_FILL_BOUNDS
+                    scale_factor: rc_core.wire.FloatWord.literal(1.0)
+                }
+            }
+        }
+
+        rc_core.wire.OP_DRAW_BITMAP_SCALED => {
+            let image_id = r.read_id("dbms.id")?
+            let src_left = r.read_float_word("dbms.sl")?
+            let src_top = r.read_float_word("dbms.st")?
+            let src_right = r.read_float_word("dbms.sr")?
+            let src_bottom = r.read_float_word("dbms.sb")?
+            let dst_left = r.read_float_word("dbms.dl")?
+            let dst_top = r.read_float_word("dbms.dt")?
+            let dst_right = r.read_float_word("dbms.dr")?
+            let dst_bottom = r.read_float_word("dbms.db")?
+            let scale_type = r.read_i32("dbms.st")?
+            let scale_factor = r.read_float_word("dbms.sf")?
+            let _cd = r.read_id("dbms.cd")?
+            .Draw {
+                cmd: .DrawBitmapScaled {
+                    image_id, src_left, src_top, src_right, src_bottom,
+                    dst_left, dst_top, dst_right, dst_bottom, scale_type, scale_factor
+                }
+            }
+        }
+
+        rc_core.wire.OP_DRAW_CONTENT => .Draw { cmd: .DrawContent }
+
+        rc_core.wire.OP_DRAW_TO_BITMAP => {
+            let _bid = r.read_id("dtb.id")?
+            let _mode = r.read_i32("dtb.mode")?
+            let _col = r.read_u32("dtb.col")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DATA_SHADER => {
+            let _sid = r.read_declared_id("sh.id")?
+            let _tid = r.read_id("sh.tid")?
+            let sizes = r.read_u32("sh.sizes")?
+            let fc = (sizes & 0xffu32).to_u64()
+            let ic = ((sizes >> 8u32) & 0xffu32).to_u64()
+            let bc = ((sizes >> 16u32) & 0xffu32).to_u64()
+            for _ in 0..fc {
+                let _name = r.read_utf8("sh.fn")?
+                let n = r.read_count("sh.fc", 1024)?
+                for _ in 0..n { let _ = r.read_float_word("sh.fv")? }
+            }
+            for _ in 0..ic {
+                let _name = r.read_utf8("sh.in")?
+                let n = r.read_count("sh.ic", 1024)?
+                for _ in 0..n { let _ = r.read_i32("sh.iv")? }
+            }
+            for _ in 0..bc {
+                let _name = r.read_utf8("sh.bn")?
+                let _id = r.read_id("sh.bid")?
+            }
+            .NoOp
+        }
+
+        rc_core.wire.OP_MATRIX_CONSTANT => {
+            let _id = r.read_declared_id("mc.id")?
+            let _ty = r.read_i32("mc.ty")?
+            let n = r.read_count("mc.n", 16)?
+            for _ in 0..n { let _ = r.read_float_word("mc.v")? }
+            .NoOp
+        }
+
+        rc_core.wire.OP_MATRIX_EXPRESSION => {
+            let _id = r.read_declared_id("me.id")?
+            let _ty = r.read_i32("me.ty")?
+            let n = r.read_count("me.n", 64)?
+            for _ in 0..n { let _ = r.read_float_word("me.v")? }
+            .NoOp
+        }
+
+        rc_core.wire.OP_MATRIX_VECTOR_MATH => {
+            let _ty = r.read_u16("mvm.ty")?
+            let _mid = r.read_id("mvm.mid")?
+            let oc = r.read_count("mvm.oc", 8)?
+            for _ in 0..oc { let _ = r.read_declared_id("mvm.o")? }
+            let ic = r.read_count("mvm.ic", 8)?
+            for _ in 0..ic { let _ = r.read_float_word("mvm.i")? }
+            .NoOp
+        }
+
+        rc_core.wire.OP_MATRIX_FROM_PATH => {
+            let _pid = r.read_id("mfp.pid")?
+            let _f = r.read_float_word("mfp.f")?
+            let _vo = r.read_float_word("mfp.vo")?
+            let _fl = r.read_i32("mfp.fl")?
+            .NoOp
+        }
+
+        rc_core.wire.OP_DEFINE_MESH_3D | rc_core.wire.OP_SET_CAMERA_3D
+        | rc_core.wire.OP_MATRIX_3D_OP | rc_core.wire.OP_DRAW_MESH_3D
+        | rc_core.wire.OP_PAINT_3D_STATE | rc_core.wire.OP_SET_LIGHTS_3D
+        | rc_core.wire.OP_VECTOR_EXPRESSION | rc_core.wire.OP_MESH_EXPRESSION_3D
+        | rc_core.wire.OP_SET_TEXTURE_3D | rc_core.wire.OP_MESH_PRIMITIVE_3D => {
+            skip_3d_op(op, mut r, options, op_offset)?
+        }
+
+        other => fail rc_core.wire.RcWireError.Unsupported {
+            opcode: other
+            name: rc_core.wire.opcode_name(other)
+            offset: op_offset
+            reason: "no wire decoder for opcode $other"
+        }
+    }
+}
+
+// --- Stage 2: Container Linking + LOOM Expansion ---
+
+priv struct StackFrame {
+    op: WireOp
+    children: Vec<LinkedNode> = []
+}
+
+priv fn link_nodes(move raw_ops: Vec<WireOp>) -> Vec<LinkedNode> fails { rc_core.wire.RcWireError } {
+    let stack: Vec<StackFrame> = []
+    let root: Vec<LinkedNode> = []
+
+    for op in move raw_ops {
+        if rc_core.wire.is_container_start(op.opcode) {
+            if stack.len() >= rc_core.wire.MAX_NESTING_DEPTH {
+                fail rc_core.wire.RcWireError.Malformed {
+                    offset: 0
+                    reason: "container nesting exceeds max depth"
+                }
+            }
+            stack.push(StackFrame { op: move op })
+        } else if op.opcode == rc_core.wire.OP_CONTAINER_END {
+            if !stack.is_empty() {
+                let frame = try { stack.pop()? } catch { NotFound { .. } => continue }
+                let node = LinkedNode.Container { op: move frame.op, children: move frame.children }
+                if !stack.is_empty() {
+                    let last = stack.len() - 1
+                    stack[last].children.push(move node)
+                } else {
+                    root.push(move node)
+                }
+            }
+        } else {
+            let node = LinkedNode.Op { op: move op }
+            if !stack.is_empty() {
+                let last = stack.len() - 1
+                stack[last].children.push(move node)
+            } else {
+                root.push(move node)
+            }
+        }
+    }
+
+    while !stack.is_empty() {
+        let frame = try { stack.pop()? } catch { NotFound { .. } => break }
+        let node = LinkedNode.Container { op: move frame.op, children: move frame.children }
+        if !stack.is_empty() {
+            let last = stack.len() - 1
+            stack[last].children.push(move node)
+        } else {
+            root.push(move node)
+        }
+    }
+    root
+}
+
+priv struct MacroDef {
+    param_ids: Vec<i32>
+    body: Vec<u8>
+}
+
+priv fn has_expandable_ops(nodes: Vec<LinkedNode>) -> bool {
+    for node in nodes {
+        let op = linked_op(node)
+        match op.opcode {
+            rc_core.wire.OP_REFERENCED_OPERATIONS | rc_core.wire.OP_INCLUDE_REFERENCED_OPERATIONS
+            | rc_core.wire.OP_MACRO_DEFINE | rc_core.wire.OP_MACRO_CALL
+            | rc_core.wire.OP_MACRO_FOR_EACH | rc_core.wire.OP_MACRO_ARGUMENT
+            | rc_core.wire.OP_MACRO_BLOCK | rc_core.wire.OP_COMPONENT_START => return true
+            _ => ()
+        }
+        if node is .Container { children, .. } {
+            if has_expandable_ops(children) { return true }
+        }
+    }
+    false
+}
+
+priv fn collect_definitions(
+    nodes: Vec<LinkedNode>,
+    mut refs: Map<i32, Vec<LinkedNode>>,
+    mut macros: Map<i32, MacroDef>,
+    mut arrays: Map<i32, Vec<i32>>
+) {
+    for node in nodes {
+        match node {
+            .Op { op } => {
+                match op.payload {
+                    .MacroDefine { id, param_ids, body } => {
+                        macros.insert(id, MacroDef { param_ids: param_ids.clone(), body: body.clone() })
+                    }
+                    .IdList { id, ids } => {
+                        arrays.insert(id, ids.clone())
+                    }
+                    _ => ()
+                }
+            }
+            .Container { op, children } => {
+                if op.payload is .ReferencedOperations { id } {
+                    refs.insert(id, children.clone())
+                }
+                collect_definitions(children, mut refs, mut macros, mut arrays)
+            }
+        }
+    }
+}
+
+priv fn serialize_linked_nodes(nodes: Vec<LinkedNode>, mut out: Vec<u8>) {
+    for node in nodes {
+        match node {
+            .Op { op } => {
+                for b in op.raw_bytes { out.push(b) }
+            }
+            .Container { op, children } => {
+                for b in op.raw_bytes { out.push(b) }
+                serialize_linked_nodes(children, mut out)
+                out.push(rc_core.wire.OP_CONTAINER_END)
+            }
+        }
+    }
+}
+
+priv fn expand_nodes(
+    nodes: Vec<LinkedNode>,
+    refs: Map<i32, Vec<LinkedNode>>,
+    macros: Map<i32, MacroDef>,
+    arrays: Map<i32, Vec<i32>>,
+    options: DecodeOptions,
+    mut op_budget: u64,
+    mut next_alloc: i32,
+    mut expanded_count: u64,
+    mut saw_moving: bool,
+    depth: u64,
+    active_refs: Set<i32>,
+    active_macros: Set<i32>,
+    blocks: Map<i32, Vec<LinkedNode>>
+) -> Vec<LinkedNode> fails { rc_core.wire.RcWireError } {
+    if depth > rc_core.wire.MAX_EXPANSION_DEPTH {
+        fail rc_core.wire.RcWireError.Malformed { offset: 0, reason: "LOOM expansion exceeded max depth" }
+    }
+    let out: Vec<LinkedNode> = []
+    for node in nodes {
+        match node {
+            .Container { op, children } => {
+                match op.payload {
+                    .ReferencedOperations { .. } => ()
+                    .ComponentStart => {
+                        let sub = expand_nodes(
+                            children, refs, macros, arrays, options, mut op_budget,
+                            mut next_alloc, mut expanded_count, mut saw_moving, depth,
+                            active_refs, active_macros, blocks
+                        )?
+                        for item in move sub { out.push(move item) }
+                    }
+                    .MacroCall { id, arg_ids } => {
+                        if active_macros.contains(id) {
+                            fail rc_core.wire.RcWireError.Malformed { offset: 0, reason: "recursive MacroCall $id" }
+                        }
+                        let def = match macros.get_view(id) {
+                            .Some(d) => d.to_owned()
+                            .None => fail rc_core.wire.RcWireError.Malformed { offset: 0, reason: "missing MacroDefine $id" }
+                        }
+                        let call_blocks: Map<i32, Vec<LinkedNode>> = Map.new()
+                        for ch in children {
+                            if ch is .Container { op: bop, children: bch } {
+                                if bop.payload is .MacroBlock { param_index } {
+                                    call_blocks.insert(param_index, bch.clone())
+                                }
+                            }
+                        }
+                        let id_map: Map<i32, i32> = Map.new()
+                        let n = if def.param_ids.len() < arg_ids.len() { def.param_ids.len() } else { arg_ids.len() }
+                        for i in 0..n {
+                            id_map.insert(def.param_ids[i], arg_ids[i])
+                        }
+                        let br = rc_core.wire.WireReader {
+                            bytes: move def.body
+                            has_remapper: true
+                            id_map: move id_map
+                            next_alloc_id: next_alloc
+                        }
+                        let bops = decode_flat_ops(mut br, options, mut op_budget)?
+                        next_alloc = br.next_alloc_id
+                        if br.saw_moving_system_var { saw_moving = true }
+                        let linked_body = link_nodes(move bops)?
+                        let next_active = active_macros.clone()
+                        next_active.insert(id)
+                        let sub = expand_nodes(
+                            linked_body, refs, macros, arrays, options, mut op_budget,
+                            mut next_alloc, mut expanded_count, mut saw_moving, depth + 1,
+                            active_refs, next_active, call_blocks
+                        )?
+                        for item in move sub { out.push(move item) }
+                    }
+                    .MacroForEach { collection_id, local_item_id } => {
+                        if arrays.get_view(collection_id) is .Some(ids_view) {
+                            let ids = ids_view.to_owned()
+                            let serialized: Vec<u8> = []
+                            serialize_linked_nodes(children, mut serialized)
+                            for item_id in ids {
+                                let id_map: Map<i32, i32> = Map.new()
+                                id_map.insert(local_item_id, item_id)
+                                let ir = rc_core.wire.WireReader {
+                                    bytes: serialized.clone()
+                                    has_remapper: true
+                                    id_map: move id_map
+                                    next_alloc_id: next_alloc
+                                }
+                                let iops = decode_flat_ops(mut ir, options, mut op_budget)?
+                                next_alloc = ir.next_alloc_id
+                                if ir.saw_moving_system_var { saw_moving = true }
+                                let linked_iter = link_nodes(move iops)?
+                                let sub = expand_nodes(
+                                    linked_iter, refs, macros, arrays, options, mut op_budget,
+                                    mut next_alloc, mut expanded_count, mut saw_moving, depth + 1,
+                                    active_refs, active_macros, blocks
+                                )?
+                                for item in move sub { out.push(move item) }
+                            }
+                        }
+                    }
+                    _ => {
+                        let exp_children = expand_nodes(
+                            children, refs, macros, arrays, options, mut op_budget,
+                            mut next_alloc, mut expanded_count, mut saw_moving, depth,
+                            active_refs, active_macros, blocks
+                        )?
+                        out.push(.Container { op: op.clone(), children: move exp_children })
+                    }
+                }
+            }
+            .Op { op } => {
+                match op.payload {
+                    .MacroDefine { .. } => ()
+                    .IncludeReferencedOperations { id } => {
+                        if active_refs.contains(id) {
+                            fail rc_core.wire.RcWireError.Malformed { offset: 0, reason: "cyclic ReferencedOperations $id" }
+                        }
+                        if refs.get_view(id) is .Some(def_children) {
+                            let next_refs = active_refs.clone()
+                            next_refs.insert(id)
+                            let sub = expand_nodes(
+                                def_children.to_owned(), refs, macros, arrays, options, mut op_budget,
+                                mut next_alloc, mut expanded_count, mut saw_moving, depth + 1,
+                                next_refs, active_macros, blocks
+                            )?
+                            for item in move sub { out.push(move item) }
+                        }
+                    }
+                    .MacroArgument { param_index } => {
+                        if blocks.get_view(param_index) is .Some(body) {
+                            let sub = expand_nodes(
+                                body.to_owned(), refs, macros, arrays, options, mut op_budget,
+                                mut next_alloc, mut expanded_count, mut saw_moving, depth + 1,
+                                active_refs, active_macros, blocks
+                            )?
+                            for item in move sub { out.push(move item) }
+                        }
+                    }
+                    _ => out.push(.Op { op: op.clone() })
+                }
+            }
+        }
+        expanded_count = expanded_count + 1
+        if expanded_count > rc_core.wire.MAX_EXPANDED_NODES {
+            fail rc_core.wire.RcWireError.Malformed { offset: 0, reason: "expanded document exceeds max nodes" }
+        }
+    }
+    out
+}
+
+// --- Stage 3: Lowering Expanded Tree into RcDocument ---
+
+priv fn resolve_core_text_props(
+    text_id: i32,
+    raw: RawTextStyle,
+    styles: Map<i32, RawTextStyle>
+) -> (i32, rc_core.model.RcTextProps) {
+    let props = rc_core.model.RcTextProps { is_core_text: true, text_id }
+    // Inherit base TextStyle if referenced
+    if raw.ints.get_view(rc_core.wire.TEXT_PROP_TEXT_STYLE_ID) is .Some(style_id) {
+        if styles.get_view(style_id.to_owned()) is .Some(base) {
+            apply_raw_text_style(base.to_owned(), mut props)
+        }
+    }
+    apply_raw_text_style(raw, mut props)
+    let comp_id = match raw.ints.get_view(rc_core.wire.TEXT_PROP_COMPONENT_ID) {
+        .Some(v) => v.to_owned()
+        .None => -1
+    }
+    (comp_id, props)
+}
+
+priv fn apply_raw_text_style(raw: RawTextStyle, mut props: rc_core.model.RcTextProps) {
+    if raw.ints.get_view(rc_core.wire.TEXT_PROP_COLOR) is .Some(c) {
+        props.color_argb = c.to_owned().to_u32()
+        props.color_id = .None
+    }
+    if raw.ints.get_view(rc_core.wire.TEXT_PROP_COLOR_ID) is .Some(cid) {
+        props.color_id = .Some(cid.to_owned())
+    }
+    if raw.floats.get_view(rc_core.wire.TEXT_PROP_FONT_SIZE) is .Some(fs) {
+        props.font_size = fs.to_owned()
+    }
+    if raw.ints.get_view(rc_core.wire.TEXT_PROP_FONT_STYLE) is .Some(fst) {
+        props.font_style = fst.to_owned()
+    }
+    if raw.floats.get_view(rc_core.wire.TEXT_PROP_FONT_WEIGHT) is .Some(fw) {
+        props.font_weight = fw.to_owned()
+    }
+    if raw.ints.get_view(rc_core.wire.TEXT_PROP_FONT_FAMILY) is .Some(ff) {
+        props.font_family_id = ff.to_owned()
+    }
+    if raw.ints.get_view(rc_core.wire.TEXT_PROP_TEXT_ALIGN) is .Some(ta) {
+        props.text_align = ta.to_owned()
+    }
+    if raw.ints.get_view(rc_core.wire.TEXT_PROP_OVERFLOW) is .Some(ov) {
+        props.overflow = ov.to_owned()
+    }
+    if raw.ints.get_view(rc_core.wire.TEXT_PROP_MAX_LINES) is .Some(ml) {
+        let v = ml.to_owned()
+        props.max_lines = if v <= 0 { 2147483647 } else { v }
+    }
+    if raw.floats.get_view(rc_core.wire.TEXT_PROP_LETTER_SPACING) is .Some(ls) {
+        props.letter_spacing = ls.to_owned()
+    }
+    if raw.floats.get_view(rc_core.wire.TEXT_PROP_LINE_HEIGHT_ADD) is .Some(lha) {
+        props.line_height_add = lha.to_owned()
+    }
+    if raw.floats.get_view(rc_core.wire.TEXT_PROP_LINE_HEIGHT_MULTIPLIER) is .Some(lhm) {
+        props.line_height_multiplier = lhm.to_owned()
+    }
+    if raw.bools.get_view(rc_core.wire.TEXT_PROP_UNDERLINE) is .Some(u) {
+        props.underline = u.to_owned()
+    }
+    if raw.bools.get_view(rc_core.wire.TEXT_PROP_STRIKETHROUGH) is .Some(st) {
+        props.strikethrough = st.to_owned()
+    }
+    if raw.bools.get_view(rc_core.wire.TEXT_PROP_AUTOSIZE) is .Some(asize) {
+        props.autosize = asize.to_owned()
+    }
+}
+
+priv fn collect_actions(children: Vec<LinkedNode>) -> Vec<rc_core.model.RcAction> {
+    let actions: Vec<rc_core.model.RcAction> = []
+    for ch in children {
+        match ch {
+            .Op { op } => {
+                if op.payload is .Action { action } {
+                    actions.push(action)
+                }
+            }
+            .Container { children: sub, .. } => {
+                let nested = collect_actions(sub)
+                for a in move nested { actions.push(a) }
+            }
+        }
+    }
+    actions
+}
+
+priv fn lower_draw_list(
+    nodes: Vec<LinkedNode>,
+    mut doc: rc_core.model.RcDocument,
+    mut styles: Map<i32, RawTextStyle>,
+    mut current_theme: i32
+) -> Vec<rc_core.model.RcDrawCommand> {
+    let cmds: Vec<rc_core.model.RcDrawCommand> = []
+    for node in nodes {
+        match node {
+            .Op { op } => {
+                match op.payload {
+                    .Draw { cmd } => cmds.push(cmd.clone())
+                    .DebugMessage { text_id, value, flags } => cmds.push(.DebugMessage { text_id, value, flags })
+                    .HapticFeedback { haptic_type } => cmds.push(.HapticFeedback { haptic_type })
+                    .PlaySound { sound_id } => cmds.push(.PlaySound { sound_id })
+                    _ => lower_data_op(op.payload, mut doc, mut styles, mut current_theme)
+                }
+            }
+            .Container { op, children } => {
+                match op.payload {
+                    .Conditional { cond_type, left, right } => {
+                        let sub = lower_draw_list(children, mut doc, mut styles, mut current_theme)
+                        cmds.push(.Conditional { cond_type, left, right, commands: move sub })
+                    }
+                    .Loop { index_id, from, step, until } => {
+                        let sub = lower_draw_list(children, mut doc, mut styles, mut current_theme)
+                        cmds.push(.Loop { index_id, from, step, until, commands: move sub })
+                    }
+                    .CanvasOperations => {
+                        let sub = lower_draw_list(children, mut doc, mut styles, mut current_theme)
+                        for c in move sub { cmds.push(move c) }
+                    }
+                    .RunAction => {
+                        let acts = collect_actions(children)
+                        doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .RunActions { actions: move acts } })
+                    }
+                    _ => ()
+                }
+            }
+        }
+    }
+    cmds
+}
+
+priv fn lower_data_op(
+    payload: RawOp,
+    mut doc: rc_core.model.RcDocument,
+    mut styles: Map<i32, RawTextStyle>,
+    mut current_theme: i32
+) {
+    match payload {
+        .Theme { theme } => {
+            current_theme = theme
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .ThemeSwitch { theme } })
+        }
+        .RootContentBehavior { behavior } => { doc.root_behavior = behavior }
+        .DataFloat { id, word } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .FloatConst { id, word } })
+        }
+        .AnimatedFloat { expr } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .FloatExpr { expr: expr.clone() } })
+        }
+        .DataInt { id, value } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .IntConst { id, value } })
+        }
+        .IntExpr { expr } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .IntExpr { expr: expr.clone() } })
+        }
+        .DataBoolean { id, value } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .BoolConst { id, value } })
+        }
+        .DataLong { id, value } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .LongConst { id, value } })
+        }
+        .DataText { id, text } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .TextConst { id, text: text.clone() } })
+        }
+        .TextOp { op } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .TextOp { op } })
+        }
+        .ColorConstant { id, argb } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .ColorConst { id, argb } })
+        }
+        .ColorExpr { expr } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .ColorExpr { expr } })
+        }
+        .ColorTheme { theme_color } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .ColorTheme { theme_color } })
+        }
+        .ColorAttr { attr } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .ColorAttr { attr } })
+        }
+        .NamedVariable { var_def } => {
+            doc.named_vars.push(var_def.clone())
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .NamedVar { var_def: var_def.clone() } })
+        }
+        .FloatList { id, words } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .FloatList { id, words: words.clone() } })
+        }
+        .IdList { id, ids } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .IdList { id, ids: ids.clone() } })
+        }
+        .IdMap { map } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .IdMap { map: map.clone() } })
+        }
+        .IdLookup { out_id, list_id, index } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .IdLookup { out_id, list_id, index } })
+        }
+        .DataMapLookup { out_id, map_id, key_text_id } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .DataMapLookup { out_id, map_id, key_text_id } })
+        }
+        .ComponentValue { cv } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .ComponentValue { cv } })
+        }
+        .DataBitmap { bitmap } => {
+            doc.bitmaps.insert(bitmap.id, bitmap.clone())
+        }
+        .DataPath { path } => {
+            doc.paths.insert(path.id, path.clone())
+        }
+        .PathCreate { id, sx, sy } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .PathCreate { id, sx, sy } })
+        }
+        .PathAppend { id, words } => {
+            doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .PathAppend { id, words: words.clone() } })
+        }
+        .ClickArea { area } => {
+            doc.click_areas.push(area)
+        }
+        .TextStyle { style } => {
+            if style.ints.get_view(rc_core.wire.TEXT_PROP_COMPONENT_ID) is .Some(sid) {
+                styles.insert(sid.to_owned(), style.clone())
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn lower_layout_node(
+    op: WireOp,
+    children: Vec<LinkedNode>,
+    mut doc: rc_core.model.RcDocument,
+    mut styles: Map<i32, RawTextStyle>,
+    mut current_theme: i32
+) -> Option<rc_core.model.RcNode> {
+    let id_and_kind: Option<(i32, rc_core.model.RcNodeKind)> = match op.payload {
+        .LayoutRoot { id } => .Some((id, .Root))
+        .LayoutContent { id } => .Some((id, .Content))
+        .LayoutBox { id, h_pos, v_pos } => .Some((id, .Box { h_pos, v_pos }))
+        .LayoutRow { id, h_pos, v_pos, spaced_by, collapsible } =>
+            .Some((id, .Row { h_pos, v_pos, spaced_by, collapsible }))
+        .LayoutColumn { id, h_pos, v_pos, spaced_by, collapsible } =>
+            .Some((id, .Column { h_pos, v_pos, spaced_by, collapsible }))
+        .LayoutFlow { id, h_pos, v_pos, spaced_by, max_items_per_row, max_lines } =>
+            .Some((id, .Flow { h_pos, v_pos, spaced_by, max_items_per_row, max_lines }))
+        .LayoutState { id, h_pos, v_pos, index_id } => .Some((id, .State { h_pos, v_pos, index_id }))
+        .LayoutFitBox { id, h_pos, v_pos } => .Some((id, .FitBox { h_pos, v_pos }))
+        .LayoutCanvas { id } => .Some((id, .Canvas))
+        .LayoutCanvasContent { id } => .Some((id, .CanvasContent))
+        .LayoutText { id, props } => .Some((id, .Text { props }))
+        .CoreText { text_id, style } => {
+            let pair = resolve_core_text_props(text_id, style, styles)
+            .Some((pair.0, .Text { props: pair.1 }))
+        }
+        .LayoutImage { id, bitmap_id, scale_type, alpha } =>
+            .Some((id, .Image { bitmap_id, scale_type, alpha }))
+        .LayoutCustom { id, config_id } => .Some((id, .Custom { config_id }))
+        .LayoutRcDoc { id, url_id } => .Some((id, .RcDoc { url_id }))
+        .Conditional { cond_type, left, right } => .Some((-1, .Conditional { cond_type, left, right }))
+        .Loop { index_id, from, step, until } => .Some((-1, .Loop { index_id, from, step, until }))
+        _ => .None
+    }
+
+    let .Some(pair) = id_and_kind else { return .None }
+    let node = rc_core.model.RcNode {
+        id: pair.0
+        theme: current_theme
+        kind: pair.1
+    }
+
+    let is_canvas_node = match node.kind {
+        .Canvas | .CanvasContent => true
+        _ => false
+    }
+
+    for ch in children {
+        match ch {
+            .Op { op: cop } => {
+                match cop.payload {
+                    .Modifier { modifier } => node.modifiers.push(modifier.clone())
+                    .Semantics { sem } => { node.semantics = .Some(sem) }
+                    .Draw { cmd } => node.draw_commands.push(cmd.clone())
+                    .DebugMessage { text_id, value, flags } =>
+                        node.draw_commands.push(.DebugMessage { text_id, value, flags })
+                    .HapticFeedback { haptic_type } =>
+                        node.draw_commands.push(.HapticFeedback { haptic_type })
+                    .PlaySound { sound_id } =>
+                        node.draw_commands.push(.PlaySound { sound_id })
+                    _ => lower_data_op(cop.payload, mut doc, mut styles, mut current_theme)
+                }
+            }
+            .Container { op: cop, children: cchildren } => {
+                match cop.payload {
+                    .ModifierClick | .ModifierMultiClick { .. } => {
+                        let acts = collect_actions(cchildren)
+                        node.modifiers.push(.Click { actions: move acts })
+                    }
+                    .ModifierTouchDown => {
+                        let acts = collect_actions(cchildren)
+                        node.modifiers.push(.TouchDown { actions: move acts })
+                    }
+                    .ModifierTouchUp => {
+                        let acts = collect_actions(cchildren)
+                        node.modifiers.push(.TouchUp { actions: move acts })
+                    }
+                    .ModifierTouchCancel => {
+                        let acts = collect_actions(cchildren)
+                        node.modifiers.push(.TouchCancel { actions: move acts })
+                    }
+                    .ModifierScroll { modifier } => {
+                        node.modifiers.push(modifier.clone())
+                    }
+                    .CanvasOperations => {
+                        let cmds = lower_draw_list(cchildren, mut doc, mut styles, mut current_theme)
+                        for c in move cmds { node.draw_commands.push(move c) }
+                    }
+                    .RunAction => {
+                        let acts = collect_actions(cchildren)
+                        doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .RunActions { actions: move acts } })
+                    }
+                    .Conditional { cond_type, left, right } if is_canvas_node => {
+                        let sub = lower_draw_list(cchildren, mut doc, mut styles, mut current_theme)
+                        node.draw_commands.push(.Conditional { cond_type, left, right, commands: move sub })
+                    }
+                    .Loop { index_id, from, step, until } if is_canvas_node => {
+                        let sub = lower_draw_list(cchildren, mut doc, mut styles, mut current_theme)
+                        node.draw_commands.push(.Loop { index_id, from, step, until, commands: move sub })
+                    }
+                    .LayoutContent { id: content_id } => {
+                        if content_id != 0 {
+                            node.aux_ids.push(content_id)
+                        }
+                        if lower_layout_node(cop, cchildren, mut doc, mut styles, mut current_theme) is .Some(content_node) {
+                            for aid in content_node.aux_ids { node.aux_ids.push(aid) }
+                            for m in content_node.modifiers { node.modifiers.push(m.clone()) }
+                            for dc in content_node.draw_commands { node.draw_commands.push(dc.clone()) }
+                            for cc in content_node.children { node.children.push(cc.clone()) }
+                        }
+                    }
+                    _ => {
+                        if lower_layout_node(cop, cchildren, mut doc, mut styles, mut current_theme) is .Some(child_node) {
+                            node.children.push(move child_node)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    .Some(move node)
+}
+
+priv fn lower_top_level(
+    nodes: Vec<LinkedNode>,
+    mut doc: rc_core.model.RcDocument,
+    mut styles: Map<i32, RawTextStyle>,
+    mut current_theme: i32
+) {
+    for node in nodes {
+        match node {
+            .Op { op } => {
+                match op.payload {
+                    .Draw { cmd } => doc.top_level_draws.push(cmd.clone())
+                    .DebugMessage { text_id, value, flags } =>
+                        doc.top_level_draws.push(.DebugMessage { text_id, value, flags })
+                    .HapticFeedback { haptic_type } =>
+                        doc.top_level_draws.push(.HapticFeedback { haptic_type })
+                    .PlaySound { sound_id } =>
+                        doc.top_level_draws.push(.PlaySound { sound_id })
+                    _ => lower_data_op(op.payload, mut doc, mut styles, mut current_theme)
+                }
+            }
+            .Container { op, children } => {
+                match op.payload {
+                    .LayoutRoot { .. } => {
+                        if lower_layout_node(op, children, mut doc, mut styles, mut current_theme) is .Some(root_node) {
+                            doc.root = .Some(move root_node)
+                        }
+                    }
+                    .CanvasOperations => {
+                        let cmds = lower_draw_list(children, mut doc, mut styles, mut current_theme)
+                        for c in move cmds { doc.top_level_draws.push(move c) }
+                    }
+                    .Conditional { cond_type, left, right } => {
+                        let cmds = lower_draw_list(children, mut doc, mut styles, mut current_theme)
+                        doc.top_level_draws.push(.Conditional { cond_type, left, right, commands: move cmds })
+                    }
+                    .Loop { index_id, from, step, until } => {
+                        let cmds = lower_draw_list(children, mut doc, mut styles, mut current_theme)
+                        doc.top_level_draws.push(.Loop { index_id, from, step, until, commands: move cmds })
+                    }
+                    .RunAction => {
+                        let acts = collect_actions(children)
+                        doc.eval_steps.push(rc_core.model.RcEvalStep { kind: .RunActions { actions: move acts } })
+                    }
+                    _ => {
+                        // Also allow a non-Root layout container at top level
+                        if lower_layout_node(op, children, mut doc, mut styles, mut current_theme) is .Some(n) {
+                            if doc.root.is_none() {
+                                doc.root = .Some(move n)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

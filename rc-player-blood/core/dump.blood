@@ -1,0 +1,238 @@
+namespace rc_core.dump
+
+// Human-readable structural dump (--dump) and @derive(std.Json) summary builder (--json).
+
+priv fn push_indent(mut out: std.bytes.Bytes, depth: u32) {
+    let i: u32 = 0u32
+    while i < depth {
+        out.push_str("  ")
+        i = i + 1u32
+    }
+}
+
+priv fn fmt_word(w: rc_core.wire.FloatWord) -> str {
+    match w.reference_id() {
+        .Some(id) => "[$id]"
+        .None => {
+            let v = w.as_f32()
+            "$v"
+        }
+    }
+}
+
+priv fn fmt_modifier(m: rc_core.model.RcModifier) -> str {
+    match m {
+        .Width { dim_type, value } => {
+            let v = fmt_word(value)
+            "Width(type=$dim_type, val=$v)"
+        }
+        .Height { dim_type, value } => {
+            let v = fmt_word(value)
+            "Height(type=$dim_type, val=$v)"
+        }
+        .WidthIn { min, max } => {
+            let lo = fmt_word(min)
+            let hi = fmt_word(max)
+            "WidthIn($lo..$hi)"
+        }
+        .HeightIn { min, max } => {
+            let lo = fmt_word(min)
+            let hi = fmt_word(max)
+            "HeightIn($lo..$hi)"
+        }
+        .DimensionConstraints { constraint_type, min, max } => {
+            let lo = fmt_word(min)
+            let hi = fmt_word(max)
+            "DimConstraints(type=$constraint_type, $lo..$hi)"
+        }
+        .Padding { left, top, right, bottom } => {
+            let l = fmt_word(left)
+            let t = fmt_word(top)
+            let r = fmt_word(right)
+            let b = fmt_word(bottom)
+            "Padding($l, $t, $r, $b)"
+        }
+        .Background { color_id, shape_type, .. } => "Background(color_id=$color_id, shape=$shape_type)"
+        .Border { width, rounded_corner, shape_type, .. } => {
+            let w = fmt_word(width)
+            let c = fmt_word(rounded_corner)
+            "Border(width=$w, corner=$c, shape=$shape_type)"
+        }
+        .ClipRect => "ClipRect"
+        .ClipPath { path_id } => "ClipPath($path_id)"
+        .RoundedClipRect { top_start, .. } => {
+            let r = fmt_word(top_start)
+            "RoundedClipRect(r=$r)"
+        }
+        .Offset { x, y } => {
+            let ox = fmt_word(x)
+            let oy = fmt_word(y)
+            "Offset($ox, $oy)"
+        }
+        .ZIndex { value } => {
+            let v = fmt_word(value)
+            "ZIndex($v)"
+        }
+        .Visibility { visibility_id } => "Visibility(id=$visibility_id)"
+        .GraphicsLayer { .. } => "GraphicsLayer"
+        .Scroll { direction, .. } => "Scroll(dir=$direction)"
+        .CollapsiblePriority { orientation, .. } => "CollapsiblePriority(orient=$orientation)"
+        .AlignBy { flags, .. } => "AlignBy(flags=$flags)"
+        .Ripple => "Ripple"
+        .Click { actions } => {
+            let n = actions.len()
+            "Click($n actions)"
+        }
+        .TouchDown { actions } => {
+            let n = actions.len()
+            "TouchDown($n actions)"
+        }
+        .TouchUp { actions } => {
+            let n = actions.len()
+            "TouchUp($n actions)"
+        }
+        .TouchCancel { actions } => {
+            let n = actions.len()
+            "TouchCancel($n actions)"
+        }
+    }
+}
+
+priv fn dump_node(node: rc_core.model.RcNode, mut out: std.bytes.Bytes, depth: u32) {
+    push_indent(mut out, depth)
+    let label = match node.kind {
+        .Root => "RootLayoutComponent"
+        .Content => "LayoutComponentContent"
+        .Box { h_pos, v_pos } => "BoxLayout(h=$h_pos, v=$v_pos)"
+        .Row { h_pos, v_pos, collapsible, .. } => {
+            if collapsible { "CollapsibleRowLayout(h=$h_pos, v=$v_pos)" } else { "RowLayout(h=$h_pos, v=$v_pos)" }
+        }
+        .Column { h_pos, v_pos, collapsible, .. } => {
+            if collapsible { "CollapsibleColumnLayout(h=$h_pos, v=$v_pos)" } else { "ColumnLayout(h=$h_pos, v=$v_pos)" }
+        }
+        .Flow { h_pos, v_pos, .. } => "FlowLayout(h=$h_pos, v=$v_pos)"
+        .State { index_id, .. } => "StateLayout(index_id=$index_id)"
+        .FitBox { h_pos, v_pos } => "FitBoxLayout(h=$h_pos, v=$v_pos)"
+        .Canvas => "CanvasLayout"
+        .CanvasContent => "CanvasContent"
+        .Text { props } => {
+            let tid = props.text_id
+            if props.is_core_text { "CoreText(text_id=$tid)" } else { "TextLayout(text_id=$tid)" }
+        }
+        .Image { bitmap_id, scale_type, .. } => "ImageLayout(bitmap=$bitmap_id, scale=$scale_type)"
+        .Custom { config_id } => "Custom(config=$config_id)"
+        .RcDoc { url_id } => "RcDocLayout(url=$url_id)"
+        .Conditional { cond_type, .. } => "Conditional(type=$cond_type)"
+        .Loop { index_id, .. } => "Loop(index=$index_id)"
+    }
+    let nid = node.id
+    out.push_str("$label [id=$nid]")
+    if node.theme == rc_core.wire.THEME_DARK {
+        out.push_str(" [theme=DARK]")
+    } else if node.theme == rc_core.wire.THEME_LIGHT {
+        out.push_str(" [theme=LIGHT]")
+    }
+    if !node.draw_commands.is_empty() {
+        let dc = node.draw_commands.len()
+        out.push_str(" {draws=$dc}")
+    }
+    out.push_str("\n")
+
+    for m in node.modifiers {
+        push_indent(mut out, depth + 1u32)
+        out.push_str("@")
+        out.push_str(fmt_modifier(m))
+        out.push_str("\n")
+    }
+
+    for ch in node.children {
+        dump_node(ch, mut out, depth + 1u32)
+    }
+}
+
+pub fn dump_document(doc: rc_core.model.RcDocument) -> str {
+    let out = std.bytes.Bytes.new()
+    let h = doc.header
+    let maj = h.major
+    let min = h.minor
+    let pat = h.patch
+    let w = h.width
+    let ht = h.height
+    let mv = h.measure_version
+    let ops = doc.operation_count
+    let linked = doc.linked_op_count
+    let fmt = if h.modern { "modern" } else { "legacy" }
+    out.push_str("Header v$maj.$min.$pat ($fmt) ${w}x${ht} measure_v=$mv ops=$ops linked=$linked\n")
+
+    let eval_n = doc.eval_steps.len()
+    let bm_n = doc.bitmaps.len()
+    let path_n = doc.paths.len()
+    let draw_n = doc.top_level_draws.len()
+    let nv_n = doc.named_vars.len()
+    let ca_n = doc.click_areas.len()
+    out.push_str("Tables: eval_steps=$eval_n bitmaps=$bm_n paths=$path_n top_draws=$draw_n named_vars=$nv_n click_areas=$ca_n\n")
+
+    if !doc.named_vars.is_empty() {
+        out.push_str("NamedVars:\n")
+        for nv in doc.named_vars {
+            let nvid = nv.id
+            let nvt = nv.var_type
+            let nvn = nv.name
+            out.push_str("  [$nvid] type=$nvt name=\"$nvn\"\n")
+        }
+    }
+
+    match doc.root {
+        .Some(root) => {
+            out.push_str("LayoutTree:\n")
+            dump_node(root, mut out, 1u32)
+        }
+        .None => {
+            out.push_str("LayoutTree: <none (canvas-only document)>\n")
+        }
+    }
+
+    try { out.to_str()? } catch { Malformed { .. } => "<dump encoding error>" }
+}
+
+pub fn summarize_document(doc: rc_core.model.RcDocument) -> rc_core.model.DocSummaryJson {
+    let h = doc.header
+    let maj = h.major
+    let min = h.minor
+    let pat = h.patch
+    let seen: Set<u8> = Set.new()
+    let distinct: Vec<str> = []
+    for op in doc.raw_opcodes {
+        if !seen.contains(op) {
+            seen.insert(op)
+            distinct.push(rc_core.wire.opcode_name(op))
+        }
+    }
+    let has_root = match doc.root {
+        .Some(_) => true
+        .None => false
+    }
+    rc_core.model.DocSummaryJson {
+        version: "$maj.$min.$pat"
+        width: h.width
+        height: h.height
+        modern: h.modern
+        measure_version: h.measure_version
+        operation_count: doc.operation_count
+        linked_op_count: doc.linked_op_count
+        uses_moving_system_vars: doc.uses_moving_system_vars
+        has_layout_root: has_root
+        eval_step_count: doc.eval_steps.len()
+        top_level_draw_count: doc.top_level_draws.len()
+        bitmap_count: doc.bitmaps.len()
+        path_count: doc.paths.len()
+        named_var_count: doc.named_vars.len()
+        click_area_count: doc.click_areas.len()
+        distinct_opcodes: move distinct
+    }
+}
+
+pub fn document_summary_json(doc: rc_core.model.RcDocument) -> str {
+    let summary = summarize_document(doc)
+    std.json.encode_pretty(summary)
+}

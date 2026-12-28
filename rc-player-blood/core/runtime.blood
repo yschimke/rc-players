@@ -1,0 +1,1932 @@
+namespace rc_core.runtime
+
+// Remote Compose runtime: expression evaluation, compositional layout engine,
+// interactive action dispatch, and effect-driven rendering with linear matrix/clip guards.
+
+@derive(Copy, Eq, Show)
+pub enum RcTheme {
+    Light
+    Dark
+}
+
+@derive(Eq, Show)
+pub struct LayoutBox {
+    pub id: i32
+    pub x: f32
+    pub y: f32
+    pub width: f32
+    pub height: f32
+    pub kind_name: str
+    pub click_actions: Vec<rc_core.model.RcAction> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct MeasuredSize {
+    pub width: f32
+    pub height: f32
+}
+
+@derive(Copy)
+priv struct BoxConstraints {
+    min_w: f32
+    max_w: f32
+    min_h: f32
+    max_h: f32
+}
+
+@derive(Copy)
+priv struct PaddingInsets {
+    left: f32 = 0.0
+    top: f32 = 0.0
+    right: f32 = 0.0
+    bottom: f32 = 0.0
+}
+
+priv struct NodeLayoutInfo {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+    pad: PaddingInsets = PaddingInsets {}
+    visible: bool = true
+    invisible: bool = false
+    offset_x: f32 = 0.0
+    offset_y: f32 = 0.0
+    z_index: f32 = 0.0
+    child_layouts: Vec<NodeLayoutInfo> = []
+}
+
+pub struct RcRuntime {
+    pub doc: rc_core.model.RcDocument
+    pub theme: RcTheme = .Light
+    pub floats: Map<i32, f32> = Map.new()
+    pub ints: Map<i32, i32> = Map.new()
+    pub bools: Map<i32, bool> = Map.new()
+    pub longs: Map<i32, i64> = Map.new()
+    pub texts: Map<i32, str> = Map.new()
+    pub colors: Map<i32, u32> = Map.new()
+    pub float_lists: Map<i32, Vec<f32>> = Map.new()
+    pub id_lists: Map<i32, Vec<i32>> = Map.new()
+    pub id_maps: Map<i32, rc_core.model.RcIdMap> = Map.new()
+    pub dynamic_paths: Map<i32, Vec<rc_core.wire.FloatWord>> = Map.new()
+    pub float_exprs: Map<i32, rc_core.model.RcFloatExpr> = Map.new()
+    pub int_exprs: Map<i32, rc_core.model.RcIntExpr> = Map.new()
+    pub int_overrides: Map<i32, i32> = Map.new()
+    pub float_overrides: Map<i32, f32> = Map.new()
+    pub text_overrides: Map<i32, str> = Map.new()
+    pub component_widths: Map<i32, f32> = Map.new()
+    pub component_heights: Map<i32, f32> = Map.new()
+    pub last_layout_boxes: Vec<LayoutBox> = []
+    pub last_viewport_w: f32 = 0.0
+    pub last_viewport_h: f32 = 0.0
+    pub frame_count: u64 = 0
+    pub rng: rc_core.expr.JavaRandom = rc_core.expr.JavaRandom { seed: 0u64 }
+}
+
+priv fn fmin(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+priv fn fmax(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+priv fn fclamp(v: f32, lo: f32, hi: f32) -> f32 {
+    if hi < lo {
+        lo
+    } else if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+priv fn is_finite_f32(v: f32) -> bool {
+    v == v && v < 1.0e30 && v > -1.0e30
+}
+
+priv fn safe_non_neg(v: f32) -> f32 {
+    if v == v && v > 0.0 {
+        if v > 1.0e20 { 1.0e20 } else { v }
+    } else {
+        0.0
+    }
+}
+
+pub fn RcRuntime.new(doc: rc_core.model.RcDocument) -> RcRuntime {
+    let rt = RcRuntime {
+        doc: doc.clone()
+        rng: rc_core.expr.JavaRandom.from_seed(12345i64)
+    }
+    for step in rt.doc.eval_steps {
+        match step.kind {
+            .FloatExpr { expr } => { rt.float_exprs.insert(expr.id, expr.clone()) }
+            .IntExpr { expr } => { rt.int_exprs.insert(expr.out_id, expr.clone()) }
+            _ => ()
+        }
+    }
+    rt
+}
+
+pub fn RcRuntime.set_theme(mut rt: RcRuntime, theme: RcTheme) {
+    rt.theme = theme
+}
+
+pub fn RcRuntime.toggle_theme(mut rt: RcRuntime) {
+    rt.theme = match rt.theme {
+        .Light => .Dark
+        .Dark => .Light
+    }
+}
+
+pub fn RcRuntime.get_float(rt: RcRuntime, id: i32) -> f32 {
+    match rt.floats.get_view(id) {
+        .Some(v) => v.to_owned()
+        .None => 0.0
+    }
+}
+
+pub fn RcRuntime.get_int(rt: RcRuntime, id: i32) -> i32 {
+    match rt.ints.get_view(id) {
+        .Some(v) => v.to_owned()
+        .None => 0
+    }
+}
+
+pub fn RcRuntime.get_text(rt: RcRuntime, id: i32) -> str {
+    match rt.texts.get_view(id) {
+        .Some(v) => v.to_owned()
+        .None => ""
+    }
+}
+
+pub fn RcRuntime.get_color(rt: RcRuntime, id: i32) -> u32 {
+    match rt.colors.get_view(id) {
+        .Some(v) => v.to_owned()
+        .None => 0xff00_0000u32
+    }
+}
+
+pub fn RcRuntime.resolve_word(rt: RcRuntime, word: rc_core.wire.FloatWord) -> f32 {
+    rc_core.expr.lookup_float_word(word, rt.floats)
+}
+
+pub fn RcRuntime.set_int_override(mut rt: RcRuntime, id: i32, value: i32) {
+    rt.int_overrides.insert(id, value)
+    rt.ints.insert(id, value)
+    rt.floats.insert(id, value.to_f32())
+}
+
+pub fn RcRuntime.set_float_override(mut rt: RcRuntime, id: i32, value: f32) {
+    rt.float_overrides.insert(id, value)
+    rt.floats.insert(id, value)
+}
+
+pub fn RcRuntime.set_text_override(mut rt: RcRuntime, id: i32, value: str) {
+    rt.text_overrides.insert(id, value.clone())
+    rt.texts.insert(id, value.clone())
+}
+
+priv fn eval_condition(rt: RcRuntime, cond_type: u8, left_w: rc_core.wire.FloatWord, right_w: rc_core.wire.FloatWord) -> bool {
+    let a = rt.resolve_word(left_w)
+    let b = rt.resolve_word(right_w)
+    match cond_type {
+        rc_core.wire.COND_EQUAL => a == b
+        rc_core.wire.COND_NOT_EQUAL => a != b
+        rc_core.wire.COND_LESS_THAN => a < b
+        rc_core.wire.COND_LESS_THAN_OR_EQUAL => a <= b
+        rc_core.wire.COND_GREATER_THAN => a > b
+        rc_core.wire.COND_GREATER_THAN_OR_EQUAL => a >= b
+        rc_core.wire.COND_CHANGED => true
+        _ => false
+    }
+}
+
+priv fn node_matches_theme(node_theme: i32, active: RcTheme) -> bool {
+    match node_theme {
+        rc_core.wire.THEME_DARK => active == .Dark
+        rc_core.wire.THEME_LIGHT => active == .Light
+        _ => true
+    }
+}
+
+// ============================================================================
+// Frame Expression Evaluation
+// ============================================================================
+
+pub fn RcRuntime.evaluate_frame(
+    mut rt: RcRuntime,
+    viewport_w: f32,
+    viewport_h: f32
+) needs { rc_core.effects.RcClock, rc_core.effects.RcHost } {
+    let vw = safe_non_neg(viewport_w)
+    let vh = safe_non_neg(viewport_h)
+    rt.last_viewport_w = vw
+    rt.last_viewport_h = vh
+    rt.frame_count = rt.frame_count + 1
+
+    let snap = rc_core.effects.RcClock.snapshot()
+    let density = if rt.doc.header.density_at_generation > 0.0 {
+        rt.doc.header.density_at_generation
+    } else {
+        1.0
+    }
+
+    // Populate standard Remote Compose system variables
+    let secs_in_day = (snap.epoch_sec % 86400i64)
+    let secs_pos = if secs_in_day < 0i64 { secs_in_day + 86400i64 } else { secs_in_day }
+    let cur_sec = (secs_pos % 60i64).to_f32()
+    let cur_min = ((secs_pos / 60i64) % 60i64).to_f32()
+    let cur_hr = ((secs_pos / 3600i64) % 24i64).to_f32()
+
+    rt.floats.insert(rc_core.wire.SYS_CONTINUOUS_SEC, snap.continuous_sec)
+    rt.floats.insert(rc_core.wire.SYS_TIME_IN_SEC, cur_sec)
+    rt.floats.insert(rc_core.wire.SYS_TIME_IN_MIN, cur_min)
+    rt.floats.insert(rc_core.wire.SYS_TIME_IN_HR, cur_hr)
+    rt.floats.insert(rc_core.wire.SYS_WINDOW_WIDTH, vw)
+    rt.floats.insert(rc_core.wire.SYS_WINDOW_HEIGHT, vh)
+    rt.floats.insert(rc_core.wire.SYS_CALENDAR_MONTH, snap.month.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_OFFSET_TO_UTC, snap.utc_offset_sec.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_WEEK_DAY, snap.week_day.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_DAY_OF_MONTH, snap.day_of_month.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_DENSITY, density)
+    rt.floats.insert(rc_core.wire.SYS_ANIMATION_TIME, snap.continuous_sec)
+    rt.floats.insert(rc_core.wire.SYS_ANIMATION_DELTA_TIME, snap.delta_sec)
+    rt.floats.insert(rc_core.wire.SYS_EPOCH_SECOND, snap.epoch_sec.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_FONT_SIZE, 16.0)
+    rt.floats.insert(rc_core.wire.SYS_DAY_OF_YEAR, snap.day_of_year.to_f32())
+    rt.floats.insert(rc_core.wire.SYS_YEAR, snap.year.to_f32())
+    rt.longs.insert(rc_core.wire.SYS_EPOCH_SECOND, snap.epoch_sec)
+
+    // Evaluate document steps in wire order
+    let steps = rt.doc.eval_steps.clone()
+    for step in steps {
+        match step.kind {
+            .FloatConst { id, word } => {
+                if rt.float_overrides.get_view(id) is .Some(ov) {
+                    rt.floats.insert(id, ov.to_owned())
+                } else {
+                    let v = rt.resolve_word(word)
+                    rt.floats.insert(id, v)
+                }
+            }
+            .FloatExpr { expr } => {
+                if rt.float_overrides.get_view(expr.id) is .Some(ov) {
+                    rt.floats.insert(expr.id, ov.to_owned())
+                } else {
+                    let v = rc_core.expr.eval_float_expr(expr.words, rt.floats, rt.float_lists, mut rt.rng)
+                    rt.floats.insert(expr.id, v)
+                }
+            }
+            .IntConst { id, value } => {
+                let effective = match rt.int_overrides.get_view(id) {
+                    .Some(ov) => ov.to_owned()
+                    .None => value
+                }
+                rt.ints.insert(id, effective)
+                rt.floats.insert(id, effective.to_f32())
+            }
+            .IntExpr { expr } => {
+                let effective = match rt.int_overrides.get_view(expr.out_id) {
+                    .Some(ov) => ov.to_owned()
+                    .None => rc_core.expr.eval_int_expr(expr, rt.ints)
+                }
+                rt.ints.insert(expr.out_id, effective)
+                rt.floats.insert(expr.out_id, effective.to_f32())
+            }
+            .BoolConst { id, value } => {
+                rt.bools.insert(id, value)
+                rt.ints.insert(id, if value { 1 } else { 0 })
+            }
+            .LongConst { id, value } => {
+                rt.longs.insert(id, value)
+                rt.floats.insert(id, value.to_f32())
+            }
+            .TextConst { id, text } => {
+                let effective = match rt.text_overrides.get_view(id) {
+                    .Some(ov) => ov.to_owned()
+                    .None => text.clone()
+                }
+                rt.texts.insert(id, effective)
+            }
+            .TextOp { op } => {
+                eval_text_op(mut rt, op)
+            }
+            .ColorConst { id, argb } => {
+                rt.colors.insert(id, argb)
+            }
+            .ColorExpr { expr } => {
+                let argb = rc_core.expr.eval_color_expr(expr, rt.floats, rt.colors)
+                rt.colors.insert(expr.out_id, argb)
+            }
+            .ColorTheme { theme_color } => {
+                let argb = match rt.theme {
+                    .Light => theme_color.light_fallback
+                    .Dark => theme_color.dark_fallback
+                }
+                rt.colors.insert(theme_color.out_id, argb)
+            }
+            .ColorAttr { attr } => {
+                let argb = rt.get_color(attr.color_id)
+                let v = rc_core.expr.eval_color_attr(argb, attr.attr_type)
+                rt.floats.insert(attr.out_id, v)
+            }
+            .FloatList { id, words } => {
+                let vals = Vec.with_capacity<f32>(words.len())
+                for w in words {
+                    vals.push(rt.resolve_word(w))
+                }
+                rt.float_lists.insert(id, move vals)
+            }
+            .IdList { id, ids } => {
+                rt.id_lists.insert(id, ids.clone())
+            }
+            .IdMap { map } => {
+                rt.id_maps.insert(map.id, map.clone())
+            }
+            .IdLookup { out_id, list_id, index } => {
+                let idx = rt.resolve_word(index).to_i64()
+                if rt.id_lists.get_view(list_id) is .Some(list_v) {
+                    let list = list_v.to_owned()
+                    if idx >= 0 && idx.to_u64() < list.len() {
+                        let ref_id = list[idx.to_u64()]
+                        if rt.floats.get_view(ref_id) is .Some(fv) {
+                            rt.floats.insert(out_id, fv.to_owned())
+                        }
+                        if rt.ints.get_view(ref_id) is .Some(iv) {
+                            rt.ints.insert(out_id, iv.to_owned())
+                        }
+                        if rt.texts.get_view(ref_id) is .Some(tv) {
+                            rt.texts.insert(out_id, tv.to_owned())
+                        }
+                        if rt.colors.get_view(ref_id) is .Some(cv) {
+                            rt.colors.insert(out_id, cv.to_owned())
+                        }
+                    }
+                }
+            }
+            .DataMapLookup { out_id, map_id, key_text_id } => {
+                let key = rt.get_text(key_text_id)
+                if rt.id_maps.get_view(map_id) is .Some(map_v) {
+                    let m = map_v.to_owned()
+                    for entry in m.entries {
+                        if entry.name == key {
+                            let ref_id = entry.value_id
+                            if rt.floats.get_view(ref_id) is .Some(fv) {
+                                rt.floats.insert(out_id, fv.to_owned())
+                            }
+                            if rt.ints.get_view(ref_id) is .Some(iv) {
+                                rt.ints.insert(out_id, iv.to_owned())
+                            }
+                            if rt.texts.get_view(ref_id) is .Some(tv) {
+                                rt.texts.insert(out_id, tv.to_owned())
+                            }
+                            if rt.colors.get_view(ref_id) is .Some(cv) {
+                                rt.colors.insert(out_id, cv.to_owned())
+                            }
+                        }
+                    }
+                }
+            }
+            .NamedVar { var_def } => {
+                // Allow host layer overrides by variable name
+                match var_def.var_type {
+                    0 => {
+                        if rc_core.effects.RcHost.named_text(var_def.name) is .Some(s) {
+                            rt.texts.insert(var_def.id, s)
+                        }
+                    }
+                    1 => {
+                        if rc_core.effects.RcHost.named_int(var_def.name) is .Some(v) {
+                            rt.ints.insert(var_def.id, v)
+                            rt.floats.insert(var_def.id, v.to_f32())
+                        }
+                    }
+                    2 => {
+                        if rc_core.effects.RcHost.named_float(var_def.name) is .Some(v) {
+                            rt.floats.insert(var_def.id, v)
+                        }
+                    }
+                    3 => {
+                        if rc_core.effects.RcHost.named_color(var_def.name) is .Some(v) {
+                            rt.colors.insert(var_def.id, v)
+                        }
+                    }
+                    _ => ()
+                }
+            }
+            .ComponentValue { cv } => {
+                let v = match cv.value_type {
+                    0 | 6 => match rt.component_widths.get_view(cv.component_id) {
+                        .Some(w) => w.to_owned()
+                        .None => 0.0
+                    }
+                    1 | 7 => match rt.component_heights.get_view(cv.component_id) {
+                        .Some(h) => h.to_owned()
+                        .None => 0.0
+                    }
+                    _ => 0.0
+                }
+                rt.floats.insert(cv.value_id, v)
+            }
+            .PathCreate { id, sx, sy } => {
+                let words: Vec<rc_core.wire.FloatWord> = []
+                words.push(rc_core.wire.FloatWord.path_command_word(rc_core.wire.PATH_MOVE))
+                words.push(sx)
+                words.push(sy)
+                rt.dynamic_paths.insert(id, move words)
+            }
+            .PathAppend { id, words } => {
+                let existing = match rt.dynamic_paths.get_view(id) {
+                    .Some(p) => p.to_owned()
+                    .None => []
+                }
+                for w in words { existing.push(w) }
+                rt.dynamic_paths.insert(id, move existing)
+            }
+            .RunActions { actions } => {
+                rt.dispatch_actions(actions)
+            }
+            .ThemeSwitch { .. } => ()
+        }
+    }
+}
+
+priv fn eval_text_op(mut rt: RcRuntime, op: rc_core.model.RcTextOp) {
+    match op {
+        .FromFloat { out_id, value, digits_before, digits_after, flags } => {
+            let v = rt.resolve_word(value)
+            let formatted = rc_core.expr.format_float_text(v, digits_before, digits_after, flags)
+            rt.texts.insert(out_id, formatted)
+        }
+        .Merge { out_id, left_id, right_id } => {
+            let l = rt.get_text(left_id)
+            let r = rt.get_text(right_id)
+            rt.texts.insert(out_id, "$l$r")
+        }
+        .Lookup { out_id, list_id, index } => {
+            let idx = rt.resolve_word(index).to_i64()
+            if rt.id_lists.get_view(list_id) is .Some(list_v) {
+                let list = list_v.to_owned()
+                if idx >= 0 && idx.to_u64() < list.len() {
+                    let s = rt.get_text(list[idx.to_u64()])
+                    rt.texts.insert(out_id, s)
+                }
+            }
+        }
+        .LookupInt { out_id, list_id, index_id } => {
+            let idx = rt.get_int(index_id).to_i64()
+            if rt.id_lists.get_view(list_id) is .Some(list_v) {
+                let list = list_v.to_owned()
+                if idx >= 0 && idx.to_u64() < list.len() {
+                    let s = rt.get_text(list[idx.to_u64()])
+                    rt.texts.insert(out_id, s)
+                }
+            }
+        }
+        .Transform { out_id, text_id, start, length, op: top } => {
+            let src = rt.get_text(text_id)
+            let st = rt.resolve_word(start)
+            let ln = rt.resolve_word(length)
+            let res = rc_core.expr.transform_text(src, st, ln, top)
+            rt.texts.insert(out_id, res)
+        }
+        .Subtext { out_id, text_id, start, length } => {
+            let src = rt.get_text(text_id)
+            let st = rt.resolve_word(start)
+            let ln = rt.resolve_word(length)
+            let res = rc_core.expr.slice_subtext(src, st, ln)
+            rt.texts.insert(out_id, res)
+        }
+        .Length { out_id, text_id } => {
+            let src = rt.get_text(text_id)
+            let count: u64 = 0
+            for _ch in src.chars() { count = count + 1 }
+            rt.floats.insert(out_id, count.to_f32())
+            rt.ints.insert(out_id, count.to_i32())
+        }
+    }
+}
+
+// ============================================================================
+// Interactive Action Dispatch & Hit Testing
+// ============================================================================
+
+pub fn RcRuntime.dispatch_actions(
+    mut rt: RcRuntime,
+    actions: Vec<rc_core.model.RcAction>
+) needs { rc_core.effects.RcHost } {
+    for act in actions {
+        match act {
+            .HostAction { action_id } => {
+                rc_core.effects.RcHost.on_host_action(action_id)
+            }
+            .HostNamedAction { name_text_id, value_type, value_id } => {
+                let name = rt.get_text(name_text_id)
+                let repr = match value_type {
+                    0 => {
+                        let v = rt.get_float(value_id)
+                        "$v"
+                    }
+                    1 => {
+                        let v = rt.get_int(value_id)
+                        "$v"
+                    }
+                    2 => rt.get_text(value_id)
+                    _ => "$value_id"
+                }
+                rc_core.effects.RcHost.on_named_action(name, value_type, repr)
+            }
+            .HostMetadataAction { action_id, metadata_text_id } => {
+                let meta = rt.get_text(metadata_text_id)
+                rc_core.effects.RcHost.on_metadata_action(action_id, meta)
+            }
+            .ValueIntChange { target_id, value } => {
+                rt.set_int_override(target_id, value)
+            }
+            .ValueIntExprChange { target_id, expr_id } => {
+                if rt.int_exprs.get_view(expr_id) is .Some(ev) {
+                    let expr = ev.to_owned()
+                    let val = rc_core.expr.eval_int_expr(expr, rt.ints)
+                    rt.set_int_override(target_id, val)
+                } else {
+                    let val = rt.get_int(expr_id)
+                    rt.set_int_override(target_id, val)
+                }
+            }
+            .ValueFloatChange { target_id, value } => {
+                let v = rt.resolve_word(value)
+                rt.set_float_override(target_id, v)
+            }
+            .ValueFloatExprChange { target_id, expr_id } => {
+                if rt.float_exprs.get_view(expr_id) is .Some(ev) {
+                    let expr = ev.to_owned()
+                    let val = rc_core.expr.eval_float_expr(expr.words, rt.floats, rt.float_lists, mut rt.rng)
+                    rt.set_float_override(target_id, val)
+                } else {
+                    let val = rt.get_float(expr_id)
+                    rt.set_float_override(target_id, val)
+                }
+            }
+            .ValueStringChange { target_id, value_id } => {
+                let s = rt.get_text(value_id)
+                rt.set_text_override(target_id, s)
+            }
+        }
+    }
+}
+
+/// Hit-tests laid-out clickable components (topmost first) and legacy ClickAreas.
+/// Returns the number of handlers triggered.
+pub fn RcRuntime.click_at(
+    mut rt: RcRuntime,
+    x: f32,
+    y: f32
+) -> u64 needs { rc_core.effects.RcHost } {
+    let triggered: u64 = 0
+    // Check component click modifiers from topmost (last drawn) to bottom
+    let boxes = rt.last_layout_boxes.clone()
+    let i = boxes.len()
+    while i > 0 {
+        i = i - 1
+        let b = boxes[i]
+        if !b.click_actions.is_empty() {
+            if x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height {
+                rt.dispatch_actions(b.click_actions)
+                triggered = triggered + 1
+                break
+            }
+        }
+    }
+    // Check document-level ClickAreas
+    let areas = rt.doc.click_areas.clone()
+    for area in areas {
+        let l = rt.resolve_word(area.left)
+        let t = rt.resolve_word(area.top)
+        let r = rt.resolve_word(area.right)
+        let b = rt.resolve_word(area.bottom)
+        if x >= l && x <= r && y >= t && y <= b {
+            let meta = if area.metadata_id >= 0 { rt.get_text(area.metadata_id) } else { "" }
+            if meta.len() > 0 {
+                rc_core.effects.RcHost.on_metadata_action(area.id, meta)
+            } else {
+                rc_core.effects.RcHost.on_host_action(area.id)
+            }
+            triggered = triggered + 1
+        }
+    }
+    triggered
+}
+
+// ============================================================================
+// Compositional Measure & Layout Engine
+// ============================================================================
+
+priv fn dp_scale(doc: rc_core.model.RcDocument) -> f32 {
+    if doc.header.density_behavior == rc_core.wire.DENSITY_DP && doc.header.density_at_generation > 0.0 {
+        doc.header.density_at_generation
+    } else {
+        1.0
+    }
+}
+
+priv fn node_kind_name(kind: rc_core.model.RcNodeKind) -> str {
+    match kind {
+        .Root => "Root"
+        .Content => "Content"
+        .Box { .. } => "Box"
+        .Row { .. } => "Row"
+        .Column { .. } => "Column"
+        .Flow { .. } => "Flow"
+        .State { .. } => "State"
+        .FitBox { .. } => "FitBox"
+        .Canvas => "Canvas"
+        .CanvasContent => "CanvasContent"
+        .Text { .. } => "Text"
+        .Image { .. } => "Image"
+        .Custom { .. } => "Custom"
+        .RcDoc { .. } => "RcDoc"
+        .Conditional { .. } => "Conditional"
+        .Loop { .. } => "Loop"
+    }
+}
+
+priv fn child_weight(rt: RcRuntime, node: rc_core.model.RcNode, horizontal: bool) -> f32 {
+    let w: f32 = 0.0
+    for m in node.modifiers {
+        match m {
+            .Width { dim_type, value } => {
+                if horizontal && dim_type == rc_core.wire.DIM_WEIGHT {
+                    let v = rt.resolve_word(value)
+                    if v > 0.0 { w = v }
+                }
+            }
+            .Height { dim_type, value } => {
+                if !horizontal && dim_type == rc_core.wire.DIM_WEIGHT {
+                    let v = rt.resolve_word(value)
+                    if v > 0.0 { w = v }
+                }
+            }
+            _ => ()
+        }
+    }
+    w
+}
+
+priv fn compute_node_visibility(rt: RcRuntime, node: rc_core.model.RcNode) -> (bool, bool) {
+    if !node_matches_theme(node.theme, rt.theme) {
+        return (false, false)
+    }
+    if node.kind is .Conditional { cond_type, left, right } {
+        if !eval_condition(rt, cond_type, left, right) {
+            return (false, false)
+        }
+    }
+    let vis = rc_core.wire.VIS_VISIBLE
+    for m in node.modifiers {
+        if m is .Visibility { visibility_id } {
+            vis = rt.get_int(visibility_id)
+        }
+    }
+    let gone = if (vis >> 4) > 0 { (vis & 16) == 16 } else { vis == rc_core.wire.VIS_GONE }
+    let inv = if (vis >> 4) > 0 { (vis & 64) == 64 } else { vis == rc_core.wire.VIS_INVISIBLE }
+    (!gone, inv)
+}
+
+priv fn apply_size_modifiers(
+    rt: RcRuntime,
+    node: rc_core.model.RcNode,
+    outer: BoxConstraints,
+    parent_w: f32,
+    parent_h: f32
+) -> (BoxConstraints, PaddingInsets, f32, f32, f32) {
+    let scale = dp_scale(rt.doc)
+    let c = BoxConstraints {
+        min_w: outer.min_w
+        max_w: outer.max_w
+        min_h: outer.min_h
+        max_h: outer.max_h
+    }
+    let pad = PaddingInsets {}
+    let ox: f32 = 0.0
+    let oy: f32 = 0.0
+    let z: f32 = 0.0
+
+    for m in node.modifiers {
+        match m {
+            .Width { dim_type, value } => {
+                let raw = rt.resolve_word(value)
+                match dim_type {
+                    rc_core.wire.DIM_EXACT => {
+                        let px = fclamp(safe_non_neg(raw * scale), c.min_w, c.max_w)
+                        c.min_w = px
+                        c.max_w = px
+                    }
+                    rc_core.wire.DIM_EXACT_DP => {
+                        let px = fclamp(safe_non_neg(raw * scale), c.min_w, c.max_w)
+                        c.min_w = px
+                        c.max_w = px
+                    }
+                    rc_core.wire.DIM_FILL => {
+                        let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
+                        if is_finite_f32(c.max_w) {
+                            let target = fclamp(c.max_w * frac, c.min_w, c.max_w)
+                            c.min_w = target
+                            c.max_w = target
+                        }
+                    }
+                    rc_core.wire.DIM_FILL_PARENT_MAX_WIDTH => {
+                        let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
+                        let target = fclamp(parent_w * frac, c.min_w, c.max_w)
+                        c.min_w = target
+                        c.max_w = target
+                    }
+                    _ => ()
+                }
+            }
+            .Height { dim_type, value } => {
+                let raw = rt.resolve_word(value)
+                match dim_type {
+                    rc_core.wire.DIM_EXACT => {
+                        let px = fclamp(safe_non_neg(raw * scale), c.min_h, c.max_h)
+                        c.min_h = px
+                        c.max_h = px
+                    }
+                    rc_core.wire.DIM_EXACT_DP => {
+                        let px = fclamp(safe_non_neg(raw * scale), c.min_h, c.max_h)
+                        c.min_h = px
+                        c.max_h = px
+                    }
+                    rc_core.wire.DIM_FILL => {
+                        let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
+                        if is_finite_f32(c.max_h) {
+                            let target = fclamp(c.max_h * frac, c.min_h, c.max_h)
+                            c.min_h = target
+                            c.max_h = target
+                        }
+                    }
+                    rc_core.wire.DIM_FILL_PARENT_MAX_HEIGHT => {
+                        let frac = if raw > 0.0 && raw <= 1.0 { raw } else { 1.0 }
+                        let target = fclamp(parent_h * frac, c.min_h, c.max_h)
+                        c.min_h = target
+                        c.max_h = target
+                    }
+                    _ => ()
+                }
+            }
+            .WidthIn { min, max } => {
+                let lo = rt.resolve_word(min)
+                let hi = rt.resolve_word(max)
+                if lo >= 0.0 { c.min_w = fclamp(lo * scale, c.min_w, c.max_w) }
+                if hi >= 0.0 && is_finite_f32(hi) { c.max_w = fclamp(hi * scale, c.min_w, c.max_w) }
+            }
+            .HeightIn { min, max } => {
+                let lo = rt.resolve_word(min)
+                let hi = rt.resolve_word(max)
+                if lo >= 0.0 { c.min_h = fclamp(lo * scale, c.min_h, c.max_h) }
+                if hi >= 0.0 && is_finite_f32(hi) { c.max_h = fclamp(hi * scale, c.min_h, c.max_h) }
+            }
+            .Padding { left, top, right, bottom } => {
+                let pl = safe_non_neg(rt.resolve_word(left) * scale)
+                let pt = safe_non_neg(rt.resolve_word(top) * scale)
+                let pr = safe_non_neg(rt.resolve_word(right) * scale)
+                let pb = safe_non_neg(rt.resolve_word(bottom) * scale)
+                pad.left = pad.left + pl
+                pad.top = pad.top + pt
+                pad.right = pad.right + pr
+                pad.bottom = pad.bottom + pb
+            }
+            .Offset { x, y } => {
+                ox = ox + rt.resolve_word(x) * scale
+                oy = oy + rt.resolve_word(y) * scale
+            }
+            .ZIndex { value } => {
+                z = rt.resolve_word(value)
+            }
+            .Scroll { direction, .. } => {
+                if direction == 0 {
+                    c.max_h = 1.0e12
+                } else {
+                    c.max_w = 1.0e12
+                }
+            }
+            _ => ()
+        }
+    }
+
+    (c, pad, ox, oy, z)
+}
+
+priv fn align_offset(pos: i32, container_span: f32, child_span: f32) -> f32 {
+    let slack = fmax(0.0, container_span - child_span)
+    match pos {
+        rc_core.wire.POS_CENTER => slack * 0.5
+        rc_core.wire.POS_END | rc_core.wire.POS_BOTTOM => slack
+        _ => 0.0
+    }
+}
+
+priv fn measure_node(
+    mut rt: RcRuntime,
+    node: rc_core.model.RcNode,
+    outer: BoxConstraints,
+    parent_w: f32,
+    parent_h: f32,
+    depth: u32
+) -> NodeLayoutInfo
+    needs { rc_core.effects.RcTextMeasurer }
+    requires outer.max_w >= 0.0 && outer.max_h >= 0.0
+    ensures { res => res.w >= 0.0 && res.h >= 0.0 }
+{
+    if depth > 64u32 {
+        return NodeLayoutInfo { w: 0.0, h: 0.0, visible: false }
+    }
+    let vis_pair = compute_node_visibility(rt, node)
+    if !vis_pair.0 {
+        return NodeLayoutInfo { w: 0.0, h: 0.0, visible: false }
+    }
+
+    let mod_res = apply_size_modifiers(rt, node, outer, parent_w, parent_h)
+    let c = mod_res.0
+    let pad = mod_res.1
+    let ox = mod_res.2
+    let oy = mod_res.3
+    let z = mod_res.4
+
+    let pad_h = pad.left + pad.right
+    let pad_v = pad.top + pad.bottom
+    let inner = BoxConstraints {
+        min_w: fmax(0.0, c.min_w - pad_h)
+        max_w: fmax(0.0, c.max_w - pad_h)
+        min_h: fmax(0.0, c.min_h - pad_v)
+        max_h: fmax(0.0, c.max_h - pad_v)
+    }
+
+    let content_w: f32 = 0.0
+    let content_h: f32 = 0.0
+    let child_layouts: Vec<NodeLayoutInfo> = []
+
+    match node.kind {
+        .Root | .Content | .Conditional { .. } => {
+            let max_cw: f32 = 0.0
+            let max_ch: f32 = 0.0
+            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
+            for ch in node.children {
+                let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
+                if cl.visible {
+                    max_cw = fmax(max_cw, cl.w)
+                    max_ch = fmax(max_ch, cl.h)
+                }
+                child_layouts.push(move cl)
+            }
+            content_w = if node.kind is .Root { inner.max_w } else { max_cw }
+            content_h = if node.kind is .Root { inner.max_h } else { max_ch }
+        }
+        .Box { h_pos, v_pos } => {
+            let max_cw: f32 = 0.0
+            let max_ch: f32 = 0.0
+            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
+            for ch in node.children {
+                let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
+                if cl.visible {
+                    max_cw = fmax(max_cw, cl.w)
+                    max_ch = fmax(max_ch, cl.h)
+                }
+                child_layouts.push(move cl)
+            }
+            content_w = fclamp(max_cw, inner.min_w, inner.max_w)
+            content_h = fclamp(max_ch, inner.min_h, inner.max_h)
+            for idx in 0..child_layouts.len() {
+                if child_layouts[idx].visible {
+                    let cw = child_layouts[idx].w
+                    let ch = child_layouts[idx].h
+                    child_layouts[idx].x = align_offset(h_pos, content_w, cw)
+                    child_layouts[idx].y = align_offset(v_pos, content_h, ch)
+                }
+            }
+        }
+        .Row { h_pos, v_pos, spaced_by, .. } => {
+            let gap = safe_non_neg(rt.resolve_word(spaced_by) * dp_scale(rt.doc))
+            let total_weight: f32 = 0.0
+            let vis_count: u64 = 0
+            for ch in node.children {
+                let cv = compute_node_visibility(rt, ch)
+                if cv.0 {
+                    vis_count = vis_count + 1
+                    total_weight = total_weight + child_weight(rt, ch, true)
+                }
+            }
+            let total_gap = if vis_count > 1 { gap * (vis_count - 1).to_f32() } else { 0.0 }
+            let fixed_w: f32 = 0.0
+            let max_ch: f32 = 0.0
+            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
+
+            // First pass: measure non-weighted children
+            for ch in node.children {
+                let w = child_weight(rt, ch, true)
+                if w > 0.0 {
+                    child_layouts.push(NodeLayoutInfo {})
+                } else {
+                    let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
+                    if cl.visible {
+                        fixed_w = fixed_w + cl.w
+                        max_ch = fmax(max_ch, cl.h)
+                    }
+                    child_layouts.push(move cl)
+                }
+            }
+            // Second pass: measure weighted children with remaining width
+            let rem_w = fmax(0.0, inner.max_w - fixed_w - total_gap)
+            if total_weight > 0.0 {
+                for idx in 0..node.children.len() {
+                    let ch = node.children[idx]
+                    let w = child_weight(rt, ch, true)
+                    if w > 0.0 {
+                        let slot_w = rem_w * (w / total_weight)
+                        let wc = BoxConstraints { min_w: slot_w, max_w: slot_w, min_h: 0.0, max_h: inner.max_h }
+                        let cl = measure_node(mut rt, ch, wc, inner.max_w, inner.max_h, depth + 1u32)
+                        if cl.visible {
+                            max_ch = fmax(max_ch, cl.h)
+                        }
+                        child_layouts[idx] = move cl
+                    }
+                }
+            }
+
+            let sum_w: f32 = 0.0
+            for cl in child_layouts {
+                if cl.visible { sum_w = sum_w + cl.w }
+            }
+            let used_w = sum_w + total_gap
+            content_w = fclamp(used_w, inner.min_w, inner.max_w)
+            content_h = fclamp(max_ch, inner.min_h, inner.max_h)
+
+            let slack = fmax(0.0, content_w - used_w)
+            let cursor_x: f32 = 0.0
+            let extra_gap: f32 = gap
+            match h_pos {
+                rc_core.wire.POS_CENTER => { cursor_x = slack * 0.5 }
+                rc_core.wire.POS_END => { cursor_x = slack }
+                rc_core.wire.POS_SPACE_BETWEEN => {
+                    if vis_count > 1 { extra_gap = gap + slack / (vis_count - 1).to_f32() }
+                }
+                rc_core.wire.POS_SPACE_EVENLY => {
+                    if vis_count > 0 {
+                        let step = slack / (vis_count + 1).to_f32()
+                        cursor_x = step
+                        extra_gap = gap + step
+                    }
+                }
+                rc_core.wire.POS_SPACE_AROUND => {
+                    if vis_count > 0 {
+                        let step = slack / vis_count.to_f32()
+                        cursor_x = step * 0.5
+                        extra_gap = gap + step
+                    }
+                }
+                _ => ()
+            }
+
+            for idx in 0..child_layouts.len() {
+                if child_layouts[idx].visible {
+                    let cw = child_layouts[idx].w
+                    let ch = child_layouts[idx].h
+                    child_layouts[idx].x = cursor_x
+                    child_layouts[idx].y = align_offset(v_pos, content_h, ch)
+                    cursor_x = cursor_x + cw + extra_gap
+                }
+            }
+        }
+        .Column { h_pos, v_pos, spaced_by, .. } => {
+            let gap = safe_non_neg(rt.resolve_word(spaced_by) * dp_scale(rt.doc))
+            let total_weight: f32 = 0.0
+            let vis_count: u64 = 0
+            for ch in node.children {
+                let cv = compute_node_visibility(rt, ch)
+                if cv.0 {
+                    vis_count = vis_count + 1
+                    total_weight = total_weight + child_weight(rt, ch, false)
+                }
+            }
+            let total_gap = if vis_count > 1 { gap * (vis_count - 1).to_f32() } else { 0.0 }
+            let fixed_h: f32 = 0.0
+            let max_cw: f32 = 0.0
+            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
+
+            for ch in node.children {
+                let w = child_weight(rt, ch, false)
+                if w > 0.0 {
+                    child_layouts.push(NodeLayoutInfo {})
+                } else {
+                    let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
+                    if cl.visible {
+                        fixed_h = fixed_h + cl.h
+                        max_cw = fmax(max_cw, cl.w)
+                    }
+                    child_layouts.push(move cl)
+                }
+            }
+            let rem_h = fmax(0.0, inner.max_h - fixed_h - total_gap)
+            if total_weight > 0.0 {
+                for idx in 0..node.children.len() {
+                    let ch = node.children[idx]
+                    let w = child_weight(rt, ch, false)
+                    if w > 0.0 {
+                        let slot_h = rem_h * (w / total_weight)
+                        let wc = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: slot_h, max_h: slot_h }
+                        let cl = measure_node(mut rt, ch, wc, inner.max_w, inner.max_h, depth + 1u32)
+                        if cl.visible {
+                            max_cw = fmax(max_cw, cl.w)
+                        }
+                        child_layouts[idx] = move cl
+                    }
+                }
+            }
+
+            let sum_h: f32 = 0.0
+            for cl in child_layouts {
+                if cl.visible { sum_h = sum_h + cl.h }
+            }
+            let used_h = sum_h + total_gap
+            content_w = fclamp(max_cw, inner.min_w, inner.max_w)
+            content_h = fclamp(used_h, inner.min_h, inner.max_h)
+
+            let slack = fmax(0.0, content_h - used_h)
+            let cursor_y: f32 = 0.0
+            let extra_gap: f32 = gap
+            match v_pos {
+                rc_core.wire.POS_CENTER => { cursor_y = slack * 0.5 }
+                rc_core.wire.POS_BOTTOM | rc_core.wire.POS_END => { cursor_y = slack }
+                rc_core.wire.POS_SPACE_BETWEEN => {
+                    if vis_count > 1 { extra_gap = gap + slack / (vis_count - 1).to_f32() }
+                }
+                rc_core.wire.POS_SPACE_EVENLY => {
+                    if vis_count > 0 {
+                        let step = slack / (vis_count + 1).to_f32()
+                        cursor_y = step
+                        extra_gap = gap + step
+                    }
+                }
+                rc_core.wire.POS_SPACE_AROUND => {
+                    if vis_count > 0 {
+                        let step = slack / vis_count.to_f32()
+                        cursor_y = step * 0.5
+                        extra_gap = gap + step
+                    }
+                }
+                _ => ()
+            }
+
+            for idx in 0..child_layouts.len() {
+                if child_layouts[idx].visible {
+                    let cw = child_layouts[idx].w
+                    let ch = child_layouts[idx].h
+                    child_layouts[idx].x = align_offset(h_pos, content_w, cw)
+                    child_layouts[idx].y = cursor_y
+                    cursor_y = cursor_y + ch + extra_gap
+                }
+            }
+        }
+        .Flow { spaced_by, max_items_per_row, .. } => {
+            let gap = safe_non_neg(rt.resolve_word(spaced_by) * dp_scale(rt.doc))
+            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
+            let cur_x: f32 = 0.0
+            let cur_y: f32 = 0.0
+            let row_h: f32 = 0.0
+            let row_count: i32 = 0
+            let max_w_used: f32 = 0.0
+
+            for ch in node.children {
+                let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
+                if cl.visible {
+                    let exceeds_w = cur_x > 0.0 && (cur_x + gap + cl.w > inner.max_w)
+                    let exceeds_n = max_items_per_row > 0 && row_count >= max_items_per_row
+                    if exceeds_w || exceeds_n {
+                        cur_x = 0.0
+                        cur_y = cur_y + row_h + gap
+                        row_h = 0.0
+                        row_count = 0
+                    }
+                    if cur_x > 0.0 { cur_x = cur_x + gap }
+                    cl.x = cur_x
+                    cl.y = cur_y
+                    cur_x = cur_x + cl.w
+                    row_h = fmax(row_h, cl.h)
+                    max_w_used = fmax(max_w_used, cur_x)
+                    row_count = row_count + 1
+                }
+                child_layouts.push(move cl)
+            }
+            content_w = fclamp(max_w_used, inner.min_w, inner.max_w)
+            content_h = fclamp(cur_y + row_h, inner.min_h, inner.max_h)
+        }
+        .State { h_pos, v_pos, index_id } => {
+            let n = node.children.len()
+            let active_idx = if n == 0 {
+                0u64
+            } else {
+                let raw = rt.get_int(index_id)
+                let clamped = if raw < 0 { 0u64 } else { raw.to_u64() % n }
+                clamped
+            }
+            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
+            let chosen_w: f32 = 0.0
+            let chosen_h: f32 = 0.0
+            for idx in 0..n {
+                if idx == active_idx {
+                    let cl = measure_node(mut rt, node.children[idx], loose, inner.max_w, inner.max_h, depth + 1u32)
+                    chosen_w = cl.w
+                    chosen_h = cl.h
+                    child_layouts.push(move cl)
+                } else {
+                    child_layouts.push(NodeLayoutInfo { visible: false })
+                }
+            }
+            content_w = fclamp(chosen_w, inner.min_w, inner.max_w)
+            content_h = fclamp(chosen_h, inner.min_h, inner.max_h)
+            if active_idx < child_layouts.len() {
+                let cw = child_layouts[active_idx].w
+                let ch = child_layouts[active_idx].h
+                child_layouts[active_idx].x = align_offset(h_pos, content_w, cw)
+                child_layouts[active_idx].y = align_offset(v_pos, content_h, ch)
+            }
+        }
+        .FitBox { h_pos, v_pos } => {
+            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
+            let picked: Option<u64> = .None
+            for idx in 0..node.children.len() {
+                let cl = measure_node(mut rt, node.children[idx], loose, inner.max_w, inner.max_h, depth + 1u32)
+                if picked is .None && cl.visible && cl.w <= inner.max_w && cl.h <= inner.max_h {
+                    picked = .Some(idx)
+                }
+                child_layouts.push(move cl)
+            }
+            let chosen_idx = match picked {
+                .Some(i) => i
+                .None => if child_layouts.len() > 0 { child_layouts.len() - 1 } else { 0u64 }
+            }
+            for idx in 0..child_layouts.len() {
+                if idx == chosen_idx && child_layouts[idx].visible {
+                    let cw = child_layouts[idx].w
+                    let ch = child_layouts[idx].h
+                    content_w = fclamp(cw, inner.min_w, inner.max_w)
+                    content_h = fclamp(ch, inner.min_h, inner.max_h)
+                    child_layouts[idx].x = align_offset(h_pos, content_w, cw)
+                    child_layouts[idx].y = align_offset(v_pos, content_h, ch)
+                } else {
+                    child_layouts[idx].visible = false
+                }
+            }
+        }
+        .Canvas | .CanvasContent => {
+            content_w = if inner.min_w > 0.0 { inner.min_w } else if is_finite_f32(inner.max_w) { inner.max_w } else { 0.0 }
+            content_h = if inner.min_h > 0.0 { inner.min_h } else if is_finite_f32(inner.max_h) { inner.max_h } else { 0.0 }
+            let loose = BoxConstraints { min_w: 0.0, max_w: content_w, min_h: 0.0, max_h: content_h }
+            for ch in node.children {
+                let cl = measure_node(mut rt, ch, loose, content_w, content_h, depth + 1u32)
+                child_layouts.push(move cl)
+            }
+        }
+        .Text { props } => {
+            let txt = rt.get_text(props.text_id)
+            let fs = safe_non_neg(rt.resolve_word(props.font_size))
+            let size = if fs > 0.0 { fs } else { 16.0 }
+            let ls = rt.resolve_word(props.letter_spacing)
+            let lhm = rt.resolve_word(props.line_height_multiplier)
+            let tw = rc_core.effects.RcTextMeasurer.measure_width(txt, size, ls)
+            let th = rc_core.effects.RcTextMeasurer.measure_height(txt, size, lhm)
+            content_w = fclamp(safe_non_neg(tw), inner.min_w, inner.max_w)
+            content_h = fclamp(safe_non_neg(th), inner.min_h, inner.max_h)
+        }
+        .Image { bitmap_id, .. } => {
+            let bw: f32 = 0.0
+            let bh: f32 = 0.0
+            if rt.doc.bitmaps.get_view(bitmap_id) is .Some(bm) {
+                let b = bm.to_owned()
+                bw = b.width.to_f32()
+                bh = b.height.to_f32()
+            }
+            content_w = fclamp(bw, inner.min_w, inner.max_w)
+            content_h = fclamp(bh, inner.min_h, inner.max_h)
+        }
+        .Loop { .. } | .Custom { .. } | .RcDoc { .. } => {
+            let max_cw: f32 = 0.0
+            let max_ch: f32 = 0.0
+            let loose = BoxConstraints { min_w: 0.0, max_w: inner.max_w, min_h: 0.0, max_h: inner.max_h }
+            for ch in node.children {
+                let cl = measure_node(mut rt, ch, loose, inner.max_w, inner.max_h, depth + 1u32)
+                if cl.visible {
+                    max_cw = fmax(max_cw, cl.w)
+                    max_ch = fmax(max_ch, cl.h)
+                }
+                child_layouts.push(move cl)
+            }
+            content_w = fclamp(max_cw, inner.min_w, inner.max_w)
+            content_h = fclamp(max_ch, inner.min_h, inner.max_h)
+        }
+    }
+
+    let final_w = safe_non_neg(fclamp(content_w + pad_h, c.min_w, c.max_w))
+    let final_h = safe_non_neg(fclamp(content_h + pad_v, c.min_h, c.max_h))
+    if node.id != 0 {
+        rt.component_widths.insert(node.id, final_w)
+        rt.component_heights.insert(node.id, final_h)
+    }
+    for aid in node.aux_ids {
+        if aid != 0 {
+            rt.component_widths.insert(aid, final_w)
+            rt.component_heights.insert(aid, final_h)
+        }
+    }
+
+    NodeLayoutInfo {
+        x: 0.0
+        y: 0.0
+        w: final_w
+        h: final_h
+        pad
+        visible: true
+        invisible: vis_pair.1
+        offset_x: ox
+        offset_y: oy
+        z_index: z
+        child_layouts: move child_layouts
+    }
+}
+
+// ============================================================================
+// Paint, Gradient & Path Resolution
+// ============================================================================
+
+priv fn resolve_paint_to_style(rt: RcRuntime, paint: rc_core.model.RcPaint) -> rc_core.effects.DrawStyle {
+    let base_argb = match paint.color_id {
+        .Some(cid) => rt.get_color(cid)
+        .None => paint.color_argb
+    }
+    let alpha = fclamp(rt.resolve_word(paint.alpha), 0.0, 1.0)
+    let sw = safe_non_neg(rt.resolve_word(paint.stroke_width))
+    let ts_raw = rt.resolve_word(paint.text_size)
+    let ts = if ts_raw > 0.0 { ts_raw } else { 16.0 }
+
+    let grad: Option<rc_core.effects.ResolvedGradient> = match paint.gradient {
+        .Some(g) => {
+            let c0: u32 = if g.color_words.len() > 0 {
+                let is_id = (g.color_register & 1u32) != 0u32
+                if is_id { rt.get_color(g.color_words[0]) } else { g.color_words[0].to_u32() }
+            } else {
+                base_argb
+            }
+            let c1: u32 = if g.color_words.len() > 1 {
+                let is_id = (g.color_register & 2u32) != 0u32
+                if is_id { rt.get_color(g.color_words[1]) } else { g.color_words[1].to_u32() }
+            } else {
+                c0
+            }
+            let has_third = g.color_words.len() > 2
+            let c2: u32 = if has_third {
+                let is_id = (g.color_register & 4u32) != 0u32
+                if is_id { rt.get_color(g.color_words[2]) } else { g.color_words[2].to_u32() }
+            } else {
+                c1
+            }
+            let x0 = if g.coord_words.len() > 0 { rt.resolve_word(g.coord_words[0]) } else { 0.0 }
+            let y0 = if g.coord_words.len() > 1 { rt.resolve_word(g.coord_words[1]) } else { 0.0 }
+            let x1 = if g.coord_words.len() > 2 { rt.resolve_word(g.coord_words[2]) } else { 0.0 }
+            let y1 = if g.coord_words.len() > 3 { rt.resolve_word(g.coord_words[3]) } else { 0.0 }
+            let radius = if g.kind == 1u32 { x1 } else { 0.0 }
+            .Some(rc_core.effects.ResolvedGradient {
+                kind: g.kind
+                x0
+                y0
+                x1
+                y1
+                radius
+                color0: c0
+                color1: c1
+                has_third
+                color2: c2
+                tile_mode: g.tile_mode
+            })
+        }
+        .None => .None
+    }
+
+    rc_core.effects.DrawStyle {
+        color_argb: base_argb
+        style: paint.style
+        stroke_width: if sw > 0.0 { sw } else { 1.0 }
+        alpha
+        text_size: ts
+        gradient: grad
+    }
+}
+
+priv fn decode_path_segments(rt: RcRuntime, words: Vec<rc_core.wire.FloatWord>) -> Vec<rc_core.effects.PathSegment> {
+    let segs: Vec<rc_core.effects.PathSegment> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let cmd = match words[i].reference_id() {
+            .Some(v) => v
+            .None => words[i].as_f32().to_i32()
+        }
+        i = i + 1
+        match cmd {
+            rc_core.wire.PATH_MOVE => {
+                if i + 1 < words.len() {
+                    let x = rt.resolve_word(words[i])
+                    let y = rt.resolve_word(words[i + 1])
+                    segs.push(rc_core.effects.PathSegment { kind: rc_core.wire.PATH_MOVE, x0: x, y0: y })
+                    i = i + 2
+                }
+            }
+            rc_core.wire.PATH_LINE => {
+                if i + 1 < words.len() {
+                    let x = rt.resolve_word(words[i])
+                    let y = rt.resolve_word(words[i + 1])
+                    segs.push(rc_core.effects.PathSegment { kind: rc_core.wire.PATH_LINE, x0: x, y0: y })
+                    i = i + 2
+                }
+            }
+            rc_core.wire.PATH_QUADRATIC => {
+                if i + 3 < words.len() {
+                    let x0 = rt.resolve_word(words[i])
+                    let y0 = rt.resolve_word(words[i + 1])
+                    let x1 = rt.resolve_word(words[i + 2])
+                    let y1 = rt.resolve_word(words[i + 3])
+                    segs.push(rc_core.effects.PathSegment { kind: rc_core.wire.PATH_QUADRATIC, x0, y0, x1, y1 })
+                    i = i + 4
+                }
+            }
+            rc_core.wire.PATH_CONIC => {
+                if i + 4 < words.len() {
+                    let x0 = rt.resolve_word(words[i])
+                    let y0 = rt.resolve_word(words[i + 1])
+                    let x1 = rt.resolve_word(words[i + 2])
+                    let y1 = rt.resolve_word(words[i + 3])
+                    // Approximate conic as quadratic with control point
+                    segs.push(rc_core.effects.PathSegment { kind: rc_core.wire.PATH_QUADRATIC, x0, y0, x1, y1 })
+                    i = i + 5
+                }
+            }
+            rc_core.wire.PATH_CUBIC => {
+                if i + 5 < words.len() {
+                    let x0 = rt.resolve_word(words[i])
+                    let y0 = rt.resolve_word(words[i + 1])
+                    let x1 = rt.resolve_word(words[i + 2])
+                    let y1 = rt.resolve_word(words[i + 3])
+                    let x2 = rt.resolve_word(words[i + 4])
+                    let y2 = rt.resolve_word(words[i + 5])
+                    segs.push(rc_core.effects.PathSegment { kind: rc_core.wire.PATH_CUBIC, x0, y0, x1, y1, x2, y2 })
+                    i = i + 6
+                }
+            }
+            rc_core.wire.PATH_CLOSE => {
+                segs.push(rc_core.effects.PathSegment { kind: rc_core.wire.PATH_CLOSE })
+            }
+            rc_core.wire.PATH_DONE => {
+                break
+            }
+            _ => ()
+        }
+    }
+    segs
+}
+
+priv fn lookup_path_segments(rt: RcRuntime, path_id: i32) -> (Vec<rc_core.effects.PathSegment>, bool) {
+    if rt.dynamic_paths.get_view(path_id) is .Some(dw) {
+        return (decode_path_segments(rt, dw.to_owned()), false)
+    }
+    if rt.doc.paths.get_view(path_id) is .Some(pv) {
+        let p = pv.to_owned()
+        return (decode_path_segments(rt, p.words), p.even_odd)
+    }
+    ([], false)
+}
+
+// ============================================================================
+// Canvas Draw Command Execution (with Linear Guards & Stack Balance)
+// ============================================================================
+
+priv fn execute_draw_commands(
+    mut rt: RcRuntime,
+    commands: Vec<rc_core.model.RcDrawCommand>,
+    mut paint: rc_core.model.RcPaint,
+    depth: u32
+) needs { rc_core.effects.RcHost, rc_core.effects.RcTextMeasurer, rc_core.effects.RcCanvas } {
+    if depth > 32u32 {
+        return
+    }
+    // Linear guard ensures any transforms inside a draw command list cannot leak past this scope
+    let scope_mg = rc_core.effects.enter_matrix_save()
+    defer rc_core.effects.exit_matrix_save(move scope_mg)
+
+    let raw_matrix_depth: i32 = 0
+    let raw_clip_depth: i32 = 0
+
+    for cmd in commands {
+        match cmd {
+            .PaintValues { words } => {
+                rc_core.expr.apply_paint_bundle(words, mut paint)
+            }
+            .MatrixSave => {
+                rc_core.effects.RcCanvas.push_matrix()
+                raw_matrix_depth = raw_matrix_depth + 1
+            }
+            .MatrixRestore => {
+                if raw_matrix_depth > 0 {
+                    rc_core.effects.RcCanvas.pop_matrix()
+                    raw_matrix_depth = raw_matrix_depth - 1
+                }
+            }
+            .MatrixTranslate { dx, dy } => {
+                rc_core.effects.RcCanvas.translate(rt.resolve_word(dx), rt.resolve_word(dy))
+            }
+            .MatrixScale { sx, sy, px, py } => {
+                rc_core.effects.RcCanvas.scale(
+                    rt.resolve_word(sx), rt.resolve_word(sy),
+                    rt.resolve_word(px), rt.resolve_word(py)
+                )
+            }
+            .MatrixRotate { angle, px, py } => {
+                rc_core.effects.RcCanvas.rotate(
+                    rt.resolve_word(angle), rt.resolve_word(px), rt.resolve_word(py)
+                )
+            }
+            .MatrixSkew { kx, ky } => {
+                rc_core.effects.RcCanvas.skew(rt.resolve_word(kx), rt.resolve_word(ky))
+            }
+            .ClipRect { left, top, right, bottom } => {
+                rc_core.effects.RcCanvas.push_clip_rect(
+                    rt.resolve_word(left), rt.resolve_word(top),
+                    rt.resolve_word(right), rt.resolve_word(bottom)
+                )
+                raw_clip_depth = raw_clip_depth + 1
+            }
+            .ClipPath { .. } => ()
+            .DrawRect { left, top, right, bottom } => {
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_rect(
+                    rt.resolve_word(left), rt.resolve_word(top),
+                    rt.resolve_word(right), rt.resolve_word(bottom),
+                    st
+                )
+            }
+            .DrawRoundRect { left, top, right, bottom, rx, ry } => {
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_round_rect(
+                    rt.resolve_word(left), rt.resolve_word(top),
+                    rt.resolve_word(right), rt.resolve_word(bottom),
+                    rt.resolve_word(rx), rt.resolve_word(ry),
+                    st
+                )
+            }
+            .DrawCircle { cx, cy, radius } => {
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_circle(
+                    rt.resolve_word(cx), rt.resolve_word(cy), rt.resolve_word(radius),
+                    st
+                )
+            }
+            .DrawOval { left, top, right, bottom } => {
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_oval(
+                    rt.resolve_word(left), rt.resolve_word(top),
+                    rt.resolve_word(right), rt.resolve_word(bottom),
+                    st
+                )
+            }
+            .DrawLine { x1, y1, x2, y2 } => {
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_line(
+                    rt.resolve_word(x1), rt.resolve_word(y1),
+                    rt.resolve_word(x2), rt.resolve_word(y2),
+                    st
+                )
+            }
+            .DrawArc { left, top, right, bottom, start_angle, sweep_angle } => {
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_arc(
+                    rt.resolve_word(left), rt.resolve_word(top),
+                    rt.resolve_word(right), rt.resolve_word(bottom),
+                    rt.resolve_word(start_angle), rt.resolve_word(sweep_angle),
+                    false, st
+                )
+            }
+            .DrawSector { left, top, right, bottom, start_angle, sweep_angle } => {
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_arc(
+                    rt.resolve_word(left), rt.resolve_word(top),
+                    rt.resolve_word(right), rt.resolve_word(bottom),
+                    rt.resolve_word(start_angle), rt.resolve_word(sweep_angle),
+                    true, st
+                )
+            }
+            .DrawPath { path_id } => {
+                let seg_pair = lookup_path_segments(rt, path_id)
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_path(seg_pair.0, seg_pair.1, st)
+            }
+            .DrawTweenPath { path1_id, path2_id, tween, .. } => {
+                let t = rt.resolve_word(tween)
+                let chosen_id = if t < 0.5 { path1_id } else { path2_id }
+                let seg_pair = lookup_path_segments(rt, chosen_id)
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_path(seg_pair.0, seg_pair.1, st)
+            }
+            .DrawText { text_id, start, end, x, y, .. } => {
+                let raw = rt.get_text(text_id)
+                let slice = if start > 0 || (end >= 0 && end.to_u64() < raw.len()) {
+                    let ln = if end >= start { (end - start).to_f32() } else { -1.0 }
+                    rc_core.expr.slice_subtext(raw, start.to_f32(), ln)
+                } else {
+                    raw
+                }
+                let st = resolve_paint_to_style(rt, paint)
+                rc_core.effects.RcCanvas.draw_text(slice, rt.resolve_word(x), rt.resolve_word(y), st)
+            }
+            .DrawTextAnchored { text_id, x, y, pan_x, pan_y, .. } => {
+                let txt = rt.get_text(text_id)
+                let st = resolve_paint_to_style(rt, paint)
+                let tw = rc_core.effects.RcTextMeasurer.measure_width(txt, st.text_size, 0.0)
+                let th = rc_core.effects.RcTextMeasurer.measure_height(txt, st.text_size, 1.0)
+                let px = rt.resolve_word(pan_x)
+                let py = rt.resolve_word(pan_y)
+                let dx = rt.resolve_word(x) - tw * (px + 1.0) * 0.5
+                let dy = rt.resolve_word(y) - th * (py + 1.0) * 0.5 + st.text_size * 0.8
+                rc_core.effects.RcCanvas.draw_text(txt, dx, dy, st)
+            }
+            .DrawBitmap { image_id, left, top, right, bottom } => {
+                if rt.doc.bitmaps.get_view(image_id) is .Some(bm) {
+                    let st = resolve_paint_to_style(rt, paint)
+                    rc_core.effects.RcCanvas.draw_bitmap(
+                        bm.to_owned(),
+                        rt.resolve_word(left), rt.resolve_word(top),
+                        rt.resolve_word(right), rt.resolve_word(bottom),
+                        st.alpha
+                    )
+                }
+            }
+            .DrawBitmapScaled { image_id, dst_left, dst_top, dst_right, dst_bottom, .. } => {
+                if rt.doc.bitmaps.get_view(image_id) is .Some(bm) {
+                    let st = resolve_paint_to_style(rt, paint)
+                    rc_core.effects.RcCanvas.draw_bitmap(
+                        bm.to_owned(),
+                        rt.resolve_word(dst_left), rt.resolve_word(dst_top),
+                        rt.resolve_word(dst_right), rt.resolve_word(dst_bottom),
+                        st.alpha
+                    )
+                }
+            }
+            .DrawContent => ()
+            .Conditional { cond_type, left, right, commands: sub } => {
+                if eval_condition(rt, cond_type, left, right) {
+                    execute_draw_commands(mut rt, sub, mut paint, depth + 1u32)
+                }
+            }
+            .Loop { index_id, from, step, until, commands: sub } => {
+                let start_v = rt.resolve_word(from)
+                let step_v = rt.resolve_word(step)
+                let end_v = rt.resolve_word(until)
+                if step_v != 0.0 {
+                    let cur = start_v
+                    let iter: u32 = 0u32
+                    while iter < 1024u32 {
+                        let done = if step_v > 0.0 { cur >= end_v } else { cur <= end_v }
+                        if done { break }
+                        rt.floats.insert(index_id, cur)
+                        rt.ints.insert(index_id, cur.to_i32())
+                        execute_draw_commands(mut rt, sub, mut paint, depth + 1u32)
+                        cur = cur + step_v
+                        iter = iter + 1u32
+                    }
+                }
+            }
+            .DebugMessage { text_id, value, flags } => {
+                let txt = rt.get_text(text_id)
+                rc_core.effects.RcHost.on_debug_message(txt, rt.resolve_word(value), flags)
+            }
+            .HapticFeedback { haptic_type } => {
+                rc_core.effects.RcHost.on_haptic(haptic_type)
+            }
+            .PlaySound { sound_id } => {
+                rc_core.effects.RcHost.on_play_sound(sound_id)
+            }
+        }
+    }
+
+    // Rebalance any unmatched raw saves/clips from the wire stream so the canvas invariant holds
+    while raw_clip_depth > 0 {
+        rc_core.effects.RcCanvas.pop_clip()
+        raw_clip_depth = raw_clip_depth - 1
+    }
+    while raw_matrix_depth > 0 {
+        rc_core.effects.RcCanvas.pop_matrix()
+        raw_matrix_depth = raw_matrix_depth - 1
+    }
+}
+
+// ============================================================================
+// Layout Tree Rendering (with Linear MatrixGuard & ClipGuard)
+// ============================================================================
+
+priv fn resolve_modifier_color(
+    rt: RcRuntime,
+    flags: i32,
+    color_id: i32,
+    r: rc_core.wire.FloatWord,
+    g: rc_core.wire.FloatWord,
+    b: rc_core.wire.FloatWord,
+    a: rc_core.wire.FloatWord
+) -> u32 {
+    if (flags & 2) != 0 && color_id > 0 {
+        rt.get_color(color_id)
+    } else {
+        rc_core.expr.pack_argb(
+            rt.resolve_word(a), rt.resolve_word(r), rt.resolve_word(g), rt.resolve_word(b)
+        )
+    }
+}
+
+priv fn render_node(
+    mut rt: RcRuntime,
+    node: rc_core.model.RcNode,
+    layout: NodeLayoutInfo,
+    abs_x: f32,
+    abs_y: f32,
+    depth: u32
+) needs { rc_core.effects.RcHost, rc_core.effects.RcTextMeasurer, rc_core.effects.RcCanvas } {
+    if !layout.visible || depth > 64u32 {
+        return
+    }
+
+    let nx = abs_x + layout.x + layout.offset_x
+    let ny = abs_y + layout.y + layout.offset_y
+
+    // Record laid-out bounding box & click actions for hit testing
+    let clicks: Vec<rc_core.model.RcAction> = []
+    for m in node.modifiers {
+        if m is .Click { actions } {
+            for a in actions { clicks.push(a) }
+        }
+    }
+    rt.last_layout_boxes.push(LayoutBox {
+        id: node.id
+        x: nx
+        y: ny
+        width: layout.w
+        height: layout.h
+        kind_name: node_kind_name(node.kind)
+        click_actions: move clicks
+    })
+
+    if layout.invisible {
+        return
+    }
+
+    // Linear MatrixGuard guarantees balanced push_matrix / pop_matrix at scope exit
+    let mg = rc_core.effects.enter_matrix_save()
+    defer rc_core.effects.exit_matrix_save(move mg)
+
+    rc_core.effects.RcCanvas.translate(layout.x + layout.offset_x, layout.y + layout.offset_y)
+
+    // Optional graphics layer transforms
+    let gl_alpha: f32 = 1.0
+    for m in node.modifiers {
+        if m is .GraphicsLayer { alpha, scale_x, scale_y, rotation_z, translation_x, translation_y, .. } {
+            if alpha is .Some(aw) { gl_alpha = gl_alpha * fclamp(rt.resolve_word(aw), 0.0, 1.0) }
+            let tx = match translation_x { .Some(w) => rt.resolve_word(w), .None => 0.0 }
+            let ty = match translation_y { .Some(w) => rt.resolve_word(w), .None => 0.0 }
+            if tx != 0.0 || ty != 0.0 {
+                rc_core.effects.RcCanvas.translate(tx, ty)
+            }
+            let sx = match scale_x { .Some(w) => rt.resolve_word(w), .None => 1.0 }
+            let sy = match scale_y { .Some(w) => rt.resolve_word(w), .None => 1.0 }
+            if sx != 1.0 || sy != 1.0 {
+                rc_core.effects.RcCanvas.scale(sx, sy, layout.w * 0.5, layout.h * 0.5)
+            }
+            if rotation_z is .Some(rw) {
+                let deg = rt.resolve_word(rw)
+                if deg != 0.0 {
+                    rc_core.effects.RcCanvas.rotate(deg, layout.w * 0.5, layout.h * 0.5)
+                }
+            }
+        }
+    }
+
+    // Determine optional clip modifier (linear ClipGuard used in helper below)
+    let has_clip_rect = false
+    let clip_rx: f32 = 0.0
+    let clip_ry: f32 = 0.0
+    let scale = dp_scale(rt.doc)
+    for m in node.modifiers {
+        match m {
+            .ClipRect => { has_clip_rect = true }
+            .RoundedClipRect { top_start, top_end, bottom_start, bottom_end } => {
+                has_clip_rect = true
+                let r = fmax(
+                    fmax(rt.resolve_word(top_start), rt.resolve_word(top_end)),
+                    fmax(rt.resolve_word(bottom_start), rt.resolve_word(bottom_end))
+                ) * scale
+                clip_rx = safe_non_neg(r)
+                clip_ry = clip_rx
+            }
+            _ => ()
+        }
+    }
+
+    if has_clip_rect {
+        if clip_rx > 0.0 || clip_ry > 0.0 {
+            let cg = rc_core.effects.enter_clip_round_rect(0.0, 0.0, layout.w, layout.h, clip_rx, clip_ry)
+            defer rc_core.effects.exit_clip(move cg)
+            render_node_body(mut rt, node, layout, nx, ny, gl_alpha, depth)
+        } else {
+            let cg = rc_core.effects.enter_clip_rect(0.0, 0.0, layout.w, layout.h)
+            defer rc_core.effects.exit_clip(move cg)
+            render_node_body(mut rt, node, layout, nx, ny, gl_alpha, depth)
+        }
+    } else {
+        render_node_body(mut rt, node, layout, nx, ny, gl_alpha, depth)
+    }
+}
+
+priv fn render_node_body(
+    mut rt: RcRuntime,
+    node: rc_core.model.RcNode,
+    layout: NodeLayoutInfo,
+    nx: f32,
+    ny: f32,
+    gl_alpha: f32,
+    depth: u32
+) needs { rc_core.effects.RcHost, rc_core.effects.RcTextMeasurer, rc_core.effects.RcCanvas } {
+    let scale = dp_scale(rt.doc)
+    // Track corner radius from rounded clip for background/border rendering
+    let corner_r: f32 = 0.0
+    for m in node.modifiers {
+        if m is .RoundedClipRect { top_start, top_end, bottom_start, bottom_end } {
+            let r = fmax(
+                fmax(rt.resolve_word(top_start), rt.resolve_word(top_end)),
+                fmax(rt.resolve_word(bottom_start), rt.resolve_word(bottom_end))
+            ) * scale
+            corner_r = safe_non_neg(r)
+        }
+    }
+
+    // 1. Draw Background modifiers
+    for m in node.modifiers {
+        if m is .Background { flags, color_id, red, green, blue, alpha, shape_type } {
+            let argb = resolve_modifier_color(rt, flags, color_id, red, green, blue, alpha)
+            let st = rc_core.effects.DrawStyle { color_argb: argb, style: 0u32, alpha: gl_alpha }
+            match shape_type {
+                1 => {
+                    let rad = fmin(layout.w, layout.h) * 0.5
+                    rc_core.effects.RcCanvas.draw_circle(layout.w * 0.5, layout.h * 0.5, rad, st)
+                }
+                2 => {
+                    let r = if corner_r > 0.0 { corner_r } else { 8.0 * scale }
+                    rc_core.effects.RcCanvas.draw_round_rect(0.0, 0.0, layout.w, layout.h, r, r, st)
+                }
+                _ => {
+                    if corner_r > 0.0 {
+                        rc_core.effects.RcCanvas.draw_round_rect(0.0, 0.0, layout.w, layout.h, corner_r, corner_r, st)
+                    } else {
+                        rc_core.effects.RcCanvas.draw_rect(0.0, 0.0, layout.w, layout.h, st)
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Render content inside padding
+    let content_mg = rc_core.effects.enter_matrix_save()
+    defer rc_core.effects.exit_matrix_save(move content_mg)
+    if layout.pad.left != 0.0 || layout.pad.top != 0.0 {
+        rc_core.effects.RcCanvas.translate(layout.pad.left, layout.pad.top)
+    }
+
+    let inner_w = fmax(0.0, layout.w - layout.pad.left - layout.pad.right)
+    let inner_h = fmax(0.0, layout.h - layout.pad.top - layout.pad.bottom)
+
+    // Render leaf visual nodes
+    match node.kind {
+        .Text { props } => {
+            let txt = rt.get_text(props.text_id)
+            let argb = match props.color_id {
+                .Some(cid) => rt.get_color(cid)
+                .None => props.color_argb
+            }
+            let fs_raw = rt.resolve_word(props.font_size)
+            let fs = if fs_raw > 0.0 { fs_raw } else { 16.0 }
+            let st = rc_core.effects.DrawStyle {
+                color_argb: argb
+                style: 0u32
+                alpha: gl_alpha
+                text_size: fs
+            }
+            let tw = rc_core.effects.RcTextMeasurer.measure_width(txt, fs, 0.0)
+            let tx = match props.text_align {
+                3 => fmax(0.0, (inner_w - tw) * 0.5)
+                2 | 6 => fmax(0.0, inner_w - tw)
+                _ => 0.0
+            }
+            rc_core.effects.RcCanvas.draw_text(txt, tx, fs * 0.85, st)
+        }
+        .Image { bitmap_id, alpha, .. } => {
+            if rt.doc.bitmaps.get_view(bitmap_id) is .Some(bm) {
+                let a = fclamp(rt.resolve_word(alpha), 0.0, 1.0) * gl_alpha
+                rc_core.effects.RcCanvas.draw_bitmap(bm.to_owned(), 0.0, 0.0, inner_w, inner_h, a)
+            }
+        }
+        _ => ()
+    }
+
+    // Execute Canvas / component draw commands
+    if !node.draw_commands.is_empty() {
+        let paint = rc_core.model.RcPaint.default()
+        execute_draw_commands(mut rt, node.draw_commands, mut paint, depth + 1u32)
+    }
+
+    // Render children (in z-index order if any child specifies non-zero z_index)
+    let n_children = if node.children.len() < layout.child_layouts.len() {
+        node.children.len()
+    } else {
+        layout.child_layouts.len()
+    }
+    let child_abs_x = nx + layout.pad.left
+    let child_abs_y = ny + layout.pad.top
+    for idx in 0..n_children {
+        let cl = layout.child_layouts[idx]
+        if cl.visible {
+            render_node(mut rt, node.children[idx], cl, child_abs_x, child_abs_y, depth + 1u32)
+        }
+    }
+
+    // 3. Draw Border modifiers on top of node bounds (undo padding offset temporarily)
+    for m in node.modifiers {
+        if m is .Border { flags, color_id, width, rounded_corner, red, green, blue, alpha, shape_type } {
+            let bmg = rc_core.effects.enter_matrix_save()
+            defer rc_core.effects.exit_matrix_save(move bmg)
+            if layout.pad.left != 0.0 || layout.pad.top != 0.0 {
+                rc_core.effects.RcCanvas.translate(-layout.pad.left, -layout.pad.top)
+            }
+            let argb = resolve_modifier_color(rt, flags, color_id, red, green, blue, alpha)
+            let bw = fmax(1.0, rt.resolve_word(width) * scale)
+            let cr = safe_non_neg(rt.resolve_word(rounded_corner) * scale)
+            let st = rc_core.effects.DrawStyle {
+                color_argb: argb
+                style: rc_core.wire.PAINT_STYLE_STROKE
+                stroke_width: bw
+                alpha: gl_alpha
+            }
+            let half = bw * 0.5
+            let r = if cr > 0.0 { cr } else { corner_r }
+            if shape_type == 1 {
+                let rad = fmax(0.0, fmin(layout.w, layout.h) * 0.5 - half)
+                rc_core.effects.RcCanvas.draw_circle(layout.w * 0.5, layout.h * 0.5, rad, st)
+            } else if r > 0.0 {
+                rc_core.effects.RcCanvas.draw_round_rect(
+                    half, half, fmax(half, layout.w - half), fmax(half, layout.h - half), r, r, st
+                )
+            } else {
+                rc_core.effects.RcCanvas.draw_rect(
+                    half, half, fmax(half, layout.w - half), fmax(half, layout.h - half), st
+                )
+            }
+        }
+    }
+}
+
+/// Evaluates variables, lays out the document tree, and renders one complete frame
+/// into the active `RcCanvas` effect layer.
+pub fn RcRuntime.render_frame(
+    mut rt: RcRuntime,
+    viewport_w: f32,
+    viewport_h: f32
+) needs {
+    rc_core.effects.RcClock,
+    rc_core.effects.RcHost,
+    rc_core.effects.RcTextMeasurer,
+    rc_core.effects.RcCanvas
+} {
+    let vw = safe_non_neg(viewport_w)
+    let vh = safe_non_neg(viewport_h)
+    rt.evaluate_frame(vw, vh)
+    rt.last_layout_boxes.clear()
+
+    // Execute any document-level (canvas-mode) draw commands first
+    if !rt.doc.top_level_draws.is_empty() {
+        let paint = rc_core.model.RcPaint.default()
+        execute_draw_commands(mut rt, rt.doc.top_level_draws.clone(), mut paint, 0u32)
+    }
+
+    // Measure and render layout tree if present
+    if rt.doc.root is .Some(root_node) {
+        let root_c = BoxConstraints { min_w: 0.0, max_w: vw, min_h: 0.0, max_h: vh }
+        let root_layout = measure_node(mut rt, root_node, root_c, vw, vh, 0u32)
+        if !rt.component_widths.is_empty() {
+            rt.evaluate_frame(vw, vh)
+        }
+        render_node(mut rt, root_node, root_layout, 0.0, 0.0, 0u32)
+    }
+}

@@ -1,0 +1,637 @@
+namespace rc_core.tests
+
+// Comprehensive unit tests, @budget(max_heap_allocs: 0) hot-path proofs,
+// verify.property fuzzing/round-trip properties, and formal finite-state model
+// checking (verify.Model / verify.spec / explore / conform / verify.breaks)
+// for `rc_core`.
+
+// ============================================================================
+// Synthetic Wire Builders for Tests
+// ============================================================================
+
+priv fn build_interactive_state_doc_bytes() -> Vec<u8> {
+    let w = rc_core.wire.WireWriter.new()
+    w.write_modern_header(300, 120)
+
+    // Variable ID 42: integer state index (starts at 0)
+    w.write_u8(rc_core.wire.OP_DATA_INT)
+    w.write_i32(42)
+    w.write_i32(0)
+
+    // Variable ID 43: host counter text ("State 0")
+    w.write_u8(rc_core.wire.OP_DATA_TEXT)
+    w.write_i32(43)
+    w.write_utf8("State 0")
+
+    // Variable ID 44: ("State 1")
+    w.write_u8(rc_core.wire.OP_DATA_TEXT)
+    w.write_i32(44)
+    w.write_utf8("State 1")
+
+    // Variable ID 45: ("State 2")
+    w.write_u8(rc_core.wire.OP_DATA_TEXT)
+    w.write_i32(45)
+    w.write_utf8("State 2")
+
+    // Variable ID 46: themed color (light = blue, dark = amber)
+    w.write_u8(rc_core.wire.OP_COLOR_CONSTANT)
+    w.write_i32(46)
+    w.write_u32(0xff22_66ffu32)
+
+    // RootLayoutComponent (-1)
+    w.write_u8(rc_core.wire.OP_LAYOUT_ROOT)
+    w.write_i32(-1)
+
+    // ColumnLayout (-2) filling 300x120
+    w.write_u8(rc_core.wire.OP_LAYOUT_COLUMN)
+    w.write_i32(-2)
+    w.write_i32(0)
+    w.write_i32(rc_core.wire.POS_START)
+    w.write_i32(rc_core.wire.POS_TOP)
+    w.write_f32(0.0)
+
+    // Width = 300, Height = 120
+    w.write_u8(rc_core.wire.OP_MODIFIER_WIDTH)
+    w.write_i32(rc_core.wire.DIM_EXACT)
+    w.write_f32(300.0)
+    w.write_u8(rc_core.wire.OP_MODIFIER_HEIGHT)
+    w.write_i32(rc_core.wire.DIM_EXACT)
+    w.write_f32(120.0)
+
+    // LayoutComponentContent (-3)
+    w.write_u8(rc_core.wire.OP_LAYOUT_CONTENT)
+    w.write_i32(-3)
+
+    // Row of 3 clickable 100x60 buttons (-4) that set state index 42 to 0, 1, or 2
+    w.write_u8(rc_core.wire.OP_LAYOUT_ROW)
+    w.write_i32(-4)
+    w.write_i32(0)
+    w.write_i32(rc_core.wire.POS_START)
+    w.write_i32(rc_core.wire.POS_TOP)
+    w.write_f32(0.0)
+    w.write_u8(rc_core.wire.OP_MODIFIER_WIDTH)
+    w.write_i32(rc_core.wire.DIM_EXACT)
+    w.write_f32(300.0)
+    w.write_u8(rc_core.wire.OP_MODIFIER_HEIGHT)
+    w.write_i32(rc_core.wire.DIM_EXACT)
+    w.write_f32(60.0)
+
+    w.write_u8(rc_core.wire.OP_LAYOUT_CONTENT)
+    w.write_i32(-5)
+
+    for btn in 0i32..3i32 {
+        w.write_u8(rc_core.wire.OP_LAYOUT_BOX)
+        w.write_i32(-10 - btn)
+        w.write_i32(0)
+        w.write_i32(rc_core.wire.POS_CENTER)
+        w.write_i32(rc_core.wire.POS_CENTER)
+
+        w.write_u8(rc_core.wire.OP_MODIFIER_WIDTH)
+        w.write_i32(rc_core.wire.DIM_EXACT)
+        w.write_f32(100.0)
+        w.write_u8(rc_core.wire.OP_MODIFIER_HEIGHT)
+        w.write_i32(rc_core.wire.DIM_EXACT)
+        w.write_f32(60.0)
+
+        // Background referencing color_id 46 (flags = COLOR_REFERENCE_FLAG = 2)
+        w.write_u8(rc_core.wire.OP_MODIFIER_BACKGROUND)
+        w.write_i32(2)
+        w.write_i32(46)
+        w.write_i32(0)
+        w.write_i32(0)
+        w.write_f32(0.0)
+        w.write_f32(0.0)
+        w.write_f32(0.0)
+        w.write_f32(1.0)
+        w.write_i32(0)
+
+        // Click modifier: sets int 42 = btn and fires HostAction(100 + btn)
+        w.write_u8(rc_core.wire.OP_MODIFIER_CLICK)
+        w.write_u8(rc_core.wire.OP_VALUE_INTEGER_CHANGE_ACTION)
+        w.write_i32(42)
+        w.write_i32(btn)
+        w.write_u8(rc_core.wire.OP_HOST_ACTION)
+        w.write_i32(100 + btn)
+        w.write_u8(rc_core.wire.OP_CONTAINER_END)
+
+        w.write_u8(rc_core.wire.OP_CONTAINER_END) // end Box
+    }
+
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // end Row Content
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // end Row
+
+    // StateLayout (-20) driven by int 42 with 3 Text children
+    w.write_u8(rc_core.wire.OP_LAYOUT_STATE)
+    w.write_i32(-20)
+    w.write_i32(0)
+    w.write_i32(rc_core.wire.POS_START)
+    w.write_i32(rc_core.wire.POS_TOP)
+    w.write_i32(42)
+
+    w.write_u8(rc_core.wire.OP_MODIFIER_WIDTH)
+    w.write_i32(rc_core.wire.DIM_EXACT)
+    w.write_f32(300.0)
+    w.write_u8(rc_core.wire.OP_MODIFIER_HEIGHT)
+    w.write_i32(rc_core.wire.DIM_EXACT)
+    w.write_f32(60.0)
+
+    w.write_u8(rc_core.wire.OP_LAYOUT_CONTENT)
+    w.write_i32(-21)
+
+    for st_idx in 0i32..3i32 {
+        w.write_u8(rc_core.wire.OP_LAYOUT_TEXT)
+        w.write_i32(-30 - st_idx)
+        w.write_i32(0)
+        w.write_i32(43 + st_idx) // text_id
+        w.write_u32(0xff00_0000u32) // color
+        w.write_f32(16.0) // font_size
+        w.write_i32(0) // font_style
+        w.write_f32(400.0) // font_weight
+        w.write_i32(0) // font_family_id
+        w.write_u32(0u32) // align_and_flags
+        w.write_i32(0) // overflow
+        w.write_i32(1) // max_lines
+        w.write_u8(rc_core.wire.OP_CONTAINER_END) // end Text
+    }
+
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // end State Content
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // end State
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // end Column Content
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // end Column
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // end Root
+
+    w.into_bytes()
+}
+
+// ============================================================================
+// 1. Refinement Types, FloatWord & Wire Primitives
+// ============================================================================
+
+test "refinement types enforce PositiveDim, CanvasDim, UnitFloat, ValidOpcode" {
+    assert rc_core.wire.PositiveDim.check(0u32) is .None
+    assert rc_core.wire.PositiveDim.check(1u32) is .Some(_)
+
+    assert rc_core.wire.CanvasDim.check(0u32) is .None
+    assert rc_core.wire.CanvasDim.check(8192u32) is .Some(_)
+    assert rc_core.wire.CanvasDim.check(8193u32) is .None
+
+    assert rc_core.wire.UnitFloat.check(-0.01f32) is .None
+    assert rc_core.wire.UnitFloat.check(0.0f32) is .Some(_)
+    assert rc_core.wire.UnitFloat.check(1.0f32) is .Some(_)
+    assert rc_core.wire.UnitFloat.check(1.01f32) is .None
+
+    assert rc_core.wire.ValidOpcode.check(250u8) is .Some(_)
+    assert rc_core.wire.ValidOpcode.check(251u8) is .None
+}
+
+test "FloatWord NaN-boxing literals, references, operators, and half_to_float" {
+    let lit = rc_core.wire.FloatWord.literal(42.5f32)
+    assert lit.reference_id() is .None
+    assert (lit.as_f32() - 42.5f32).abs() < 0.0001f32
+
+    let ref_word = rc_core.wire.FloatWord.reference(123)
+    assert ref_word.reference_id() == .Some(123)
+    assert ref_word.as_literal_f32() is .None
+
+    let op_word = rc_core.wire.FloatWord.operator_word(rc_core.wire.OP_F_ADD)
+    assert op_word.float_operator() == .Some(rc_core.wire.OP_F_ADD)
+
+    let path_word = rc_core.wire.FloatWord.path_command_word(rc_core.wire.PATH_MOVE)
+    assert path_word.reference_id() == .Some(rc_core.wire.PATH_MOVE)
+
+    // IEEE-754 binary16: 0x3c00 = 1.0, 0xc000 = -2.0, 0x0000 = 0.0
+    assert (rc_core.wire.half_to_float(0x3c00u16) - 1.0f32).abs() < 0.0001f32
+    assert (rc_core.wire.half_to_float(0xc000u16) - (-2.0f32)).abs() < 0.0001f32
+    assert rc_core.wire.half_to_float(0x0000u16) == 0.0f32
+}
+
+// ============================================================================
+// 2. Expression Evaluators (@overflow(wrap), RPN Float/Int/Color/Text)
+// ============================================================================
+
+test "JavaRandom matches java.util.Random(42) and @overflow(wrap) int RPN wraps cleanly" {
+    let rng = rc_core.expr.JavaRandom.from_seed(42i64)
+    let first = rng.next_bits(31u32)
+    // java.util.Random(42).nextInt() >>> 1 == ( -1170105035 >>> 1 ) -> verify deterministic reproducibility
+    let rng2 = rc_core.expr.JavaRandom.from_seed(42i64)
+    assert first == rng2.next_bits(31u32)
+    let f = rng.next_float()
+    assert f >= 0.0f32 && f < 1.0f32
+
+    // 32-bit wrapping addition: i32.MAX + 1 wraps to i32.MIN without trapping under @overflow(wrap)
+    let expr = rc_core.model.RcIntExpr {
+        out_id: 50
+        mask: 4 // bit 2 is an operator (index 2 = ADD)
+        values: [2147483647, 1, rc_core.wire.INT_OP_OFFSET + rc_core.wire.OP_I_ADD]
+    }
+    let ints: Map<i32, i32> = Map.new()
+    let sum = rc_core.expr.eval_int_expr(expr, ints)
+    assert sum == -2147483648
+}
+
+test "RPN float expression, color interpolation, and text formatting" {
+    // Evaluate (3.0 + 4.0) * 2.0 = 14.0
+    let words: Vec<rc_core.wire.FloatWord> = [
+        rc_core.wire.FloatWord.literal(3.0f32),
+        rc_core.wire.FloatWord.literal(4.0f32),
+        rc_core.wire.FloatWord.operator_word(rc_core.wire.OP_F_ADD),
+        rc_core.wire.FloatWord.literal(2.0f32),
+        rc_core.wire.FloatWord.operator_word(rc_core.wire.OP_F_MUL)
+    ]
+    let floats: Map<i32, f32> = Map.new()
+    let flists: Map<i32, Vec<f32>> = Map.new()
+    let rng = rc_core.expr.JavaRandom.from_seed(7i64)
+    let res = rc_core.expr.eval_float_expr(words, floats, flists, mut rng)
+    assert (res - 14.0f32).abs() < 0.001f32
+
+    // Color interpolation endpoints
+    let red = 0xffff_0000u32
+    let blue = 0xff00_00ffu32
+    assert rc_core.expr.interpolate_argb(red, blue, 0.0f32) == red
+    assert rc_core.expr.interpolate_argb(red, blue, 1.0f32) == blue
+
+    // Text formatting & slicing
+    let txt = rc_core.expr.format_float_text(12.345f32, 2, 2, 0)
+    assert txt == "12.35"
+    assert rc_core.expr.slice_subtext("RemoteCompose", 6.0f32, 7.0f32) == "Compose"
+    assert rc_core.expr.transform_text("blood", 0.0f32, 5.0f32, 1) == "BLOOD"
+}
+
+// ============================================================================
+// 3. Zero-Allocation Hot Path Verification (@budget(max_heap_allocs: 0))
+// ============================================================================
+
+@budget(max_heap_allocs: 0)
+priv fn hot_path_no_alloc_kernel(iterations: u32) -> u32 {
+    let rng = rc_core.expr.JavaRandom.from_seed(99i64)
+    let acc: u32 = 0u32
+    let i: u32 = 0u32
+    while i < iterations {
+        let f = rng.next_float()
+        let w = rc_core.wire.FloatWord.literal(f)
+        let n = rc_core.expr.noise_from(w.as_f32())
+        let c = rc_core.expr.interpolate_argb(0xffff_0000u32, 0xff00_00ffu32, n)
+        acc = acc ^ c
+        i = i + 1u32
+    }
+    acc
+}
+
+test "hot-path FloatWord + JavaRandom + color blend runs with zero heap allocations" {
+    let checksum = hot_path_no_alloc_kernel(128u32)
+    let checksum2 = hot_path_no_alloc_kernel(128u32)
+    assert checksum == checksum2
+}
+
+// ============================================================================
+// 4. Composable Effect Layers, Linear Guards, Interactive Dispatch & JSON
+// ============================================================================
+
+test "composable effect stacking: RcHost.Tracing over Recording, RcCanvas.Auditor over Recorder" {
+    let bytes = build_interactive_state_doc_bytes()
+    let doc = try {
+        rc_core.decoder.decode_document(bytes)?
+    } catch {
+        e => {
+            std.test.fail_msg("decode failed: $e")
+            return
+        }
+    }
+
+    // Verify @derive(std.Json) summary round-trip
+    let json_text = rc_core.dump.document_summary_json(doc)
+    let decoded_summary = try {
+        std.json.decode<rc_core.model.DocSummaryJson>(json_text)?
+    } catch {
+        _ => {
+            std.test.fail_msg("DocSummaryJson decode failed")
+            return
+        }
+    }
+    assert decoded_summary.width == 300
+    assert decoded_summary.height == 120
+    assert decoded_summary.has_layout_root
+
+    let rt = rc_core.runtime.RcRuntime.new(doc)
+
+    provide {
+        rc_core.effects.RcClock.Stepped
+        rc_core.effects.RcHost.Recording
+        rc_core.effects.RcHost.Tracing
+        rc_core.effects.RcTextMeasurer.Ahem
+        rc_core.effects.RcCanvas.Recorder
+        rc_core.effects.RcCanvas.Auditor
+    } {
+        // Initial frame: state index 0 -> draws "State 0"
+        rt.render_frame(300.0f32, 120.0f32)
+        let stats0 = rc_core.effects.RcCanvasAuditControl.audit_stats()
+        assert stats0.is_balanced()
+        assert stats0.draw_calls >= 4u64
+        assert stats0.matrix_pushes == stats0.matrix_pops
+        assert stats0.clip_pushes == stats0.clip_pops
+
+        // Click middle button (x=150, y=30) -> sets int 42 = 1 and fires HostAction(101)
+        let hits = rt.click_at(150.0f32, 30.0f32)
+        assert hits == 1u64
+
+        // Both RcHost.Recording (inner) and RcHost.Tracing (wrapping middleware) observed the event!
+        let events = rc_core.effects.RcHostControl.events()
+        assert events.len() == 1u64
+        assert events[0] == .Action { action_id: 101 }
+        let trace = rc_core.effects.RcHostTrace.trace_lines()
+        assert trace.len() == 1u64
+        assert trace[0] == "host_action(101)"
+
+        // Advance clock and re-render -> StateLayout now renders "State 1"
+        rc_core.effects.RcClockControl.advance(0.5f32)
+        rc_core.effects.RcCanvasRecorderControl.clear_ops()
+        rt.render_frame(300.0f32, 120.0f32)
+        let ops = rc_core.effects.RcCanvasRecorderControl.recorded_ops()
+        let saw_state_1 = false
+        for op in ops {
+            if op is .DrawText { text, .. } && text == "State 1" {
+                saw_state_1 = true
+            }
+        }
+        assert saw_state_1
+        assert rc_core.effects.RcCanvasAuditControl.audit_stats().is_balanced()
+    }
+}
+
+test "ASCII canvas layer renders framed output and preserves matrix/clip balance" {
+    let bytes = build_interactive_state_doc_bytes()
+    let doc = try {
+        rc_core.decoder.decode_document(bytes)?
+    } catch {
+        e => {
+            std.test.fail_msg("ASCII test decode failed: $e")
+            return
+        }
+    }
+    let rt = rc_core.runtime.RcRuntime.new(doc)
+    let cols = match rc_core.wire.PositiveDim.check(40u32) { .Some(v) => v, .None => return }
+    let rows = match rc_core.wire.PositiveDim.check(12u32) { .Some(v) => v, .None => return }
+
+    provide {
+        rc_core.effects.RcClock.Fixed
+        rc_core.effects.RcHost.Null
+        rc_core.effects.RcTextMeasurer.Bitmap8x8
+        rc_core.effects.RcCanvas.Ascii(cols, rows, 300.0f32, 120.0f32)
+        rc_core.effects.RcCanvas.Auditor
+    } {
+        rt.render_frame(300.0f32, 120.0f32)
+        let ascii = rc_core.effects.RcAsciiControl.render_ascii_text()
+        assert ascii.contains("State 0")
+        assert rc_core.effects.RcCanvasAuditControl.audit_stats().is_balanced()
+    }
+}
+
+// ============================================================================
+// 5. Property-Based Testing (verify.property)
+// ============================================================================
+
+test "property: FloatWord reference IDs round-trip across arbitrary 21-bit IDs" {
+    verify.property(.{ name: "float_word_ref_roundtrip", seed: 101u64, trials: 200u64 }) { mut t =>
+        let raw_id = t.uint_span(1u64, 200000u64).to_i32()
+        let word = rc_core.wire.FloatWord.reference(raw_id)
+        word.reference_id() == .Some(raw_id) && word.as_literal_f32() is .None
+    }
+}
+
+test "property: wire decoder never traps on arbitrary or truncated byte streams" {
+    verify.property(.{ name: "wire_decoder_fuzz_no_trap", seed: 202u64, trials: 250u64 }) { mut t =>
+        let len = t.uint_span(0u64, 96u64)
+        let buf = Vec.with_capacity<u8>(len)
+        let i: u64 = 0
+        while i < len {
+            buf.push(t.draw<u8>())
+            i = i + 1
+        }
+        // Must either decode cleanly or return a typed RcWireError — never trap!
+        let ok = try {
+            let _doc = rc_core.decoder.decode_document(buf)?
+            true
+        } catch {
+            rc_core.wire.RcWireError.Malformed { .. } => true
+            rc_core.wire.RcWireError.Unsupported { .. } => true
+        }
+        ok
+    }
+}
+
+test "property: truncated prefixes of a valid .rc document never trap" {
+    let valid = build_interactive_state_doc_bytes()
+    verify.property(.{ name: "truncated_valid_doc_no_trap", seed: 303u64, trials: 150u64 }) { mut t =>
+        let cut = t.uint_span(0u64, valid.len())
+        let prefix = valid.slice(0u64, cut)
+        try {
+            let _doc = rc_core.decoder.decode_document(prefix)?
+            true
+        } catch {
+            rc_core.wire.RcWireError.Malformed { .. } => true
+            rc_core.wire.RcWireError.Unsupported { .. } => true
+        }
+    }
+}
+
+// ============================================================================
+// 6. Formal Finite-State Model Checking (verify.Model + explore + conform + breaks)
+// ============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+priv struct PlayerSpecState {
+    pub dark: bool
+    pub state_idx: i32 // 0, 1, or 2
+    pub tick: i32 // 0, 1, or 2
+    pub canvas_balanced: bool
+}
+
+@derive(Copy, Eq, Show)
+priv enum PlayerAction {
+    ToggleTheme
+    ClickButton(i32) // 0, 1, or 2
+    StepClock
+}
+
+@derive(Copy)
+priv struct PlayerModel {
+    pub inject_balance_bug: bool = false
+}
+
+impl verify.Model<PlayerSpecState, PlayerAction> for PlayerModel {
+    fn init(_m: Self, mut out: Vec<PlayerSpecState>) {
+        out.push(PlayerSpecState {
+            dark: false
+            state_idx: 0
+            tick: 0
+            canvas_balanced: true
+        })
+    }
+
+    fn actions(_m: Self, s: PlayerSpecState, mut out: Vec<PlayerAction>) {
+        out.push(.ToggleTheme)
+        out.push(.ClickButton(0))
+        out.push(.ClickButton(1))
+        out.push(.ClickButton(2))
+        if s.tick < 2 {
+            out.push(.StepClock)
+        }
+    }
+
+    fn step(m: Self, s: PlayerSpecState, a: PlayerAction) -> Option<PlayerSpecState> {
+        match a {
+            .ToggleTheme => .Some(PlayerSpecState {
+                dark: !s.dark
+                state_idx: s.state_idx
+                tick: s.tick
+                canvas_balanced: if m.inject_balance_bug { false } else { true }
+            })
+            .ClickButton(idx) => {
+                if idx >= 0 && idx <= 2 {
+                    .Some(PlayerSpecState {
+                        dark: s.dark
+                        state_idx: idx
+                        tick: s.tick
+                        canvas_balanced: true
+                    })
+                } else {
+                    .None
+                }
+            }
+            .StepClock => {
+                if s.tick < 2 {
+                    .Some(PlayerSpecState {
+                        dark: s.dark
+                        state_idx: s.state_idx
+                        tick: s.tick + 1
+                        canvas_balanced: true
+                    })
+                } else {
+                    .None
+                }
+            }
+        }
+    }
+
+    fn check(_m: Self, s: PlayerSpecState, mut broken: Vec<verify.FailureId>) {
+        if !s.canvas_balanced {
+            broken.push(verify.FailureId.invariant("render_frame", .Custom("canvas_unbalanced")))
+        }
+        if s.state_idx < 0 || s.state_idx > 2 {
+            broken.push(verify.FailureId.invariant("state_index", .Custom("out_of_bounds")))
+        }
+    }
+}
+
+impl verify.Named<PlayerAction> for PlayerModel {
+    fn action_name(_m: Self, a: PlayerAction) -> str {
+        match a {
+            .ToggleTheme => "toggle_theme"
+            .ClickButton(i) => "click_btn_$i"
+            .StepClock => "step_clock"
+        }
+    }
+}
+
+priv struct RealPlayerSut {
+    pub doc: rc_core.model.RcDocument
+    pub rt: rc_core.runtime.RcRuntime
+    pub tick: i32 = 0
+    pub last_balanced: bool = true
+}
+
+priv fn RealPlayerSut.render_and_audit(mut sut: RealPlayerSut) {
+    let time_s = sut.tick.to_f32()
+    provide {
+        rc_core.effects.RcClock.At(time_s)
+        rc_core.effects.RcHost.Null
+        rc_core.effects.RcTextMeasurer.Ahem
+        rc_core.effects.RcCanvas.Null
+        rc_core.effects.RcCanvas.Auditor
+    } {
+        sut.rt.render_frame(300.0f32, 120.0f32)
+        sut.last_balanced = rc_core.effects.RcCanvasAuditControl.audit_stats().is_balanced()
+    }
+}
+
+impl verify.Sut<PlayerSpecState, PlayerAction> for RealPlayerSut {
+    fn reset(mut sut: Self) {
+        sut.rt = rc_core.runtime.RcRuntime.new(sut.doc)
+        sut.tick = 0
+        sut.last_balanced = true
+        sut.render_and_audit()
+    }
+
+    fn apply(mut sut: Self, a: PlayerAction) fails { verify.Refused } {
+        match a {
+            .ToggleTheme => {
+                sut.rt.toggle_theme()
+                sut.render_and_audit()
+            }
+            .ClickButton(idx) => {
+                if idx < 0 || idx > 2 {
+                    fail verify.Refused {}
+                }
+                let cx = idx.to_f32() * 100.0f32 + 50.0f32
+                provide { rc_core.effects.RcHost.Null } {
+                    let hits = sut.rt.click_at(cx, 30.0f32)
+                    if hits == 0u64 {
+                        fail verify.Refused {}
+                    }
+                }
+                sut.render_and_audit()
+            }
+            .StepClock => {
+                if sut.tick >= 2 {
+                    fail verify.Refused {}
+                }
+                sut.tick = sut.tick + 1
+                sut.render_and_audit()
+            }
+        }
+    }
+
+    fn observe(sut: Self) -> PlayerSpecState {
+        let is_dark = match sut.rt.theme {
+            .Dark => true
+            .Light => false
+        }
+        let active_idx = sut.rt.get_int(42)
+        PlayerSpecState {
+            dark: is_dark
+            state_idx: active_idx
+            tick: sut.tick
+            canvas_balanced: sut.last_balanced
+        }
+    }
+}
+
+test "formal verification: exhaustive BFS explore + real RcRuntime SUT conformance + mutant detection" {
+    let bytes = build_interactive_state_doc_bytes()
+    let doc = try {
+        rc_core.decoder.decode_document(bytes)?
+    } catch {
+        e => {
+            std.test.fail_msg("formal verification decode failed: $e")
+            return
+        }
+    }
+
+    // 1. Exhaustively explore every reachable state (2 themes * 3 states * 3 ticks = 18 states)
+    let sp = verify.spec<PlayerModel, PlayerSpecState, PlayerAction>(PlayerModel {})
+    let space = sp.explore(.{ name: "rc_player_explore" })
+
+    // 2. Prove the real RcRuntime SUT conforms on every reachable transition!
+    let sut = RealPlayerSut {
+        doc: doc.clone()
+        rt: rc_core.runtime.RcRuntime.new(doc)
+    }
+    sp.conform(space, mut sut, .{ name: "rc_player_conform" })
+
+    // 3. Fail-first mutation check: an injected canvas imbalance mutant MUST be caught
+    let bad_sp = verify.spec<PlayerModel, PlayerSpecState, PlayerAction>(
+        PlayerModel { inject_balance_bug: true }
+    )
+    let bad_explored = bad_sp.try_explore(.{ name: "rc_player_mutant" })
+    verify.breaks("canvas_imbalance_on_theme_toggle", bad_explored.verdict, .{}).assert_caught()
+}

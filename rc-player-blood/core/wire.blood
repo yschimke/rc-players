@@ -1,0 +1,1177 @@
+namespace rc_core.wire
+
+// Remote Compose (.rc) wire-format primitives, refinement types, NaN-boxed FloatWord,
+// opcode tables, and zero-copy bounds-checked big-endian WireReader.
+
+/// Magic high half OR'd into major_version for modern property-map headers (Header.MAGIC_NUMBER).
+pub const HEADER_MAGIC: u32 = 0x048c_0000
+pub const MAX_STRING_BYTES: u64 = 65536
+pub const MAX_OPERATIONS: u64 = 100000
+pub const MAX_COLLECTION_ENTRIES: u64 = 20000
+pub const MAX_BLOB_BYTES: u64 = 16777216
+pub const MAX_NESTING_DEPTH: u64 = 256
+pub const MAX_EXPANSION_DEPTH: u64 = 64
+pub const MAX_EXPANDED_NODES: u64 = 100000
+pub const MAX_SOUND_BYTES: u64 = 262144
+pub const MAX_PARTICLES: u64 = 8000
+pub const MAX_PARTICLE_VARS: u64 = 2000
+pub const MAX_PARTICLE_EXPR_WORDS: u64 = 32
+pub const MAX_COMPARE_EXPR_WORDS: u64 = 46
+pub const LIBRARY_API_LEVEL: i32 = 8
+pub const PROFILE_BITS: i32 = 0x201
+
+// --- Refinement Types ---
+
+/// Strictly positive dimension in pixels.
+pub type PositiveDim = u32 where self > 0
+
+/// Bounded canvas dimension (1..=8192 px) enforced at the type level.
+pub type CanvasDim = u32 where self > 0 && self <= 8192
+
+/// Normalized scalar in [0.0, 1.0] (opacity, blend weight, interpolation factor).
+pub type UnitFloat = f32 where self >= 0.0 && self <= 1.0
+
+/// Wire opcode bounded by the highest assigned Remote Compose opcode (250).
+pub type ValidOpcode = u8 where self <= 250
+
+// --- Errors ---
+
+@derive(Eq, Show)
+pub enum RcWireError {
+    Malformed { offset: u64, reason: str }
+    Unsupported { opcode: u8, name: str, offset: u64, reason: str }
+}
+
+// --- NaN-boxed IEEE-754 FloatWord ---
+
+pub const FLOAT_PAYLOAD_MASK: u32 = 0x007f_ffff
+pub const FLOAT_REFERENCE_MASK: u32 = 0x003f_ffff
+pub const FLOAT_OPERATOR_OFFSET: u32 = 0x0031_0000
+pub const FLOAT_ARRAY_REGION_MASK: u32 = 0x0070_0000
+pub const FLOAT_ARRAY_REGION: u32 = 0x0020_0000
+pub const MATRIX_OP_OFFSET: u32 = 0x0032_0000
+pub const MATRIX_OP_LAST: u32 = 54
+
+/// A 32-bit IEEE-754 float word carrying either a literal f32 or a NaN-boxed variable ID /
+/// RPN operator / path command token.
+@derive(Copy, Eq, Hash, Show)
+pub struct FloatWord {
+    pub bits: u32
+}
+
+pub fn FloatWord.from_bits(bits: u32) -> FloatWord {
+    FloatWord { bits }
+}
+
+pub fn FloatWord.literal(value: f32) -> FloatWord {
+    FloatWord { bits: value.to_bits() }
+}
+
+pub fn FloatWord.as_f32(w: FloatWord) -> f32 {
+    std.f32.from_bits(w.bits)
+}
+
+pub fn FloatWord.is_nan_encoded(w: FloatWord) -> bool {
+    (w.bits & 0x7f80_0000u32) == 0x7f80_0000u32 && (w.bits & FLOAT_PAYLOAD_MASK) != 0u32
+}
+
+pub fn FloatWord.operator_word(op_index: u32) -> FloatWord
+    requires op_index > 0u32 && op_index <= 107u32
+{
+    FloatWord { bits: 0xff80_0000u32 | (FLOAT_OPERATOR_OFFSET + op_index) }
+}
+
+pub fn FloatWord.reference(id: i32) -> FloatWord {
+    FloatWord { bits: 0x7fc0_0000u32 | (id.to_u32() & FLOAT_REFERENCE_MASK) }
+}
+
+pub fn FloatWord.path_command_word(cmd: i32) -> FloatWord {
+    FloatWord { bits: 0x7fc0_0000u32 | (cmd.to_u32() & FLOAT_REFERENCE_MASK) }
+}
+
+pub fn FloatWord.float_operator(w: FloatWord) -> Option<u32> {
+    if !w.is_nan_encoded() {
+        return .None
+    }
+    let payload = w.bits & FLOAT_PAYLOAD_MASK
+    if payload > FLOAT_OPERATOR_OFFSET && payload <= FLOAT_OPERATOR_OFFSET + OP_F_LAST {
+        .Some(payload - FLOAT_OPERATOR_OFFSET)
+    } else {
+        .None
+    }
+}
+
+pub fn FloatWord.vector_operator(w: FloatWord) -> Option<u32> {
+    if !w.is_nan_encoded() {
+        return .None
+    }
+    let payload = w.bits & FLOAT_PAYLOAD_MASK
+    let lo = FLOAT_OPERATOR_OFFSET + OP_VBUILD2
+    let hi = FLOAT_OPERATOR_OFFSET + OP_VNORM
+    if payload >= lo && payload <= hi {
+        .Some(payload - FLOAT_OPERATOR_OFFSET)
+    } else {
+        .None
+    }
+}
+
+pub fn FloatWord.matrix_operator(w: FloatWord) -> Option<u32> {
+    if !w.is_nan_encoded() {
+        return .None
+    }
+    let payload = w.bits & FLOAT_PAYLOAD_MASK
+    if payload > MATRIX_OP_OFFSET && payload <= MATRIX_OP_OFFSET + MATRIX_OP_LAST {
+        .Some(payload - MATRIX_OP_OFFSET)
+    } else {
+        .None
+    }
+}
+
+pub fn FloatWord.is_any_operator(w: FloatWord) -> bool {
+    w.float_operator().is_some() || w.vector_operator().is_some() || w.matrix_operator().is_some()
+}
+
+pub fn FloatWord.reference_id(w: FloatWord) -> Option<i32> {
+    if !w.is_nan_encoded() || w.is_any_operator() {
+        return .None
+    }
+    .Some((w.bits & FLOAT_REFERENCE_MASK).to_i32())
+}
+
+pub fn FloatWord.is_array_reference(w: FloatWord) -> bool {
+    match w.reference_id() {
+        .Some(id) => (id.to_u32() & FLOAT_ARRAY_REGION_MASK) == FLOAT_ARRAY_REGION
+        .None => false
+    }
+}
+
+pub fn FloatWord.as_literal_f32(w: FloatWord) -> Option<f32> {
+    if w.is_nan_encoded() {
+        .None
+    } else {
+        .Some(std.f32.from_bits(w.bits))
+    }
+}
+
+pub fn FloatWord.path_command(w: FloatWord) -> Option<i32> {
+    if !w.is_nan_encoded() {
+        return .None
+    }
+    let cmd = (w.bits & FLOAT_REFERENCE_MASK).to_i32()
+    if cmd >= PATH_MOVE && cmd <= PATH_DONE {
+        .Some(cmd)
+    } else {
+        .None
+    }
+}
+
+/// Widens an IEEE-754 binary16 half float into an f32.
+pub fn half_to_float(half: u16) -> f32 {
+    let h = half.to_u32()
+    let sign = (h >> 15u32) & 1u32
+    let exp = (h >> 10u32) & 0x1fu32
+    let mant = h & 0x3ffu32
+    let bits: u32 = if exp == 0u32 && mant == 0u32 {
+        sign << 31u32
+    } else if exp == 0u32 {
+        let e = 127u32 - 15u32 + 1u32
+        let m = mant
+        while (m & 0x400u32) == 0u32 {
+            m = m << 1u32
+            e = e - 1u32
+        }
+        m = m & 0x3ffu32
+        (sign << 31u32) | (e << 23u32) | (m << 13u32)
+    } else if exp == 0x1fu32 {
+        (sign << 31u32) | 0x7f80_0000u32 | (mant << 13u32)
+    } else {
+        (sign << 31u32) | ((exp - 15u32 + 127u32) << 23u32) | (mant << 13u32)
+    }
+    std.f32.from_bits(bits)
+}
+
+// --- Wire Opcodes (AndroidX Operations / rc-player-protocol) ---
+
+pub const OP_HEADER: u8 = 0
+pub const OP_COMPONENT_START: u8 = 2
+pub const OP_ANIMATION_SPEC: u8 = 14
+pub const OP_MODIFIER_WIDTH: u8 = 16
+pub const OP_CLIP_PATH: u8 = 38
+pub const OP_CLIP_RECT: u8 = 39
+pub const OP_PAINT_VALUES: u8 = 40
+pub const OP_BINARY_DATA: u8 = 41
+pub const OP_DRAW_RECT: u8 = 42
+pub const OP_DRAW_TEXT_RUN: u8 = 43
+pub const OP_DRAW_BITMAP: u8 = 44
+pub const OP_DATA_SHADER: u8 = 45
+pub const OP_DRAW_CIRCLE: u8 = 46
+pub const OP_DRAW_LINE: u8 = 47
+pub const OP_DRAW_BITMAP_FONT_TEXT_RUN: u8 = 48
+pub const OP_DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH: u8 = 49
+pub const OP_DRAW_ROUND_RECT: u8 = 51
+pub const OP_DRAW_SECTOR: u8 = 52
+pub const OP_DRAW_TEXT_ON_PATH: u8 = 53
+pub const OP_MODIFIER_ROUNDED_CLIP_RECT: u8 = 54
+pub const OP_MODIFIER_BACKGROUND: u8 = 55
+pub const OP_DRAW_OVAL: u8 = 56
+pub const OP_DRAW_TEXT_ON_CIRCLE: u8 = 57
+pub const OP_MODIFIER_PADDING: u8 = 58
+pub const OP_MODIFIER_CLICK: u8 = 59
+pub const OP_LAYOUT_TEXT_INPUT: u8 = 60
+pub const OP_THEME: u8 = 63
+pub const OP_CLICK_AREA: u8 = 64
+pub const OP_ROOT_CONTENT_BEHAVIOR: u8 = 65
+pub const OP_DRAW_BITMAP_INT: u8 = 66
+pub const OP_MODIFIER_HEIGHT: u8 = 67
+pub const OP_DATA_FLOAT: u8 = 80
+pub const OP_ANIMATED_FLOAT: u8 = 81
+pub const OP_MODIFIER_MULTI_CLICK: u8 = 83
+pub const OP_LAYOUT_CUSTOM: u8 = 93
+pub const OP_MODIFIER_PROPERTY_BUNDLE: u8 = 95
+pub const OP_PROPERTY_BUNDLE_LOOKUP: u8 = 96
+pub const OP_MODIFIER_EVENT_HANDLER: u8 = 100
+pub const OP_DATA_BITMAP: u8 = 101
+pub const OP_DATA_TEXT: u8 = 102
+pub const OP_ROOT_CONTENT_DESCRIPTION: u8 = 103
+pub const OP_ADD_MESH_2D: u8 = 104
+pub const OP_DRAW_MESH_2D: u8 = 105
+pub const OP_MATRIX_FROM_MESH_2D: u8 = 106
+pub const OP_MODIFIER_BORDER: u8 = 107
+pub const OP_MODIFIER_CLIP_RECT: u8 = 108
+pub const OP_MODIFIER_CLIP_PATH: u8 = 109
+pub const OP_DEFINE_MESH_3D: u8 = 110
+pub const OP_SET_CAMERA_3D: u8 = 111
+pub const OP_MATRIX_3D_OP: u8 = 112
+pub const OP_DRAW_MESH_3D: u8 = 113
+pub const OP_PAINT_3D_STATE: u8 = 114
+pub const OP_SET_LIGHTS_3D: u8 = 115
+pub const OP_VECTOR_EXPRESSION: u8 = 116
+pub const OP_MESH_EXPRESSION_3D: u8 = 117
+pub const OP_SET_TEXTURE_3D: u8 = 118
+pub const OP_MESH_PRIMITIVE_3D: u8 = 120
+pub const OP_LAYOUT_RC_DOC: u8 = 121
+pub const OP_MAP_RC_DOC_VARIABLES: u8 = 122
+pub const OP_DATA_PATH: u8 = 123
+pub const OP_DRAW_PATH: u8 = 124
+pub const OP_DRAW_TWEEN_PATH: u8 = 125
+pub const OP_MATRIX_SCALE: u8 = 126
+pub const OP_MATRIX_TRANSLATE: u8 = 127
+pub const OP_MATRIX_SKEW: u8 = 128
+pub const OP_MATRIX_ROTATE: u8 = 129
+pub const OP_MATRIX_SAVE: u8 = 130
+pub const OP_MATRIX_RESTORE: u8 = 131
+pub const OP_DRAW_TEXT_ANCHOR: u8 = 133
+pub const OP_COLOR_EXPRESSIONS: u8 = 134
+pub const OP_TEXT_FROM_FLOAT: u8 = 135
+pub const OP_TEXT_MERGE: u8 = 136
+pub const OP_NAMED_VARIABLE: u8 = 137
+pub const OP_COLOR_CONSTANT: u8 = 138
+pub const OP_DRAW_CONTENT: u8 = 139
+pub const OP_DATA_INT: u8 = 140
+pub const OP_PLAY_SOUND: u8 = 141
+pub const OP_REFERENCED_OPERATIONS: u8 = 142
+pub const OP_DATA_BOOLEAN: u8 = 143
+pub const OP_INTEGER_EXPRESSION: u8 = 144
+pub const OP_ID_MAP: u8 = 145
+pub const OP_ID_LIST: u8 = 146
+pub const OP_FLOAT_LIST: u8 = 147
+pub const OP_DATA_LONG: u8 = 148
+pub const OP_DRAW_BITMAP_SCALED: u8 = 149
+pub const OP_COMPONENT_VALUE: u8 = 150
+pub const OP_TEXT_LOOKUP: u8 = 151
+pub const OP_DRAW_ARC: u8 = 152
+pub const OP_TEXT_LOOKUP_INT: u8 = 153
+pub const OP_DATA_MAP_LOOKUP: u8 = 154
+pub const OP_TEXT_MEASURE: u8 = 155
+pub const OP_TEXT_LENGTH: u8 = 156
+pub const OP_TOUCH_EXPRESSION: u8 = 157
+pub const OP_PATH_TWEEN: u8 = 158
+pub const OP_PATH_CREATE: u8 = 159
+pub const OP_PATH_ADD: u8 = 160
+pub const OP_PARTICLE_DEFINE: u8 = 161
+pub const OP_PARTICLE_LOOP: u8 = 163
+pub const OP_IMPULSE_START: u8 = 164
+pub const OP_IMPULSE_PROCESS: u8 = 165
+pub const OP_FUNCTION_CALL: u8 = 166
+pub const OP_DATA_BITMAP_FONT: u8 = 167
+pub const OP_FUNCTION_DEFINE: u8 = 168
+pub const OP_DATA_SOUND: u8 = 169
+pub const OP_ATTRIBUTE_TEXT: u8 = 170
+pub const OP_ATTRIBUTE_IMAGE: u8 = 171
+pub const OP_ATTRIBUTE_TIME: u8 = 172
+pub const OP_CANVAS_OPERATIONS: u8 = 173
+pub const OP_MODIFIER_DRAW_CONTENT: u8 = 174
+pub const OP_PATH_COMBINE: u8 = 175
+pub const OP_LAYOUT_FIT_BOX: u8 = 176
+pub const OP_HAPTIC_FEEDBACK: u8 = 177
+pub const OP_CONDITIONAL_OPERATIONS: u8 = 178
+pub const OP_DEBUG_MESSAGE: u8 = 179
+pub const OP_ATTRIBUTE_COLOR: u8 = 180
+pub const OP_MATRIX_FROM_PATH: u8 = 181
+pub const OP_TEXT_SUBTEXT: u8 = 182
+pub const OP_BITMAP_TEXT_MEASURE: u8 = 183
+pub const OP_DRAW_BITMAP_TEXT_ANCHORED: u8 = 184
+pub const OP_REM: u8 = 185
+pub const OP_MATRIX_CONSTANT: u8 = 186
+pub const OP_MATRIX_EXPRESSION: u8 = 187
+pub const OP_MATRIX_VECTOR_MATH: u8 = 188
+pub const OP_DATA_FONT: u8 = 189
+pub const OP_DRAW_TO_BITMAP: u8 = 190
+pub const OP_WAKE_IN: u8 = 191
+pub const OP_ID_LOOKUP: u8 = 192
+pub const OP_PATH_EXPRESSION: u8 = 193
+pub const OP_PARTICLE_COMPARE: u8 = 194
+pub const OP_COLOR_THEME: u8 = 196
+pub const OP_DYNAMIC_FLOAT_LIST: u8 = 197
+pub const OP_UPDATE_DYNAMIC_FLOAT_LIST: u8 = 198
+pub const OP_TEXT_TRANSFORM: u8 = 199
+pub const OP_LAYOUT_ROOT: u8 = 200
+pub const OP_LAYOUT_CONTENT: u8 = 201
+pub const OP_LAYOUT_BOX: u8 = 202
+pub const OP_LAYOUT_ROW: u8 = 203
+pub const OP_LAYOUT_COLUMN: u8 = 204
+pub const OP_LAYOUT_CANVAS: u8 = 205
+pub const OP_SOUND_EXPRESSION: u8 = 206
+pub const OP_LAYOUT_CANVAS_CONTENT: u8 = 207
+pub const OP_LAYOUT_TEXT: u8 = 208
+pub const OP_HOST_ACTION: u8 = 209
+pub const OP_HOST_NAMED_ACTION: u8 = 210
+pub const OP_MODIFIER_VISIBILITY: u8 = 211
+pub const OP_VALUE_INTEGER_CHANGE_ACTION: u8 = 212
+pub const OP_VALUE_STRING_CHANGE_ACTION: u8 = 213
+pub const OP_CONTAINER_END: u8 = 214
+pub const OP_LOOP_START: u8 = 215
+pub const OP_HOST_METADATA_ACTION: u8 = 216
+pub const OP_LAYOUT_STATE: u8 = 217
+pub const OP_VALUE_INTEGER_EXPRESSION_CHANGE_ACTION: u8 = 218
+pub const OP_MODIFIER_TOUCH_DOWN: u8 = 219
+pub const OP_MODIFIER_TOUCH_UP: u8 = 220
+pub const OP_MODIFIER_OFFSET: u8 = 221
+pub const OP_VALUE_FLOAT_CHANGE_ACTION: u8 = 222
+pub const OP_MODIFIER_ZINDEX: u8 = 223
+pub const OP_MODIFIER_GRAPHICS_LAYER: u8 = 224
+pub const OP_MODIFIER_TOUCH_CANCEL: u8 = 225
+pub const OP_MODIFIER_SCROLL: u8 = 226
+pub const OP_VALUE_FLOAT_EXPRESSION_CHANGE_ACTION: u8 = 227
+pub const OP_MODIFIER_MARQUEE: u8 = 228
+pub const OP_MODIFIER_RIPPLE: u8 = 229
+pub const OP_LAYOUT_COLLAPSIBLE_ROW: u8 = 230
+pub const OP_MODIFIER_WIDTH_IN: u8 = 231
+pub const OP_MODIFIER_HEIGHT_IN: u8 = 232
+pub const OP_LAYOUT_COLLAPSIBLE_COLUMN: u8 = 233
+pub const OP_LAYOUT_IMAGE: u8 = 234
+pub const OP_MODIFIER_COLLAPSIBLE_PRIORITY: u8 = 235
+pub const OP_RUN_ACTION: u8 = 236
+pub const OP_MODIFIER_ALIGN_BY: u8 = 237
+pub const OP_LAYOUT_COMPUTE: u8 = 238
+pub const OP_CORE_TEXT: u8 = 239
+pub const OP_LAYOUT_FLOW: u8 = 240
+pub const OP_SKIP: u8 = 241
+pub const OP_TEXT_STYLE: u8 = 242
+pub const OP_MODIFIER_DIMENSION_CONSTRAINTS: u8 = 243
+pub const OP_MACRO_FOR_EACH: u8 = 244
+pub const OP_INCLUDE_REFERENCED_OPERATIONS: u8 = 245
+pub const OP_MACRO_DEFINE: u8 = 246
+pub const OP_MACRO_CALL: u8 = 247
+pub const OP_MACRO_ARGUMENT: u8 = 248
+pub const OP_MACRO_BLOCK: u8 = 249
+pub const OP_ACCESSIBILITY_SEMANTICS: u8 = 250
+
+pub fn is_container_start(op: u8) -> bool {
+    match op {
+        OP_CANVAS_OPERATIONS | OP_MODIFIER_CLICK | OP_MODIFIER_MULTI_CLICK
+        | OP_MODIFIER_TOUCH_DOWN | OP_MODIFIER_TOUCH_UP | OP_MODIFIER_TOUCH_CANCEL
+        | OP_MODIFIER_SCROLL | OP_RUN_ACTION | OP_LAYOUT_CANVAS_CONTENT
+        | OP_FUNCTION_DEFINE | OP_IMPULSE_START | OP_IMPULSE_PROCESS
+        | OP_CONDITIONAL_OPERATIONS | OP_LOOP_START | OP_PARTICLE_LOOP
+        | OP_PARTICLE_COMPARE | OP_LAYOUT_ROOT | OP_LAYOUT_CONTENT
+        | OP_LAYOUT_CUSTOM | OP_LAYOUT_BOX | OP_LAYOUT_ROW | OP_LAYOUT_COLUMN
+        | OP_LAYOUT_STATE | OP_LAYOUT_FLOW | OP_LAYOUT_COLLAPSIBLE_ROW
+        | OP_LAYOUT_COLLAPSIBLE_COLUMN | OP_LAYOUT_COMPUTE | OP_LAYOUT_CANVAS
+        | OP_LAYOUT_FIT_BOX | OP_LAYOUT_IMAGE | OP_LAYOUT_RC_DOC
+        | OP_LAYOUT_TEXT | OP_CORE_TEXT | OP_COMPONENT_START
+        | OP_REFERENCED_OPERATIONS | OP_MACRO_FOR_EACH | OP_MACRO_CALL
+        | OP_MACRO_BLOCK => true
+        _ => false
+    }
+}
+
+pub fn opcode_name(op: u8) -> str {
+    match op {
+        OP_HEADER => "Header"
+        OP_COMPONENT_START => "ComponentStart"
+        OP_ANIMATION_SPEC => "AnimationSpec"
+        OP_MODIFIER_WIDTH => "WidthModifierOperation"
+        OP_CLIP_PATH => "ClipPath"
+        OP_CLIP_RECT => "ClipRect"
+        OP_PAINT_VALUES => "PaintData"
+        OP_BINARY_DATA => "BinaryData"
+        OP_DRAW_RECT => "DrawRect"
+        OP_DRAW_TEXT_RUN => "DrawText"
+        OP_DRAW_BITMAP => "DrawBitmap"
+        OP_DATA_SHADER => "ShaderData"
+        OP_DRAW_CIRCLE => "DrawCircle"
+        OP_DRAW_LINE => "DrawLine"
+        OP_DRAW_BITMAP_FONT_TEXT_RUN => "DrawBitmapFontText"
+        OP_DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH => "DrawBitmapFontTextOnPath"
+        OP_DRAW_ROUND_RECT => "DrawRoundRect"
+        OP_DRAW_SECTOR => "DrawSector"
+        OP_DRAW_TEXT_ON_PATH => "DrawTextOnPath"
+        OP_MODIFIER_ROUNDED_CLIP_RECT => "RoundedClipRectModifierOperation"
+        OP_MODIFIER_BACKGROUND => "BackgroundModifierOperation"
+        OP_DRAW_OVAL => "DrawOval"
+        OP_DRAW_TEXT_ON_CIRCLE => "DrawTextOnCircle"
+        OP_MODIFIER_PADDING => "PaddingModifierOperation"
+        OP_MODIFIER_CLICK => "ClickModifierOperation"
+        OP_LAYOUT_TEXT_INPUT => "TextInputLayout"
+        OP_THEME => "Theme"
+        OP_CLICK_AREA => "ClickArea"
+        OP_ROOT_CONTENT_BEHAVIOR => "RootContentBehavior"
+        OP_DRAW_BITMAP_INT => "DrawBitmapInt"
+        OP_MODIFIER_HEIGHT => "HeightModifierOperation"
+        OP_DATA_FLOAT => "FloatConstant"
+        OP_ANIMATED_FLOAT => "FloatExpression"
+        OP_MODIFIER_MULTI_CLICK => "MultiClickModifier"
+        OP_LAYOUT_CUSTOM => "Custom"
+        OP_MODIFIER_PROPERTY_BUNDLE => "PropertyBundleModifierOperation"
+        OP_PROPERTY_BUNDLE_LOOKUP => "PropertyBundleLookupOperation"
+        OP_MODIFIER_EVENT_HANDLER => "EventHandlerModifierOperation"
+        OP_DATA_BITMAP => "BitmapData"
+        OP_DATA_TEXT => "TextData"
+        OP_ROOT_CONTENT_DESCRIPTION => "RootContentDescription"
+        OP_ADD_MESH_2D => "AddMesh2D"
+        OP_DRAW_MESH_2D => "DrawMesh2D"
+        OP_MATRIX_FROM_MESH_2D => "MatrixFromMesh2D"
+        OP_MODIFIER_BORDER => "BorderModifierOperation"
+        OP_MODIFIER_CLIP_RECT => "ClipRectModifierOperation"
+        OP_MODIFIER_CLIP_PATH => "ClipPathModifierOperation"
+        OP_DEFINE_MESH_3D => "DefineMesh3D"
+        OP_SET_CAMERA_3D => "SetCamera3D"
+        OP_MATRIX_3D_OP => "Matrix3DOp"
+        OP_DRAW_MESH_3D => "DrawMesh3D"
+        OP_PAINT_3D_STATE => "Paint3DState"
+        OP_SET_LIGHTS_3D => "SetLights3D"
+        OP_VECTOR_EXPRESSION => "VectorExpression"
+        OP_MESH_EXPRESSION_3D => "MeshExpression3D"
+        OP_SET_TEXTURE_3D => "SetTexture3D"
+        OP_MESH_PRIMITIVE_3D => "MeshPrimitive3D"
+        OP_LAYOUT_RC_DOC => "RcDocLayout"
+        OP_MAP_RC_DOC_VARIABLES => "MapRcDocVariables"
+        OP_DATA_PATH => "PathData"
+        OP_DRAW_PATH => "DrawPath"
+        OP_DRAW_TWEEN_PATH => "DrawTweenPath"
+        OP_MATRIX_SCALE => "MatrixScale"
+        OP_MATRIX_TRANSLATE => "MatrixTranslate"
+        OP_MATRIX_SKEW => "MatrixSkew"
+        OP_MATRIX_ROTATE => "MatrixRotate"
+        OP_MATRIX_SAVE => "MatrixSave"
+        OP_MATRIX_RESTORE => "MatrixRestore"
+        OP_DRAW_TEXT_ANCHOR => "DrawTextAnchored"
+        OP_COLOR_EXPRESSIONS => "ColorExpression"
+        OP_TEXT_FROM_FLOAT => "TextFromFloat"
+        OP_TEXT_MERGE => "TextMerge"
+        OP_NAMED_VARIABLE => "NamedVariable"
+        OP_COLOR_CONSTANT => "ColorConstant"
+        OP_DRAW_CONTENT => "DrawContent"
+        OP_DATA_INT => "IntegerConstant"
+        OP_PLAY_SOUND => "PlaySound"
+        OP_REFERENCED_OPERATIONS => "ReferencedOperations"
+        OP_DATA_BOOLEAN => "BooleanConstant"
+        OP_INTEGER_EXPRESSION => "IntegerExpression"
+        OP_ID_MAP => "DataMapIds"
+        OP_ID_LIST => "DataListIds"
+        OP_FLOAT_LIST => "DataListFloat"
+        OP_DATA_LONG => "LongConstant"
+        OP_DRAW_BITMAP_SCALED => "DrawBitmapScaled"
+        OP_COMPONENT_VALUE => "ComponentValue"
+        OP_TEXT_LOOKUP => "TextLookup"
+        OP_DRAW_ARC => "DrawArc"
+        OP_TEXT_LOOKUP_INT => "TextLookupInt"
+        OP_DATA_MAP_LOOKUP => "DataMapLookup"
+        OP_TEXT_MEASURE => "TextMeasure"
+        OP_TEXT_LENGTH => "TextLength"
+        OP_TOUCH_EXPRESSION => "TouchExpression"
+        OP_PATH_TWEEN => "PathTween"
+        OP_PATH_CREATE => "PathCreate"
+        OP_PATH_ADD => "PathAppend"
+        OP_PARTICLE_DEFINE => "ParticlesCreate"
+        OP_PARTICLE_LOOP => "ParticlesLoop"
+        OP_IMPULSE_START => "ImpulseOperation"
+        OP_IMPULSE_PROCESS => "ImpulseProcess"
+        OP_FUNCTION_CALL => "FloatFunctionCall"
+        OP_DATA_BITMAP_FONT => "BitmapFontData"
+        OP_FUNCTION_DEFINE => "FloatFunctionDefine"
+        OP_DATA_SOUND => "SoundData"
+        OP_ATTRIBUTE_TEXT => "TextAttribute"
+        OP_ATTRIBUTE_IMAGE => "ImageAttribute"
+        OP_ATTRIBUTE_TIME => "TimeAttribute"
+        OP_CANVAS_OPERATIONS => "CanvasOperations"
+        OP_MODIFIER_DRAW_CONTENT => "DrawContentOperation"
+        OP_PATH_COMBINE => "PathCombine"
+        OP_LAYOUT_FIT_BOX => "FitBoxLayout"
+        OP_HAPTIC_FEEDBACK => "HapticFeedback"
+        OP_CONDITIONAL_OPERATIONS => "ConditionalOperations"
+        OP_DEBUG_MESSAGE => "DebugMessage"
+        OP_ATTRIBUTE_COLOR => "ColorAttribute"
+        OP_MATRIX_FROM_PATH => "MatrixFromPath"
+        OP_TEXT_SUBTEXT => "TextSubtext"
+        OP_BITMAP_TEXT_MEASURE => "BitmapTextMeasure"
+        OP_DRAW_BITMAP_TEXT_ANCHORED => "DrawBitmapTextAnchored"
+        OP_REM => "Rem"
+        OP_MATRIX_CONSTANT => "MatrixConstant"
+        OP_MATRIX_EXPRESSION => "MatrixExpression"
+        OP_MATRIX_VECTOR_MATH => "MatrixVectorMath"
+        OP_DATA_FONT => "FontData"
+        OP_DRAW_TO_BITMAP => "DrawToBitmap"
+        OP_WAKE_IN => "WakeIn"
+        OP_ID_LOOKUP => "IdLookup"
+        OP_PATH_EXPRESSION => "PathExpression"
+        OP_PARTICLE_COMPARE => "ParticlesCompare"
+        OP_COLOR_THEME => "ColorTheme"
+        OP_DYNAMIC_FLOAT_LIST => "DataDynamicListFloat"
+        OP_UPDATE_DYNAMIC_FLOAT_LIST => "UpdateDynamicFloatList"
+        OP_TEXT_TRANSFORM => "TextTransform"
+        OP_LAYOUT_ROOT => "RootLayoutComponent"
+        OP_LAYOUT_CONTENT => "LayoutComponentContent"
+        OP_LAYOUT_BOX => "BoxLayout"
+        OP_LAYOUT_ROW => "RowLayout"
+        OP_LAYOUT_COLUMN => "ColumnLayout"
+        OP_LAYOUT_CANVAS => "CanvasLayout"
+        OP_SOUND_EXPRESSION => "SoundExpression"
+        OP_LAYOUT_CANVAS_CONTENT => "CanvasContent"
+        OP_LAYOUT_TEXT => "TextLayout"
+        OP_HOST_ACTION => "HostActionOperation"
+        OP_HOST_NAMED_ACTION => "HostNamedActionOperation"
+        OP_MODIFIER_VISIBILITY => "ComponentVisibilityOperation"
+        OP_VALUE_INTEGER_CHANGE_ACTION => "ValueIntegerChangeActionOperation"
+        OP_VALUE_STRING_CHANGE_ACTION => "ValueStringChangeActionOperation"
+        OP_CONTAINER_END => "ContainerEnd"
+        OP_LOOP_START => "LoopOperation"
+        OP_HOST_METADATA_ACTION => "HostActionMetadataOperation"
+        OP_LAYOUT_STATE => "StateLayout"
+        OP_VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => "ValueIntegerExpressionChangeActionOperation"
+        OP_MODIFIER_TOUCH_DOWN => "TouchDownModifierOperation"
+        OP_MODIFIER_TOUCH_UP => "TouchUpModifierOperation"
+        OP_MODIFIER_OFFSET => "OffsetModifierOperation"
+        OP_VALUE_FLOAT_CHANGE_ACTION => "ValueFloatChangeActionOperation"
+        OP_MODIFIER_ZINDEX => "ZIndexModifierOperation"
+        OP_MODIFIER_GRAPHICS_LAYER => "GraphicsLayerModifierOperation"
+        OP_MODIFIER_TOUCH_CANCEL => "TouchCancelModifierOperation"
+        OP_MODIFIER_SCROLL => "ScrollModifierOperation"
+        OP_VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => "ValueFloatExpressionChangeActionOperation"
+        OP_MODIFIER_MARQUEE => "MarqueeModifierOperation"
+        OP_MODIFIER_RIPPLE => "RippleModifierOperation"
+        OP_LAYOUT_COLLAPSIBLE_ROW => "CollapsibleRowLayout"
+        OP_MODIFIER_WIDTH_IN => "WidthInModifierOperation"
+        OP_MODIFIER_HEIGHT_IN => "HeightInModifierOperation"
+        OP_LAYOUT_COLLAPSIBLE_COLUMN => "CollapsibleColumnLayout"
+        OP_LAYOUT_IMAGE => "ImageLayout"
+        OP_MODIFIER_COLLAPSIBLE_PRIORITY => "CollapsiblePriorityModifierOperation"
+        OP_RUN_ACTION => "RunActionOperation"
+        OP_MODIFIER_ALIGN_BY => "AlignByModifierOperation"
+        OP_LAYOUT_COMPUTE => "LayoutComputeOperation"
+        OP_CORE_TEXT => "CoreText"
+        OP_LAYOUT_FLOW => "FlowLayout"
+        OP_SKIP => "Skip"
+        OP_TEXT_STYLE => "TextStyle"
+        OP_MODIFIER_DIMENSION_CONSTRAINTS => "DimensionConstraintsModifierOperation"
+        OP_MACRO_FOR_EACH => "PatternForEach"
+        OP_INCLUDE_REFERENCED_OPERATIONS => "IncludeReferencedOperations"
+        OP_MACRO_DEFINE => "PatternDefine"
+        OP_MACRO_CALL => "PatternInflation"
+        OP_MACRO_ARGUMENT => "PatternArgument"
+        OP_MACRO_BLOCK => "PatternBlock"
+        OP_ACCESSIBILITY_SEMANTICS => "CoreSemantics"
+        _ => "Unknown"
+    }
+}
+
+// --- System Variables ---
+
+pub const SYS_CONTINUOUS_SEC: i32 = 1
+pub const SYS_TIME_IN_SEC: i32 = 2
+pub const SYS_TIME_IN_MIN: i32 = 3
+pub const SYS_TIME_IN_HR: i32 = 4
+pub const SYS_WINDOW_WIDTH: i32 = 5
+pub const SYS_WINDOW_HEIGHT: i32 = 6
+pub const SYS_CALENDAR_MONTH: i32 = 9
+pub const SYS_OFFSET_TO_UTC: i32 = 10
+pub const SYS_WEEK_DAY: i32 = 11
+pub const SYS_DAY_OF_MONTH: i32 = 12
+pub const SYS_TOUCH_POS_X: i32 = 13
+pub const SYS_TOUCH_POS_Y: i32 = 14
+pub const SYS_TOUCH_VEL_X: i32 = 15
+pub const SYS_TOUCH_VEL_Y: i32 = 16
+pub const SYS_DENSITY: i32 = 27
+pub const SYS_ANIMATION_TIME: i32 = 30
+pub const SYS_ANIMATION_DELTA_TIME: i32 = 31
+pub const SYS_EPOCH_SECOND: i32 = 32
+pub const SYS_FONT_SIZE: i32 = 33
+pub const SYS_DAY_OF_YEAR: i32 = 34
+pub const SYS_YEAR: i32 = 35
+
+pub fn is_moving_system_var(id: i32) -> bool {
+    match id {
+        SYS_CONTINUOUS_SEC | SYS_TIME_IN_SEC | SYS_TIME_IN_MIN | SYS_TIME_IN_HR
+        | SYS_ANIMATION_TIME | SYS_ANIMATION_DELTA_TIME | SYS_EPOCH_SECOND => true
+        _ => false
+    }
+}
+
+// --- Header, Layout, Paint, Path, Expression Constants ---
+
+pub const HEADER_DOC_WIDTH: u16 = 5
+pub const HEADER_DOC_HEIGHT: u16 = 6
+pub const HEADER_DENSITY_AT_GENERATION: u16 = 7
+pub const HEADER_DESIRED_FPS: u16 = 8
+pub const HEADER_PROFILES: u16 = 14
+pub const HEADER_MEASURE_VERSION: u16 = 17
+pub const HEADER_DENSITY_BEHAVIOR: u16 = 27
+
+pub const DENSITY_LEGACY: i32 = 0
+pub const DENSITY_PIXELS: i32 = 1
+pub const DENSITY_DP: i32 = 2
+
+pub const DIM_EXACT: i32 = 0
+pub const DIM_FILL: i32 = 1
+pub const DIM_WRAP: i32 = 2
+pub const DIM_WEIGHT: i32 = 3
+pub const DIM_INTRINSIC_MIN: i32 = 4
+pub const DIM_INTRINSIC_MAX: i32 = 5
+pub const DIM_EXACT_DP: i32 = 6
+pub const DIM_FILL_PARENT_MAX_WIDTH: i32 = 7
+pub const DIM_FILL_PARENT_MAX_HEIGHT: i32 = 8
+
+pub const POS_START: i32 = 1
+pub const POS_CENTER: i32 = 2
+pub const POS_END: i32 = 3
+pub const POS_TOP: i32 = 4
+pub const POS_BOTTOM: i32 = 5
+pub const POS_SPACE_BETWEEN: i32 = 6
+pub const POS_SPACE_EVENLY: i32 = 7
+pub const POS_SPACE_AROUND: i32 = 8
+
+pub const VIS_GONE: i32 = 0
+pub const VIS_VISIBLE: i32 = 1
+pub const VIS_INVISIBLE: i32 = 2
+
+pub const THEME_UNSPECIFIED: i32 = -1
+pub const THEME_DARK: i32 = -2
+pub const THEME_LIGHT: i32 = -3
+
+pub const TEXT_PROP_COMPONENT_ID: u8 = 1
+pub const TEXT_PROP_ANIMATION_ID: u8 = 2
+pub const TEXT_PROP_COLOR: u8 = 3
+pub const TEXT_PROP_COLOR_ID: u8 = 4
+pub const TEXT_PROP_FONT_SIZE: u8 = 5
+pub const TEXT_PROP_FONT_STYLE: u8 = 6
+pub const TEXT_PROP_FONT_WEIGHT: u8 = 7
+pub const TEXT_PROP_FONT_FAMILY: u8 = 8
+pub const TEXT_PROP_TEXT_ALIGN: u8 = 9
+pub const TEXT_PROP_OVERFLOW: u8 = 10
+pub const TEXT_PROP_MAX_LINES: u8 = 11
+pub const TEXT_PROP_LETTER_SPACING: u8 = 12
+pub const TEXT_PROP_LINE_HEIGHT_ADD: u8 = 13
+pub const TEXT_PROP_LINE_HEIGHT_MULTIPLIER: u8 = 14
+pub const TEXT_PROP_BREAK_STRATEGY: u8 = 15
+pub const TEXT_PROP_HYPHENATION_FREQUENCY: u8 = 16
+pub const TEXT_PROP_JUSTIFICATION_MODE: u8 = 17
+pub const TEXT_PROP_UNDERLINE: u8 = 18
+pub const TEXT_PROP_STRIKETHROUGH: u8 = 19
+pub const TEXT_PROP_FONT_AXIS: u8 = 20
+pub const TEXT_PROP_FONT_AXIS_VALUES: u8 = 21
+pub const TEXT_PROP_AUTOSIZE: u8 = 22
+pub const TEXT_PROP_FLAGS: u8 = 23
+pub const TEXT_PROP_TEXT_STYLE_ID: u8 = 24
+pub const TEXT_PROP_MIN_FONT_SIZE: u8 = 25
+pub const TEXT_PROP_MAX_FONT_SIZE: u8 = 26
+
+pub const PAINT_TEXT_SIZE: u32 = 1
+pub const PAINT_COLOR: u32 = 4
+pub const PAINT_STROKE_WIDTH: u32 = 5
+pub const PAINT_STROKE_MITER: u32 = 6
+pub const PAINT_STROKE_CAP: u32 = 7
+pub const PAINT_STYLE: u32 = 8
+pub const PAINT_SHADER: u32 = 9
+pub const PAINT_IMAGE_FILTER_QUALITY: u32 = 10
+pub const PAINT_GRADIENT: u32 = 11
+pub const PAINT_ALPHA: u32 = 12
+pub const PAINT_COLOR_FILTER: u32 = 13
+pub const PAINT_ANTI_ALIAS: u32 = 14
+pub const PAINT_STROKE_JOIN: u32 = 15
+pub const PAINT_TYPEFACE: u32 = 16
+pub const PAINT_FILTER_BITMAP: u32 = 17
+pub const PAINT_BLEND_MODE: u32 = 18
+pub const PAINT_COLOR_ID: u32 = 19
+pub const PAINT_COLOR_FILTER_ID: u32 = 20
+pub const PAINT_CLEAR_COLOR_FILTER: u32 = 21
+pub const PAINT_SHADER_MATRIX: u32 = 22
+pub const PAINT_FONT_AXIS: u32 = 23
+pub const PAINT_TEXTURE: u32 = 24
+pub const PAINT_PATH_EFFECT: u32 = 25
+pub const PAINT_FALLBACK_TYPEFACE: u32 = 26
+
+pub const PAINT_STYLE_FILL: u32 = 0
+pub const PAINT_STYLE_STROKE: u32 = 1
+pub const PAINT_STYLE_FILL_AND_STROKE: u32 = 2
+
+pub const PATH_MOVE: i32 = 10
+pub const PATH_LINE: i32 = 11
+pub const PATH_QUADRATIC: i32 = 12
+pub const PATH_CONIC: i32 = 13
+pub const PATH_CUBIC: i32 = 14
+pub const PATH_CLOSE: i32 = 15
+pub const PATH_DONE: i32 = 16
+
+pub const OP_F_ADD: u32 = 1
+pub const OP_F_SUB: u32 = 2
+pub const OP_F_MUL: u32 = 3
+pub const OP_F_DIV: u32 = 4
+pub const OP_F_MOD: u32 = 5
+pub const OP_F_MIN: u32 = 6
+pub const OP_F_MAX: u32 = 7
+pub const OP_F_POW: u32 = 8
+pub const OP_F_SQRT: u32 = 9
+pub const OP_F_ABS: u32 = 10
+pub const OP_F_SIGN: u32 = 11
+pub const OP_F_COPY_SIGN: u32 = 12
+pub const OP_F_EXP: u32 = 13
+pub const OP_F_FLOOR: u32 = 14
+pub const OP_F_LOG: u32 = 15
+pub const OP_F_LN: u32 = 16
+pub const OP_F_ROUND: u32 = 17
+pub const OP_F_SIN: u32 = 18
+pub const OP_F_COS: u32 = 19
+pub const OP_F_TAN: u32 = 20
+pub const OP_F_ASIN: u32 = 21
+pub const OP_F_ACOS: u32 = 22
+pub const OP_F_ATAN: u32 = 23
+pub const OP_F_ATAN2: u32 = 24
+pub const OP_F_MAD: u32 = 25
+pub const OP_F_IF_ELSE: u32 = 26
+pub const OP_F_CLAMP: u32 = 27
+pub const OP_F_CBRT: u32 = 28
+pub const OP_F_DEG: u32 = 29
+pub const OP_F_RAD: u32 = 30
+pub const OP_F_CEIL: u32 = 31
+pub const OP_F_ARRAY_DEREF: u32 = 32
+pub const OP_F_ARRAY_MAX: u32 = 33
+pub const OP_F_ARRAY_MIN: u32 = 34
+pub const OP_F_ARRAY_SUM: u32 = 35
+pub const OP_F_ARRAY_AVG: u32 = 36
+pub const OP_F_ARRAY_LEN: u32 = 37
+pub const OP_F_ARRAY_SPLINE: u32 = 38
+pub const OP_F_RAND: u32 = 39
+pub const OP_F_RAND_SEED: u32 = 40
+pub const OP_F_NOISE_FROM: u32 = 41
+pub const OP_F_RAND_IN_RANGE: u32 = 42
+pub const OP_F_SQUARE_SUM: u32 = 43
+pub const OP_F_STEP: u32 = 44
+pub const OP_F_SQUARE: u32 = 45
+pub const OP_F_DUP: u32 = 46
+pub const OP_F_HYPOT: u32 = 47
+pub const OP_F_SWAP: u32 = 48
+pub const OP_F_LERP: u32 = 49
+pub const OP_F_SMOOTH_STEP: u32 = 50
+pub const OP_F_LOG2: u32 = 51
+pub const OP_F_INV: u32 = 52
+pub const OP_F_FRACT: u32 = 53
+pub const OP_F_PING_PONG: u32 = 54
+pub const OP_F_NOP: u32 = 55
+pub const OP_F_STORE_R0: u32 = 56
+pub const OP_F_STORE_R1: u32 = 57
+pub const OP_F_STORE_R2: u32 = 58
+pub const OP_F_STORE_R3: u32 = 59
+pub const OP_F_LOAD_R0: u32 = 60
+pub const OP_F_LOAD_R1: u32 = 61
+pub const OP_F_LOAD_R2: u32 = 62
+pub const OP_F_LOAD_R3: u32 = 63
+pub const OP_F_VAR1: u32 = 70
+pub const OP_F_VAR2: u32 = 71
+pub const OP_F_VAR3: u32 = 72
+pub const OP_F_CHANGE_SIGN: u32 = 73
+pub const OP_F_CUBIC: u32 = 74
+pub const OP_F_ARRAY_SPLINE_LOOP: u32 = 75
+pub const OP_F_ARRAY_SUM_TILL: u32 = 76
+pub const OP_F_ARRAY_DOT: u32 = 77
+pub const OP_F_ARRAY_SUM_SQ: u32 = 78
+pub const OP_F_ARRAY_LOOKUP: u32 = 79
+pub const OP_F_LAST: u32 = 79
+
+pub const OP_VBUILD2: u32 = 100
+pub const OP_VNORM: u32 = 107
+
+pub const INT_OP_OFFSET: i32 = 65536
+pub const OP_I_ADD: i32 = 1
+pub const OP_I_SUB: i32 = 2
+pub const OP_I_MUL: i32 = 3
+pub const OP_I_DIV: i32 = 4
+pub const OP_I_MOD: i32 = 5
+pub const OP_I_SHL: i32 = 6
+pub const OP_I_SHR: i32 = 7
+pub const OP_I_USHR: i32 = 8
+pub const OP_I_OR: i32 = 9
+pub const OP_I_AND: i32 = 10
+pub const OP_I_XOR: i32 = 11
+pub const OP_I_COPY_SIGN: i32 = 12
+pub const OP_I_MIN: i32 = 13
+pub const OP_I_MAX: i32 = 14
+pub const OP_I_NEG: i32 = 15
+pub const OP_I_ABS: i32 = 16
+pub const OP_I_INCR: i32 = 17
+pub const OP_I_DECR: i32 = 18
+pub const OP_I_NOT: i32 = 19
+pub const OP_I_SIGN: i32 = 20
+pub const OP_I_CLAMP: i32 = 21
+pub const OP_I_IF_ELSE: i32 = 22
+pub const OP_I_MAD: i32 = 23
+
+pub const COLOR_MODE_COLOR_COLOR: u32 = 0
+pub const COLOR_MODE_ID_COLOR: u32 = 1
+pub const COLOR_MODE_COLOR_ID: u32 = 2
+pub const COLOR_MODE_ID_ID: u32 = 3
+pub const COLOR_MODE_HSV: u32 = 4
+pub const COLOR_MODE_ARGB: u32 = 5
+pub const COLOR_MODE_ID_ARGB: u32 = 6
+
+pub const COLOR_ATTR_HUE: i32 = 0
+pub const COLOR_ATTR_SATURATION: i32 = 1
+pub const COLOR_ATTR_BRIGHTNESS: i32 = 2
+pub const COLOR_ATTR_RED: i32 = 3
+pub const COLOR_ATTR_GREEN: i32 = 4
+pub const COLOR_ATTR_BLUE: i32 = 5
+pub const COLOR_ATTR_ALPHA: i32 = 6
+
+pub const GLAYER_SCALE_X: u32 = 0
+pub const GLAYER_SCALE_Y: u32 = 1
+pub const GLAYER_ROTATION_Z: u32 = 4
+pub const GLAYER_TRANSLATION_X: u32 = 7
+pub const GLAYER_TRANSLATION_Y: u32 = 8
+pub const GLAYER_SHADOW_ELEVATION: u32 = 10
+pub const GLAYER_ALPHA: u32 = 11
+pub const GLAYER_SHAPE: u32 = 20
+pub const GLAYER_SHAPE_RADIUS: u32 = 21
+pub const GLAYER_COUNT: u64 = 22
+
+pub const COND_EQUAL: u8 = 0
+pub const COND_NOT_EQUAL: u8 = 1
+pub const COND_LESS_THAN: u8 = 2
+pub const COND_LESS_THAN_OR_EQUAL: u8 = 3
+pub const COND_GREATER_THAN: u8 = 4
+pub const COND_GREATER_THAN_OR_EQUAL: u8 = 5
+pub const COND_CHANGED: u8 = 6
+
+pub const BITMAP_SCALE_NONE: i32 = 0
+pub const BITMAP_SCALE_INSIDE: i32 = 1
+pub const BITMAP_SCALE_FILL_WIDTH: i32 = 2
+pub const BITMAP_SCALE_FILL_HEIGHT: i32 = 3
+pub const BITMAP_SCALE_FIT: i32 = 4
+pub const BITMAP_SCALE_CENTER: i32 = 5
+pub const BITMAP_SCALE_CROP: i32 = 6
+pub const BITMAP_SCALE_FILL_BOUNDS: i32 = 7
+pub const BITMAP_SCALE_FIXED_SCALE: i32 = 8
+
+pub const MESH2D_TYPE_EXPRESSION: i32 = 0
+pub const MESH2D_TYPE_VALUES: i32 = 1
+pub const MESH2D_TYPE_F16_VALUES: i32 = 2
+pub const MESH2D_TYPE_PATH_SPLINE_STRIP: i32 = 3
+pub const MESH2D_TYPE_SPLINE_ROUND_STRIP: i32 = 4
+pub const MESH2D_FLAG_ANTIALIAS: i32 = 256
+pub const MESH2D_MAX_GRID: i64 = 16384
+pub const MESH2D_EXPRESSION_GROUPS: u64 = 9
+pub const MESH2D_MAX_EXPRESSION_SIZE: u64 = 32
+pub const MESH2D_MAX_VERTICES: u64 = 16384
+pub const MESH2D_MAX_INDICES: u64 = 49152
+pub const MESH2D_MAX_WIDTH_SAMPLES: u64 = 64
+
+pub const PROPERTY_BUNDLE_MAX_ENTRIES: u64 = 256
+
+// --- Zero-copy Big-Endian WireReader ---
+
+/// Bounds-checked big-endian reader over a borrowed byte slice, with optional ID remapping
+/// for LOOM macro expansion.
+pub struct WireReader {
+    pub bytes: Vec<u8>
+    pub offset: u64 = 0
+    pub saw_moving_system_var: bool = false
+    pub layout_animation_id: Option<i32> = .None
+    pub id_map: Map<i32, i32> = Map.new()
+    pub has_remapper: bool = false
+    pub next_alloc_id: i32 = 42
+    pub reserved_ids: Set<i32> = Set.new()
+}
+
+pub fn WireReader.new(bytes: [u8]) -> WireReader {
+    let copied = Vec.with_capacity<u8>(bytes.len())
+    for b in bytes {
+        copied.push(b)
+    }
+    WireReader { bytes: move copied }
+}
+
+pub fn WireReader.from_vec(move bytes: Vec<u8>) -> WireReader {
+    WireReader { bytes: move bytes }
+}
+
+pub fn WireReader.remaining(r: WireReader) -> u64 {
+    if r.offset >= r.bytes.len() { 0 } else { r.bytes.len() - r.offset }
+}
+
+pub fn WireReader.is_at_end(r: WireReader) -> bool {
+    r.offset >= r.bytes.len()
+}
+
+pub fn WireReader.malformed(r: WireReader, reason: str) -> RcWireError {
+    RcWireError.Malformed { offset: r.offset, reason: reason.clone() }
+}
+
+pub fn WireReader.resolve_id(r: WireReader, id: i32) -> i32 {
+    if !r.has_remapper {
+        return id
+    }
+    match r.id_map.get_view(id) {
+        .Some(mapped) => mapped.to_owned()
+        .None => id
+    }
+}
+
+pub fn WireReader.declare_id(mut r: WireReader, id: i32) -> i32 {
+    if !r.has_remapper {
+        return id
+    }
+    if id == -1 || (id >= 0 && id <= 41) {
+        return r.resolve_id(id)
+    }
+    if r.id_map.get_view(id) is .Some(mapped) {
+        return mapped.to_owned()
+    }
+    while r.reserved_ids.contains(r.next_alloc_id) {
+        r.next_alloc_id = r.next_alloc_id + 1
+    }
+    let fresh = r.next_alloc_id
+    r.reserved_ids.insert(fresh)
+    r.next_alloc_id = r.next_alloc_id + 1
+    r.id_map.insert(id, fresh)
+    fresh
+}
+
+pub fn WireReader.read_u8(mut r: WireReader, field: str) -> u8 fails { RcWireError } {
+    if r.remaining() < 1 {
+        fail RcWireError.Malformed { offset: r.offset, reason: "unexpected EOF reading $field" }
+    }
+    let v = r.bytes[r.offset]
+    r.offset = r.offset + 1
+    v
+}
+
+pub fn WireReader.read_bool(mut r: WireReader, field: str) -> bool fails { RcWireError } {
+    r.read_u8(field)? != 0u8
+}
+
+pub fn WireReader.read_u16(mut r: WireReader, field: str) -> u16 fails { RcWireError } {
+    if r.remaining() < 2 {
+        fail RcWireError.Malformed { offset: r.offset, reason: "unexpected EOF reading $field" }
+    }
+    let b0 = r.bytes[r.offset].to_u16()
+    let b1 = r.bytes[r.offset + 1].to_u16()
+    r.offset = r.offset + 2
+    (b0 << 8u16) | b1
+}
+
+pub fn WireReader.read_i16(mut r: WireReader, field: str) -> i16 fails { RcWireError } {
+    r.read_u16(field)?.to_i16()
+}
+
+pub fn WireReader.read_u32(mut r: WireReader, field: str) -> u32 fails { RcWireError } {
+    if r.remaining() < 4 {
+        fail RcWireError.Malformed { offset: r.offset, reason: "unexpected EOF reading $field" }
+    }
+    let b0 = r.bytes[r.offset].to_u32()
+    let b1 = r.bytes[r.offset + 1].to_u32()
+    let b2 = r.bytes[r.offset + 2].to_u32()
+    let b3 = r.bytes[r.offset + 3].to_u32()
+    r.offset = r.offset + 4
+    (b0 << 24u32) | (b1 << 16u32) | (b2 << 8u32) | b3
+}
+
+pub fn WireReader.read_i32(mut r: WireReader, field: str) -> i32 fails { RcWireError } {
+    r.read_u32(field)?.to_i32()
+}
+
+pub fn WireReader.read_id(mut r: WireReader, field: str) -> i32 fails { RcWireError } {
+    let id = r.read_i32(field)?
+    r.resolve_id(id)
+}
+
+pub fn WireReader.read_declared_id(mut r: WireReader, field: str) -> i32 fails { RcWireError } {
+    let id = r.read_i32(field)?
+    r.declare_id(id)
+}
+
+pub fn WireReader.read_i64(mut r: WireReader, field: str) -> i64 fails { RcWireError } {
+    if r.remaining() < 8 {
+        fail RcWireError.Malformed { offset: r.offset, reason: "unexpected EOF reading $field" }
+    }
+    let hi = r.read_u32(field)?.to_u64()
+    let lo = r.read_u32(field)?.to_u64()
+    ((hi << 32u64) | lo).to_i64()
+}
+
+pub fn WireReader.read_remapped_i64(mut r: WireReader, field: str) -> i64 fails { RcWireError } {
+    let value = r.read_i64(field)?
+    let u = value.to_u64()
+    if u >= 0x1_0000_0000u64 && u <= 0x1_003f_ffffu64 {
+        let id = (u - 0x1_0000_0000u64).to_i32()
+        let mapped = r.resolve_id(id)
+        (0x1_0000_0000u64 + mapped.to_u32().to_u64()).to_i64()
+    } else {
+        value
+    }
+}
+
+pub fn WireReader.read_float_word(mut r: WireReader, field: str) -> FloatWord fails { RcWireError } {
+    let word = FloatWord.from_bits(r.read_u32(field)?)
+    if word.reference_id() is .Some(ref_id) {
+        if r.has_remapper {
+            let mapped = r.resolve_id(ref_id)
+            if mapped != ref_id {
+                word = FloatWord.from_bits((word.bits & 0xffc0_0000u32) | (mapped.to_u32() & FLOAT_REFERENCE_MASK))
+            }
+        }
+        let eff = word.reference_id() ?? ref_id
+        if is_moving_system_var(eff) {
+            r.saw_moving_system_var = true
+        }
+    }
+    word
+}
+
+pub fn WireReader.read_count(mut r: WireReader, field: str, max: u64) -> u64 fails { RcWireError } {
+    let v = r.read_i32(field)?
+    if v < 0 || v.to_u64() > max {
+        fail RcWireError.Malformed { offset: r.offset, reason: "$field $v outside 0..=$max" }
+    }
+    v.to_u64()
+}
+
+pub fn WireReader.read_raw_vec(mut r: WireReader, field: str, len: u64) -> Vec<u8> fails { RcWireError } {
+    if r.remaining() < len {
+        let have = r.remaining()
+        fail RcWireError.Malformed {
+            offset: r.offset
+            reason: "unexpected EOF reading $field (need $len, have $have)"
+        }
+    }
+    let out = Vec.with_capacity<u8>(len)
+    for i in 0..len {
+        out.push(r.bytes[r.offset + i])
+    }
+    r.offset = r.offset + len
+    out
+}
+
+pub fn WireReader.skip_raw_bytes(mut r: WireReader, field: str, len: u64) -> () fails { RcWireError } {
+    if r.remaining() < len {
+        let have = r.remaining()
+        fail RcWireError.Malformed {
+            offset: r.offset
+            reason: "unexpected EOF skipping $field (need $len, have $have)"
+        }
+    }
+    r.offset = r.offset + len
+}
+
+pub fn WireReader.read_byte_array(mut r: WireReader, field: str, max: u64) -> Vec<u8> fails { RcWireError } {
+    let len = r.read_count(field, max)?
+    r.read_raw_vec(field, len)?
+}
+
+pub fn WireReader.read_utf8(mut r: WireReader, field: str) -> str fails { RcWireError } {
+    let len = r.read_count(field, MAX_STRING_BYTES)?
+    let raw = r.read_raw_vec(field, len)?
+    try {
+        std.text.from_utf8(raw)?
+    } catch {
+        Malformed { .. } => fail RcWireError.Malformed { offset: r.offset, reason: "$field is not valid UTF-8" }
+    }
+}
+
+pub fn unpack_long_id(v: i64) -> i32 {
+    let u = v.to_u64()
+    if u >= 0x1_0000_0000u64 && u <= 0x1_003f_ffffu64 {
+        (u - 0x1_0000_0000u64).to_i32()
+    } else {
+        v.to_i32()
+    }
+}
+
+// --- Minimal Big-Endian WireWriter (for tests, encoders, and LOOM serialization) ---
+
+pub struct WireWriter {
+    pub buf: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub fn WireWriter.new() -> WireWriter {
+    WireWriter {}
+}
+
+pub fn WireWriter.write_u8(mut w: WireWriter, v: u8) {
+    w.buf.push_byte(v)
+}
+
+pub fn WireWriter.write_bool(mut w: WireWriter, v: bool) {
+    w.buf.push_byte(if v { 1u8 } else { 0u8 })
+}
+
+pub fn WireWriter.write_u16(mut w: WireWriter, v: u16) {
+    w.buf.push_u16_be(v)
+}
+
+pub fn WireWriter.write_i16(mut w: WireWriter, v: i16) {
+    w.buf.push_u16_be(v.to_u16())
+}
+
+pub fn WireWriter.write_u32(mut w: WireWriter, v: u32) {
+    w.buf.push_u32_be(v)
+}
+
+pub fn WireWriter.write_i32(mut w: WireWriter, v: i32) {
+    w.buf.push_u32_be(v.to_u32())
+}
+
+pub fn WireWriter.write_i64(mut w: WireWriter, v: i64) {
+    w.buf.push_u64_be(v.to_u64())
+}
+
+pub fn WireWriter.write_f32(mut w: WireWriter, v: f32) {
+    w.buf.push_u32_be(v.to_bits())
+}
+
+pub fn WireWriter.write_float_word(mut w: WireWriter, word: FloatWord) {
+    w.buf.push_u32_be(word.bits)
+}
+
+pub fn WireWriter.write_utf8(mut w: WireWriter, s: str) {
+    let raw = std.bytes.of_str(s)
+    w.write_i32(raw.len().to_i32())
+    w.buf.push_bytes(raw.view_of())
+}
+
+pub fn WireWriter.write_modern_header(mut w: WireWriter, width: i32, height: i32) {
+    w.write_u8(OP_HEADER)
+    w.write_u32(HEADER_MAGIC | 1u32)
+    w.write_i32(1)
+    w.write_i32(0)
+    // 2 properties: DOC_WIDTH (5) and DOC_HEIGHT (6)
+    w.write_i32(2)
+    w.write_u16(HEADER_DOC_WIDTH)
+    w.write_u16(4u16)
+    w.write_i32(width)
+    w.write_u16(HEADER_DOC_HEIGHT)
+    w.write_u16(4u16)
+    w.write_i32(height)
+}
+
+pub fn WireWriter.into_bytes(move w: WireWriter) -> Vec<u8> {
+    std.bytes.Bytes.into_vec(move w.buf)
+}

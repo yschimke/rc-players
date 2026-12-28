@@ -1,0 +1,569 @@
+namespace rc_core.model
+
+// Immutable Remote Compose document IR and @derive(std.Json) inspection types.
+
+@derive(Copy, Eq, Show)
+pub struct RcHeader {
+    pub major: i32 = 1
+    pub minor: i32 = 0
+    pub patch: i32 = 0
+    pub width: i32 = 320
+    pub height: i32 = 240
+    pub density_at_generation: f32 = 1.0
+    pub density_behavior: i32 = 0
+    pub modern: bool = true
+    pub measure_version: i32 = 5
+}
+
+@derive(Copy, Eq, Show)
+pub struct RcRootContentBehavior {
+    pub scroll: i32 = 0
+    pub alignment: i32 = 0
+    pub sizing: i32 = 0
+    pub mode: i32 = 0
+}
+
+@derive(Eq, Show)
+pub struct RcFloatExpr {
+    pub id: i32
+    pub words: Vec<rc_core.wire.FloatWord> = []
+    pub animation_words: Option<Vec<rc_core.wire.FloatWord>> = .None
+}
+
+@derive(Eq, Show)
+pub struct RcIntExpr {
+    pub out_id: i32
+    pub mask: i32
+    pub values: Vec<i32> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct RcColorExpr {
+    pub out_id: i32
+    pub mode_and_alpha: i32
+    pub first: i32
+    pub second: i32
+    pub third: i32
+}
+
+@derive(Copy, Eq, Show)
+pub struct RcColorTheme {
+    pub out_id: i32
+    pub light_fallback: u32
+    pub dark_fallback: u32
+}
+
+@derive(Copy, Eq, Show)
+pub struct RcColorAttr {
+    pub out_id: i32
+    pub color_id: i32
+    pub attr_type: i32
+}
+
+@derive(Eq, Show)
+pub struct RcNamedVar {
+    pub id: i32
+    pub var_type: i32
+    pub name: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct RcComponentValue {
+    pub value_type: i32
+    pub component_id: i32
+    pub value_id: i32
+}
+
+@derive(Eq, Show)
+pub struct RcIdMapEntry {
+    pub name: str
+    pub value_type: u8
+    pub value_id: i32
+}
+
+@derive(Eq, Show)
+pub struct RcIdMap {
+    pub id: i32
+    pub entries: Vec<RcIdMapEntry> = []
+}
+
+@derive(Eq, Show)
+pub struct RcBitmap {
+    pub id: i32
+    pub width: u32
+    pub height: u32
+    pub pixel_type: u16
+    pub encoding: u16
+    pub data: Vec<u8> = []
+}
+
+@derive(Eq, Show)
+pub struct RcPath {
+    pub id: i32
+    pub even_odd: bool = false
+    pub words: Vec<rc_core.wire.FloatWord> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum RcTextOp {
+    FromFloat {
+        out_id: i32
+        value: rc_core.wire.FloatWord
+        digits_before: i16
+        digits_after: i16
+        flags: i32
+    }
+    Merge {
+        out_id: i32
+        left_id: i32
+        right_id: i32
+    }
+    Lookup {
+        out_id: i32
+        list_id: i32
+        index: rc_core.wire.FloatWord
+    }
+    LookupInt {
+        out_id: i32
+        list_id: i32
+        index_id: i32
+    }
+    Transform {
+        out_id: i32
+        text_id: i32
+        start: rc_core.wire.FloatWord
+        length: rc_core.wire.FloatWord
+        op: i32
+    }
+    Subtext {
+        out_id: i32
+        text_id: i32
+        start: rc_core.wire.FloatWord
+        length: rc_core.wire.FloatWord
+    }
+    Length {
+        out_id: i32
+        text_id: i32
+    }
+}
+
+@derive(Eq, Show)
+pub struct RcGradient {
+    pub kind: u32 = 0 // 0 = linear, 1 = radial, 2 = sweep
+    pub color_words: Vec<i32> = []
+    pub color_register: u32 = 0
+    pub stop_words: Vec<rc_core.wire.FloatWord> = []
+    pub coord_words: Vec<rc_core.wire.FloatWord> = []
+    pub tile_mode: i32 = 0
+}
+
+@derive(Eq, Show)
+pub struct RcPaint {
+    pub color_argb: u32 = 0xff00_0000
+    pub color_id: Option<i32> = .None
+    pub style: u32 = 0 // 0 = fill, 1 = stroke, 2 = fill_and_stroke
+    pub stroke_width: rc_core.wire.FloatWord = rc_core.wire.FloatWord { bits: 0x3f80_0000 } // 1.0
+    pub stroke_cap: u32 = 0
+    pub stroke_join: u32 = 0
+    pub stroke_miter: rc_core.wire.FloatWord = rc_core.wire.FloatWord { bits: 0x4080_0000 } // 4.0
+    pub text_size: rc_core.wire.FloatWord = rc_core.wire.FloatWord { bits: 0x4180_0000 } // 16.0
+    pub alpha: rc_core.wire.FloatWord = rc_core.wire.FloatWord { bits: 0x3f80_0000 } // 1.0
+    pub gradient: Option<RcGradient> = .None
+    pub shader_id: Option<i32> = .None
+}
+
+pub fn RcPaint.default() -> RcPaint {
+    RcPaint {}
+}
+
+@derive(Copy, Eq, Show)
+pub struct RcTextProps {
+    pub is_core_text: bool = false
+    pub text_id: i32 = -1
+    pub color_argb: u32 = 0xff00_0000
+    pub color_id: Option<i32> = .None
+    pub font_size: rc_core.wire.FloatWord = rc_core.wire.FloatWord { bits: 0x4180_0000 } // 16.0
+    pub font_style: i32 = 0
+    pub font_weight: rc_core.wire.FloatWord = rc_core.wire.FloatWord { bits: 0x43c8_0000 } // 400.0
+    pub font_family_id: i32 = -1
+    pub text_align: i32 = 1
+    pub overflow: i32 = 1
+    pub max_lines: i32 = 2147483647
+    pub letter_spacing: rc_core.wire.FloatWord = rc_core.wire.FloatWord { bits: 0 }
+    pub line_height_add: rc_core.wire.FloatWord = rc_core.wire.FloatWord { bits: 0 }
+    pub line_height_multiplier: rc_core.wire.FloatWord = rc_core.wire.FloatWord { bits: 0x3f80_0000 }
+    pub underline: bool = false
+    pub strikethrough: bool = false
+    pub autosize: bool = false
+}
+
+pub fn RcTextProps.default() -> RcTextProps {
+    RcTextProps {}
+}
+
+@derive(Copy, Eq, Show)
+pub struct RcSemantics {
+    pub content_description_id: i32 = -1
+    pub role: i32 = -1
+    pub text_id: i32 = -1
+    pub state_description_id: i32 = -1
+    pub mode: i32 = 0
+    pub enabled: bool = true
+    pub clickable: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct RcClickArea {
+    pub id: i32
+    pub content_description_id: i32
+    pub left: rc_core.wire.FloatWord
+    pub top: rc_core.wire.FloatWord
+    pub right: rc_core.wire.FloatWord
+    pub bottom: rc_core.wire.FloatWord
+    pub metadata_id: i32
+}
+
+@derive(Copy, Eq, Show)
+pub enum RcAction {
+    HostAction { action_id: i32 }
+    HostNamedAction { name_text_id: i32, value_type: i32, value_id: i32 }
+    HostMetadataAction { action_id: i32, metadata_text_id: i32 }
+    ValueIntChange { target_id: i32, value: i32 }
+    ValueIntExprChange { target_id: i32, expr_id: i32 }
+    ValueFloatChange { target_id: i32, value: rc_core.wire.FloatWord }
+    ValueFloatExprChange { target_id: i32, expr_id: i32 }
+    ValueStringChange { target_id: i32, value_id: i32 }
+}
+
+@derive(Eq, Show)
+pub enum RcModifier {
+    Width { dim_type: i32, value: rc_core.wire.FloatWord }
+    Height { dim_type: i32, value: rc_core.wire.FloatWord }
+    WidthIn { min: rc_core.wire.FloatWord, max: rc_core.wire.FloatWord }
+    HeightIn { min: rc_core.wire.FloatWord, max: rc_core.wire.FloatWord }
+    DimensionConstraints { constraint_type: u8, min: rc_core.wire.FloatWord, max: rc_core.wire.FloatWord }
+    Padding {
+        left: rc_core.wire.FloatWord
+        top: rc_core.wire.FloatWord
+        right: rc_core.wire.FloatWord
+        bottom: rc_core.wire.FloatWord
+    }
+    Background {
+        flags: i32
+        color_id: i32
+        red: rc_core.wire.FloatWord
+        green: rc_core.wire.FloatWord
+        blue: rc_core.wire.FloatWord
+        alpha: rc_core.wire.FloatWord
+        shape_type: i32
+    }
+    Border {
+        flags: i32
+        color_id: i32
+        width: rc_core.wire.FloatWord
+        rounded_corner: rc_core.wire.FloatWord
+        red: rc_core.wire.FloatWord
+        green: rc_core.wire.FloatWord
+        blue: rc_core.wire.FloatWord
+        alpha: rc_core.wire.FloatWord
+        shape_type: i32
+    }
+    ClipRect
+    ClipPath { path_id: i32 }
+    RoundedClipRect {
+        top_start: rc_core.wire.FloatWord
+        top_end: rc_core.wire.FloatWord
+        bottom_start: rc_core.wire.FloatWord
+        bottom_end: rc_core.wire.FloatWord
+    }
+    Offset { x: rc_core.wire.FloatWord, y: rc_core.wire.FloatWord }
+    ZIndex { value: rc_core.wire.FloatWord }
+    Visibility { visibility_id: i32 }
+    GraphicsLayer {
+        alpha: Option<rc_core.wire.FloatWord>
+        scale_x: Option<rc_core.wire.FloatWord>
+        scale_y: Option<rc_core.wire.FloatWord>
+        rotation_z: Option<rc_core.wire.FloatWord>
+        translation_x: Option<rc_core.wire.FloatWord>
+        translation_y: Option<rc_core.wire.FloatWord>
+        shadow_elevation: Option<rc_core.wire.FloatWord>
+        shape: Option<i32>
+        shape_radius: Option<rc_core.wire.FloatWord>
+    }
+    Scroll {
+        direction: i32
+        position: rc_core.wire.FloatWord
+        max: rc_core.wire.FloatWord
+        notch_max: rc_core.wire.FloatWord
+    }
+    CollapsiblePriority { orientation: i32, priority: rc_core.wire.FloatWord }
+    AlignBy { line: rc_core.wire.FloatWord, flags: i32 }
+    Ripple
+    Click { actions: Vec<RcAction> }
+    TouchDown { actions: Vec<RcAction> }
+    TouchUp { actions: Vec<RcAction> }
+    TouchCancel { actions: Vec<RcAction> }
+}
+
+@derive(Eq, Show)
+pub enum RcDrawCommand {
+    PaintValues { words: Vec<i32> }
+    MatrixSave
+    MatrixRestore
+    MatrixTranslate { dx: rc_core.wire.FloatWord, dy: rc_core.wire.FloatWord }
+    MatrixScale {
+        sx: rc_core.wire.FloatWord
+        sy: rc_core.wire.FloatWord
+        px: rc_core.wire.FloatWord
+        py: rc_core.wire.FloatWord
+    }
+    MatrixRotate {
+        angle: rc_core.wire.FloatWord
+        px: rc_core.wire.FloatWord
+        py: rc_core.wire.FloatWord
+    }
+    MatrixSkew { kx: rc_core.wire.FloatWord, ky: rc_core.wire.FloatWord }
+    ClipRect {
+        left: rc_core.wire.FloatWord
+        top: rc_core.wire.FloatWord
+        right: rc_core.wire.FloatWord
+        bottom: rc_core.wire.FloatWord
+    }
+    ClipPath { path_id: i32, region_op: i32 }
+    DrawRect {
+        left: rc_core.wire.FloatWord
+        top: rc_core.wire.FloatWord
+        right: rc_core.wire.FloatWord
+        bottom: rc_core.wire.FloatWord
+    }
+    DrawRoundRect {
+        left: rc_core.wire.FloatWord
+        top: rc_core.wire.FloatWord
+        right: rc_core.wire.FloatWord
+        bottom: rc_core.wire.FloatWord
+        rx: rc_core.wire.FloatWord
+        ry: rc_core.wire.FloatWord
+    }
+    DrawCircle {
+        cx: rc_core.wire.FloatWord
+        cy: rc_core.wire.FloatWord
+        radius: rc_core.wire.FloatWord
+    }
+    DrawOval {
+        left: rc_core.wire.FloatWord
+        top: rc_core.wire.FloatWord
+        right: rc_core.wire.FloatWord
+        bottom: rc_core.wire.FloatWord
+    }
+    DrawLine {
+        x1: rc_core.wire.FloatWord
+        y1: rc_core.wire.FloatWord
+        x2: rc_core.wire.FloatWord
+        y2: rc_core.wire.FloatWord
+    }
+    DrawArc {
+        left: rc_core.wire.FloatWord
+        top: rc_core.wire.FloatWord
+        right: rc_core.wire.FloatWord
+        bottom: rc_core.wire.FloatWord
+        start_angle: rc_core.wire.FloatWord
+        sweep_angle: rc_core.wire.FloatWord
+    }
+    DrawSector {
+        left: rc_core.wire.FloatWord
+        top: rc_core.wire.FloatWord
+        right: rc_core.wire.FloatWord
+        bottom: rc_core.wire.FloatWord
+        start_angle: rc_core.wire.FloatWord
+        sweep_angle: rc_core.wire.FloatWord
+    }
+    DrawPath { path_id: i32 }
+    DrawTweenPath {
+        path1_id: i32
+        path2_id: i32
+        tween: rc_core.wire.FloatWord
+        start: rc_core.wire.FloatWord
+        stop: rc_core.wire.FloatWord
+    }
+    DrawText {
+        text_id: i32
+        start: i32
+        end: i32
+        x: rc_core.wire.FloatWord
+        y: rc_core.wire.FloatWord
+        rtl: bool
+    }
+    DrawTextAnchored {
+        text_id: i32
+        x: rc_core.wire.FloatWord
+        y: rc_core.wire.FloatWord
+        pan_x: rc_core.wire.FloatWord
+        pan_y: rc_core.wire.FloatWord
+        flags: i32
+    }
+    DrawBitmap {
+        image_id: i32
+        left: rc_core.wire.FloatWord
+        top: rc_core.wire.FloatWord
+        right: rc_core.wire.FloatWord
+        bottom: rc_core.wire.FloatWord
+    }
+    DrawBitmapScaled {
+        image_id: i32
+        src_left: rc_core.wire.FloatWord
+        src_top: rc_core.wire.FloatWord
+        src_right: rc_core.wire.FloatWord
+        src_bottom: rc_core.wire.FloatWord
+        dst_left: rc_core.wire.FloatWord
+        dst_top: rc_core.wire.FloatWord
+        dst_right: rc_core.wire.FloatWord
+        dst_bottom: rc_core.wire.FloatWord
+        scale_type: i32
+        scale_factor: rc_core.wire.FloatWord
+    }
+    DrawContent
+    Conditional {
+        cond_type: u8
+        left: rc_core.wire.FloatWord
+        right: rc_core.wire.FloatWord
+        commands: Vec<RcDrawCommand>
+    }
+    Loop {
+        index_id: i32
+        from: rc_core.wire.FloatWord
+        step: rc_core.wire.FloatWord
+        until: rc_core.wire.FloatWord
+        commands: Vec<RcDrawCommand>
+    }
+    DebugMessage { text_id: i32, value: rc_core.wire.FloatWord, flags: i32 }
+    HapticFeedback { haptic_type: i32 }
+    PlaySound { sound_id: i32 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum RcNodeKind {
+    Root
+    Content
+    Box { h_pos: i32, v_pos: i32 }
+    Row { h_pos: i32, v_pos: i32, spaced_by: rc_core.wire.FloatWord, collapsible: bool }
+    Column { h_pos: i32, v_pos: i32, spaced_by: rc_core.wire.FloatWord, collapsible: bool }
+    Flow {
+        h_pos: i32
+        v_pos: i32
+        spaced_by: rc_core.wire.FloatWord
+        max_items_per_row: i32
+        max_lines: i32
+    }
+    State { h_pos: i32, v_pos: i32, index_id: i32 }
+    FitBox { h_pos: i32, v_pos: i32 }
+    Canvas
+    CanvasContent
+    Text { props: RcTextProps }
+    Image { bitmap_id: i32, scale_type: i32, alpha: rc_core.wire.FloatWord }
+    Custom { config_id: i32 }
+    RcDoc { url_id: i32 }
+    Conditional { cond_type: u8, left: rc_core.wire.FloatWord, right: rc_core.wire.FloatWord }
+    Loop {
+        index_id: i32
+        from: rc_core.wire.FloatWord
+        step: rc_core.wire.FloatWord
+        until: rc_core.wire.FloatWord
+    }
+}
+
+@derive(Eq, Show)
+pub struct RcNode {
+    pub id: i32 = -1
+    pub aux_ids: Vec<i32> = []
+    pub theme: i32 = -1 // THEME_UNSPECIFIED (-1), THEME_DARK (-2), THEME_LIGHT (-3)
+    pub kind: RcNodeKind
+    pub modifiers: Vec<RcModifier> = []
+    pub semantics: Option<RcSemantics> = .None
+    pub draw_commands: Vec<RcDrawCommand> = []
+    pub children: Vec<RcNode> = []
+}
+
+@derive(Eq, Show)
+pub struct RcEvalStep {
+    pub kind: RcEvalStepKind
+}
+
+@derive(Eq, Show)
+pub enum RcEvalStepKind {
+    FloatConst { id: i32, word: rc_core.wire.FloatWord }
+    FloatExpr { expr: RcFloatExpr }
+    IntConst { id: i32, value: i32 }
+    IntExpr { expr: RcIntExpr }
+    BoolConst { id: i32, value: bool }
+    LongConst { id: i32, value: i64 }
+    TextConst { id: i32, text: str }
+    TextOp { op: RcTextOp }
+    ColorConst { id: i32, argb: u32 }
+    ColorExpr { expr: RcColorExpr }
+    ColorTheme { theme_color: RcColorTheme }
+    ColorAttr { attr: RcColorAttr }
+    FloatList { id: i32, words: Vec<rc_core.wire.FloatWord> }
+    IdList { id: i32, ids: Vec<i32> }
+    IdMap { map: RcIdMap }
+    IdLookup { out_id: i32, list_id: i32, index: rc_core.wire.FloatWord }
+    DataMapLookup { out_id: i32, map_id: i32, key_text_id: i32 }
+    NamedVar { var_def: RcNamedVar }
+    ComponentValue { cv: RcComponentValue }
+    PathCreate { id: i32, sx: rc_core.wire.FloatWord, sy: rc_core.wire.FloatWord }
+    PathAppend { id: i32, words: Vec<rc_core.wire.FloatWord> }
+    RunActions { actions: Vec<RcAction> }
+    ThemeSwitch { theme: i32 }
+}
+
+@derive(Eq, Show)
+pub struct RcDocument {
+    pub header: RcHeader = RcHeader {}
+    pub root_behavior: RcRootContentBehavior = RcRootContentBehavior {}
+    pub operation_count: u64 = 0
+    pub linked_op_count: u64 = 0
+    pub uses_moving_system_vars: bool = false
+    pub raw_opcodes: Vec<u8> = []
+    pub eval_steps: Vec<RcEvalStep> = []
+    pub named_vars: Vec<RcNamedVar> = []
+    pub bitmaps: Map<i32, RcBitmap> = Map.new()
+    pub paths: Map<i32, RcPath> = Map.new()
+    pub click_areas: Vec<RcClickArea> = []
+    pub top_level_draws: Vec<RcDrawCommand> = []
+    pub root: Option<RcNode> = .None
+}
+
+// --- @derive(std.Json) Inspection & Serialization Types ---
+
+@derive(Eq, Show, std.Json)
+pub struct DocSummaryJson {
+    pub version: str
+    pub width: i32
+    pub height: i32
+    pub modern: bool
+    pub measure_version: i32
+    pub operation_count: u64
+    pub linked_op_count: u64
+    pub uses_moving_system_vars: bool
+    pub has_layout_root: bool
+    pub eval_step_count: u64
+    pub top_level_draw_count: u64
+    pub bitmap_count: u64
+    pub path_count: u64
+    pub named_var_count: u64
+    pub click_area_count: u64
+    pub distinct_opcodes: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VerifyFileResultJson {
+    pub file: str
+    pub ok: bool
+    pub error: str = ""
+    pub width: i32 = 0
+    pub height: i32 = 0
+    pub operations: u64 = 0
+    pub draw_calls: u64 = 0
+    pub layout_boxes: u64 = 0
+    pub matrix_balanced: bool = true
+    pub clip_balanced: bool = true
+}

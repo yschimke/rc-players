@@ -1,0 +1,538 @@
+namespace rc_player_blood
+
+// Command-line player for Remote Compose (.rc) documents.
+// This is the ONLY package in the workspace that declares OS capabilities
+// (`caps: [.Fs, .Stdio, .Env, .Clock]`); `rc_core` and `rc_raster` have `caps: []`.
+
+priv fn write_stdout(text: str) needs { std.sys.Stdio } {
+    let bytes = std.bytes.of_str(text)
+    try { std.sys.Stdio.write_out(bytes)? } catch { std.sys.IoError { .. } => () }
+}
+
+priv fn println_out(text: str) needs { std.sys.Stdio } {
+    write_stdout("$text\n")
+}
+
+priv fn usage() -> str {
+    "rc-player-blood — experimental Remote Compose (.rc) player in Blood\n\nUsage:\n  rc-player-blood <file.rc> --dump\n  rc-player-blood <file.rc> --json\n  rc-player-blood <file.rc> --ascii [--cols N] [--rows N] [--width W] [--height H] [--time T] [--theme light|dark]\n  rc-player-blood <file.rc> --render-png <out.png> [--width W] [--height H] [--time T] [--theme light|dark] [--ahem]\n  rc-player-blood --verify-all [--json] [--width W] [--height H] [--time T] [--theme light|dark] <file1.rc> [...]\n"
+}
+
+@derive(Copy, Eq)
+priv enum Mode {
+    Help
+    Dump
+    Json
+    Ascii
+    RenderPng
+    VerifyAll
+}
+
+priv struct CliConfig {
+    pub mode: Mode = .Help
+    pub files: Vec<str> = []
+    pub out_png: str = ""
+    pub width: Option<u32> = .None
+    pub height: Option<u32> = .None
+    pub cols: u32 = 80u32
+    pub rows: u32 = 30u32
+    pub time_sec: f32 = 0.0
+    pub dark_theme: bool = false
+    pub ahem: bool = false
+    pub json_out: bool = false
+    pub error: Option<str> = .None
+}
+
+priv fn parse_u32_arg(raw: str, flag: str) -> Result<u32, str> {
+    let parsed: Result<u64, str> = try {
+        let v = std.num.parse_u64(raw)?
+        .Ok(v)
+    } catch {
+        Malformed { .. } => .Err("invalid integer for $flag: $raw")
+        std.Overflow { .. } => .Err("integer overflow for $flag: $raw")
+    }
+    match parsed {
+        .Ok(v) => {
+            if v > 4294967295u64 {
+                .Err("value out of u32 range for $flag: $raw")
+            } else {
+                .Ok(v.to_u32())
+            }
+        }
+        .Err(msg) => .Err(msg)
+    }
+}
+
+priv fn parse_f32_arg(raw: str, flag: str) -> Result<f32, str> {
+    try {
+        let v = std.num.parse_f64(raw)?
+        .Ok(v.to_f32())
+    } catch {
+        Malformed { .. } => .Err("invalid float for $flag: $raw")
+    }
+}
+
+priv fn parse_args(args: Vec<str>) -> CliConfig {
+    let cfg = CliConfig {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "-h" || arg == "--help" {
+            cfg.mode = .Help
+            return cfg
+        } else if arg == "--dump" {
+            cfg.mode = .Dump
+        } else if arg == "--json" {
+            match cfg.mode {
+                .VerifyAll => { cfg.json_out = true }
+                _ => {
+                    cfg.mode = .Json
+                    cfg.json_out = true
+                }
+            }
+        } else if arg == "--ascii" {
+            cfg.mode = .Ascii
+        } else if arg == "--verify-all" {
+            cfg.mode = .VerifyAll
+        } else if arg == "--ahem" {
+            cfg.ahem = true
+        } else if arg == "--render-png" {
+            i = i + 1
+            if i >= args.len() {
+                cfg.error = .Some("--render-png requires an output file path")
+                return cfg
+            }
+            cfg.mode = .RenderPng
+            cfg.out_png = args[i].clone()
+        } else if arg == "--width" || arg == "-w" {
+            i = i + 1
+            if i >= args.len() {
+                cfg.error = .Some("$arg requires a pixel width")
+                return cfg
+            }
+            match parse_u32_arg(args[i], arg) {
+                .Ok(v) => { cfg.width = .Some(v) }
+                .Err(msg) => {
+                    cfg.error = .Some(msg)
+                    return cfg
+                }
+            }
+        } else if arg == "--height" || arg == "-H" {
+            i = i + 1
+            if i >= args.len() {
+                cfg.error = .Some("$arg requires a pixel height")
+                return cfg
+            }
+            match parse_u32_arg(args[i], arg) {
+                .Ok(v) => { cfg.height = .Some(v) }
+                .Err(msg) => {
+                    cfg.error = .Some(msg)
+                    return cfg
+                }
+            }
+        } else if arg == "--cols" {
+            i = i + 1
+            if i >= args.len() {
+                cfg.error = .Some("--cols requires an integer")
+                return cfg
+            }
+            match parse_u32_arg(args[i], "--cols") {
+                .Ok(v) => { cfg.cols = v }
+                .Err(msg) => {
+                    cfg.error = .Some(msg)
+                    return cfg
+                }
+            }
+        } else if arg == "--rows" {
+            i = i + 1
+            if i >= args.len() {
+                cfg.error = .Some("--rows requires an integer")
+                return cfg
+            }
+            match parse_u32_arg(args[i], "--rows") {
+                .Ok(v) => { cfg.rows = v }
+                .Err(msg) => {
+                    cfg.error = .Some(msg)
+                    return cfg
+                }
+            }
+        } else if arg == "--time" {
+            i = i + 1
+            if i >= args.len() {
+                cfg.error = .Some("--time requires a float value in seconds")
+                return cfg
+            }
+            match parse_f32_arg(args[i], "--time") {
+                .Ok(v) => { cfg.time_sec = v }
+                .Err(msg) => {
+                    cfg.error = .Some(msg)
+                    return cfg
+                }
+            }
+        } else if arg == "--theme" {
+            i = i + 1
+            if i >= args.len() {
+                cfg.error = .Some("--theme requires 'light' or 'dark'")
+                return cfg
+            }
+            let t = args[i].clone()
+            if t == "dark" {
+                cfg.dark_theme = true
+            } else if t == "light" {
+                cfg.dark_theme = false
+            } else {
+                cfg.error = .Some("unknown theme '$t' (expected 'light' or 'dark')")
+                return cfg
+            }
+        } else if arg.starts_with("-") {
+            cfg.error = .Some("unknown flag: $arg")
+            return cfg
+        } else {
+            cfg.files.push(move arg)
+        }
+        i = i + 1
+    }
+    cfg
+}
+
+priv fn read_rc_file(path: str) -> Result<Vec<u8>, str> needs { std.sys.Fs } {
+    try {
+        let bytes = std.sys.Fs.read(path)?
+        .Ok(move bytes)
+    } catch {
+        std.sys.IoError { .. } => .Err("failed to read file: $path")
+    }
+}
+
+priv fn decode_rc_file(path: str) -> Result<rc_core.model.RcDocument, str> needs { std.sys.Fs } {
+    let bytes = match read_rc_file(path) {
+        .Ok(b) => b
+        .Err(msg) => return .Err(msg)
+    }
+    try {
+        let doc = rc_core.decoder.decode_document(bytes)?
+        .Ok(move doc)
+    } catch {
+        rc_core.wire.RcWireError.Malformed { offset, reason } => {
+            .Err("malformed at byte $offset: $reason")
+        }
+        rc_core.wire.RcWireError.Unsupported { opcode, name, offset, reason } => {
+            .Err("unsupported opcode $opcode ($name) at byte $offset: $reason")
+        }
+    }
+}
+
+priv fn resolve_dim(explicit: Option<u32>, doc_dim: i32, fallback: u32) -> u32 {
+    match explicit {
+        .Some(v) => v
+        .None => {
+            if doc_dim > 0 && doc_dim <= 8192 {
+                doc_dim.to_u32()
+            } else {
+                fallback
+            }
+        }
+    }
+}
+
+priv fn run_dump(path: str) -> i32 needs { std.sys.Fs, std.sys.Stdio } {
+    match decode_rc_file(path) {
+        .Ok(doc) => {
+            println_out(rc_core.dump.dump_document(doc))
+            0
+        }
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("error: $msg")
+            1
+        }
+    }
+}
+
+priv fn run_json(path: str) -> i32 needs { std.sys.Fs, std.sys.Stdio } {
+    match decode_rc_file(path) {
+        .Ok(doc) => {
+            println_out(rc_core.dump.document_summary_json(doc))
+            0
+        }
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("error: $msg")
+            1
+        }
+    }
+}
+
+priv fn run_ascii(path: str, cfg: CliConfig) -> i32 needs { std.sys.Fs, std.sys.Stdio } {
+    let doc = match decode_rc_file(path) {
+        .Ok(d) => d
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("error: $msg")
+            return 1
+        }
+    }
+    let w_u32 = resolve_dim(cfg.width, doc.header.width, 400u32)
+    let h_u32 = resolve_dim(cfg.height, doc.header.height, 400u32)
+    let cols_pos = match rc_core.wire.PositiveDim.check(cfg.cols) {
+        .Some(c) => c
+        .None => {
+            std.sys.Stdio.eprintln("error: --cols must be > 0")
+            return 1
+        }
+    }
+    let rows_pos = match rc_core.wire.PositiveDim.check(cfg.rows) {
+        .Some(r) => r
+        .None => {
+            std.sys.Stdio.eprintln("error: --rows must be > 0")
+            return 1
+        }
+    }
+    let vw = w_u32.to_f32()
+    let vh = h_u32.to_f32()
+    let rt = rc_core.runtime.RcRuntime.new(doc)
+    if cfg.dark_theme {
+        rt.set_theme(.Dark)
+    }
+    provide {
+        rc_core.effects.RcClock.At(cfg.time_sec)
+        rc_core.effects.RcHost.Null
+        rc_core.effects.RcTextMeasurer.Bitmap8x8
+        rc_core.effects.RcCanvas.Ascii(cols_pos, rows_pos, vw, vh)
+        rc_core.effects.RcCanvas.Auditor
+    } {
+        rt.render_frame(vw, vh)
+        let ascii = rc_core.effects.RcAsciiControl.render_ascii_text()
+        let stats = rc_core.effects.RcCanvasAuditControl.audit_stats()
+        println_out(ascii)
+        let draws = stats.draw_calls
+        let boxes = rt.last_layout_boxes.len()
+        let balanced = stats.is_balanced()
+        println_out("viewport=${w_u32}x${h_u32} draws=$draws layout_boxes=$boxes balanced=$balanced")
+        if balanced { 0 } else { 1 }
+    }
+}
+
+priv fn run_render_png(path: str, cfg: CliConfig) -> i32 needs { std.sys.Fs, std.sys.Stdio } {
+    let doc = match decode_rc_file(path) {
+        .Ok(d) => d
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("error: $msg")
+            return 1
+        }
+    }
+    let w_raw = resolve_dim(cfg.width, doc.header.width, 400u32)
+    let h_raw = resolve_dim(cfg.height, doc.header.height, 400u32)
+    let w_dim = match rc_core.wire.CanvasDim.check(w_raw) {
+        .Some(v) => v
+        .None => {
+            std.sys.Stdio.eprintln("error: canvas width $w_raw out of CanvasDim range (1..=8192)")
+            return 1
+        }
+    }
+    let h_dim = match rc_core.wire.CanvasDim.check(h_raw) {
+        .Some(v) => v
+        .None => {
+            std.sys.Stdio.eprintln("error: canvas height $h_raw out of CanvasDim range (1..=8192)")
+            return 1
+        }
+    }
+
+    let opts = rc_raster.canvas.RenderOptions {
+        time_sec: cfg.time_sec
+        theme: if cfg.dark_theme { .Dark } else { .Light }
+        ahem: cfg.ahem
+    }
+    let rendered: Result<rc_raster.canvas.RenderOutput, str> = try {
+        let out = rc_raster.canvas.render_document_to_png(doc, w_dim, h_dim, opts)?
+        .Ok(move out)
+    } catch {
+        _ => .Err("PNG encoding failed")
+    }
+
+    match rendered {
+        .Ok(out) => {
+            let png_len = out.png.len()
+            let write_res: Result<(), str> = try {
+                std.sys.Fs.write(cfg.out_png, out.png)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { .. } => .Err("failed to write PNG to ${cfg.out_png}")
+            }
+            match write_res {
+                .Ok(_) => {
+                    let draws = out.stats.draw_calls
+                    let boxes = out.layout_boxes
+                    let non_empty = out.non_empty_pixels
+                    let balanced = out.stats.is_balanced()
+                    println_out(
+                        "rendered ${cfg.out_png} (${w_raw}x${h_raw}, $png_len bytes, draws=$draws, boxes=$boxes, non_empty_px=$non_empty, balanced=$balanced)"
+                    )
+                    if balanced { 0 } else { 1 }
+                }
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("error: $msg")
+                    1
+                }
+            }
+        }
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("error: $msg")
+            1
+        }
+    }
+}
+
+priv fn verify_single_file(path: str, cfg: CliConfig) -> rc_core.model.VerifyFileResultJson needs { std.sys.Fs } {
+    let doc = match decode_rc_file(path) {
+        .Ok(d) => d
+        .Err(msg) => {
+            return rc_core.model.VerifyFileResultJson {
+                file: path.clone()
+                ok: false
+                error: msg
+            }
+        }
+    }
+    let dw = doc.header.width
+    let dh = doc.header.height
+    let ops = doc.operation_count
+    let w_u32 = resolve_dim(cfg.width, dw, 400u32)
+    let h_u32 = resolve_dim(cfg.height, dh, 400u32)
+    let rt = rc_core.runtime.RcRuntime.new(doc)
+    if cfg.dark_theme {
+        rt.set_theme(.Dark)
+    }
+    provide {
+        rc_core.effects.RcClock.At(cfg.time_sec)
+        rc_core.effects.RcHost.Null
+        rc_core.effects.RcTextMeasurer.Bitmap8x8
+        rc_core.effects.RcCanvas.Null
+        rc_core.effects.RcCanvas.Auditor
+    } {
+        rt.render_frame(w_u32.to_f32(), h_u32.to_f32())
+        let stats = rc_core.effects.RcCanvasAuditControl.audit_stats()
+        let mat_ok = stats.matrix_depth == 0 && stats.matrix_underflows == 0
+        let clip_ok = stats.clip_depth == 0 && stats.clip_underflows == 0
+        let all_ok = mat_ok && clip_ok
+        let err_msg = if all_ok { "" } else { "unbalanced canvas matrix/clip stack" }
+        rc_core.model.VerifyFileResultJson {
+            file: path.clone()
+            ok: all_ok
+            error: err_msg
+            width: dw
+            height: dh
+            operations: ops
+            draw_calls: stats.draw_calls
+            layout_boxes: rt.last_layout_boxes.len()
+            matrix_balanced: mat_ok
+            clip_balanced: clip_ok
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct VerifyBatchJson {
+    pub total: u64
+    pub passed: u64
+    pub failed: u64
+    pub results: Vec<rc_core.model.VerifyFileResultJson>
+}
+
+priv fn run_verify_all(cfg: CliConfig) -> i32 needs { std.sys.Fs, std.sys.Stdio } {
+    if cfg.files.is_empty() {
+        std.sys.Stdio.eprintln("error: --verify-all requires at least one .rc file")
+        return 1
+    }
+    let results: Vec<rc_core.model.VerifyFileResultJson> = []
+    let passed: u64 = 0
+    let failed: u64 = 0
+    for f in cfg.files {
+        let res = verify_single_file(f, cfg)
+        if res.ok {
+            passed = passed + 1
+        } else {
+            failed = failed + 1
+        }
+        results.push(move res)
+    }
+    let total = passed + failed
+    if cfg.json_out {
+        let batch = VerifyBatchJson {
+            total
+            passed
+            failed
+            results: move results
+        }
+        println_out(std.json.encode_pretty(batch))
+    } else {
+        for r in results {
+            if r.ok {
+                let f = r.file
+                let w = r.width
+                let h = r.height
+                let ops = r.operations
+                let draws = r.draw_calls
+                let boxes = r.layout_boxes
+                println_out("PASS  $f  (${w}x${h}, ops=$ops, draws=$draws, boxes=$boxes)")
+            } else {
+                let f = r.file
+                let e = r.error
+                println_out("FAIL  $f  ($e)")
+            }
+        }
+        println_out("Summary: $passed/$total passed, $failed failed")
+    }
+    if failed == 0 { 0 } else { 1 }
+}
+
+priv fn dispatch_cli(cfg: CliConfig) -> i32 needs { std.sys.Fs, std.sys.Stdio } {
+    match cfg.error {
+        .Some(msg) => {
+            std.sys.Stdio.eprintln("error: $msg\n")
+            std.sys.Stdio.eprintln(usage())
+            return 1
+        }
+        .None => ()
+    }
+    match cfg.mode {
+        .Help => {
+            write_stdout(usage())
+            0
+        }
+        .Dump => {
+            if cfg.files.is_empty() {
+                std.sys.Stdio.eprintln("error: --dump requires a .rc file path")
+                return 1
+            }
+            run_dump(cfg.files[0])
+        }
+        .Json => {
+            if cfg.files.is_empty() {
+                std.sys.Stdio.eprintln("error: --json requires a .rc file path")
+                return 1
+            }
+            run_json(cfg.files[0])
+        }
+        .Ascii => {
+            if cfg.files.is_empty() {
+                std.sys.Stdio.eprintln("error: --ascii requires a .rc file path")
+                return 1
+            }
+            run_ascii(cfg.files[0], cfg)
+        }
+        .RenderPng => {
+            if cfg.files.is_empty() {
+                std.sys.Stdio.eprintln("error: --render-png requires a .rc file path")
+                return 1
+            }
+            run_render_png(cfg.files[0], cfg)
+        }
+        .VerifyAll => run_verify_all(cfg)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let cfg = parse_args(args)
+        let code = dispatch_cli(cfg)
+        if code == 0 { 0u8 } else { 1u8 }
+    }
+}

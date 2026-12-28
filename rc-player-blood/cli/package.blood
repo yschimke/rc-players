@@ -1,0 +1,10 @@
+Package {
+    name: "rc_player_blood"
+    entry: "rc_player_blood.main"
+    caps: [.Fs, .Stdio, .Env, .Clock]
+    deps: [
+        Dep { name: "rc_core", source: .Path { path: "../core" } }
+        Dep { name: "rc_raster", source: .Path { path: "../raster" } }
+        Dep { name: "image", source: .Blood }
+    ]
+}

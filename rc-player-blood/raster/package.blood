@@ -1,0 +1,8 @@
+Package {
+    name: "rc_raster"
+    caps: []
+    deps: [
+        Dep { name: "rc_core", source: .Path { path: "../core" } }
+        Dep { name: "image", source: .Blood }
+    ]
+}

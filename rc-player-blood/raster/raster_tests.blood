@@ -1,0 +1,204 @@
+namespace rc_raster.tests
+
+// Tests for the pure-Blood 2D software rasterizer, font8x8, clip enforcement,
+// PNG encoding/decoding round-trip, and RcCanvas.Auditor wrapping RasterCanvas.
+
+priv fn build_raster_demo_doc() -> rc_core.model.RcDocument fails { rc_core.wire.RcWireError } {
+    // Build a synthetic RcDocument with a Root -> Box(red background, rounded clip) -> Text("Hi 50%")
+    let w = rc_core.wire.WireWriter.new()
+    w.write_modern_header(120, 80)
+
+    w.write_u8(rc_core.wire.OP_DATA_TEXT)
+    w.write_i32(42)
+    w.write_utf8("Hi 50%")
+
+    // Root (-1)
+    w.write_u8(rc_core.wire.OP_LAYOUT_ROOT)
+    w.write_i32(-1)
+
+    // Box (-2) 100x60 centered in 120x80 with red background
+    w.write_u8(rc_core.wire.OP_LAYOUT_BOX)
+    w.write_i32(-2)
+    w.write_i32(0)
+    w.write_i32(rc_core.wire.POS_CENTER)
+    w.write_i32(rc_core.wire.POS_CENTER)
+
+    w.write_u8(rc_core.wire.OP_MODIFIER_WIDTH)
+    w.write_i32(rc_core.wire.DIM_EXACT)
+    w.write_f32(100.0)
+    w.write_u8(rc_core.wire.OP_MODIFIER_HEIGHT)
+    w.write_i32(rc_core.wire.DIM_EXACT)
+    w.write_f32(60.0)
+
+    // Solid red background (flags=0 -> RGBA floats)
+    w.write_u8(rc_core.wire.OP_MODIFIER_BACKGROUND)
+    w.write_i32(0)
+    w.write_i32(0)
+    w.write_i32(0)
+    w.write_i32(0)
+    w.write_f32(1.0) // R
+    w.write_f32(0.0) // G
+    w.write_f32(0.0) // B
+    w.write_f32(1.0) // A
+    w.write_i32(0)
+
+    // TextLayout child (-3) inside Content (-4)
+    w.write_u8(rc_core.wire.OP_LAYOUT_CONTENT)
+    w.write_i32(-4)
+
+    w.write_u8(rc_core.wire.OP_LAYOUT_TEXT)
+    w.write_i32(-3)
+    w.write_i32(0)
+    w.write_i32(42)
+    w.write_u32(0xffff_ffffu32) // white text
+    w.write_f32(16.0)
+    w.write_i32(0)
+    w.write_f32(400.0)
+    w.write_i32(0)
+    w.write_u32(0u32) // align_and_flags
+    w.write_i32(0) // overflow
+    w.write_i32(1) // max_lines
+    w.write_u8(rc_core.wire.OP_CONTAINER_END)
+
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // Content
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // Box
+    w.write_u8(rc_core.wire.OP_CONTAINER_END) // Root
+
+    let bytes = w.into_bytes()
+    rc_core.decoder.decode_document(bytes)?
+}
+
+test "render_document_to_png produces valid PNG round-trippable by image.decode and balanced audit" {
+    let doc = try {
+        build_raster_demo_doc()?
+    } catch {
+        err => {
+            std.test.fail_msg("build_raster_demo_doc failed")
+            return
+        }
+    }
+    let w_dim = match rc_core.wire.CanvasDim.check(120u32) { .Some(v) => v, .None => return }
+    let h_dim = match rc_core.wire.CanvasDim.check(80u32) { .Some(v) => v, .None => return }
+
+    let out = try {
+        rc_raster.canvas.render_document_to_png(doc, w_dim, h_dim, rc_raster.canvas.RenderOptions {})?
+    } catch {
+        _ => {
+            std.test.fail_msg("render_document_to_png failed")
+            return
+        }
+    }
+
+    assert out.stats.is_balanced()
+    assert out.stats.draw_calls >= 2u64
+    assert out.png.len() > 32u64
+
+    // Check 8-byte PNG signature
+    assert out.png[0] == 137u8
+    assert out.png[1] == 80u8
+    assert out.png[2] == 78u8
+    assert out.png[3] == 71u8
+    assert out.png[4] == 13u8
+    assert out.png[5] == 10u8
+    assert out.png[6] == 26u8
+    assert out.png[7] == 10u8
+
+    // Round-trip PNG through `image.decode`
+    let decoded = try {
+        image.decode(out.png, image.Caps.default())?
+    } catch {
+        _ => {
+            std.test.fail_msg("image.decode failed on rendered PNG")
+            return
+        }
+    }
+    assert decoded.w == 120u32
+    assert decoded.h == 80u32
+
+    // Pixel (10, 10) is inside the 100x60 red box -> bright red (R > 240, G < 10, B < 10)
+    let p_in = (10u64 * 120u64 + 10u64) * 4u64
+    assert decoded.pixels[p_in] > 240u8
+    assert decoded.pixels[p_in + 1] < 10u8
+    assert decoded.pixels[p_in + 2] < 10u8
+
+    // Pixel (115, 75) is outside the 100x60 box -> white clear background
+    let p_out = (75u64 * 120u64 + 115u64) * 4u64
+    assert decoded.pixels[p_out] == 255u8
+    assert decoded.pixels[p_out + 1] == 255u8
+    assert decoded.pixels[p_out + 2] == 255u8
+}
+
+test "RasterCanvas enforces clip rects, gradients, paths, and linear ClipGuard balance" {
+    let w_dim = match rc_core.wire.CanvasDim.check(64u32) { .Some(v) => v, .None => return }
+    let h_dim = match rc_core.wire.CanvasDim.check(64u32) { .Some(v) => v, .None => return }
+
+    provide {
+        rc_raster.canvas.RasterCanvas(w_dim, h_dim, false)
+        rc_core.effects.RcCanvas.Auditor
+    } {
+        rc_raster.canvas.RcRasterControl.clear(0xffff_ffffu32)
+
+        // Draw a green rect clipped to [16..48, 16..48] using linear ClipGuard
+        {
+            let cg = rc_core.effects.enter_clip_rect(16.0f32, 16.0f32, 48.0f32, 48.0f32)
+            defer rc_core.effects.exit_clip(move cg)
+            rc_core.effects.RcCanvas.draw_rect(
+                0.0f32, 0.0f32, 64.0f32, 64.0f32,
+                rc_core.effects.DrawStyle.solid(0xff00_cc00u32)
+            )
+        }
+
+        // Inside clip: green
+        let inside = rc_raster.canvas.RcRasterControl.pixel_rgba(32u32, 32u32)
+        assert inside.0 < 10u8 && inside.1 > 190u8 && inside.2 < 10u8
+
+        // Outside clip: untouched white
+        let outside = rc_raster.canvas.RcRasterControl.pixel_rgba(4u32, 4u32)
+        assert outside.0 == 255u8 && outside.1 == 255u8 && outside.2 == 255u8
+
+        // Draw a linear gradient circle and verify auditor balance
+        let grad = rc_core.effects.ResolvedGradient {
+            kind: 0u32
+            x0: 0.0f32
+            y0: 0.0f32
+            x1: 64.0f32
+            y1: 0.0f32
+            color0: 0xff00_00ffu32
+            color1: 0xffff_ff00u32
+        }
+        rc_core.effects.RcCanvas.draw_circle(
+            32.0f32, 32.0f32, 10.0f32,
+            rc_core.effects.DrawStyle { color_argb: 0xff00_00ffu32, gradient: .Some(grad) }
+        )
+
+        // Draw a triangle vector path
+        let segs: Vec<rc_core.effects.PathSegment> = [
+            rc_core.effects.PathSegment { kind: rc_core.wire.PATH_MOVE, x0: 4.0f32, y0: 60.0f32 },
+            rc_core.effects.PathSegment { kind: rc_core.wire.PATH_LINE, x0: 20.0f32, y0: 60.0f32 },
+            rc_core.effects.PathSegment { kind: rc_core.wire.PATH_LINE, x0: 12.0f32, y0: 48.0f32 },
+            rc_core.effects.PathSegment { kind: rc_core.wire.PATH_CLOSE }
+        ]
+        rc_core.effects.RcCanvas.draw_path(
+            segs,
+            false,
+            rc_core.effects.DrawStyle.solid(0xff11_2233u32)
+        )
+
+        let stats = rc_core.effects.RcCanvasAuditControl.audit_stats()
+        assert stats.is_balanced()
+        assert stats.clip_pushes == 1u64
+        assert stats.clip_pops == 1u64
+        assert stats.draw_calls == 3u64
+    }
+}
+
+test "font8x8 glyphs satisfy pixel contract and include ASCII + degree/arrow glyphs" {
+    // Space is empty; 'A' and '%' and '°' (176) have lit pixels
+    assert rc_raster.font8x8.glyph_bitmap(32u32) == 0u64
+    assert rc_raster.font8x8.glyph_bitmap(65u32) != 0u64
+    assert rc_raster.font8x8.glyph_bitmap(37u32) != 0u64
+    assert rc_raster.font8x8.glyph_bitmap(176u32) != 0u64
+    // Check a known set pixel of '!' (33, row 0 = 0x18 -> col 3 and col 4 set)
+    assert rc_raster.font8x8.glyph_pixel(33u32, 3u32, 0u32)
+    assert !rc_raster.font8x8.glyph_pixel(33u32, 0u32, 0u32)
+}
