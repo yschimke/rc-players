@@ -2,6 +2,7 @@ package ee.schimke.composeai.rcdata
 
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcHostNamedAction
 import ee.schimke.composeai.rcplayer.protocol.RcHostNamedActionValue
@@ -63,6 +64,19 @@ private fun List<RcOperation>.actions() =
       }
   }
 
+/** [titles] where a text may be put together from others. */
+private fun List<RcOperation>.joinedTitles(): List<String> {
+  val merges = filterIsInstance<RcTextMerge>()
+  val texts = texts().toMutableMap()
+  for (merge in merges) {
+    texts[merge.outId] = texts.getValue(merge.leftId) + texts.getValue(merge.rightId)
+  }
+  return merges.map { texts.getValue(it.outId) }.filter { it.startsWith("- ") }
+}
+
+private fun titled(text: String, first: String = "a", second: String = "b") =
+  """{"items":[{"id":"$first","title":"$text","n":1},{"id":"$second","title":"$text","n":1}]}"""
+
 private const val TWO = """{"items":[{"id":"a","title":"A","n":1},{"id":"b","n":2}]}"""
 private const val MOVED = """{"items":[{"id":"b","n":2},{"id":"a","title":"A","n":1}]}"""
 
@@ -113,6 +127,29 @@ val RcDataFlattenerTest by testSuite {
     val made = flat.design(operations() + RcTextData(taken, "mine")) { it }
     assertEquals(1, made.count { it is RcTextData && it.id == taken })
     assertEquals("order.items[id=a]", made.actions().first().second)
+  }
+
+  for ((name, text) in
+    listOf(
+      "just short enough" to "x".repeat(4_000),
+      "a byte too long" to "x".repeat(4_001),
+      "of several parts" to (0 until 5_000).joinToString(" "),
+      "with characters of two, three and four bytes" to "aé€😀".repeat(1_500),
+    )) {
+    test("a text $name is in a document that can be read") {
+      val flat = Flat()
+      val first = flat.show(titled(text))
+      val read = RcDocumentCodec.decode(RcDocumentCodec.encode(RcDocument(testHeader, first)))
+      assertEquals(listOf("- $text", "- $text"), read.operations.joinedTitles())
+      // Its parts stay as they are when the rows move.
+      val moved = flat.show(titled(text, first = "b", second = "a"))
+      assertEquals(listOf("- $text", "- $text"), moved.joinedTitles())
+      assertEquals(first.texts(), moved.texts())
+      assertEquals(
+        first.filterIsInstance<RcTextMerge>().toSet(),
+        moved.filterIsInstance<RcTextMerge>().toSet(),
+      )
+    }
   }
 
   val sources = listOf("order", "order.old")
