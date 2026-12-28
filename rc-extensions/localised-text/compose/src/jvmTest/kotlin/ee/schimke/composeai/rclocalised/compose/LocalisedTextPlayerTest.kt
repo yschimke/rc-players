@@ -179,6 +179,10 @@ val LocalisedTextPlayerTest by testSuite {
       assertEquals(listOf("16:05", "09:30"), texts())
       reader.values["USER:zone"] = RcNamedValue.Text("Asia/Tokyo")
       assertEquals(listOf("23:05", "09:30"), texts())
+      // One that isn't known is the reader's, for reading the local time as for writing it.
+      reader.settings = RcLocaleSettings("en-GB", "America/New_York")
+      reader.values["USER:zone"] = RcNamedValue.Text("Mars/Base")
+      assertEquals(listOf("10:05", "09:30"), texts())
     }
   }
 

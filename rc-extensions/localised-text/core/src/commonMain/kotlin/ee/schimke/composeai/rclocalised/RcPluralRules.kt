@@ -1,7 +1,7 @@
 package ee.schimke.composeai.rclocalised
 
 import kotlin.math.abs
-import kotlin.math.roundToLong
+import kotlin.math.round
 
 /** CLDR's plural categories: which form of a noun a number takes. */
 @ExperimentalRcLocalisedText
@@ -48,7 +48,9 @@ public object RcPluralRules {
 
     companion object {
       fun of(value: Double): Operands {
-        val hundredths = (abs(value) * 100).roundToLong()
+        // Ties go to the even digit, as in the number that is shown. The first rounding is for the
+        // ties that a double can't hold: 1.015 is a little less.
+        val hundredths = round(round(abs(value) * 1e8) / 1e6).toLong()
         val decimals = (hundredths % 100).toInt()
         return when {
           decimals == 0 -> Operands(hundredths / 100, 0, 0)

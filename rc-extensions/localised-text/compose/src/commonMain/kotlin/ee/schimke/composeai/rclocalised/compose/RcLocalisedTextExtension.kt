@@ -74,7 +74,7 @@ private class RcLocalisedTextSession(private val formatter: () -> RcLocaleFormat
     when (operation) {
       is RcRelativeTime -> relativeTime(operation, values)
       is RcDateTime -> {
-        val zone = state.zone(operation.zoneId) ?: formatter().timeZone
+        val zone = state.zone(operation.zoneId)
         val time = state.millis(operation.instant, zone)
         write(operation, values, time?.let { listOf(it, zone) }) {
           dateTime(checkNotNull(time), operation.format, zone)
@@ -120,6 +120,12 @@ private class RcLocalisedTextSession(private val formatter: () -> RcLocaleFormat
     }
   }
 
+  /** The zone the text [id] names, or the reader's for none and for one that isn't known. */
+  private fun RcPlayerState.zone(id: Int): String? {
+    val named = if (id == 0) null else text(id)?.ifEmpty { null }
+    return named?.takeIf { zoneOffsetSeconds(it, epochMillis = 0) != null } ?: formatter().timeZone
+  }
+
   private fun relativeTime(operation: RcRelativeTime, values: RcExtensionValues) {
     val time = values.state.millis(operation.instant, formatter().timeZone)
     val distance = time?.let { relativeDistance(it - values.state.now(), operation.dateAfterDays) }
@@ -134,7 +140,7 @@ private class RcLocalisedTextSession(private val formatter: () -> RcLocaleFormat
   }
 
   private fun timeRange(operation: RcTimeRange, values: RcExtensionValues) {
-    val zone = values.state.zone(operation.zoneId) ?: formatter().timeZone
+    val zone = values.state.zone(operation.zoneId)
     val start = values.state.millis(operation.start, zone)
     val end = values.state.millis(operation.end, zone)
     write(operation, values, start?.let { listOf(it, end, zone) }) {
@@ -196,8 +202,6 @@ private fun RcPlayerState.now(): Long =
 private fun RcPlayerState.tick(everySecond: Boolean) {
   resolve(if (everySecond) EVERY_SECOND else EVERY_MINUTE)
 }
-
-private fun RcPlayerState.zone(id: Int): String? = if (id == 0) null else text(id)?.ifEmpty { null }
 
 private fun RcPlayerState.finite(word: RcFloatWord): Double? =
   resolve(word).takeIf { it.isFinite() }?.let(::asWritten)
