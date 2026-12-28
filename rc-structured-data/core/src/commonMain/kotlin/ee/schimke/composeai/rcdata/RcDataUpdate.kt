@@ -76,12 +76,20 @@ public fun RcDataNode.withPart(change: RcDataChange): RcDataNode? =
   }
 
 /**
- * This value with what [other] has at [path] there, or this one when either has no place for it.
+ * This value with what [other] has at [path] there, or with nothing there when [other] has nothing.
+ * This one as it is when it has no place for that, or the row that [path] goes through isn't in
+ * [other].
  */
 @ExperimentalRcStructuredData
 public fun RcDataNode.withPartOf(other: RcDataNode, path: List<RcDataStep>): RcDataNode {
-  val part = other.get(path) ?: return this
-  return at(path) { part } ?: this
+  val part = other.get(path)
+  if (part != null) return at(path) { part } ?: this
+  val missing = path.indices.first { other.get(path.take(it + 1)) == null }
+  if (path[missing].let { it is RcDataStep.Key || it is RcDataStep.Index }) return this
+  return at(path.dropLast(1)) { parent ->
+    val step = path.last()
+    parent.absent(step)?.let { parent.withChild(step, it) }
+  } ?: this
 }
 
 private fun RcDataNode.with(change: RcDataChange, format: RcDataFormat?): RcDataNode? =

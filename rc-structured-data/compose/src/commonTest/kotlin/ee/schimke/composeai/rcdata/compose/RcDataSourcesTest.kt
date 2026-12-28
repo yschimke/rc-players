@@ -212,4 +212,17 @@ val RcDataSourcesTest by testSuite {
     field.release()
     assertEquals(rows(row("b", 7)), sources.shown())
   }
+
+  test("a field answered with nothing in a row that is still held shows nothing") {
+    val sources = RcDataSources()
+    sources.apply(feed.snapshot())
+    val n = rcDataPath(".rows[id=a].n")
+    sources.hold("rows", RcDataChange.Put(at("a"), row("a", 2).encodeToByteArray()))
+    val field = sources.hold("rows", n, RcDataScalar.Integer(3))!!
+    val none = """{"id":"a","n":null}"""
+    val next = feed.changed(RcDataChange.Put(at("a"), none.encodeToByteArray()))
+    sources.apply(next.since(feed.revision)!!)
+    field.release(next.revision)
+    assertEquals(rows(none, row("b", 2)), sources.shown())
+  }
 }

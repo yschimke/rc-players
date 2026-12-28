@@ -16,6 +16,14 @@ private class Votes(
   val whole: (List<ByteArray>) -> ByteArray,
 )
 
+/** A row that says nothing of votes. */
+private fun Votes.without(key: String) =
+  when (format) {
+    RcJson -> """{"id":"$key","votes":null}""".encodeToByteArray()
+    RcXml -> """<row id="$key"></row>""".encodeToByteArray()
+    else -> byteArrayOf(0x0a, key.length.toByte()) + key.encodeToByteArray()
+  }
+
 private fun Votes.at(key: String) = list + RcDataStep.Key(id, key)
 
 private fun Votes.value(vararg rows: Pair<String, Int>) =
@@ -102,6 +110,16 @@ val RcDataUpdateTest by testSuite {
         )
         assertNull(value.withPart(RcDataChange.Put(case.list + RcDataStep.Index(2), a)))
         assertNull(value.withPart(RcDataChange.Put(case.at("c"), case.row("c", 3))))
+      }
+
+      test("a field takes what another value has there, or nothing") {
+        val value = case.value("a" to 1, "b" to 2)
+        val votes = case.at("a") + case.votes
+        val other = case.value("a" to 7, "b" to 8)
+        assertEquals(listOf("a" to 7, "b" to 2), case.read(value.withPartOf(other, votes)))
+        val without = case.format.parse(case.whole(listOf(case.without("a"))))
+        assertNull(value.withPartOf(without, votes).read(votes, RcDataType.Integer))
+        assertEquals(2, case.read(value.withPartOf(without, case.at("b") + case.votes))[1].second)
       }
 
       test("a row is moved before one, or to the end") {
