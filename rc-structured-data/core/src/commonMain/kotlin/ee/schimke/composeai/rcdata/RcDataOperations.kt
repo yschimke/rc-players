@@ -262,7 +262,7 @@ private object DataHostActionCodec : RcOperationCodec<RcDataHostAction> {
   }
 }
 
-private const val MaxDataTextBytes = 4_000
+internal const val MaxDataTextBytes = 4_000
 internal const val MaxDataBytes = 4 * 1024 * 1024
 private const val MaxSteps = 64
 
