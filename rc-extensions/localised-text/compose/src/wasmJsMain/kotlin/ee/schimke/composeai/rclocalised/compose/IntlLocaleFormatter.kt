@@ -250,11 +250,15 @@ private fun intlField(
         }
         case 'd': return digits(number('day', { day: 'numeric' }), length);
         case 'D': {
-          const year = number('year', { year: 'numeric', calendar: 'gregory' });
-          const month = number('month', { month: 'numeric', calendar: 'gregory' });
-          const day = number('day', { day: 'numeric', calendar: 'gregory' });
-          const days = (Date.UTC(year, month - 1, day) - Date.UTC(year, 0, 1)) / 86400000;
-          return digits(days + 1, length);
+          // Counted back to the year before, since the year is that of the language's calendar. In
+          // UTC, where every day has 24 hours.
+          const year = new Intl.DateTimeFormat(language,
+            { year: 'numeric', numberingSystem: 'latn', timeZone: 'UTC' });
+          const local = millis + offset() * 1000;
+          const shown = year.format(local);
+          let day = 1;
+          while (day < 400 && year.format(local - day * 86400000) === shown) day++;
+          return digits(day, length);
         }
         case 'E':
         case 'c': return part('weekday', { weekday: width });

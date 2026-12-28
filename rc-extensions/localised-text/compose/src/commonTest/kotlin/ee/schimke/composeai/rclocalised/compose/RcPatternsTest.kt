@@ -20,9 +20,6 @@ val RcPatternsTest by testSuite {
   val moment = 1_776_693_907_089 // Monday 2026-04-20T14:05:07.089Z
   val midnight = 1_767_225_600_000 // Thursday 2026-01-01T00:00:00Z
 
-  fun written(language: String, format: RcTimeFormat, at: Long, zone: String?): String =
-    platformLocaleFormatter(RcLocaleSettings(language, "UTC")).dateTime(at, format, zone)
-
   val patterns =
     listOf(
       Written("en", "EEE d MMM, HH:mm", "Mon 20 Apr, 14:05"),
@@ -50,7 +47,7 @@ val RcPatternsTest by testSuite {
       Written("en", "v vvvv", "ET Eastern Time", zone = "America/New_York"),
       // The digits are the language's too, and so is the calendar.
       Written("ar-EG", "dd/MM", "٢٠/٠٤"),
-      Written("fa", "y", "۱۴۰۵"),
+      Written("fa", "y D", "۱۴۰۵ ۳۱"),
       Written("en-u-nu-deva", "HH:mm", "१४:०५"),
     )
   for (case in patterns) {
@@ -89,13 +86,6 @@ val RcPatternsTest by testSuite {
     assertEquals("5:30 AM", written("en-US", format, midnight, "Asia/Kolkata").plainSpaces())
   }
 
-  fun number(language: String, value: Double, format: RcNumberFormat, unit: String? = null) =
-    affixed(format, value) {
-        platformLocaleFormatter(RcLocaleSettings(language))
-          .number(it, format, unit, RcTextWidth.Short)
-      }
-      .plainSpaces()
-
   val numbers =
     listOf(
       Number("en", 1234.5, "#,##0.00", "1,234.50"),
@@ -127,6 +117,16 @@ val RcPatternsTest by testSuite {
     }
   }
 }
+
+private fun written(language: String, format: RcTimeFormat, at: Long, zone: String?): String =
+  platformLocaleFormatter(RcLocaleSettings(language, "UTC")).dateTime(at, format, zone)
+
+private fun number(language: String, value: Double, format: RcNumberFormat, unit: String? = null) =
+  affixed(format, value) {
+      platformLocaleFormatter(RcLocaleSettings(language))
+        .number(it, format, unit, RcTextWidth.Short)
+    }
+    .plainSpaces()
 
 private class Written(
   val language: String,

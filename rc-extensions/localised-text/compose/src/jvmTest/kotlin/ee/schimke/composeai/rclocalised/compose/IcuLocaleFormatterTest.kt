@@ -14,9 +14,6 @@ val IcuLocaleFormatterTest by testSuite {
   val later = monday + 45 * 60_000
   val dayTime = RcTimeFields.Weekday + RcTimeFields.Time
 
-  fun case(language: String, what: String, expected: String, text: RcLocaleFormatter.() -> String) =
-    Case(language, what, expected, text)
-
   val short = RcTextWidth.Short
   val long = RcTextWidth.Long
   val narrow = RcTextWidth.Narrow
@@ -75,6 +72,13 @@ val IcuLocaleFormatterTest by testSuite {
     }
   }
 }
+
+private fun case(
+  language: String,
+  what: String,
+  expected: String,
+  text: RcLocaleFormatter.() -> String,
+) = Case(language, what, expected, text)
 
 private class Case(
   val language: String,
