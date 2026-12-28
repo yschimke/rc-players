@@ -21,6 +21,14 @@ val RcMediaOperationsTest by testSuite {
       RcMediaCommandAction(50, RcMediaCommand.PlayPause),
       RcMediaCommandAction(50, RcMediaCommand.SeekInCurrentMediaItem, RcFloatWord(90f.toRawBits())),
       RcMediaValue(55, 50, RcMediaProperty.Position),
+      RcMediaCustomCommandEnabled(57, 50, 58),
+      RcMediaCustomCommandAction(50, 58),
+      RcMediaCustomCommandAction(
+        50,
+        58,
+        RcMediaCustomType.entries.mapIndexed { i, type -> RcMediaArgument(60 + i, type, 70 + i) },
+      ),
+      RcMediaCustomState(59, 50, 58, RcMediaCustomType.Text),
       // One of a later version's: the document still opens.
       RcMediaCommandEnabled(56, 50, RcMediaCommand(999)),
     )
@@ -31,6 +39,13 @@ val RcMediaOperationsTest by testSuite {
       val read = RcDocumentCodec.decode(RcDocumentCodec.encode(document), wire)
       assertEquals(listOf(operation), read.operations)
     }
+  }
+
+  test("a command with too many arguments is refused") {
+    val action = RcMediaCustomCommandAction(50, 58)
+    val bytes = RcDocumentCodec.encode(RcDocument(header, listOf(action)))
+    bytes[bytes.lastIndex] = 99
+    assertFails { RcDocumentCodec.decode(bytes, wire) }
   }
 
   test("a scale there is none of is refused") {

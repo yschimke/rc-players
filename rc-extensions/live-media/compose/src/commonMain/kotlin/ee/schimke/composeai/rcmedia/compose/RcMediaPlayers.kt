@@ -54,13 +54,20 @@ public interface RcMediaOutput {
    * [RcMediaPlayback.availableCommands] with its value, on the UI thread. Values are checked to be
    * ones the command takes, in seconds for a position, and are 0 for a command that takes none.
    *
+   * [performCustom] gets those of the app's own that [RcMediaPlayback.customCommands] names, with
+   * the arguments the document has. Those are from outside and aren't checked.
+   *
    * A player that is paused, has ended or has failed goes on being the player, so
    * [RcMediaProvider.play] doesn't return for those: it says so here.
    *
    * A provider that never calls this still can be paused and played by a document, which cancels
    * [RcMediaProvider.play] and calls it again.
    */
-  public fun update(playback: RcMediaPlayback, perform: (RcMediaCommand, Float) -> Unit)
+  public fun update(
+    playback: RcMediaPlayback,
+    performCustom: (String, Map<String, RcMediaCustomValue>) -> Unit = { _, _ -> },
+    perform: (RcMediaCommand, Float) -> Unit,
+  )
 }
 
 /** There is nothing to play by the name a document has, so trying again won't help. */
@@ -111,6 +118,15 @@ public class RcMediaPlayers(
   /** Gives [source]'s player a document's [command], if it takes it now. */
   internal fun perform(source: String, command: RcMediaCommand, value: Float?) {
     sources[source]?.perform(command, value)
+  }
+
+  /** Gives [source]'s player a document's command of the app's own, if it takes it now. */
+  internal fun performCustom(
+    source: String,
+    action: String,
+    arguments: () -> Map<String, RcMediaCustomValue>,
+  ) {
+    sources[source]?.performCustom(action, arguments)
   }
 
   /** Plays [source] until what this returns is closed. */
@@ -193,6 +209,11 @@ public class RcMediaPlayers(
     fun perform(command: RcMediaCommand, value: Float?) {
       val perform = player?.perform ?: { _, play -> if (play != 0f) restart() else pause() }
       for ((next, with) in playback.requests(command, value, unmuted)) perform(next, with)
+    }
+
+    fun performCustom(action: String, arguments: () -> Map<String, RcMediaCustomValue>) {
+      val player = player?.takeIf { action in it.playback.customCommands } ?: return
+      player.performCustom(action, arguments())
     }
 
     private fun restart() {
@@ -280,9 +301,10 @@ public class RcMediaPlayers(
 
           override fun update(
             playback: RcMediaPlayback,
+            performCustom: (String, Map<String, RcMediaCustomValue>) -> Unit,
             perform: (RcMediaCommand, Float) -> Unit,
           ) {
-            players.trySend(Player(playback, perform, timeSource.markNow()))
+            players.trySend(Player(playback, performCustom, perform, timeSource.markNow()))
           }
         },
       )
@@ -325,6 +347,7 @@ public class RcMediaPlayers(
   /** A provider's player as it was at [since]. */
   private class Player(
     val playback: RcMediaPlayback,
+    val performCustom: (String, Map<String, RcMediaCustomValue>) -> Unit,
     val perform: (RcMediaCommand, Float) -> Unit,
     private val since: ComparableTimeMark,
   ) {

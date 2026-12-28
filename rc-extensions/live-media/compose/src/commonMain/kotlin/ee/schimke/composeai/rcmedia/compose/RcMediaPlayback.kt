@@ -17,6 +17,9 @@ import kotlin.time.Duration
  * @param position where it was when this was handed over. It is counted on from there while it
  *   plays, so there is no need to hand over another for that alone
  * @param duration null while it isn't known, as for a live stream
+ * @param customCommands the names of the app's own commands a document may give now, such as those
+ *   a Media3 session has as `SessionCommand`s
+ * @param customState what the app tells a document of its own, by names the two agree on
  * @param hasFailed the player has a `playerError`
  */
 @ExperimentalRcLiveMedia
@@ -36,6 +39,8 @@ public data class RcMediaPlayback(
   val title: String = "",
   val artist: String = "",
   val hasFailed: Boolean = false,
+  val customCommands: Set<String> = emptySet(),
+  val customState: Map<String, RcMediaCustomValue> = emptyMap(),
 ) {
   internal val isPlaying: Boolean
     get() = playWhenReady && playbackState == RcMediaPlaybackState.Ready

@@ -12,11 +12,18 @@ import ee.schimke.composeai.rccreation.compose.state.RemoteBoolean
 import ee.schimke.composeai.rccreation.compose.state.RemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.RemoteInt
 import ee.schimke.composeai.rccreation.compose.state.RemoteString
+import ee.schimke.composeai.rccreation.compose.state.RemoteValue
 import ee.schimke.composeai.rccreation.compose.state.ri
+import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcmedia.ExperimentalRcLiveMedia
+import ee.schimke.composeai.rcmedia.RcMediaArgument
 import ee.schimke.composeai.rcmedia.RcMediaCommand
 import ee.schimke.composeai.rcmedia.RcMediaCommandAction
 import ee.schimke.composeai.rcmedia.RcMediaCommandEnabled
+import ee.schimke.composeai.rcmedia.RcMediaCustomCommandAction
+import ee.schimke.composeai.rcmedia.RcMediaCustomCommandEnabled
+import ee.schimke.composeai.rcmedia.RcMediaCustomState
+import ee.schimke.composeai.rcmedia.RcMediaCustomType
 import ee.schimke.composeai.rcmedia.RcMediaPlaybackState
 import ee.schimke.composeai.rcmedia.RcMediaProperty
 import ee.schimke.composeai.rcmedia.RcMediaRepeatMode
@@ -121,6 +128,57 @@ public class RemoteMediaControls internal constructor(private val media: RemoteM
   public fun seekTo(seconds: RemoteFloat): RemoteAction =
     command(RcMediaCommand.SeekInCurrentMediaItem, seconds)
 
+  /**
+   * A button for a command of the app's own, such as "like": the player's app says which it takes,
+   * and gets the [arguments] by name as they are when it is clicked. Each is a [RemoteBoolean],
+   * [RemoteInt], [RemoteFloat] or [RemoteString]. `remember` it in composition.
+   */
+  public fun customButton(
+    action: String,
+    arguments: Map<String, RemoteValue<*>> = emptyMap(),
+  ): RemoteMediaButton {
+    val typed = arguments.map { (key, value) -> Triple(key.rs, value.customType(), value) }
+    return RemoteMediaButton(
+      isOne(
+        remoteExtensionInt { RcMediaCustomCommandEnabled(it, id(media.status), id(action.rs)) },
+      ),
+      remoteExtensionAction {
+        RcMediaCustomCommandAction(
+          id(media.status),
+          id(action.rs),
+          typed.map { (key, type, value) -> RcMediaArgument(id(key), type, id(value)) },
+        )
+      },
+    )
+  }
+
+  /**
+   * What the app says of its own by the name [key], such as whether this is liked: false while it
+   * says nothing. `remember` it in composition, as each call declares another value; so for the
+   * others.
+   */
+  public fun customBoolean(key: String): RemoteBoolean =
+    isOne(
+      remoteExtensionInt {
+        RcMediaCustomState(it, id(media.status), id(key.rs), RcMediaCustomType.Boolean)
+      },
+    )
+
+  /** As [customBoolean], for an integer: 0 while the app says nothing. */
+  public fun customInt(key: String): RemoteInt = remoteExtensionInt {
+    RcMediaCustomState(it, id(media.status), id(key.rs), RcMediaCustomType.Integer)
+  }
+
+  /** As [customBoolean], for a float: 0 while the app says nothing. */
+  public fun customFloat(key: String): RemoteFloat = remoteExtensionFloat {
+    RcMediaCustomState(it, id(media.status), id(key.rs), RcMediaCustomType.Float)
+  }
+
+  /** As [customBoolean], for text: empty while the app says nothing. */
+  public fun customString(key: String): RemoteString = remoteExtensionString {
+    RcMediaCustomState(it, id(media.status), id(key.rs), RcMediaCustomType.Text)
+  }
+
   private fun button(command: RcMediaCommand) =
     RemoteMediaButton(isEnabled(command), command(command))
 
@@ -142,6 +200,15 @@ public class RemoteMediaControls internal constructor(private val media: RemoteM
     RcMediaValue(it, id(media.status), property)
   }
 }
+
+private fun RemoteValue<*>.customType(): RcMediaCustomType =
+  when (this) {
+    is RemoteBoolean -> RcMediaCustomType.Boolean
+    is RemoteInt -> RcMediaCustomType.Integer
+    is RemoteFloat -> RcMediaCustomType.Float
+    is RemoteString -> RcMediaCustomType.Text
+    else -> throw IllegalArgumentException("$this can't be an argument of a command")
+  }
 
 /** The player of [media], to draw controls of the document's own for. */
 @ExperimentalRcLiveMedia

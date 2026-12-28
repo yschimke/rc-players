@@ -15,6 +15,9 @@ import ee.schimke.composeai.rcmedia.RcLiveMedia
 import ee.schimke.composeai.rcmedia.RcMediaAge
 import ee.schimke.composeai.rcmedia.RcMediaCommandAction
 import ee.schimke.composeai.rcmedia.RcMediaCommandEnabled
+import ee.schimke.composeai.rcmedia.RcMediaCustomCommandAction
+import ee.schimke.composeai.rcmedia.RcMediaCustomCommandEnabled
+import ee.schimke.composeai.rcmedia.RcMediaCustomState
 import ee.schimke.composeai.rcmedia.RcMediaProperty
 import ee.schimke.composeai.rcmedia.RcMediaScale
 import ee.schimke.composeai.rcmedia.RcMediaSource
@@ -90,6 +93,16 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
         val enabled = name?.let(players::playback)?.isEnabled(operation.command) == true
         values.setInteger(operation.enabledId, if (enabled) 1 else 0)
       }
+      is RcMediaCustomCommandEnabled -> {
+        val playback = playing(operation.mediaId, values.state)?.let(players::playback)
+        val enabled = values.state.text(operation.actionId) in playback?.customCommands.orEmpty()
+        values.setInteger(operation.enabledId, if (enabled) 1 else 0)
+      }
+      is RcMediaCustomState -> {
+        val playback = playing(operation.mediaId, values.state)?.let(players::playback)
+        val value = playback?.customState?.get(values.state.text(operation.keyId))
+        values.set(operation.valueId, operation.type, value)
+      }
       is RcMediaValue -> evaluate(operation, playing(operation.mediaId, values.state), values)
     }
   }
@@ -121,13 +134,30 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
   }
 
   override fun perform(operation: RcExtensionOperation, values: RcExtensionValues) {
-    if (operation !is RcMediaCommandAction) return
-    val state = values.state
-    val media = sources[operation.mediaId]?.takeIf { it.plays(state) } ?: return
-    // An action runs between frames, when a computed text may not have been worked out again.
-    val source = state.currentText(media.sourceId) ?: return
-    players.perform(source, operation.command, operation.value?.let(state::resolve))
+    when (operation) {
+      is RcMediaCommandAction -> {
+        val source = sourceNow(operation.mediaId, values.state) ?: return
+        players.perform(source, operation.command, operation.value?.let(values.state::resolve))
+      }
+      is RcMediaCustomCommandAction -> {
+        val state = values.state
+        val source = sourceNow(operation.mediaId, state) ?: return
+        val action = state.currentText(operation.actionId) ?: return
+        players.performCustom(source, action) {
+          operation.arguments.associate {
+            state.currentText(it.keyId).orEmpty() to state.customValue(it.valueId, it.type)
+          }
+        }
+      }
+    }
   }
+
+  /**
+   * As [playing], for an action: it runs between frames, when a computed text may not have been
+   * worked out again.
+   */
+  private fun sourceNow(mediaId: Int, state: RcPlayerState): String? =
+    sources[mediaId]?.takeIf { it.plays(state) }?.let { state.currentText(it.sourceId) }
 
   // It starts to play here, once it is drawn, and not as it is evaluated: that is in composition,
   // which may be thrown away.

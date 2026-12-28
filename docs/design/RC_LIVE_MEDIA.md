@@ -78,6 +78,28 @@ sample, after its bar was dragged. The player has nothing before this video, so 
 These work the host's one player, for every document that shows the source. The `play` boolean above is
 the document's alone. While it is false, all the controls are off.
 
+### An app's own commands and state
+
+An app can have commands Media3 doesn't, such as "like", and things of its own to tell a card, such as
+whether this is liked. Both go by names the card and the app agree on:
+
+```kotlin
+val like = remember { player.customButton("like", mapOf("from" to "card".rs)) }
+val liked = remember { player.customBoolean("liked") }
+
+RemoteText(
+  liked.select("Liked".rs, "Like".rs),
+  RemoteModifier.clickable(like.onClick),
+  color = like.isEnabled.select(Color.White.rc, dimmed),
+)
+```
+
+The button is one like the others: on while the app says it takes the command, and doing nothing while
+it doesn't. Its arguments are booleans, integers, floats and texts, up to 32 of them, as they are when
+it is clicked. State is read with `customBoolean`, `customInt`, `customFloat` and `customString`, which
+are false, 0 or empty for what the app doesn't say. A document only reads the state: it changes when the
+app hands over another.
+
 ## In an app
 
 ```kotlin
@@ -152,6 +174,37 @@ private fun Player.perform(command: RcMediaCommand, value: Float) {
 }
 ```
 
+An app's own commands and state are two more parts of `RcMediaPlayback`. Media3 has them on a session:
+its `SessionCommand`s and its extras. From a `MediaController`, whose listener also hears both change:
+
+```kotlin
+output.update(
+  controller.playback().copy(
+    // By name, so that a card gets only what is meant for it.
+    customCommands =
+      setOf("like").filterTo(mutableSetOf()) {
+        controller.isSessionCommandAvailable(SessionCommand(it, Bundle.EMPTY))
+      },
+    customState =
+      mapOf("liked" to RcMediaCustomValue.Boolean(controller.sessionExtras.getBoolean("liked"))),
+  ),
+  performCustom = { action, arguments ->
+    val extras = Bundle()
+    for ((key, value) in arguments) {
+      when (value) {
+        is RcMediaCustomValue.Boolean -> extras.putBoolean(key, value.value)
+        is RcMediaCustomValue.Integer -> extras.putInt(key, value.value)
+        is RcMediaCustomValue.Float -> extras.putFloat(key, value.value)
+        is RcMediaCustomValue.Text -> extras.putString(key, value.value)
+      }
+    }
+    controller.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), extras)
+  },
+) { command, value -> controller.perform(command, value) }
+```
+
+What the arguments hold is from the document, so check them as you would any input.
+
 `availableCommands` is what the app allows, so leave out what a card shouldn't do. Between changes the
 position is counted on from the last one, and a document that shows it hears four times a second.
 
@@ -171,6 +224,11 @@ Vendor `0x5953`, which the other experiments here share.
 | `0x53` | `MediaCommandEnabled` | declares the boolean `enabledId`; `mediaId`; `command`, Media3's number |
 | `0x54` | `MediaCommandAction` | an action: `mediaId`; `command`; `hasValue`; `value`, a float |
 | `0x55` | `MediaValue` | declares `valueId`; `mediaId`; `property`, an `RcMediaProperty` |
+| `0x56` | `MediaCustomCommandEnabled` | declares the boolean `enabledId`; `mediaId`; `actionId`, a text |
+| `0x57` | `MediaCustomCommandAction` | an action: `mediaId`; `actionId`; a count of arguments, and for each `keyId`, a text, `type` and `valueId` |
+| `0x58` | `MediaCustomState` | declares `valueId`; `mediaId`; `keyId`, a text; `type` |
+
+A `type` is 0 for a boolean, 1 for an integer, 2 for a float and 3 for a text.
 
 A command or property number the player doesn't know is never available, or stays empty: the document
 still opens.
@@ -193,7 +251,7 @@ still opens.
 - **Give video a surface of its own.** Each picture is drawn on the canvas, as an `ImageBitmap`. A
   decoder that only renders to a surface, protected video included, needs a custom component.
 - **Playlists, tracks and captions.** A document can go to the next item, but can't list them, pick a
-  track or add an item. Nor does it have an app's own session commands, such as "like".
+  track or add an item.
 - **Remember a paused camera** that nothing has shown for five seconds: it plays when it is shown
   again. A video's place is the app's player's to keep.
 - **Keep a paused picture across versions.** A streamed document that changes more than five seconds

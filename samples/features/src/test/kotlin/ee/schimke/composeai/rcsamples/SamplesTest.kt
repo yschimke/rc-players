@@ -104,7 +104,9 @@ val SamplesTest by testSuite {
 
   test("MediaControls pauses, skips and drags through the video") {
     sample("MediaControls", { MediaControls() }) {
-      shows("Remote Compose in a minute", "Previous", "Back", "Pause", "Forward")
+      shows("Remote Compose in a minute", "Previous", "Back", "Pause", "Forward", "Like")
+      tap("Like")
+      shows("Liked")
       tap("Pause")
       shows("Play")
       tap("Forward")

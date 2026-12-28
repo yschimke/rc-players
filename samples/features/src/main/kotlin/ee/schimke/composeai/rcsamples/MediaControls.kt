@@ -48,6 +48,7 @@ import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcmedia.RcMediaCommand
 import ee.schimke.composeai.rcmedia.RcMediaPlaybackState
+import ee.schimke.composeai.rcmedia.compose.RcMediaCustomValue
 import ee.schimke.composeai.rcmedia.compose.RcMediaExtension
 import ee.schimke.composeai.rcmedia.compose.RcMediaOutput
 import ee.schimke.composeai.rcmedia.compose.RcMediaPlayback
@@ -64,8 +65,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
-// A video with controls the card draws itself: buttons that dim when the player won't take them,
-// and a bar to drag.
+// A video with controls the card draws itself: buttons that dim when the player won't take them, a
+// bar to drag, and a "like" of the app's own.
 // ./gradlew :rc-feature-samples:run -Psample=MediaControls
 
 // 1. Creating the card. Each button has what Media3's button states have: whether it is enabled,
@@ -89,6 +90,10 @@ private suspend fun videoDocument(): ByteArray =
           ControlButton(player.seekForward, "Forward".rs)
         }
         SeekBar(player)
+        // The app's own command and state, by names that the card and the app agree on.
+        val like = remember { player.customButton("like") }
+        val liked = remember { player.customBoolean("liked") }
+        ControlButton(like, liked.select("Liked".rs, "Like".rs))
       }
     }
   }
@@ -135,6 +140,7 @@ private val talks = RcMediaProvider { _, output -> TalkPlayer(output).run() }
 private class TalkPlayer(private val output: RcMediaOutput) {
   private var position = 0
   private var playing = true
+  private var liked = false
 
   suspend fun run() {
     changed()
@@ -162,8 +168,15 @@ private class TalkPlayer(private val output: RcMediaOutput) {
         position = position.seconds,
         duration = 60.seconds,
         title = "Remote Compose in a minute",
+        customCommands = setOf("like"),
+        customState = mapOf("liked" to RcMediaCustomValue.Boolean(liked)),
       )
-    output.update(playback, ::perform)
+    output.update(playback, { command, _ -> performCustom(command) }, ::perform)
+  }
+
+  private fun performCustom(command: String) {
+    if (command == "like") liked = !liked
+    changed()
   }
 
   private fun perform(command: RcMediaCommand, value: Float) {

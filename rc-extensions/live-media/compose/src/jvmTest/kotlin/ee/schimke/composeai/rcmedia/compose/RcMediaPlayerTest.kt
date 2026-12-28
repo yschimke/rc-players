@@ -44,9 +44,11 @@ import ee.schimke.composeai.rccreation.compose.modifier.height
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteBoolean
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteInt
 import ee.schimke.composeai.rccreation.compose.state.RemoteString
+import ee.schimke.composeai.rccreation.compose.state.rb
 import ee.schimke.composeai.rccreation.compose.state.rc
 import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.rf
+import ee.schimke.composeai.rccreation.compose.state.ri
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcmedia.RcMediaCommand
 import ee.schimke.composeai.rcmedia.RcMediaPlaybackState
@@ -199,6 +201,40 @@ val RcMediaPlayerTest by testSuite {
     }
   }
 
+  test("a document reads the app's own state, and gives its own command with arguments") {
+    val talk = TestTalk()
+    ownControls(talk) {
+      onNodeWithText("liked by 3, 9 half stars by Ann").assertExists()
+      tap("rate on")
+      assertEquals(
+        listOf(
+          "rate" to
+            mapOf(
+              "stars" to RcMediaCustomValue.Integer(5),
+              "weight" to RcMediaCustomValue.Float(0.5f),
+              "public" to RcMediaCustomValue.Boolean(true),
+              "note" to RcMediaCustomValue.Text("Good"),
+            ),
+        ),
+        talk.performedCustom,
+      )
+    }
+  }
+
+  test("a command of the app's own that it doesn't take is off, and not given") {
+    val talk = TestTalk()
+    ownControls(talk) {
+      talk.update(talk.first.copy(customCommands = setOf("other")))
+      waitForIdle()
+      tap("rate off")
+      assertEquals(emptyList(), talk.performedCustom)
+    }
+  }
+
+  test("state of the app's own reads as nothing without the extension") {
+    ownControls(null) { onNodeWithText("not liked by 0, 0 half stars by ").assertExists() }
+  }
+
   test("without the extension the buttons are off") {
     controls(null) { tap("play off") }
   }
@@ -321,11 +357,23 @@ private class TestTalk : RcMediaProvider {
       setOf(RcMediaCommand.PlayPause, RcMediaCommand.SeekInCurrentMediaItem),
       duration = 60.seconds,
       title = "A talk",
+      customCommands = setOf("rate"),
+      customState =
+        mapOf(
+          "liked" to RcMediaCustomValue.Boolean(true),
+          "likes" to RcMediaCustomValue.Integer(3),
+          "stars" to RcMediaCustomValue.Float(4.5f),
+          "by" to RcMediaCustomValue.Text("Ann"),
+        ),
     )
+  val performedCustom = mutableListOf<Pair<String, Map<String, RcMediaCustomValue>>>()
   private lateinit var output: RcMediaOutput
 
   fun update(playback: RcMediaPlayback) =
-    output.update(playback) { command, value -> performed += command to value }
+    output.update(playback, { action, with -> performedCustom += action to with }) { command, value
+      ->
+      performed += command to value
+    }
 
   override suspend fun play(source: String, output: RcMediaOutput) {
     this.output = output
@@ -334,10 +382,10 @@ private class TestTalk : RcMediaProvider {
   }
 }
 
-/** Plays a document that draws its own controls, with [provider]'s player if there is one. */
-private fun controls(
+/** Plays a document of [content], with [provider]'s player if there is one. */
+private fun shown(
   provider: RcMediaProvider?,
-  name: () -> RemoteString = { "talk".rs },
+  content: @Composable @RemoteComposable () -> Unit,
   check: SkikoComposeUiTest.() -> Unit,
 ) =
   runSkikoComposeUiTest(Size(200f, 200f), Density(1f)) {
@@ -346,22 +394,7 @@ private fun controls(
         RemoteCreationDisplayInfo(200, 200, 160),
         profile = RcPlatformProfiles.ANDROIDX.withVendorExtensions(),
       ) {
-        val talk = rememberRemoteMedia(remember { name() })
-        val player = rememberRemoteMediaControls(talk)
-        RemoteColumn(RemoteModifier.fillMaxSize()) {
-          RemoteMediaPicture(talk, RemoteModifier.fillMaxWidth().height(40.rdp))
-          RemoteText(
-            player.title + " of ".rs + player.durationSeconds.toRemoteInt().toRemoteString(),
-          )
-          ControlText(player.playPause, player.showPlay.select("play".rs, "pause".rs))
-          ControlText(player.next, "next".rs)
-          val half =
-            RemoteMediaButton(
-              remember { player.isEnabled(RcMediaCommand.SeekInCurrentMediaItem) },
-              player.seekTo(player.durationSeconds / 2f.rf),
-            )
-          ControlText(half, "half".rs)
-        }
+        content()
       }
     }
     setContent {
@@ -375,6 +408,67 @@ private fun controls(
     waitForIdle()
     check()
   }
+
+private fun controls(
+  provider: RcMediaProvider?,
+  name: () -> RemoteString = { "talk".rs },
+  check: SkikoComposeUiTest.() -> Unit,
+) =
+  shown(
+    provider,
+    {
+      val talk = rememberRemoteMedia(remember { name() })
+      val player = rememberRemoteMediaControls(talk)
+      RemoteColumn(RemoteModifier.fillMaxSize()) {
+        RemoteMediaPicture(talk, RemoteModifier.fillMaxWidth().height(40.rdp))
+        RemoteText(
+          player.title + " of ".rs + player.durationSeconds.toRemoteInt().toRemoteString(),
+        )
+        ControlText(player.playPause, player.showPlay.select("play".rs, "pause".rs))
+        ControlText(player.next, "next".rs)
+        val half =
+          RemoteMediaButton(
+            remember { player.isEnabled(RcMediaCommand.SeekInCurrentMediaItem) },
+            player.seekTo(player.durationSeconds / 2f.rf),
+          )
+        ControlText(half, "half".rs)
+      }
+    },
+    check,
+  )
+
+/** As [controls], with what is the app's own. */
+private fun ownControls(provider: RcMediaProvider?, check: SkikoComposeUiTest.() -> Unit) =
+  shown(
+    provider,
+    {
+      val talk = rememberRemoteMedia("talk".rs)
+      val player = rememberRemoteMediaControls(talk)
+      val liked = remember { player.customBoolean("liked") }
+      val likes = remember { player.customInt("likes") }
+      val stars = remember { player.customFloat("stars") }
+      val by = remember { player.customString("by") }
+      val rate = remember {
+        player.customButton(
+          "rate",
+          mapOf("stars" to 5.ri, "weight" to 0.5f.rf, "public" to true.rb, "note" to "Good".rs),
+        )
+      }
+      RemoteColumn(RemoteModifier.fillMaxSize()) {
+        RemoteText(
+          liked.select("liked by ".rs, "not liked by ".rs) +
+            likes.toRemoteString() +
+            ", ".rs +
+            (stars * 2f.rf).toRemoteInt().toRemoteString() +
+            " half stars by ".rs +
+            by,
+        )
+        ControlText(rate, "rate".rs)
+        RemoteMediaPicture(talk, RemoteModifier.fillMaxWidth().height(40.rdp))
+      }
+    },
+    check,
+  )
 
 @Composable
 @RemoteComposable

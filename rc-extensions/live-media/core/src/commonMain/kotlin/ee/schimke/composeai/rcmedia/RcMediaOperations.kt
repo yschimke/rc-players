@@ -9,7 +9,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcplayer.protocol.RcWireReader
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
 
-/** The wire half of the live media extension: six operations, numbered from 0x50. */
+/** The wire half of the live media extension: nine operations, numbered from 0x50. */
 @ExperimentalRcLiveMedia
 public object RcLiveMedia : RcWireExtension {
   /** The vendor of the other experiments here, whose operations have other numbers. */
@@ -24,6 +24,9 @@ public object RcLiveMedia : RcWireExtension {
       MediaCommandEnabledCodec,
       MediaCommandActionCodec,
       MediaValueCodec,
+      MediaCustomCommandEnabledCodec,
+      MediaCustomCommandActionCodec,
+      MediaCustomStateCodec,
     )
 }
 
@@ -160,7 +163,7 @@ public data class RcMediaValue(
     get() = setOf(valueId)
 }
 
-private fun mediaSpec(localId: Int, name: String) =
+internal fun mediaSpec(localId: Int, name: String) =
   RcOperationSpec(RcExtendedOpcode.of(RcLiveMedia.VENDOR_ID, localId), name)
 
 private object MediaSourceCodec : RcOperationCodec<RcMediaSource> {
