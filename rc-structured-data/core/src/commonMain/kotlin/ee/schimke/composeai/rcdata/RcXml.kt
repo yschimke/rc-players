@@ -169,6 +169,8 @@ private class RcXmlAttribute(val value: String) : RcDataNode {
   override fun absent(step: RcDataStep): RcDataNode? = null
 
   override fun encode(): ByteArray = value.encodeToByteArray()
+
+  override fun decode(bytes: ByteArray): RcDataNode = RcXmlAttribute(bytes.decodeToString())
 }
 
 private const val MaxXmlDepth = 256
