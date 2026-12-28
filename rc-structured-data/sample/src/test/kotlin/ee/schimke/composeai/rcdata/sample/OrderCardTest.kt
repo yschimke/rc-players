@@ -372,22 +372,6 @@ val OrderCardTest by testSuite {
   }
 
   test("a loop declares its elements' positions only when its content takes them") {
-    suspend fun loop(indexed: Boolean) =
-      RcDocumentCodec.decode(
-          capture {
-            val order =
-              rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames, order.json())
-            if (indexed) {
-              RemoteForEach(order[Order::items]) { _, index -> RemoteText(index.toRemoteString()) }
-            } else {
-              RemoteForEach(order[Order::items]) { item -> RemoteText(item[Item::title].value) }
-            }
-          },
-          RcWireExtensions(RcStructuredData),
-        )
-        .operations
-        .filterIsInstance<RcDataForEach>()
-        .single()
     assertEquals(RcDataForEach.NoIndex, loop(indexed = false).indexId)
     assertNotEquals(RcDataForEach.NoIndex, loop(indexed = true).indexId)
   }
@@ -479,6 +463,24 @@ private object MarkCodec : RcOperationCodec<Mark> {
 
   override fun encode(output: RcWireWriter, value: Mark) = Unit
 }
+
+/** The loop recorded over the order's items, whose content takes their positions if [indexed]. */
+private suspend fun loop(indexed: Boolean) =
+  RcDocumentCodec.decode(
+      capture {
+        val order =
+          rememberDataSource<Order>("order", OrderFormats[0].format, MoshiNames, order.json())
+        if (indexed) {
+          RemoteForEach(order[Order::items]) { _, index -> RemoteText(index.toRemoteString()) }
+        } else {
+          RemoteForEach(order[Order::items]) { item -> RemoteText(item[Item::title].value) }
+        }
+      },
+      RcWireExtensions(RcStructuredData),
+    )
+    .operations
+    .filterIsInstance<RcDataForEach>()
+    .single()
 
 private suspend fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArray =
   captureCommonRemoteDocument(DISPLAY, profile = PROFILE, content = content)
