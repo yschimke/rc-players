@@ -18,6 +18,7 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.IntSize
+import ee.schimke.composeai.rcplayer.protocol.RcAlignByModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBorderModifier
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionConstraintsModifier
 import ee.schimke.composeai.rcplayer.protocol.RcDraw3
@@ -373,6 +374,7 @@ private fun RcLayoutNode.modifierReach(): Float =
       // required size can be larger than the box around it.
       graphicsLayer != null ||
         visibility != null ||
+        alignBy?.isBaseline() == false ||
         marquee != null ||
         layoutComputes.isNotEmpty() ||
         placementModifiers.any { it !is RcZIndexModifier } ||
@@ -392,6 +394,11 @@ private fun RcLayoutNode.modifierReach(): Float =
  */
 private fun RcBorderModifier.reach(): Float =
   if (wireVersion != 0) DRAWS_AT_EDGE else maxOf(DRAWS_AT_EDGE, borderWidth.distance() * 4f)
+
+/** A text's baseline is within it, unlike an anchor the document gives as a number. */
+private fun RcAlignByModifier.isBaseline(): Boolean =
+  line.referencedId == RcAlignByModifier.FIRST_BASELINE_ID ||
+    line.referencedId == RcAlignByModifier.LAST_BASELINE_ID
 
 /** A canvas stream that only repeats the component's modifiers draws nothing of its own. */
 private fun RcLayoutNode.decorationReach(operations: List<RcLinkedNode>?): Float =

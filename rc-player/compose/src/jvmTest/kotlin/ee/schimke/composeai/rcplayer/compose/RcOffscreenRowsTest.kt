@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.editstream.RcChangeset
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
+import ee.schimke.composeai.rcplayer.protocol.RcAlignByModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBorderModifier
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
@@ -53,6 +54,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcTextStyleProperty
 import ee.schimke.composeai.rcplayer.protocol.RcTransform2
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
+import ee.schimke.composeai.rcplayer.protocol.RcZIndexModifier
 import ee.schimke.composeai.rcplayer.trace.RcFrameStats
 import ee.schimke.composeai.rcplayer.trace.RcTrace
 import ee.schimke.composeai.rcplayer.trace.RcTraceRecorder
@@ -163,6 +165,43 @@ val RcOffscreenRowsTest by testSuite {
         step { scroll(0f, 3f) }
         step { scroll(0f, -3f) }
       }
+    }
+  }
+
+  test("a child that its anchor puts far below its row is drawn") {
+    fun anchored(id: Int, line: Float): List<RcOperation> =
+      listOf(
+        RcBoxLayout(id, -1, 1, 4),
+        RcAlignByModifier(word(line), flags = 0),
+        RcWidthModifier(RcDimensionType.EXACT, word(20f)),
+        RcHeightModifier(RcDimensionType.EXACT, word(30f)),
+        RcBorderModifier(
+          flags = 0,
+          colorId = 0,
+          wireVersion = 1,
+          reserved = 0,
+          borderWidth = word(15f),
+          roundedCorner = word(0f),
+          red = word(1f),
+          green = word(1f),
+          blue = word(0f),
+          alpha = word(1f),
+          shapeType = RcBackgroundModifier.SHAPE_RECTANGLE,
+        ),
+        end,
+      )
+    val row =
+      listOf(RcRowLayout(9001, -1, 1, 4, word(0f)), RcLayoutContent(9002)) +
+        anchored(9003, line = 1200f) +
+        anchored(9005, line = 0f) +
+        listOf(end, end)
+    // Over the rows it lands on, which are drawn after its own.
+    val onTop = listOf(RcZIndexModifier(word(1f)))
+    compare(
+      { list(scrolls = true, contents = mapOf(2 to row), extra = mapOf(2 to onTop), changed = it) },
+      flatten = false,
+    ) {
+      repeat(4) { step { scroll(0f, 26f) } }
     }
   }
 
