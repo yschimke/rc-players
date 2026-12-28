@@ -95,6 +95,16 @@ internal fun RcTimeFields.at(zone: String?, vararg epochMillis: Long): RcTimeFie
   return RcTimeFields(skeleton.replace("m?", if (onTheHour) "" else "m"))
 }
 
+/**
+ * [pattern] with an hour of two digits, for a platform that chooses a pattern for a skeleton but
+ * keeps the language's own width of the hour.
+ */
+internal fun withWideHour(pattern: String): String =
+  Regex("'[^']*'|([hHkK])\\1*").replace(pattern) { found ->
+    val hour = found.groupValues[1]
+    if (hour.isEmpty()) found.value else hour + hour
+  }
+
 /** For a platform whose formatter doesn't know [unit]: [number], and the unit's symbol after it. */
 internal fun withSymbol(number: String, unit: String): String =
   "$number\u00A0${RcUnits.SYMBOLS[unit] ?: unit}"

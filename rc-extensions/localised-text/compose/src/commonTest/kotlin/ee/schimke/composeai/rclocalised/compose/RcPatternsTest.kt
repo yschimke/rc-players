@@ -102,6 +102,13 @@ val RcPatternsTest by testSuite {
     }
   }
 
+  for ((pattern, expected) in
+    listOf("h:mm a" to "hh:mm a", "HH:mm" to "HH:mm", "H 'h' mm" to "HH 'h' mm")) {
+    test("the hour of $pattern made wide is $expected") {
+      assertEquals(expected, withWideHour(pattern))
+    }
+  }
+
   val zones =
     mapOf(
       RcZoneStyle.SpecificShort to "EDT",

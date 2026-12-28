@@ -137,6 +137,7 @@ private class FoundationLocaleFormatter(private val settings: RcLocaleSettings) 
         formatter.locale = locale
         val fields = format.at(zone.name, epochMillis)
         formatter.setLocalizedDateFormatFromTemplate(template(fields))
+        if ("jj" in fields.skeleton) formatter.dateFormat = withWideHour(formatter.dateFormat)
       }
       is RcTimePattern -> {
         // Not the reader's own locale, which would change the pattern's clock to theirs.
