@@ -1,0 +1,890 @@
+// Copyright 2026 Remote Compose Rattle Player Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Formally verified Remote Compose expression evaluators, layout constraints,
+//! and named-impl child ordering.
+//!
+//! This crate is `#![total]` and contains zero `unsafe` code. It showcases:
+//!
+//! - **Explicit `MaybeNan<f32>` arithmetic** in the IEEE-754 Float RPN evaluator,
+//!   contrasting potentially-NaN expression evaluation with NaN-sanitized `f32` outputs.
+//! - **Ghost invariants** on [`JavaRandom`] (`state < 2^48`), [`RpnStack`] (`len ≤ 64`),
+//!   and [`AxisConstraints`] (`min ≤ max`).
+//! - **Named trait impls & `#[keyed_by(RcRank)]`**: the same [`ChildLayoutMeta`] carries
+//!   separate type-level orderings (`ByZIndex`, `ByCollapsiblePriority`, and `Reversed<T>`)
+//!   that cannot be accidentally mixed at compile time.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use rc_wire::{ArgbColor, FloatWord, FloatWordKind};
+use rc_wire::constants::{color_attr, float_op, int_op};
+
+/// Fixed maximum depth of a verified RPN evaluation stack.
+pub const MAX_STACK_DEPTH: usize = 64;
+
+#[inline]
+fn mn(x: f32) -> MaybeNan<f32> {
+    MaybeNan::<f32>::new(x)
+}
+
+/// Fixed-capacity RPN stack with ghost invariant `len ≤ 64` (zero heap allocation, zero panics).
+#[derive(Clone, Copy)]
+pub struct RpnStack<T: Copy> {
+    slots: [T; 64],
+    len: usize,
+    ghost bounded: { len ≤ 64 },
+}
+
+impl<T: Copy> RpnStack<T> {
+    /// Creates an empty stack initialized with `fill`.
+    pub fn new(fill: T) -> RpnStack<T>
+        ensures { result.len ≡ 0 }
+    {
+        RpnStack {
+            slots: [fill; 64],
+            len: 0,
+        }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ self.now.len }
+    {
+        self.len
+    }
+
+    /// Pushes `val` if space remains (depth < 64).
+    pub fn push(&mut self, val: T)
+        ensures {
+            (self.old.len < 64 → self.new.len ≡ self.old.len + 1)
+            × (64 ≤ self.old.len → self.new.len ≡ self.old.len)
+        }
+    {
+        if self.len < 64 {
+            self.slots[self.len] = val;
+            self.len = self.len + 1;
+        }
+    }
+
+    /// Pops the top value, or returns `default` when empty.
+    pub fn pop_or(&mut self, default: T) -> T
+        ensures {
+            (self.old.len > 0 → self.new.len + 1 ≡ self.old.len)
+            × (self.old.len ≡ 0 → self.new.len ≡ 0)
+        }
+    {
+        if self.len == 0 {
+            return default;
+        }
+        let next = self.len - 1;
+        self.len = next;
+        self.slots[next]
+    }
+
+    /// Peeks the top value, or returns `default` when empty.
+    pub fn peek_or(&self, default: T) -> T {
+        if self.len == 0 {
+            default
+        } else {
+            self.slots[self.len - 1]
+        }
+    }
+
+    /// Duplicates the top value on the stack when non-empty and below capacity.
+    pub fn dup(&mut self) {
+        if self.len > 0 && self.len < 64 {
+            let v = self.slots[self.len - 1];
+            self.slots[self.len] = v;
+            self.len = self.len + 1;
+        }
+    }
+
+    /// Swaps the top two values on the stack when `len >= 2`.
+    pub fn swap_top(&mut self) {
+        if self.len >= 2 {
+            let top = self.len - 1;
+            let below = self.len - 2;
+            let a = self.slots[top];
+            let b = self.slots[below];
+            self.slots[top] = b;
+            self.slots[below] = a;
+        }
+    }
+}
+
+/// Java `java.util.Random` 48-bit LCG matching AndroidX `RcFloatExpressionEvaluator`.
+///
+/// The ghost invariant `masked` guarantees `state < 2^48` across every step,
+/// which in turn proves that `next_u24` always yields a 24-bit integer `< 2^24`.
+#[derive(Clone, Copy)]
+pub struct JavaRandom {
+    state: u64,
+    ghost masked: { state < 281474976710656 },
+}
+
+impl JavaRandom {
+    pub const DEFAULT_SEED: u64 = 0x5243_504c_4159_4552;
+    const MULTIPLIER: u64 = 0x5DEE_CE66D;
+    const ADDEND: u64 = 0xB;
+    const MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
+
+    pub fn new(seed: u64) -> JavaRandom {
+        JavaRandom {
+            state: (seed ^ JavaRandom::MULTIPLIER) & JavaRandom::MASK,
+        }
+    }
+
+    pub fn default_rng() -> JavaRandom {
+        JavaRandom::new(JavaRandom::DEFAULT_SEED)
+    }
+
+    /// Advances the 48-bit LCG and returns the top 24 bits (`< 2^24`).
+    pub fn next_u24(&mut self) -> u32
+        ensures { result < 16777216 }
+    {
+        let next = self
+            .state
+            .wrapping_mul(JavaRandom::MULTIPLIER)
+            .wrapping_add(JavaRandom::ADDEND)
+            & JavaRandom::MASK;
+        self.state = next;
+        (next >> 24) as u32
+    }
+
+    /// Returns a uniform pseudo-random `f32` in `[0.0, 1.0)`.
+    pub fn next_float(&mut self) -> f32 {
+        let bits = self.next_u24();
+        let num: MaybeNan<f32> = FloatCast::cast(bits);
+        let den = mn(16777216.0f32);
+        sanitize_maybe_nan(num / den)
+    }
+}
+
+/// Projects a potentially-NaN `MaybeNan<f32>` to a plain `f32`, replacing NaN with `0.0`.
+pub fn sanitize_maybe_nan(x: MaybeNan<f32>) -> f32 {
+    if x.is_nan() {
+        0.0f32
+    } else {
+        f32::from_bits(x.to_bits())
+    }
+}
+
+/// Converts a plain `f32` to a finite value, replacing NaN or infinity with `fallback`.
+pub fn finite_or(x: f32, fallback: f32) -> f32 {
+    if x.is_finite() { x } else { fallback }
+}
+
+/// Looks up an `i32` variable in an `(id, value)` slice, returning `0` when absent.
+pub fn lookup_i32(vars: &[(i32, i32)], id: i32) -> i32 {
+    for &pair in vars {
+        if pair.0 == id {
+            return pair.1;
+        }
+    }
+    0
+}
+
+/// Looks up an `f32` variable in an `(id, value)` slice, returning `0.0` when absent.
+pub fn lookup_f32(vars: &[(i32, f32)], id: i32) -> f32 {
+    for &pair in vars {
+        if pair.0 == id {
+            return pair.1;
+        }
+    }
+    0.0f32
+}
+
+/// Evaluates a Remote Compose `IntegerExpression` (opcode 144) in RPN.
+///
+/// Proved `#![total]`: all arithmetic uses explicit wrapping or division-by-zero /
+/// `i32::MIN / -1` guards so no input token stream can ever trap or panic.
+pub fn eval_int_rpn(mask: i32, tokens: &[i32], vars: &[(i32, i32)]) -> i32 {
+    let mut stack = RpnStack::<i32>::new(0);
+    let mask_u = mask.cast_unsigned();
+    let mut idx: u32 = 0;
+
+    for &token in tokens {
+        let bit = idx & 31;
+        let marked = (mask_u & (1u32 << bit)) != 0;
+
+        if !marked || token < int_op::OFFSET {
+            let v = if marked {
+                lookup_i32(vars, token)
+            } else {
+                token
+            };
+            stack.push(v);
+        } else {
+            let op = token - int_op::OFFSET;
+            if op >= int_op::ADD && op <= int_op::MAX {
+                let b = stack.pop_or(0);
+                let a = stack.pop_or(0);
+                let r = match op {
+                    int_op::ADD => a.wrapping_add(b),
+                    int_op::SUB => a.wrapping_sub(b),
+                    int_op::MUL => a.wrapping_mul(b),
+                    int_op::DIV => {
+                        if b == 0 || (a == i32::MIN && b == -1) {
+                            0
+                        } else {
+                            a / b
+                        }
+                    }
+                    int_op::MOD => {
+                        if b == 0 || (a == i32::MIN && b == -1) {
+                            0
+                        } else {
+                            a % b
+                        }
+                    }
+                    int_op::SHL => a.wrapping_shl((b & 31) as u32),
+                    int_op::SHR => a.wrapping_shr((b & 31) as u32),
+                    int_op::USHR => a.cast_unsigned().wrapping_shr((b & 31) as u32).cast_signed(),
+                    int_op::OR => a | b,
+                    int_op::AND => a & b,
+                    int_op::XOR => a ^ b,
+                    int_op::COPY_SIGN => {
+                        let sign_mask = b >> 31;
+                        (a ^ sign_mask).wrapping_sub(sign_mask)
+                    }
+                    int_op::MIN => {
+                        if a < b { a } else { b }
+                    }
+                    int_op::MAX => {
+                        if a > b { a } else { b }
+                    }
+                    _ => 0,
+                };
+                stack.push(r);
+            } else if op >= int_op::NEG && op <= int_op::SIGN {
+                let v = stack.pop_or(0);
+                let r = match op {
+                    int_op::NEG => 0i32.wrapping_sub(v),
+                    int_op::ABS => {
+                        if v < 0 {
+                            0i32.wrapping_sub(v)
+                        } else {
+                            v
+                        }
+                    }
+                    int_op::INCR => v.wrapping_add(1),
+                    int_op::DECR => v.wrapping_sub(1),
+                    int_op::NOT => !v,
+                    int_op::SIGN => {
+                        let neg = v >> 31;
+                        let pos = (0i32.wrapping_sub(v).cast_unsigned() >> 31).cast_signed();
+                        neg | pos
+                    }
+                    _ => 0,
+                };
+                stack.push(r);
+            } else if op == int_op::CLAMP {
+                let val = stack.pop_or(0);
+                let hi = stack.pop_or(0);
+                let lo = stack.pop_or(0);
+                let c1 = if val > lo { val } else { lo };
+                let c2 = if c1 < hi { c1 } else { hi };
+                stack.push(c2);
+            } else if op == int_op::IF_ELSE {
+                let cond = stack.pop_or(0);
+                let if_true = stack.pop_or(0);
+                let if_false = stack.pop_or(0);
+                stack.push(if cond > 0 { if_true } else { if_false });
+            } else if op == int_op::MAD {
+                let c = stack.pop_or(0);
+                let b = stack.pop_or(0);
+                let a = stack.pop_or(0);
+                stack.push(c.wrapping_add(b.wrapping_mul(a)));
+            } else {
+                stack.push(0);
+            }
+        }
+        idx = idx.wrapping_add(1);
+    }
+
+    stack.peek_or(0)
+}
+
+/// Evaluates a cubic Bézier easing curve (`float_op::CUBIC`) with a bounded 7-step binary search.
+pub fn eval_cubic_easing(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
+    if x <= 0.0f32 {
+        return 0.0f32;
+    }
+    if x >= 1.0f32 {
+        return 1.0f32;
+    }
+    let mx1 = mn(x1);
+    let my1 = mn(y1);
+    let mx2 = mn(x2);
+    let my2 = mn(y2);
+    let mx = mn(x);
+    let one = mn(1.0f32);
+    let three = mn(3.0f32);
+    let half = mn(0.5f32);
+
+    let mut t = half;
+    let mut range = half;
+    for _step in 0usize..7usize {
+        let inv = one - t;
+        let cur = mx1 * three * inv * inv * t + mx2 * three * inv * t * t + t * t * t;
+        range = range * half;
+        if cur < mx {
+            t = t + range;
+        } else {
+            t = t - range;
+        }
+    }
+
+    let lt = t - range;
+    let ut = t + range;
+    let l_inv = one - lt;
+    let u_inv = one - ut;
+    let lx = mx1 * three * l_inv * l_inv * lt + mx2 * three * l_inv * lt * lt + lt * lt * lt;
+    let ux = mx1 * three * u_inv * u_inv * ut + mx2 * three * u_inv * ut * ut + ut * ut * ut;
+    let ly = my1 * three * l_inv * l_inv * lt + my2 * three * l_inv * lt * lt + lt * lt * lt;
+    let uy = my1 * three * u_inv * u_inv * ut + my2 * three * u_inv * ut * ut + ut * ut * ut;
+    let dx = ux - lx;
+    if dx.abs() < mn(1e-6f32) {
+        sanitize_maybe_nan(ly)
+    } else {
+        sanitize_maybe_nan((uy - ly) * (mx - lx) / dx + ly)
+    }
+}
+
+/// Evaluates a Remote Compose Float RPN expression using Rattle's explicit `MaybeNan<f32>`
+/// arithmetic inside the evaluator and returning a NaN-sanitized `f32`.
+///
+/// Proved `#![total]`: every stack access, register index, loop bound, and elementary
+/// math call is statically verified to terminate without panicking.
+pub fn eval_float_rpn(
+    words: &[FloatWord],
+    floats: &[(i32, f32)],
+    vars: &[f32; 3],
+    rng: &mut JavaRandom,
+) -> f32 {
+    let zero = mn(0.0f32);
+    let one = mn(1.0f32);
+    let mut stack = RpnStack::<MaybeNan<f32>>::new(zero);
+    let mut regs = [zero; 4];
+
+    for &word in words {
+        match word.classify() {
+            FloatWordKind::Literal(bits) => {
+                stack.push(mn(f32::from_bits(bits)));
+            }
+            FloatWordKind::Reference(id) => {
+                let v = lookup_f32(floats, id.cast_signed());
+                stack.push(mn(v));
+            }
+            FloatWordKind::MatrixOp(_) => {
+                stack.push(zero);
+            }
+            FloatWordKind::FloatOp(op) => {
+                if op == float_op::NOP || (op >= 64 && op <= 69) {
+                    // no-op
+                } else if op == float_op::VAR1 {
+                    stack.push(mn(vars[0]));
+                } else if op == float_op::VAR2 {
+                    stack.push(mn(vars[1]));
+                } else if op == float_op::VAR3 {
+                    stack.push(mn(vars[2]));
+                } else if op >= float_op::STORE_R0 && op <= float_op::STORE_R3 {
+                    let r_idx = (op - float_op::STORE_R0) as usize;
+                    if stack.len() > 0 {
+                        regs[r_idx] = stack.pop_or(zero);
+                    }
+                } else if op >= float_op::LOAD_R0 && op <= float_op::LOAD_R3 {
+                    let r_idx = (op - float_op::LOAD_R0) as usize;
+                    stack.push(regs[r_idx]);
+                } else if op == float_op::DUP {
+                    stack.dup();
+                } else if op == float_op::SWAP {
+                    stack.swap_top();
+                } else if op >= float_op::ADD && op <= float_op::POW {
+                    let b = stack.pop_or(zero);
+                    let a = stack.pop_or(zero);
+                    let res = match op {
+                        float_op::ADD => a + b,
+                        float_op::SUB => a - b,
+                        float_op::MUL => a * b,
+                        float_op::DIV => a / b,
+                        float_op::MOD => a % b,
+                        float_op::MIN => a.min(b),
+                        float_op::MAX => a.max(b),
+                        float_op::POW => {
+                            let fa = sanitize_maybe_nan(a);
+                            let fb = sanitize_maybe_nan(b);
+                            mn(fa.powf(fb))
+                        }
+                        _ => zero,
+                    };
+                    stack.push(res);
+                } else if op == float_op::SQRT {
+                    let v = stack.pop_or(zero);
+                    stack.push(v.sqrt());
+                } else if op == float_op::ABS {
+                    let v = stack.pop_or(zero);
+                    stack.push(v.abs());
+                } else if op == float_op::SIGN {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    let s = if v == 0.0f32 {
+                        0.0f32
+                    } else if v < 0.0f32 {
+                        -1.0f32
+                    } else {
+                        1.0f32
+                    };
+                    stack.push(mn(s));
+                } else if op == float_op::COPY_SIGN {
+                    let b = sanitize_maybe_nan(stack.pop_or(zero));
+                    let a = stack.pop_or(zero);
+                    stack.push(a.copysign(b));
+                } else if op == float_op::EXP {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.exp()));
+                } else if op == float_op::FLOOR {
+                    let v = stack.pop_or(zero);
+                    stack.push(v.floor());
+                } else if op == float_op::CEIL {
+                    let v = stack.pop_or(zero);
+                    stack.push(v.ceil());
+                } else if op == float_op::ROUND {
+                    let v = stack.pop_or(zero);
+                    stack.push(v.round());
+                } else if op == float_op::LOG {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.log10()));
+                } else if op == float_op::LN {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.ln()));
+                } else if op == float_op::LOG2 {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.log2()));
+                } else if op == float_op::SIN {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.sin()));
+                } else if op == float_op::COS {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.cos()));
+                } else if op == float_op::TAN {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.tan()));
+                } else if op == float_op::ASIN {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.asin()));
+                } else if op == float_op::ACOS {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.acos()));
+                } else if op == float_op::ATAN {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.atan()));
+                } else if op == float_op::ATAN2 {
+                    let b = sanitize_maybe_nan(stack.pop_or(zero));
+                    let a = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(a.atan2_nearest(b)));
+                } else if op == float_op::HYPOT {
+                    let b = sanitize_maybe_nan(stack.pop_or(zero));
+                    let a = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(a.hypot_nearest(b)));
+                } else if op == float_op::CBRT {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(v.cbrt()));
+                } else if op == float_op::MAD {
+                    let c = stack.pop_or(zero);
+                    let b = stack.pop_or(zero);
+                    let a = stack.pop_or(zero);
+                    stack.push(c + b * a);
+                } else if op == float_op::IF_ELSE {
+                    let cond = stack.pop_or(zero);
+                    let if_true = stack.pop_or(zero);
+                    let if_false = stack.pop_or(zero);
+                    stack.push(if cond > zero { if_true } else { if_false });
+                } else if op == float_op::CLAMP {
+                    let val = stack.pop_or(zero);
+                    let hi = stack.pop_or(zero);
+                    let lo = stack.pop_or(zero);
+                    stack.push(val.max(lo).min(hi));
+                } else if op == float_op::DEG {
+                    let v = stack.pop_or(zero);
+                    stack.push(v * mn(57.295_78f32));
+                } else if op == float_op::RAD {
+                    let v = stack.pop_or(zero);
+                    stack.push(v * mn(0.017_453_292f32));
+                } else if op == float_op::RAND {
+                    stack.push(mn(rng.next_float()));
+                } else if op == float_op::RAND_SEED {
+                    let seed = sanitize_maybe_nan(stack.pop_or(zero));
+                    if seed == 0.0f32 {
+                        *rng = JavaRandom::default_rng();
+                    } else {
+                        let s_i32 = seed.to_bits().cast_signed();
+                        let s_u64 = (s_i32 as i64).cast_unsigned();
+                        *rng = JavaRandom::new(s_u64);
+                    }
+                } else if op == float_op::NOISE_FROM {
+                    let v = sanitize_maybe_nan(stack.pop_or(zero));
+                    let raw = v.to_bits().cast_signed();
+                    let x = raw.wrapping_shl(13) ^ raw;
+                    let inner = x
+                        .wrapping_mul(x)
+                        .wrapping_mul(15731)
+                        .wrapping_add(789221);
+                    let scrambled = (x.wrapping_mul(inner).wrapping_add(1376312589)) & 0x7fff_ffff;
+                    let f_scr: MaybeNan<f32> = FloatCast::cast(scrambled);
+                    stack.push(one - f_scr / mn(1.073_741_8e9f32));
+                } else if op == float_op::RAND_IN_RANGE {
+                    let hi = stack.pop_or(one);
+                    let lo = stack.peek_or(zero);
+                    let r = mn(rng.next_float()) * (hi - lo) + lo;
+                    stack.push(r);
+                } else if op == float_op::SQUARE {
+                    let v = stack.pop_or(zero);
+                    stack.push(v * v);
+                } else if op == float_op::SQUARE_SUM {
+                    let b = stack.pop_or(zero);
+                    let a = stack.pop_or(zero);
+                    stack.push(a * a + b * b);
+                } else if op == float_op::STEP {
+                    let b = stack.pop_or(zero);
+                    let a = stack.pop_or(zero);
+                    stack.push(if a > b { one } else { zero });
+                } else if op == float_op::LERP {
+                    let t = stack.pop_or(zero);
+                    let b = stack.pop_or(zero);
+                    let a = stack.pop_or(zero);
+                    stack.push(a + (b - a) * t);
+                } else if op == float_op::SMOOTH_STEP {
+                    let minimum = stack.pop_or(zero);
+                    let maximum = stack.pop_or(zero);
+                    let value = stack.pop_or(zero);
+                    let res = if value < minimum {
+                        zero
+                    } else if value > maximum {
+                        one
+                    } else {
+                        let t = (value - minimum) / (maximum - minimum);
+                        t * t * (mn(3.0f32) - mn(2.0f32) * t)
+                    };
+                    stack.push(res);
+                } else if op == float_op::INV {
+                    let v = stack.pop_or(zero);
+                    stack.push(one / v);
+                } else if op == float_op::FRACT {
+                    let v = stack.pop_or(zero);
+                    stack.push(v - v.trunc());
+                } else if op == float_op::PING_PONG {
+                    let len = stack.pop_or(one);
+                    let val = stack.pop_or(zero);
+                    let doubled = len * mn(2.0f32);
+                    let rem = val % doubled;
+                    stack.push(if rem < len { rem } else { doubled - rem });
+                } else if op == float_op::CHANGE_SIGN {
+                    let v = stack.pop_or(zero);
+                    stack.push(-v);
+                } else if op == float_op::CUBIC {
+                    let x = sanitize_maybe_nan(stack.pop_or(zero));
+                    let y2 = sanitize_maybe_nan(stack.pop_or(zero));
+                    let x2 = sanitize_maybe_nan(stack.pop_or(zero));
+                    let y1 = sanitize_maybe_nan(stack.pop_or(zero));
+                    let x1 = sanitize_maybe_nan(stack.pop_or(zero));
+                    stack.push(mn(eval_cubic_easing(x1, y1, x2, y2, x)));
+                } else {
+                    stack.push(zero);
+                }
+            }
+        }
+    }
+
+    sanitize_maybe_nan(stack.peek_or(zero))
+}
+
+/// Converts a unit float (`0.0..=1.0`) to an 8-bit channel (`0..=255`).
+pub fn unit_float_to_u8(v: f32) -> u8 {
+    if !v.is_finite() {
+        if v > 0.0f32 { 255u8 } else { 0u8 }
+    } else {
+        let clamped = mn(v).max(mn(0.0f32)).min(mn(1.0f32));
+        let scaled = (clamped * mn(255.0f32)).round();
+        let n: u32 = FloatCast::cast(scaled);
+        if n > 255 { 255u8 } else { n as u8 }
+    }
+}
+
+/// Packs `(a, r, g, b)` unit floats into an [`ArgbColor`].
+pub fn pack_argb_floats(a: f32, r: f32, g: f32, b: f32) -> ArgbColor {
+    ArgbColor::from_channels(
+        unit_float_to_u8(a),
+        unit_float_to_u8(r),
+        unit_float_to_u8(g),
+        unit_float_to_u8(b),
+    )
+}
+
+/// Converts HSV + alpha in `[0.0, 1.0]` to an [`ArgbColor`].
+pub fn hsv_to_argb(alpha: f32, hue: f32, sat: f32, val: f32) -> ArgbColor {
+    if !hue.is_finite() || !sat.is_finite() || !val.is_finite() {
+        return pack_argb_floats(alpha, 0.0f32, 0.0f32, 0.0f32);
+    }
+    let one = mn(1.0f32);
+    let zero = mn(0.0f32);
+    let h_mod = ((mn(hue) % one) + one) % one;
+    let h = h_mod * mn(6.0f32);
+    let s = mn(sat).max(zero).min(one);
+    let v = mn(val).max(zero).min(one);
+    let sector_i: i32 = FloatCast::cast(h.floor());
+    let sector_f: MaybeNan<f32> = FloatCast::cast(sector_i);
+    let f = h - sector_f;
+    let p = v * (one - s);
+    let q = v * (one - s * f);
+    let t = v * (one - s * (one - f));
+    let m = ((sector_i % 6) + 6) % 6;
+    let (r, g, b) = match m {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    pack_argb_floats(
+        alpha,
+        sanitize_maybe_nan(r),
+        sanitize_maybe_nan(g),
+        sanitize_maybe_nan(b),
+    )
+}
+
+/// Linearly interpolates two ARGB colors by `tween ∈ [0, 1]`.
+pub fn interpolate_argb(first: ArgbColor, second: ArgbColor, tween: f32) -> ArgbColor {
+    if !tween.is_finite() || tween <= 0.0f32 {
+        return first;
+    }
+    if tween >= 1.0f32 {
+        return second;
+    }
+    let mt = mn(tween);
+    let t255 = unit_float_to_u8(sanitize_maybe_nan(mt));
+    let a = rc_wire::blend_channel(second.alpha(), first.alpha(), t255);
+    let r = rc_wire::blend_channel(second.red(), first.red(), t255);
+    let g = rc_wire::blend_channel(second.green(), first.green(), t255);
+    let b = rc_wire::blend_channel(second.blue(), first.blue(), t255);
+    ArgbColor::from_channels(a, r, g, b)
+}
+
+/// Extracts a color attribute (Hue, Saturation, Brightness, R, G, B, A) as a unit `f32`.
+pub fn eval_color_attr(attr_type: i32, color: ArgbColor) -> f32 {
+    let inv255 = mn(255.0f32);
+    let a: MaybeNan<f32> = FloatCast::cast(color.alpha());
+    let r: MaybeNan<f32> = FloatCast::cast(color.red());
+    let g: MaybeNan<f32> = FloatCast::cast(color.green());
+    let b: MaybeNan<f32> = FloatCast::cast(color.blue());
+    let af = a / inv255;
+    let rf = r / inv255;
+    let gf = g / inv255;
+    let bf = b / inv255;
+    let max_c = rf.max(gf).max(bf);
+    let min_c = rf.min(gf).min(bf);
+    let delta = max_c - min_c;
+    let zero = mn(0.0f32);
+    let res = match attr_type {
+        color_attr::HUE => {
+            if delta == zero {
+                zero
+            } else {
+                let sector = if max_c == rf {
+                    (gf - bf) / delta
+                } else if max_c == gf {
+                    (bf - rf) / delta + mn(2.0f32)
+                } else {
+                    (rf - gf) / delta + mn(4.0f32)
+                };
+                let mut h = (sector * mn(60.0f32)) % mn(360.0f32);
+                if h < zero {
+                    h = h + mn(360.0f32);
+                }
+                h / mn(360.0f32)
+            }
+        }
+        color_attr::SATURATION => {
+            if max_c == zero { zero } else { delta / max_c }
+        }
+        color_attr::BRIGHTNESS => max_c,
+        color_attr::RED => rf,
+        color_attr::GREEN => gf,
+        color_attr::BLUE => bf,
+        _ => af,
+    };
+    sanitize_maybe_nan(res)
+}
+
+/// One-axis layout constraints carrying a ghost invariant `min ≤ max`.
+#[derive(Clone, Copy)]
+pub struct AxisConstraints {
+    pub min: u32,
+    pub max: u32,
+    ghost ordered: { min ≤ max },
+}
+
+impl AxisConstraints {
+    /// Creates exact constraints `min == max == size`.
+    pub fn fixed(size: u32) -> AxisConstraints
+        ensures { (result.min ≡ size) × (result.max ≡ size) }
+    {
+        AxisConstraints { min: size, max: size }
+    }
+
+    /// Creates bounded constraints, normalizing `max = max(min, max)`.
+    pub fn bounded(min: u32, max: u32) -> AxisConstraints {
+        if max < min {
+            AxisConstraints { min, max: min }
+        } else {
+            AxisConstraints { min, max }
+        }
+    }
+
+    /// Clamps `value` into `[self.min, self.max]`.
+    pub fn clamp(self, value: u32) -> u32
+        ensures { (self.min ≤ result) × (result ≤ self.max) }
+    {
+        if value < self.min {
+            self.min
+        } else if value > self.max {
+            self.max
+        } else {
+            value
+        }
+    }
+
+    /// Shrinks both bounds by `inset` (saturating at 0), preserving `min ≤ max`.
+    pub fn shrink(self, inset: u32) -> AxisConstraints {
+        let new_min = if inset >= self.min { 0 } else { self.min - inset };
+        let new_max = if inset >= self.max { 0 } else { self.max - inset };
+        AxisConstraints {
+            min: new_min,
+            max: new_max,
+        }
+    }
+
+    /// Tightens `self` to fit within `outer`, preserving `min ≤ max`.
+    pub fn constrain(self, outer: AxisConstraints) -> AxisConstraints {
+        let lo = outer.clamp(self.min);
+        let hi = outer.clamp(self.max);
+        AxisConstraints::bounded(lo, hi)
+    }
+}
+
+/// Metadata attached to a layout container's child for multi-criteria ordering.
+#[derive(Clone, Copy)]
+pub struct ChildLayoutMeta {
+    pub child_index: u32,
+    pub z_order: u32,
+    pub collapsible_priority: u32,
+}
+
+/// Trait assigning a verified total ordering key to a type.
+///
+/// Used with Rattle's **named trait impls** so the same [`ChildLayoutMeta`] can be
+/// ordered by declaration index (default), by z-index ([`ByZIndex`]), by collapsible
+/// priority ([`ByCollapsiblePriority`]), or reversed ([`Reversed`]).
+pub trait RcRank {
+    ghost rank_of: { Self → ℕ };
+
+    fn rank(&self) -> u32
+        ensures { result ≡ rank_of self.now };
+}
+
+/// Default order: declaration order (`child_index`).
+impl RcRank for ChildLayoutMeta {
+    ghost rank_of = { λ it. it.child_index };
+
+    fn rank(&self) -> u32 {
+        self.child_index
+    }
+}
+
+/// Named order: paint order by `z_order`.
+pub impl RcRank for ChildLayoutMeta as ByZIndex {
+    ghost rank_of = { λ it. it.z_order };
+
+    fn rank(&self) -> u32 {
+        self.z_order
+    }
+}
+
+/// Named order: collapsible Row/Column retention priority.
+pub impl RcRank for ChildLayoutMeta as ByCollapsiblePriority {
+    ghost rank_of = { λ it. it.collapsible_priority };
+
+    fn rank(&self) -> u32 {
+        self.collapsible_priority
+    }
+}
+
+/// Generic named combinator reversing any [`RcRank`] order.
+pub impl<T: RcRank> RcRank for T as Reversed {
+    ghost rank_of = { λ it. 4294967295 - T-RcRank.rank_of it };
+
+    fn rank(&self) -> u32 {
+        u32::MAX - T::rank(self)
+    }
+}
+
+/// An ordered pair whose type carries the named [`RcRank`] impl (`#[keyed_by(RcRank)]`).
+///
+/// `RankedPair<ByZIndex>` and `RankedPair<ByCollapsiblePriority>` are distinct types at
+/// compile time, preventing accidental confusion between paint order and collapse order.
+#[keyed_by(RcRank)]
+pub struct RankedPair<T: RcRank> {
+    pub low: T,
+    pub high: T,
+    ghost ordered: { T-RcRank.rank_of low ≤ T-RcRank.rank_of high },
+}
+
+impl<T: RcRank + Copy> Clone for RankedPair<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: RcRank + Copy> Copy for RankedPair<T> {}
+
+impl<T: RcRank> RankedPair<T> {
+    pub fn new(a: T, b: T) -> RankedPair<T> {
+        if a.rank() <= b.rank() {
+            RankedPair { low: a, high: b }
+        } else {
+            RankedPair { low: b, high: a }
+        }
+    }
+
+    pub fn gap(&self) -> u32
+        ensures { T-RcRank.rank_of self.now.low + result ≡ T-RcRank.rank_of self.now.high }
+    {
+        self.high.rank() - self.low.rank()
+    }
+}
+
+/// Stable in-place bubble/insertion sort parameterized by any named [`RcRank`] impl.
+///
+/// Invoke as `sort_by_rank::<ByZIndex>(&mut metas)` or
+/// `sort_by_rank::<Reversed<ByCollapsiblePriority>>(&mut metas)`.
+pub fn sort_by_rank<T: RcRank + Copy>(items: &mut [T]) {
+    let n = items.len();
+    for pass in 0usize..n {
+        let limit = n - pass;
+        if limit <= 1 {
+            return;
+        }
+        let pairs = limit - 1;
+        for j in 0usize..pairs {
+            let a = items[j];
+            let b = items[j + 1];
+            if a.rank() > b.rank() {
+                items[j] = b;
+                items[j + 1] = a;
+            }
+        }
+    }
+}

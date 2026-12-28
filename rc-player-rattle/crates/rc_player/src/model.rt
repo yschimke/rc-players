@@ -1,0 +1,422 @@
+//! Decoded Remote Compose document AST and arena-backed layout tree.
+
+use rc_wire::FloatWord;
+use std::string::String;
+use std::vec::Vec;
+
+#[derive(Clone, Copy, Drop)]
+pub struct RcHeader {
+    pub major: i32,
+    pub minor: i32,
+    pub patch: i32,
+    pub modern: bool,
+    pub width: i32,
+    pub height: i32,
+    pub density: f32,
+    pub profile: i32,
+}
+
+impl RcHeader {
+    pub fn default_header() -> RcHeader {
+        RcHeader {
+            major: 1,
+            minor: 0,
+            patch: 0,
+            modern: false,
+            width: 400,
+            height: 400,
+            density: 1.0,
+            profile: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NodeKind {
+    Root,
+    Content,
+    Box,
+    Row,
+    Column,
+    CollapsibleRow,
+    CollapsibleColumn,
+    Flow,
+    State,
+    FitBox,
+    Canvas,
+    CanvasContent,
+    Text,
+    CoreText,
+    Image,
+    Custom,
+    TextInput,
+}
+
+impl NodeKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            NodeKind::Root => "Root",
+            NodeKind::Content => "Content",
+            NodeKind::Box => "Box",
+            NodeKind::Row => "Row",
+            NodeKind::Column => "Column",
+            NodeKind::CollapsibleRow => "CollapsibleRow",
+            NodeKind::CollapsibleColumn => "CollapsibleColumn",
+            NodeKind::Flow => "Flow",
+            NodeKind::State => "State",
+            NodeKind::FitBox => "FitBox",
+            NodeKind::Canvas => "Canvas",
+            NodeKind::CanvasContent => "CanvasContent",
+            NodeKind::Text => "Text",
+            NodeKind::CoreText => "CoreText",
+            NodeKind::Image => "Image",
+            NodeKind::Custom => "Custom",
+            NodeKind::TextInput => "TextInput",
+        }
+    }
+}
+
+#[derive(Clone, Drop)]
+pub enum RcModifier {
+    Width { dim_type: i32, value: FloatWord },
+    Height { dim_type: i32, value: FloatWord },
+    WidthIn { min: FloatWord, max: FloatWord },
+    HeightIn { min: FloatWord, max: FloatWord },
+    DimConstraints { ctype: u8, min: FloatWord, max: FloatWord },
+    Padding { left: FloatWord, top: FloatWord, right: FloatWord, bottom: FloatWord },
+    Background {
+        flags: i32,
+        color_id: i32,
+        r: FloatWord,
+        g: FloatWord,
+        b: FloatWord,
+        a: FloatWord,
+        shape_type: i32,
+    },
+    Border {
+        flags: i32,
+        color_id: i32,
+        width: FloatWord,
+        radius: FloatWord,
+        r: FloatWord,
+        g: FloatWord,
+        b: FloatWord,
+        a: FloatWord,
+        shape_type: i32,
+    },
+    ClipRect,
+    RoundedClipRect {
+        top_start: FloatWord,
+        top_end: FloatWord,
+        bottom_start: FloatWord,
+        bottom_end: FloatWord,
+    },
+    Offset { x: FloatWord, y: FloatWord },
+    ZIndex { value: FloatWord },
+    Visibility { vis_id: i32 },
+    CollapsiblePriority { orientation: i32, priority: FloatWord },
+    Scroll { direction: i32, position: FloatWord, max: FloatWord, notch_max: FloatWord },
+    GraphicsLayer {
+        has_alpha: bool,
+        alpha: FloatWord,
+        has_scale_x: bool,
+        scale_x: FloatWord,
+        has_scale_y: bool,
+        scale_y: FloatWord,
+        has_rot_z: bool,
+        rot_z: FloatWord,
+        has_trans_x: bool,
+        trans_x: FloatWord,
+        has_trans_y: bool,
+        trans_y: FloatWord,
+        clip: bool,
+        shape_radius: FloatWord,
+    },
+    DrawContent,
+}
+
+#[derive(Clone, Drop)]
+pub enum RcCanvasOp {
+    Paint(Vec<i32>),
+    DrawRect(FloatWord, FloatWord, FloatWord, FloatWord),
+    DrawRoundRect(FloatWord, FloatWord, FloatWord, FloatWord, FloatWord, FloatWord),
+    DrawCircle(FloatWord, FloatWord, FloatWord),
+    DrawOval(FloatWord, FloatWord, FloatWord, FloatWord),
+    DrawLine(FloatWord, FloatWord, FloatWord, FloatWord),
+    DrawArc(FloatWord, FloatWord, FloatWord, FloatWord, FloatWord, FloatWord),
+    DrawSector(FloatWord, FloatWord, FloatWord, FloatWord, FloatWord, FloatWord),
+    DrawPath(i32),
+    DrawTextRun {
+        text_id: i32,
+        start: i32,
+        end: i32,
+        x: FloatWord,
+        y: FloatWord,
+    },
+    DrawTextAnchored {
+        text_id: i32,
+        x: FloatWord,
+        y: FloatWord,
+        pan_x: FloatWord,
+        pan_y: FloatWord,
+        flags: i32,
+    },
+    DrawBitmap {
+        image_id: i32,
+        left: FloatWord,
+        top: FloatWord,
+        right: FloatWord,
+        bottom: FloatWord,
+    },
+    ClipRect(FloatWord, FloatWord, FloatWord, FloatWord),
+    ClipPath(i32),
+    MatrixSave,
+    MatrixRestore,
+    MatrixTranslate(FloatWord, FloatWord),
+    MatrixScale(FloatWord, FloatWord, FloatWord, FloatWord),
+    MatrixRotate(FloatWord, FloatWord, FloatWord),
+    DrawContent,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcNode {
+    pub kind: NodeKind,
+    pub component_id: i32,
+    pub h_pos: i32,
+    pub v_pos: i32,
+    pub spaced_by: FloatWord,
+    pub state_index_id: i32,
+    pub text_id: i32,
+    pub text_color: u32,
+    pub text_color_id: i32,
+    pub font_size: FloatWord,
+    pub font_weight: FloatWord,
+    pub font_style: i32,
+    pub text_align: i32,
+    pub max_lines: i32,
+    pub parent_style_id: i32,
+    pub bitmap_id: i32,
+    pub scale_type: i32,
+    pub image_alpha: FloatWord,
+    pub theme_filter: i32,
+    pub modifiers: Vec<RcModifier>,
+    pub children: Vec<usize>,
+    pub canvas_ops: Vec<RcCanvasOp>,
+    pub alias_component_ids: Vec<i32>,
+}
+
+impl RcNode {
+    pub fn new(kind: NodeKind, component_id: i32) -> RcNode {
+        RcNode {
+            kind,
+            component_id,
+            h_pos: 1,
+            v_pos: 4,
+            spaced_by: FloatWord::literal(0.0),
+            state_index_id: -1,
+            text_id: -1,
+            text_color: 0xFF00_0000,
+            text_color_id: -1,
+            font_size: FloatWord::literal(16.0),
+            font_weight: FloatWord::literal(400.0),
+            font_style: 0,
+            text_align: 1,
+            max_lines: i32::MAX,
+            parent_style_id: -1,
+            bitmap_id: -1,
+            scale_type: 0,
+            image_alpha: FloatWord::literal(1.0),
+            theme_filter: -1,
+            modifiers: Vec::new(),
+            children: Vec::new(),
+            canvas_ops: Vec::new(),
+            alias_component_ids: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Drop)]
+pub struct RcFloatExpr {
+    pub id: i32,
+    pub words: Vec<FloatWord>,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcIntExpr {
+    pub id: i32,
+    pub mask: i32,
+    pub values: Vec<i32>,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcColorExpr {
+    pub id: i32,
+    pub mode_and_alpha: i32,
+    pub first: i32,
+    pub second: i32,
+    pub third: i32,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcColorTheme {
+    pub id: i32,
+    pub group_id: i32,
+    pub light_idx: i32,
+    pub dark_idx: i32,
+    pub light_fallback: u32,
+    pub dark_fallback: u32,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcColorAttr {
+    pub out_id: i32,
+    pub color_id: i32,
+    pub attr_type: i32,
+}
+
+#[derive(Clone, Drop)]
+pub enum RcTextOp {
+    Merge { out_id: i32, left_id: i32, right_id: i32 },
+    FromFloat { out_id: i32, value: FloatWord, before: i32, after: i32, flags: i32 },
+    Subtext { out_id: i32, text_id: i32, start: FloatWord, len: FloatWord },
+    Transform { out_id: i32, text_id: i32, start: FloatWord, len: FloatWord, op: i32 },
+    Lookup { out_id: i32, list_id: i32, index: FloatWord },
+    LookupInt { out_id: i32, list_id: i32, index_id: i32 },
+    Length { out_id: i32, text_id: i32 },
+    Measure { out_id: i32, text_id: i32, mtype: i32 },
+}
+
+#[derive(Clone, Drop)]
+pub struct RcPathData {
+    pub id: i32,
+    pub words: Vec<FloatWord>,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcBitmap {
+    pub id: i32,
+    pub width: usize,
+    pub height: usize,
+    pub btype: u16,
+    pub encoding: u16,
+    pub data: Vec<u8>,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcTextStyleDef {
+    pub id: i32,
+    pub has_color: bool,
+    pub color: u32,
+    pub color_id: i32,
+    pub has_font_size: bool,
+    pub font_size: FloatWord,
+    pub has_font_weight: bool,
+    pub font_weight: FloatWord,
+    pub has_text_align: bool,
+    pub text_align: i32,
+    pub has_max_lines: bool,
+    pub max_lines: i32,
+    pub parent_id: i32,
+}
+
+impl RcTextStyleDef {
+    pub fn empty(id: i32) -> RcTextStyleDef {
+        RcTextStyleDef {
+            id,
+            has_color: false,
+            color: 0xFF00_0000,
+            color_id: -1,
+            has_font_size: false,
+            font_size: FloatWord::literal(16.0),
+            has_font_weight: false,
+            font_weight: FloatWord::literal(400.0),
+            has_text_align: false,
+            text_align: 1,
+            has_max_lines: false,
+            max_lines: i32::MAX,
+            parent_id: -1,
+        }
+    }
+}
+
+#[derive(Clone, Drop)]
+pub struct RcComponentValue {
+    pub ctype: i32,
+    pub component_id: i32,
+    pub value_id: i32,
+}
+
+#[derive(Drop)]
+pub struct RcDocument {
+    pub header: RcHeader,
+    pub op_count: usize,
+    pub distinct_opcodes: Vec<u8>,
+    pub floats: Vec<(i32, f32)>,
+    pub float_exprs: Vec<RcFloatExpr>,
+    pub ints: Vec<(i32, i32)>,
+    pub int_exprs: Vec<RcIntExpr>,
+    pub longs: Vec<(i32, i64)>,
+    pub bools: Vec<(i32, bool)>,
+    pub texts: Vec<(i32, String)>,
+    pub text_ops: Vec<RcTextOp>,
+    pub colors: Vec<(i32, u32)>,
+    pub color_exprs: Vec<RcColorExpr>,
+    pub color_themes: Vec<RcColorTheme>,
+    pub color_attrs: Vec<RcColorAttr>,
+    pub id_lists: Vec<(i32, Vec<i32>)>,
+    pub float_lists: Vec<(i32, Vec<FloatWord>)>,
+    pub named_vars: Vec<(i32, i32, String)>,
+    pub paths: Vec<RcPathData>,
+    pub bitmaps: Vec<RcBitmap>,
+    pub text_styles: Vec<RcTextStyleDef>,
+    pub component_values: Vec<RcComponentValue>,
+    pub nodes: Vec<RcNode>,
+    pub root_nodes: Vec<usize>,
+    pub root_draw_ops: Vec<RcCanvasOp>,
+}
+
+impl RcDocument {
+    pub fn new() -> RcDocument {
+        RcDocument {
+            header: RcHeader::default_header(),
+            op_count: 0,
+            distinct_opcodes: Vec::new(),
+            floats: Vec::new(),
+            float_exprs: Vec::new(),
+            ints: Vec::new(),
+            int_exprs: Vec::new(),
+            longs: Vec::new(),
+            bools: Vec::new(),
+            texts: Vec::new(),
+            text_ops: Vec::new(),
+            colors: Vec::new(),
+            color_exprs: Vec::new(),
+            color_themes: Vec::new(),
+            color_attrs: Vec::new(),
+            id_lists: Vec::new(),
+            float_lists: Vec::new(),
+            named_vars: Vec::new(),
+            paths: Vec::new(),
+            bitmaps: Vec::new(),
+            text_styles: Vec::new(),
+            component_values: Vec::new(),
+            nodes: Vec::new(),
+            root_nodes: Vec::new(),
+            root_draw_ops: Vec::new(),
+        }
+    }
+
+    pub fn record_opcode(&mut self, op: u8) {
+        self.op_count += 1;
+        let mut seen = false;
+        for i in 0usize..self.distinct_opcodes.len() {
+            if self.distinct_opcodes[i] == op {
+                seen = true;
+                break;
+            }
+        }
+        if !seen {
+            self.distinct_opcodes.push(op);
+        }
+    }
+}

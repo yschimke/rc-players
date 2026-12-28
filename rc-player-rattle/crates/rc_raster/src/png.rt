@@ -1,0 +1,218 @@
+//! Linear typestate PNG encoder with verified CRC-32 and Adler-32.
+//!
+//! None of [`PngStarted`], [`PngHeaderWritten`], or [`PngDataWritten`]
+//! implement `Drop`, `Clone`, or `Copy`. Because Rattle types are linear by
+//! default, every code path that starts encoding a PNG is **statically forced
+//! by the compiler** to walk the exact chunk state machine:
+//!
+//!   `PngStarted` -> `write_ihdr` -> `PngHeaderWritten`
+//!                -> `write_rgba_idat` -> `PngDataWritten`
+//!                -> `finish_iend` -> `Vec<u8>`
+//!
+//! Skipping `IHDR`, omitting `IDAT`, duplicating chunks, or forgetting `IEND`
+//! is a compile-time error.
+
+use std::vec::Vec;
+
+const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+
+/// Updates an IEEE 802.3 CRC-32 state over `data` (standard PNG chunk CRC).
+pub fn crc32_update(initial: u32, data: &[u8]) -> u32 {
+    let mut crc = initial ^ 0xFFFF_FFFF;
+    for &b in data {
+        crc ^= b as u32;
+        for _bit in 0usize..8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+/// Computes RFC 1950 Adler-32 checksum over `data`.
+pub fn adler32_update(s1_in: u32, s2_in: u32, data: &[u8]) -> (u32, u32)
+    requires { (s1_in < 65521) × (s2_in < 65521) }
+    ensures { (result.0 < 65521) × (result.1 < 65521) }
+{
+    let mut s1 = s1_in;
+    let mut s2 = s2_in;
+    for &b in data {
+        s1 = (s1 + (b as u32)) % 65521;
+        s2 = (s2 + s1) % 65521;
+    }
+    (s1, s2)
+}
+
+fn push_u32_be(out: &mut Vec<u8>, v: u32) {
+    out.push(((v >> 24) & 0xFF) as u8);
+    out.push(((v >> 16) & 0xFF) as u8);
+    out.push(((v >> 8) & 0xFF) as u8);
+    out.push((v & 0xFF) as u8);
+}
+
+fn write_chunk(out: &mut Vec<u8>, chunk_type: [u8; 4], payload: &[u8]) {
+    let len_u32 = (payload.len() & 0xFFFF_FFFF) as u32;
+    push_u32_be(out, len_u32);
+    out.extend_from_bytes(&chunk_type);
+    out.extend_from_bytes(payload);
+    let crc_after_type = crc32_update(0, &chunk_type);
+    let crc = crc32_update(crc_after_type, payload);
+    push_u32_be(out, crc);
+}
+
+/// Initial linear state: 8-byte PNG signature written, awaiting `IHDR`.
+///
+/// Intentionally does NOT implement `Drop`!
+pub struct PngStarted {
+    bytes: Vec<u8>,
+}
+
+/// Second linear state: `IHDR` written for `(width, height)`, awaiting `IDAT`.
+///
+/// Intentionally does NOT implement `Drop`!
+pub struct PngHeaderWritten {
+    bytes: Vec<u8>,
+    width: usize,
+    height: usize,
+    ghost dims: { (0 < width) × (width ≤ 4096) × (0 < height) × (height ≤ 4096) },
+}
+
+/// Third linear state: `IDAT` written, awaiting `IEND` finalization.
+///
+/// Intentionally does NOT implement `Drop`!
+pub struct PngDataWritten {
+    bytes: Vec<u8>,
+}
+
+impl PngStarted {
+    /// Starts a new PNG byte stream with the 8-byte signature.
+    pub fn new() -> PngStarted {
+        let mut bytes = Vec::with_capacity(128);
+        bytes.extend_from_bytes(&PNG_SIGNATURE);
+        PngStarted { bytes }
+    }
+
+    /// Consumes [`PngStarted`], writes an RGBA8 `IHDR` chunk, and advances to [`PngHeaderWritten`].
+    pub fn write_ihdr(self, width: usize, height: usize) -> PngHeaderWritten
+        requires { (0 < width) × (width ≤ 4096) × (0 < height) × (height ≤ 4096) }
+        ensures { (result.width ≡ width) × (result.height ≡ height) }
+    {
+        let PngStarted { mut bytes } = self;
+        let w = width as u32;
+        let h = height as u32;
+        let ihdr: [u8; 13] = [
+            ((w >> 24) & 0xFF) as u8,
+            ((w >> 16) & 0xFF) as u8,
+            ((w >> 8) & 0xFF) as u8,
+            (w & 0xFF) as u8,
+            ((h >> 24) & 0xFF) as u8,
+            ((h >> 16) & 0xFF) as u8,
+            ((h >> 8) & 0xFF) as u8,
+            (h & 0xFF) as u8,
+            8, // bit depth = 8
+            6, // color type = RGBA (6)
+            0, // compression = deflate
+            0, // filter = adaptive
+            0, // interlace = none
+        ];
+        write_chunk(&mut bytes, [73, 72, 68, 82], &ihdr); // "IHDR"
+        PngHeaderWritten { bytes, width, height }
+    }
+}
+
+impl PngHeaderWritten {
+    /// Consumes [`PngHeaderWritten`], encodes the ARGB8888 framebuffer into a
+    /// valid RFC 1950 zlib / RFC 1951 DEFLATE `IDAT` chunk (uncompressed stored
+    /// blocks, 0 external deps), and advances to [`PngDataWritten`].
+    pub fn write_rgba_idat(self, pixels: &[u32]) -> PngDataWritten
+        requires { length pixels.now ≡ self.width * self.height }
+    {
+        let PngHeaderWritten { mut bytes, width, height } = self;
+
+        // Build raw filtered scanlines: each row is [filter=0, R, G, B, A, ...]
+        let row_bytes = 1 + width * 4;
+        let raw_len = height * row_bytes;
+        let mut raw = Vec::with_capacity(raw_len);
+
+        for y in 0usize..height {
+            raw.push(0u8); // Filter type 0 (None)
+            let row_start = y * width;
+            for x in 0usize..width {
+                let p = pixels[row_start + x];
+                let a = ((p >> 24) & 0xFF) as u8;
+                let r = ((p >> 16) & 0xFF) as u8;
+                let g = ((p >> 8) & 0xFF) as u8;
+                let b = (p & 0xFF) as u8;
+                raw.push(r);
+                raw.push(g);
+                raw.push(b);
+                raw.push(a);
+            }
+        }
+
+        // Wrap raw scanlines in RFC 1950 zlib stream with RFC 1951 stored blocks
+        // (max 65535 bytes per stored block).
+        let block_max: usize = 65535;
+        let total = raw.len();
+        let num_blocks = if total == 0 { 1 } else { (total + block_max - 1) / block_max };
+        let mut zlib = Vec::with_capacity(2 + total + num_blocks * 5 + 4);
+        zlib.push(0x78u8); // CMF: DEFLATE, 32K window
+        zlib.push(0x01u8); // FLG: no dict, check bits (0x7801 % 31 == 0)
+
+        let raw_slice = raw.as_slice();
+        for blk in 0usize..num_blocks {
+            let start = blk * block_max;
+            let rem = if start < total { total - start } else { 0 };
+            let len = if rem > block_max { block_max } else { rem };
+            let is_final = blk + 1 == num_blocks;
+            zlib.push(if is_final { 1u8 } else { 0u8 });
+            let len16 = len as u16;
+            let nlen16 = !len16;
+            zlib.push((len16 & 0xFF) as u8);
+            zlib.push(((len16 >> 8) & 0xFF) as u8);
+            zlib.push((nlen16 & 0xFF) as u8);
+            zlib.push(((nlen16 >> 8) & 0xFF) as u8);
+            if len > 0 && start + len <= total {
+                zlib.extend_from_bytes(&raw_slice[start..start + len]);
+            }
+        }
+
+        let (s1, s2) = adler32_update(1, 0, raw_slice);
+        let adler = (s2 << 16) | s1;
+        push_u32_be(&mut zlib, adler);
+
+        write_chunk(&mut bytes, [73, 68, 65, 84], zlib.as_slice()); // "IDAT"
+        PngDataWritten { bytes }
+    }
+}
+
+impl PngDataWritten {
+    /// Consumes [`PngDataWritten`], appends the `IEND` chunk, and yields the
+    /// complete valid PNG bytes.
+    pub fn finish_iend(self) -> Vec<u8> {
+        let PngDataWritten { mut bytes } = self;
+        let empty: [u8; 0] = [];
+        write_chunk(&mut bytes, [73, 69, 78, 68], &empty); // "IEND"
+        bytes
+    }
+}
+
+/// Encodes an ARGB8888 pixel buffer into a valid RGBA8 PNG file using the
+/// linear typestate encoder.
+pub fn encode_argb_png(width: usize, height: usize, pixels: &[u32]) -> Vec<u8>
+    requires {
+        (0 < width)
+            × (width ≤ 4096)
+            × (0 < height)
+            × (height ≤ 4096)
+            × (length pixels.now ≡ width * height)
+    }
+{
+    PngStarted::new()
+        .write_ihdr(width, height)
+        .write_rgba_idat(pixels)
+        .finish_iend()
+}

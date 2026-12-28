@@ -1,0 +1,683 @@
+//! Remote Compose (`.rc`) Player CLI in Rattle.
+//!
+//! Powered by three formally verified `#![total]` library crates:
+//! - [`rc_wire`]: bounds-safe wire cursor, NaN-boxed `FloatWord`, linear `ContainerGuard`,
+//!   `ArgbColor` Porter-Duff blending, and invariant-carrying `BoundsRect`.
+//! - [`rc_eval`]: `MaybeNan<f32>` + verified `core` RPN evaluators, `JavaRandom`,
+//!   color expressions, `AxisConstraints`, and named trait impls (`ByZIndex`,
+//!   `ByCollapsiblePriority`, `Reversed`, `#[keyed_by(RcRank)]` `RankedPair`).
+//! - [`rc_raster`]: portable `core::simd::u32x8` blending, dependent-invariant
+//!   `Framebuffer`, linear `CanvasSaveToken`, bitmap font, and linear typestate PNG encoder.
+
+mod decoder;
+mod layout;
+mod model;
+mod render;
+mod runtime;
+
+use crate::decoder::decode_document;
+use crate::layout::compute_layout;
+use crate::model::{RcDocument, RcModifier};
+use crate::render::render_document_to_png;
+use crate::runtime::{EvalConfig, EvalState, parse_f32_str, parse_hex_u32, parse_i32_str};
+use rc_eval::{
+    AxisConstraints, ByCollapsiblePriority, ByZIndex, ChildLayoutMeta, JavaRandom, RankedPair,
+    Reversed, eval_float_rpn, eval_int_rpn, hsv_to_argb, interpolate_argb, sanitize_maybe_nan,
+    sort_by_rank,
+};
+use rc_raster::png::{PngStarted, encode_argb_png};
+use rc_raster::simd_ops::{blend_8_over_const, blend_span_simd, fill_span_simd};
+use rc_raster::Canvas;
+use rc_wire::constants::{float_op, int_op};
+use rc_wire::opcode;
+use rc_wire::{ArgbColor, BoundsRect, ContainerStack, FloatWord, FloatWordKind, WireCursor, blend_argb_over};
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::process;
+use std::string::String;
+use std::vec::Vec;
+
+fn print_usage() {
+    println!("rc-player-rattle — Remote Compose (.rc) player in Rattle");
+    println!("Usage:");
+    println!("  rc-player-rattle --self-test");
+    println!("  rc-player-rattle --dump <file.rc>");
+    println!("  rc-player-rattle --render <file.rc> <out.png> [--width W] [--height H] [--theme dark|light] [--time T] [--bg HEX] [--set k=v]");
+    println!("  rc-player-rattle --batch-verify <dir>");
+}
+
+fn check(cond: bool, name: &str, passed: &mut usize, failed: &mut usize) {
+    if cond {
+        *passed += 1;
+    } else {
+        *failed += 1;
+        eprintln!("  FAIL: {}", name);
+    }
+}
+
+fn run_self_test() -> i32 {
+    println!("Running rc-player-rattle self-test suite...");
+    let mut passed: usize = 0;
+    let mut failed: usize = 0;
+
+    // 1. rc_wire: WireCursor + FloatWord + linear ContainerGuard + BoundsRect
+    let raw: [u8; 10] = [0x01, 0x02, 0x03, 0x04, 0x42, 0x20, 0x00, 0x00, 0x7F, 0xC0];
+    let mut cur = WireCursor::new(&raw);
+    let v_i32 = cur.read_i32_be();
+    check(v_i32 == Some(0x0102_0304), "WireCursor::read_i32_be big-endian", &mut passed, &mut failed);
+    let fw = cur.read_float_word();
+    let fw_ok = match fw {
+        Some(w) => match w.classify() {
+            FloatWordKind::Literal(bits) => bits == 0x4220_0000, // 40.0f32
+            _ => false,
+        },
+        None => false,
+    };
+    check(fw_ok, "WireCursor::read_float_word literal 40.0", &mut passed, &mut failed);
+    let eof_err = cur.read_i32_be();
+    check(eof_err.is_none(), "WireCursor EOF bounds rejection", &mut passed, &mut failed);
+
+    // NaN-boxing roundtrip: reference ID 42 and operator ADD (1)
+    let id_fw = FloatWord::reference(42);
+    let op_fw = FloatWord::operator_word(float_op::ADD);
+    let id_ok = match id_fw.classify() {
+        FloatWordKind::Reference(42) => true,
+        _ => false,
+    };
+    let op_ok = match op_fw.classify() {
+        FloatWordKind::FloatOp(v) => v == float_op::ADD,
+        _ => false,
+    };
+    check(id_ok, "FloatWord NaN-box Reference(42)", &mut passed, &mut failed);
+    check(op_ok, "FloatWord NaN-box FloatOp(ADD)", &mut passed, &mut failed);
+
+    // Linear ContainerGuard open/close
+    let mut cstack = ContainerStack::new();
+    match cstack.open(opcode::LAYOUT_BOX) {
+        Some(g1) => {
+            check(cstack.depth() == 1, "ContainerStack depth == 1", &mut passed, &mut failed);
+            match cstack.open(opcode::LAYOUT_ROW) {
+                Some(g2) => {
+                    check(cstack.depth() == 2, "ContainerStack depth == 2", &mut passed, &mut failed);
+                    let _ = cstack.close(g2);
+                }
+                None => check(false, "ContainerStack nested open", &mut passed, &mut failed),
+            }
+            let _ = cstack.close(g1);
+            check(cstack.depth() == 0, "ContainerStack depth == 0 after linear close", &mut passed, &mut failed);
+        }
+        None => check(false, "ContainerStack open", &mut passed, &mut failed),
+    }
+
+    // BoundsRect invariant + intersection
+    let collapsed = BoundsRect::normalized(100, 80, 10, 20);
+    check(collapsed.is_empty(), "BoundsRect::normalized collapses inverted bounds to empty", &mut passed, &mut failed);
+    let r1 = BoundsRect::normalized(10, 20, 100, 80);
+    let r2 = BoundsRect::normalized(50, 0, 150, 60);
+    let inter = r1.intersect(r2);
+    check(
+        inter.left == 50 && inter.top == 20 && inter.right == 100 && inter.bottom == 60,
+        "BoundsRect::normalized + intersect",
+        &mut passed,
+        &mut failed,
+    );
+
+    // 2. rc_eval: int RPN, float RPN (MaybeNan), JavaRandom, colors, AxisConstraints, named RcRank impls
+    let ints = [(10i32, 7i32), (11i32, 3i32)];
+    let lit_tokens = [6i32, 4i32, int_op::OFFSET + int_op::ADD, 3i32, int_op::OFFSET + int_op::MUL];
+    let lit_res = eval_int_rpn(0b10100, &lit_tokens, &ints);
+    check(lit_res == 30, "eval_int_rpn (6 + 4) * 3 == 30", &mut passed, &mut failed);
+
+    // Float RPN: sqrt(9.0) + 1.0 = 4.0, plus NaN sanitization
+    let fwords = [
+        FloatWord::literal(9.0),
+        FloatWord::operator_word(float_op::SQRT),
+        FloatWord::literal(1.0),
+        FloatWord::operator_word(float_op::ADD),
+    ];
+    let mut rng = JavaRandom::new(12345);
+    let fres = eval_float_rpn(&fwords, &[], &[0.0, 0.0, 0.0], &mut rng);
+    check((fres - 4.0).abs() < 0.001, "eval_float_rpn sqrt(9)+1 == 4.0", &mut passed, &mut failed);
+
+    let nan_clean = sanitize_maybe_nan(core::num::MaybeNan::<f32>::new(0.0f32 / 0.0f32));
+    check(nan_clean == 0.0, "MaybeNan<f32> NaN sanitization to 0.0", &mut passed, &mut failed);
+
+    // Color interpolation & HSV
+    let red = ArgbColor::from_u32(0xFFFF_0000);
+    let blue = ArgbColor::from_u32(0xFF00_00FF);
+    let mid = interpolate_argb(red, blue, 0.5);
+    check(
+        mid.alpha() == 255 && mid.red() >= 127 && mid.red() <= 128 && mid.blue() >= 127 && mid.blue() <= 128,
+        "interpolate_argb(red, blue, 0.5)",
+        &mut passed,
+        &mut failed,
+    );
+    let hsv_red = hsv_to_argb(1.0, 0.0, 1.0, 1.0);
+    check(hsv_red.red() == 255 && hsv_red.green() == 0 && hsv_red.blue() == 0, "hsv_to_argb pure red", &mut passed, &mut failed);
+
+    // AxisConstraints invariant
+    let ac = AxisConstraints::bounded(200, 100); // auto-normalizes min <= max
+    check(ac.min <= ac.max && ac.clamp(50) == ac.min, "AxisConstraints invariant & clamp", &mut passed, &mut failed);
+
+    // Named trait impls & #[keyed_by(RcRank)]
+    let m0 = ChildLayoutMeta { child_index: 0, z_order: 30, collapsible_priority: 1 };
+    let m1 = ChildLayoutMeta { child_index: 1, z_order: 10, collapsible_priority: 9 };
+    let m2 = ChildLayoutMeta { child_index: 2, z_order: 20, collapsible_priority: 5 };
+    let mut by_z = [m0, m1, m2];
+    sort_by_rank::<ByZIndex>(&mut by_z);
+    check(
+        by_z[0].child_index == 1 && by_z[1].child_index == 2 && by_z[2].child_index == 0,
+        "Named impl sort_by_rank::<ByZIndex>",
+        &mut passed,
+        &mut failed,
+    );
+    let mut by_prio_desc = [m0, m1, m2];
+    sort_by_rank::<Reversed<ByCollapsiblePriority>>(&mut by_prio_desc);
+    check(
+        by_prio_desc[0].child_index == 1 && by_prio_desc[1].child_index == 2 && by_prio_desc[2].child_index == 0,
+        "Named impl sort_by_rank::<Reversed<ByCollapsiblePriority>>",
+        &mut passed,
+        &mut failed,
+    );
+    let z_pair: RankedPair<ByZIndex> = RankedPair::<ByZIndex>::new(m0, m1);
+    let p_pair: RankedPair<ByCollapsiblePriority> = RankedPair::<ByCollapsiblePriority>::new(m0, m1);
+    check(z_pair.gap() == 20 && p_pair.gap() == 8, "#[keyed_by(RcRank)] distinct RankedPair types", &mut passed, &mut failed);
+
+    // 3. rc_raster: Exhaustive SIMD u32x8 vs scalar ArgbColor blending across ALL 256 alpha values!
+    let mut simd_exact = true;
+    let dst_lane: [u32; 8] = [
+        0xFF00_0000,
+        0xFFFF_FFFF,
+        0xFF12_3456,
+        0xFFFE_DCBA,
+        0x8033_6699,
+        0x40CC_8844,
+        0x0011_2233,
+        0xFF7F_8081,
+    ];
+    let mut a_val: u32 = 0;
+    while a_val < 256 {
+        let src_col = ArgbColor::from_channels(a_val as u8, 0xC3, 0x5A, 0x2F);
+        let vec_dst = core::simd::u32x8::from_array(dst_lane);
+        let vec_out = blend_8_over_const(vec_dst, src_col).to_array();
+        let mut lane = 0usize;
+        while lane < 8 {
+            let scalar = blend_argb_over(src_col, ArgbColor::from_u32(dst_lane[lane])).argb;
+            if vec_out[lane] != scalar {
+                simd_exact = false;
+            }
+            lane += 1;
+        }
+        a_val += 1;
+    }
+    check(simd_exact, "SIMD u32x8 blend_8_over_const bit-exact with scalar across all 256 alphas x 8 lanes", &mut passed, &mut failed);
+
+    // SIMD span fill & blend
+    let mut span = [0xFF10_2030u32; 19];
+    fill_span_simd(&mut span, 0xFFAA_BBCC);
+    check(span[0] == 0xFFAA_BBCC && span[18] == 0xFFAA_BBCC, "fill_span_simd tail + aligned lanes", &mut passed, &mut failed);
+    blend_span_simd(&mut span, ArgbColor::from_u32(0x8022_4466));
+    let expected_b = blend_argb_over(ArgbColor::from_u32(0x8022_4466), ArgbColor::from_u32(0xFFAA_BBCC)).argb;
+    check(span[0] == expected_b && span[18] == expected_b, "blend_span_simd bit-exact on non-multiple-of-8 length", &mut passed, &mut failed);
+
+    // Canvas + linear CanvasSaveToken + linear typestate PNG encoder
+    let mut canvas = Canvas::new(64, 48, 0xFF1E_1E2E);
+    let t1 = canvas.save();
+    canvas.translate(4.0, 4.0);
+    canvas.fill_round_rect(0.0, 0.0, 56.0, 40.0, 8.0, 8.0, ArgbColor::from_u32(0xFF89_B4FA));
+    canvas.draw_text(b"OK", 16.0, 12.0, 16.0, ArgbColor::from_u32(0xFF11_111B));
+    canvas.restore(t1);
+    check(canvas.save_depth() == 0, "Canvas linear CanvasSaveToken depth == 0", &mut passed, &mut failed);
+
+    // Explicit linear typestate PNG transition
+    let png_started = PngStarted::new();
+    let png_hdr = png_started.write_ihdr(canvas.width(), canvas.height());
+    let png_data = png_hdr.write_rgba_idat(canvas.fb.pixels());
+    let png_bytes = png_data.finish_iend();
+    let png_sig_ok = png_bytes.len() > 64
+        && png_bytes[0] == 137
+        && png_bytes[1] == 80
+        && png_bytes[2] == 78
+        && png_bytes[3] == 71;
+    check(png_sig_ok, "Linear typestate PNG encoder produces valid PNG header", &mut passed, &mut failed);
+
+    let png_helper = encode_argb_png(canvas.width(), canvas.height(), canvas.fb.pixels());
+    check(png_helper.len() == png_bytes.len(), "encode_argb_png matches linear typestate pipeline", &mut passed, &mut failed);
+
+    println!("Self-test complete: {} passed, {} failed.", passed, failed);
+    if failed == 0 { 0 } else { 1 }
+}
+
+fn dump_node(doc: &RcDocument, st: &EvalState, idx: usize, depth: usize) {
+    let mut indent = String::new();
+    let mut d = 0usize;
+    while d < depth {
+        indent.push_str("  ");
+        d += 1;
+    }
+    let node = &doc.nodes[idx];
+    let mut extra = String::new();
+    if node.text_id >= 0 {
+        let t = st.get_text(node.text_id);
+        extra.push_str(format!(" text=\"{}\"", t).as_str());
+    }
+    if node.bitmap_id >= 0 {
+        extra.push_str(format!(" bitmap={}", node.bitmap_id).as_str());
+    }
+    if !node.modifiers.is_empty() {
+        extra.push_str(format!(" mods={}", node.modifiers.len()).as_str());
+    }
+    if !node.canvas_ops.is_empty() {
+        extra.push_str(format!(" canvas_ops={}", node.canvas_ops.len()).as_str());
+    }
+    println!("{}{}(id={}){}", indent, node.kind.label(), node.component_id, extra);
+
+    let mut mi = 0usize;
+    while mi < node.modifiers.len() {
+        match &node.modifiers[mi] {
+            RcModifier::Width { dim_type, value } => {
+                println!("{}  @Width(type={}, val={})", indent, dim_type, st.resolve_word(*value));
+            }
+            RcModifier::Height { dim_type, value } => {
+                println!("{}  @Height(type={}, val={})", indent, dim_type, st.resolve_word(*value));
+            }
+            RcModifier::Padding { left, top, right, bottom } => {
+                println!(
+                    "{}  @Padding({}, {}, {}, {})",
+                    indent,
+                    st.resolve_word(*left),
+                    st.resolve_word(*top),
+                    st.resolve_word(*right),
+                    st.resolve_word(*bottom)
+                );
+            }
+            RcModifier::Background { flags, color_id, .. } => {
+                println!("{}  @Background(flags={}, color_id={})", indent, flags, color_id);
+            }
+            RcModifier::Border { flags, color_id, width, radius, .. } => {
+                println!(
+                    "{}  @Border(flags={}, color_id={}, w={}, r={})",
+                    indent,
+                    flags,
+                    color_id,
+                    st.resolve_word(*width),
+                    st.resolve_word(*radius)
+                );
+            }
+            RcModifier::ZIndex { value } => {
+                println!("{}  @ZIndex({})", indent, st.resolve_word(*value));
+            }
+            RcModifier::CollapsiblePriority { orientation, priority } => {
+                println!("{}  @CollapsiblePriority(orient={}, prio={})", indent, orientation, st.resolve_word(*priority));
+            }
+            _ => {}
+        }
+        mi += 1;
+    }
+
+    let mut ci = 0usize;
+    while ci < node.children.len() {
+        dump_node(doc, st, node.children[ci], depth + 1);
+        ci += 1;
+    }
+}
+
+fn run_dump(path: &str) -> i32 {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(_) => {
+            eprintln!("error: failed to read {}", path);
+            return 1;
+        }
+    };
+    let doc = match decode_document(bytes.as_slice()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("decode error at offset {} (opcode {} {}): {}", e.offset, e.opcode, opcode::name(e.opcode), e.message);
+            return 1;
+        }
+    };
+    let cfg = EvalConfig::default_config(doc.header.width, doc.header.height);
+    let st = EvalState::new(&doc, &cfg);
+    println!(
+        "Document: {} ({} bytes) v{}.{}.{} ({}) {}x{} density={} ops={} distinct_opcodes={}",
+        path,
+        bytes.len(),
+        doc.header.major,
+        doc.header.minor,
+        doc.header.patch,
+        if doc.header.modern { "modern" } else { "legacy" },
+        doc.header.width,
+        doc.header.height,
+        doc.header.density,
+        doc.op_count,
+        doc.distinct_opcodes.len()
+    );
+    if !doc.named_vars.is_empty() {
+        println!("Named variables ({}):", doc.named_vars.len());
+        let mut i = 0usize;
+        while i < doc.named_vars.len() {
+            println!("  id={} type={} name=\"{}\"", doc.named_vars[i].0, doc.named_vars[i].1, doc.named_vars[i].2);
+            i += 1;
+        }
+    }
+    println!(
+        "Tables: floats={} float_exprs={} ints={} int_exprs={} texts={} text_ops={} colors={} color_exprs={} themes={} paths={} bitmaps={} nodes={} root_draw_ops={}",
+        doc.floats.len(),
+        doc.float_exprs.len(),
+        doc.ints.len(),
+        doc.int_exprs.len(),
+        doc.texts.len(),
+        doc.text_ops.len(),
+        doc.colors.len(),
+        doc.color_exprs.len(),
+        doc.color_themes.len(),
+        doc.paths.len(),
+        doc.bitmaps.len(),
+        doc.nodes.len(),
+        doc.root_draw_ops.len()
+    );
+    let mut r = 0usize;
+    while r < doc.root_nodes.len() {
+        dump_node(&doc, &st, doc.root_nodes[r], 0);
+        r += 1;
+    }
+    0
+}
+
+fn split_kv(s: &str) -> Option<(String, String)> {
+    let b = s.as_bytes();
+    let mut eq: Option<usize> = None;
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] == b'=' {
+            eq = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    match eq {
+        Some(pos) => {
+            let mut k = String::new();
+            let mut v = String::new();
+            let mut j = 0usize;
+            while j < pos {
+                k.push(b[j] as char);
+                j += 1;
+            }
+            let mut m = pos + 1;
+            while m < b.len() {
+                v.push(b[m] as char);
+                m += 1;
+            }
+            Some((k, v))
+        }
+        None => None,
+    }
+}
+
+fn run_render(args: &[String]) -> i32 {
+    if args.len() < 4 {
+        print_usage();
+        return 1;
+    }
+    let in_path = args[2].as_str();
+    let out_path = args[3].as_str();
+    let mut width_opt: Option<i32> = None;
+    let mut height_opt: Option<i32> = None;
+    let mut dark_theme = false;
+    let mut time_sec = 0.0f32;
+    let mut bg_argb: u32 = 0xFFFF_FFFF;
+    let mut bg_explicit = false;
+    let mut overrides: Vec<(String, String)> = Vec::new();
+
+    let mut i = 4usize;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        if flag == "--width" && i + 1 < args.len() {
+            width_opt = parse_i32_str(args[i + 1].as_str());
+            i += 2;
+        } else if flag == "--height" && i + 1 < args.len() {
+            height_opt = parse_i32_str(args[i + 1].as_str());
+            i += 2;
+        } else if flag == "--theme" && i + 1 < args.len() {
+            dark_theme = args[i + 1].as_str() == "dark";
+            if !bg_explicit && dark_theme {
+                bg_argb = 0xFF12_1212;
+            }
+            i += 2;
+        } else if flag == "--time" && i + 1 < args.len() {
+            if let Some(t) = parse_f32_str(args[i + 1].as_str()) {
+                time_sec = t;
+            }
+            i += 2;
+        } else if flag == "--bg" && i + 1 < args.len() {
+            if let Some(c) = parse_hex_u32(args[i + 1].as_str()) {
+                bg_argb = c;
+                bg_explicit = true;
+            }
+            i += 2;
+        } else if flag == "--set" && i + 1 < args.len() {
+            if let Some(kv) = split_kv(args[i + 1].as_str()) {
+                overrides.push(kv);
+            }
+            i += 2;
+        } else {
+            eprintln!("warning: ignoring unrecognized flag {}", flag);
+            i += 1;
+        }
+    }
+
+    let bytes = match fs::read(in_path) {
+        Ok(b) => b,
+        Err(_) => {
+            eprintln!("error: failed to read {}", in_path);
+            return 1;
+        }
+    };
+    let doc = match decode_document(bytes.as_slice()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("decode error at offset {} (opcode {} {}): {}", e.offset, e.opcode, opcode::name(e.opcode), e.message);
+            return 1;
+        }
+    };
+
+    let w = match width_opt {
+        Some(v) if v > 0 && v <= 4096 => v,
+        _ => if doc.header.width > 0 && doc.header.width <= 4096 { doc.header.width } else { 400 },
+    };
+    let h = match height_opt {
+        Some(v) if v > 0 && v <= 4096 => v,
+        _ => if doc.header.height > 0 && doc.header.height <= 4096 { doc.header.height } else { 400 },
+    };
+
+    let cfg = EvalConfig {
+        width: w,
+        height: h,
+        density: doc.header.density,
+        time_sec,
+        dark_theme,
+        overrides,
+    };
+    let mut st = EvalState::new(&doc, &cfg);
+    let boxes = compute_layout(&doc, &mut st, w as u32, h as u32);
+    let png = render_document_to_png(&doc, &st, boxes.as_slice(), w as usize, h as usize, bg_argb);
+
+    match fs::write(out_path, png.as_slice()) {
+        Ok(()) => {
+            println!(
+                "Rendered {} -> {} ({}x{}, {} ops, {} nodes, {} PNG bytes)",
+                in_path,
+                out_path,
+                w,
+                h,
+                doc.op_count,
+                doc.nodes.len(),
+                png.len()
+            );
+            0
+        }
+        Err(_) => {
+            eprintln!("error: failed to write {}", out_path);
+            1
+        }
+    }
+}
+
+fn ends_with_rc(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[b.len() - 3] == b'.' && b[b.len() - 2] == b'r' && b[b.len() - 1] == b'c'
+}
+
+fn collect_rc_files(dir: &PathBuf, out: &mut Vec<String>) {
+    let entries = match fs::read_dir(dir.as_path()) {
+        Ok(rd) => rd,
+        Err(_) => return,
+    };
+    for entry_res in entries {
+        if let Ok(entry) = entry_res {
+            let p = entry.path();
+            if let Ok(ft) = entry.file_type() {
+                if ft.is_dir() {
+                    collect_rc_files(&p, out);
+                } else if ft.is_file() {
+                    if let Some(s) = p.as_path().to_str() {
+                        if ends_with_rc(s) {
+                            out.push(String::from(s));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn run_batch_verify(dir_str: &str) -> i32 {
+    let root = PathBuf::from(dir_str);
+    let mut files: Vec<String> = Vec::new();
+    collect_rc_files(&root, &mut files);
+    if files.is_empty() {
+        println!("No .rc files found under {}", dir_str);
+        return 1;
+    }
+
+    let mut total: usize = 0;
+    let mut ok_count: usize = 0;
+    let mut fail_count: usize = 0;
+    let mut all_opcodes: Vec<u8> = Vec::new();
+
+    let mut i = 0usize;
+    while i < files.len() {
+        let fpath = files[i].as_str();
+        total += 1;
+        match fs::read(fpath) {
+            Ok(bytes) => match decode_document(bytes.as_slice()) {
+                Ok(doc) => {
+                    let mut oi = 0usize;
+                    while oi < doc.distinct_opcodes.len() {
+                        let op = doc.distinct_opcodes[oi];
+                        let mut seen = false;
+                        let mut k = 0usize;
+                        while k < all_opcodes.len() {
+                            if all_opcodes[k] == op {
+                                seen = true;
+                                break;
+                            }
+                            k += 1;
+                        }
+                        if !seen {
+                            all_opcodes.push(op);
+                        }
+                        oi += 1;
+                    }
+                    let w = if doc.header.width > 0 && doc.header.width <= 1024 {
+                        doc.header.width
+                    } else {
+                        256
+                    };
+                    let h = if doc.header.height > 0 && doc.header.height <= 1024 {
+                        doc.header.height
+                    } else {
+                        256
+                    };
+                    let cfg = EvalConfig::default_config(w, h);
+                    let mut st = EvalState::new(&doc, &cfg);
+                    let boxes = compute_layout(&doc, &mut st, w as u32, h as u32);
+                    let png = render_document_to_png(&doc, &st, boxes.as_slice(), w as usize, h as usize, 0xFFFF_FFFF);
+                    if png.len() > 32 && png[0] == 137 && png[1] == 80 {
+                        ok_count += 1;
+                        println!("  OK   {} ({}x{}, {} ops, {} nodes, {} PNG bytes)", fpath, w, h, doc.op_count, doc.nodes.len(), png.len());
+                    } else {
+                        fail_count += 1;
+                        eprintln!("  FAIL {} (invalid PNG output)", fpath);
+                    }
+                }
+                Err(e) => {
+                    fail_count += 1;
+                    eprintln!(
+                        "  FAIL {} (decode error @{} op={} {}: {})",
+                        fpath,
+                        e.offset,
+                        e.opcode,
+                        opcode::name(e.opcode),
+                        e.message
+                    );
+                }
+            },
+            Err(_) => {
+                fail_count += 1;
+                eprintln!("  FAIL {} (read error)", fpath);
+            }
+        }
+        i += 1;
+    }
+
+    println!(
+        "Batch verify {}: {}/{} passed ({} failed), {} distinct opcodes exercised.",
+        dir_str,
+        ok_count,
+        total,
+        fail_count,
+        all_opcodes.len()
+    );
+    if fail_count == 0 { 0 } else { 1 }
+}
+
+fn main() {
+    let mut args: Vec<String> = Vec::new();
+    for a in env::args() {
+        args.push(a);
+    }
+    if args.len() < 2 {
+        print_usage();
+        process::exit(1);
+    }
+    let cmd = args[1].as_str();
+    let code = if cmd == "--self-test" {
+        run_self_test()
+    } else if cmd == "--dump" {
+        if args.len() < 3 {
+            print_usage();
+            1
+        } else {
+            run_dump(args[2].as_str())
+        }
+    } else if cmd == "--render" {
+        run_render(args.as_slice())
+    } else if cmd == "--batch-verify" {
+        if args.len() < 3 {
+            print_usage();
+            1
+        } else {
+            run_batch_verify(args[2].as_str())
+        }
+    } else {
+        print_usage();
+        1
+    };
+    if code != 0 {
+        process::exit(code);
+    }
+}

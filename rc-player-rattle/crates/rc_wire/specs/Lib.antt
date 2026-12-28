@@ -1,0 +1,25 @@
+-- Copyright 2026 Remote Compose Rattle Player Contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Option, Some, None, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ⊤
+from Rattle.rc_wire.types use ContainerGuard
+
+abbrev pub advanced_or_eof : {A : Type 0} → Option A → ℕ → ℕ → ℕ → ℕ → Type 0
+advanced_or_eof (Some _) old new step len = (new ≡ old + step) × (old + step ≤ len)
+advanced_or_eof None old new step len = (new ≡ old) × (len - old < step)
+
+abbrev pub option_le : Option ℕ → ℕ → Type 0
+option_le (Some v) max = v ≤ max
+option_le None _ = ⊤
+
+abbrev pub option_in_range : Option ℕ → ℕ → ℕ → Type 0
+option_in_range (Some v) lo hi = (lo ≤ v) × (v ≤ hi)
+option_in_range None _ _ = ⊤
+
+abbrev pub open_post : Option ContainerGuard → ℕ → ℕ → ℕ → Type 0
+open_post (Some guard) old new op = (new ≡ old + 1) × (guard.depth ≡ old + 1) × (guard.opcode ≡ op)
+open_post None old new _ = (new ≡ old) × (256 ≤ old)
+
+abbrev pub blend_channel_spec : ℕ → ℕ → ℕ → ℕ
+blend_channel_spec s d a = (s * a + d * (255 - a) + 127) / 255

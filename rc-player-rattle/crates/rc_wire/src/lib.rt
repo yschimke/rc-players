@@ -1,0 +1,666 @@
+// Copyright 2026 Remote Compose Rattle Player Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Formally verified Remote Compose (`.rc`) wire-format primitives.
+//!
+//! This crate is `#![total]` (every function is proved to terminate without panicking),
+//! contains zero `unsafe` code, and demonstrates several distinctive Rattle features:
+//!
+//! - **Ghost invariants** on [`WireCursor`] (`offset ≤ length bytes`) and [`BoundsRect`]
+//!   (`left ≤ right × top ≤ bottom`), statically eliminating bounds-check panics.
+//! - **Contracts (`requires`/`ensures`)** machine-checked in AnTT for big-endian wire decoding,
+//!   IEEE-754 NaN-boxed [`FloatWord`] classification, and bounded Porter-Duff channel blending.
+//! - **Linear types by default** on [`ContainerGuard`] (which intentionally omits `Drop`),
+//!   making it a compile-time error to open a `.rc` container frame without closing it.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod constants;
+pub mod opcode;
+
+use core::marker::Model;
+
+/// Maximum nesting depth allowed for `.rc` container frames.
+pub const MAX_CONTAINER_DEPTH: usize = 256;
+
+/// A bounds-tracked big-endian cursor over an immutable `.rc` byte slice.
+///
+/// The ghost field `valid` maintains `offset ≤ length bytes.now` across every operation,
+/// so every slice index inside `read_u8`, `read_u16_be`, `read_u32_be`, and `read_slice`
+/// is discharged statically by the AnTT prover with zero runtime bounds panics.
+#[derive(Drop)]
+pub struct WireCursor<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+    ghost valid: { offset ≤ length bytes.now },
+}
+
+impl<'a> WireCursor<'a> {
+    /// Creates a new cursor positioned at byte 0.
+    pub fn new(bytes: &'a [u8]) -> WireCursor<'a>
+        ensures { (result.offset ≡ 0) × (result.bytes.now ≡ bytes.now) }
+    {
+        WireCursor { bytes, offset: 0 }
+    }
+
+    /// Returns the underlying byte slice.
+    pub fn bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now.bytes.now }
+    {
+        self.bytes
+    }
+
+    /// Returns the current byte offset from the start of the stream.
+    pub fn offset(&self) -> usize
+        ensures { result ≡ self.now.offset }
+    {
+        self.offset
+    }
+
+    /// Returns the number of unread bytes remaining.
+    pub fn remaining(&self) -> usize
+        ensures { result + self.now.offset ≡ length self.now.bytes.now }
+    {
+        self.bytes.len() - self.offset
+    }
+
+    /// Returns `true` iff the cursor has reached the end of the byte slice.
+    pub fn is_at_end(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now.offset ≡ length self.now.bytes.now) }
+    {
+        self.offset == self.bytes.len()
+    }
+
+    /// Reads one unsigned byte, advancing `offset` by 1 on success.
+    pub fn read_u8(&mut self) -> Option<u8>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.advanced_or_eof result self.old.offset self.new.offset 1 (length self.old.bytes.now)
+        }
+    {
+        if self.bytes.len() - self.offset < 1 {
+            return None;
+        }
+        let b = self.bytes[self.offset];
+        self.offset = self.offset + 1;
+        Some(b)
+    }
+
+    /// Reads a boolean encoded as a single wire byte (`0` = `false`, non-zero = `true`).
+    pub fn read_bool(&mut self) -> Option<bool>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.advanced_or_eof result self.old.offset self.new.offset 1 (length self.old.bytes.now)
+        }
+    {
+        match self.read_u8() {
+            Some(v) => Some(v != 0),
+            None => None,
+        }
+    }
+
+    /// Reads a big-endian 16-bit unsigned integer, advancing `offset` by 2 on success.
+    pub fn read_u16_be(&mut self) -> Option<u16>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.advanced_or_eof result self.old.offset self.new.offset 2 (length self.old.bytes.now)
+        }
+    {
+        if self.bytes.len() - self.offset < 2 {
+            return None;
+        }
+        let b0 = self.bytes[self.offset] as u16;
+        let b1 = self.bytes[self.offset + 1] as u16;
+        self.offset = self.offset + 2;
+        Some((b0 << 8) | b1)
+    }
+
+    /// Reads a big-endian 16-bit signed integer.
+    pub fn read_i16_be(&mut self) -> Option<i16>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.advanced_or_eof result self.old.offset self.new.offset 2 (length self.old.bytes.now)
+        }
+    {
+        match self.read_u16_be() {
+            Some(v) => Some(v.cast_signed()),
+            None => None,
+        }
+    }
+
+    /// Reads a big-endian 32-bit unsigned integer, advancing `offset` by 4 on success.
+    pub fn read_u32_be(&mut self) -> Option<u32>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.advanced_or_eof result self.old.offset self.new.offset 4 (length self.old.bytes.now)
+        }
+    {
+        if self.bytes.len() - self.offset < 4 {
+            return None;
+        }
+        let b0 = self.bytes[self.offset] as u32;
+        let b1 = self.bytes[self.offset + 1] as u32;
+        let b2 = self.bytes[self.offset + 2] as u32;
+        let b3 = self.bytes[self.offset + 3] as u32;
+        self.offset = self.offset + 4;
+        Some((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
+    }
+
+    /// Reads a big-endian 32-bit signed integer.
+    pub fn read_i32_be(&mut self) -> Option<i32>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.advanced_or_eof result self.old.offset self.new.offset 4 (length self.old.bytes.now)
+        }
+    {
+        match self.read_u32_be() {
+            Some(v) => Some(v.cast_signed()),
+            None => None,
+        }
+    }
+
+    /// Reads a big-endian 64-bit signed integer, advancing `offset` by 8 on success.
+    pub fn read_i64_be(&mut self) -> Option<i64>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.advanced_or_eof result self.old.offset self.new.offset 8 (length self.old.bytes.now)
+        }
+    {
+        if self.bytes.len() - self.offset < 8 {
+            return None;
+        }
+        let b0 = self.bytes[self.offset] as u64;
+        let b1 = self.bytes[self.offset + 1] as u64;
+        let b2 = self.bytes[self.offset + 2] as u64;
+        let b3 = self.bytes[self.offset + 3] as u64;
+        let b4 = self.bytes[self.offset + 4] as u64;
+        let b5 = self.bytes[self.offset + 5] as u64;
+        let b6 = self.bytes[self.offset + 6] as u64;
+        let b7 = self.bytes[self.offset + 7] as u64;
+        self.offset = self.offset + 8;
+        let hi = (b0 << 56) | (b1 << 48) | (b2 << 40) | (b3 << 32);
+        let lo = (b4 << 24) | (b5 << 16) | (b6 << 8) | b7;
+        Some((hi | lo).cast_signed())
+    }
+
+    /// Reads a big-endian 32-bit [`FloatWord`].
+    pub fn read_float_word(&mut self) -> Option<FloatWord>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.advanced_or_eof result self.old.offset self.new.offset 4 (length self.old.bytes.now)
+        }
+    {
+        match self.read_u32_be() {
+            Some(bits) => Some(FloatWord { bits }),
+            None => None,
+        }
+    }
+
+    /// Reads a non-negative `i32` length bounded by `max`.
+    pub fn read_bounded_count(&mut self, max: usize) -> Option<usize>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.option_le result max
+        }
+    {
+        match self.read_i32_be() {
+            Some(v) => {
+                if v < 0 {
+                    None
+                } else {
+                    let count = v as usize;
+                    if count > max {
+                        None
+                    } else {
+                        Some(count)
+                    }
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// Advances past `len` raw bytes and returns the borrowed sub-slice.
+    pub fn read_slice(&mut self, len: usize) -> Option<&'a [u8]>
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × specs.advanced_or_eof result self.old.offset self.new.offset len (length self.old.bytes.now)
+        }
+    {
+        if self.bytes.len() - self.offset < len {
+            return None;
+        }
+        let start = self.offset;
+        let end = start + len;
+        self.offset = end;
+        Some(&self.bytes[start..end])
+    }
+
+    /// Skips `len` bytes if available, returning `true` on success.
+    pub fn skip_bytes(&mut self, len: usize) -> bool
+        ensures {
+            self.new.bytes.now ≡ self.old.bytes.now
+            × ((result ≡ true) → (self.new.offset ≡ self.old.offset + len))
+            × ((result ≡ false) → (self.new.offset ≡ self.old.offset))
+        }
+    {
+        if self.bytes.len() - self.offset < len {
+            return false;
+        }
+        self.offset = self.offset + len;
+        true
+    }
+}
+
+/// Linear token proving that an `.rc` container frame was opened and MUST be closed.
+///
+/// Because `ContainerGuard` deliberately does **not** implement `Drop`, Rattle's linear
+/// type system makes it a compile-time error to drop or leak a guard without passing it
+/// back to [`ContainerStack::close`].
+pub struct ContainerGuard {
+    opcode: u8,
+    depth: usize,
+}
+
+impl ContainerGuard {
+    /// Returns the opcode that opened this container frame.
+    pub fn opcode(&self) -> u8
+        ensures { result ≡ self.now.opcode }
+    {
+        self.opcode
+    }
+
+    /// Returns the nesting depth at which this container frame was opened (1-indexed).
+    pub fn depth(&self) -> usize
+        ensures { result ≡ self.now.depth }
+    {
+        self.depth
+    }
+}
+
+/// Tracks open `.rc` container frames using linear [`ContainerGuard`] tokens.
+#[derive(Drop)]
+pub struct ContainerStack {
+    depth: usize,
+    ghost bounded: { depth ≤ 256 },
+}
+
+impl ContainerStack {
+    /// Creates an empty container stack at depth 0.
+    pub fn new() -> ContainerStack
+        ensures { result.depth ≡ 0 }
+    {
+        ContainerStack { depth: 0 }
+    }
+
+    /// Returns the current nesting depth.
+    pub fn depth(&self) -> usize
+        ensures { result ≡ self.now.depth }
+    {
+        self.depth
+    }
+
+    /// Opens a container frame, returning a linear [`ContainerGuard`] that must be closed.
+    pub fn open(&mut self, op: u8) -> Option<ContainerGuard>
+        ensures {
+            specs.open_post result self.old.depth self.new.depth op
+        }
+    {
+        if self.depth >= MAX_CONTAINER_DEPTH {
+            return None;
+        }
+        let next_depth = self.depth + 1;
+        self.depth = next_depth;
+        Some(ContainerGuard {
+            opcode: op,
+            depth: next_depth,
+        })
+    }
+
+    /// Consumes a linear [`ContainerGuard`] to close its matching container frame.
+    pub fn close(&mut self, guard: ContainerGuard) -> u8
+        requires { (self.old.depth ≡ guard.depth) × (guard.depth > 0) }
+        ensures { (self.new.depth + 1 ≡ self.old.depth) × (result ≡ guard.opcode) }
+    {
+        let ContainerGuard { opcode, depth: _ } = guard;
+        self.depth = self.depth - 1;
+        opcode
+    }
+}
+
+/// A 32-bit IEEE-754 float word carrying either a literal `f32` or a NaN-boxed
+/// Remote Compose variable ID / RPN operator token / path command.
+#[derive(Clone, Copy)]
+pub struct FloatWord {
+    pub bits: u32,
+}
+
+impl Model for FloatWord {
+    ghost Value = { ℕ };
+    ghost FloatWord = { λ bits. bits };
+}
+
+/// Mutually exclusive classification of a Remote Compose [`FloatWord`].
+#[derive(Clone, Copy)]
+pub enum FloatWordKind {
+    /// Ordinary IEEE-754 literal (finite, zero, or infinity — not NaN-boxed).
+    Literal(u32),
+    /// Scalar float RPN operator (`1..=79`).
+    FloatOp(u32),
+    /// Matrix RPN operator (`1..=54`).
+    MatrixOp(u32),
+    /// NaN-boxed variable reference ID (`0..0x400000`).
+    Reference(u32),
+}
+
+impl FloatWord {
+    pub const EXPONENT_MASK: u32 = 0x7f80_0000;
+    pub const PAYLOAD_MASK: u32 = 0x007f_ffff;
+    pub const REFERENCE_MASK: u32 = 0x003f_ffff;
+    pub const OPERATOR_OFFSET: u32 = 0x0031_0000;
+    pub const MATRIX_OP_OFFSET: u32 = 0x0032_0000;
+    pub const ARRAY_REGION_MASK: u32 = 0x0070_0000;
+    pub const ARRAY_REGION: u32 = 0x0020_0000;
+
+    /// Constructs a `FloatWord` from raw IEEE-754 bits.
+    pub fn from_bits(bits: u32) -> FloatWord
+        ensures { result ≡ bits }
+    {
+        FloatWord { bits }
+    }
+
+    /// Constructs a `FloatWord` from a non-NaN `f32`.
+    pub fn literal(value: f32) -> FloatWord {
+        FloatWord {
+            bits: value.to_bits(),
+        }
+    }
+
+    /// Constructs a NaN-boxed variable reference word for `id`.
+    pub fn reference(id: u32) -> FloatWord {
+        FloatWord {
+            bits: 0x7fc0_0000 | (id & FloatWord::REFERENCE_MASK),
+        }
+    }
+
+    /// Constructs a NaN-boxed float RPN operator word for `op` (`1..=79`).
+    pub fn operator_word(op: u32) -> FloatWord
+        requires { (1 ≤ op) × (op ≤ 79) }
+    {
+        FloatWord {
+            bits: 0xff80_0000 | (FloatWord::OPERATOR_OFFSET + op),
+        }
+    }
+
+    /// Returns `true` iff this word is an IEEE-754 NaN carrying a non-zero RC payload.
+    pub fn is_nan_encoded(self) -> bool {
+        (self.bits & FloatWord::EXPONENT_MASK) == FloatWord::EXPONENT_MASK
+            && (self.bits & FloatWord::PAYLOAD_MASK) != 0
+    }
+
+    /// Returns the scalar float RPN operator index (`1..=79`), if encoded.
+    pub fn float_operator(self) -> Option<u32>
+        ensures { specs.option_in_range result 1 79 }
+    {
+        if !self.is_nan_encoded() {
+            return None;
+        }
+        let payload = self.bits & FloatWord::PAYLOAD_MASK;
+        if payload > FloatWord::OPERATOR_OFFSET && payload <= FloatWord::OPERATOR_OFFSET + 79 {
+            Some(payload - FloatWord::OPERATOR_OFFSET)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the matrix RPN operator index (`1..=54`), if encoded.
+    pub fn matrix_operator(self) -> Option<u32>
+        ensures { specs.option_in_range result 1 54 }
+    {
+        if !self.is_nan_encoded() {
+            return None;
+        }
+        let payload = self.bits & FloatWord::PAYLOAD_MASK;
+        if payload > FloatWord::MATRIX_OP_OFFSET && payload <= FloatWord::MATRIX_OP_OFFSET + 54 {
+            Some(payload - FloatWord::MATRIX_OP_OFFSET)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the NaN-boxed variable reference ID if this word is neither literal nor operator.
+    pub fn reference_id(self) -> Option<i32> {
+        if !self.is_nan_encoded() {
+            return None;
+        }
+        if self.float_operator().is_some() || self.matrix_operator().is_some() {
+            return None;
+        }
+        Some((self.bits & FloatWord::REFERENCE_MASK) as i32)
+    }
+
+    /// Returns the path command (`10..=16`) if this word encodes a path command.
+    pub fn path_command(self) -> Option<u32>
+        ensures { specs.option_in_range result 10 16 }
+    {
+        if !self.is_nan_encoded() {
+            return None;
+        }
+        let cmd = self.bits & FloatWord::REFERENCE_MASK;
+        if cmd >= 10 && cmd <= 16 {
+            Some(cmd)
+        } else {
+            None
+        }
+    }
+
+    /// Returns `true` iff this word references a float array ID (`TYPE_ARRAY`).
+    pub fn is_array_reference(self) -> bool {
+        match self.reference_id() {
+            Some(id) => (id.cast_unsigned() & FloatWord::ARRAY_REGION_MASK) == FloatWord::ARRAY_REGION,
+            None => false,
+        }
+    }
+
+    /// Mutually exclusive classification into literal, float operator, matrix operator, or reference.
+    pub fn classify(self) -> FloatWordKind {
+        if !self.is_nan_encoded() {
+            return FloatWordKind::Literal(self.bits);
+        }
+        if let Some(op) = self.float_operator() {
+            return FloatWordKind::FloatOp(op);
+        }
+        if let Some(op) = self.matrix_operator() {
+            return FloatWordKind::MatrixOp(op);
+        }
+        FloatWordKind::Reference(self.bits & FloatWord::REFERENCE_MASK)
+    }
+}
+
+/// Packed 32-bit ARGB color (`0xAARRGGBB`) with verified channel extraction and blending.
+#[derive(Clone, Copy)]
+pub struct ArgbColor {
+    pub argb: u32,
+}
+
+impl Model for ArgbColor {
+    ghost Value = { ℕ };
+    ghost ArgbColor = { λ argb. argb };
+}
+
+impl ArgbColor {
+    pub const TRANSPARENT: ArgbColor = ArgbColor { argb: 0x0000_0000 };
+    pub const BLACK: ArgbColor = ArgbColor { argb: 0xff00_0000 };
+    pub const WHITE: ArgbColor = ArgbColor { argb: 0xffff_ffff };
+
+    /// Constructs a color from 8-bit `a, r, g, b` channels.
+    pub fn from_channels(a: u8, r: u8, g: u8, b: u8) -> ArgbColor {
+        let a32 = (a as u32) << 24;
+        let r32 = (r as u32) << 16;
+        let g32 = (g as u32) << 8;
+        let b32 = b as u32;
+        ArgbColor {
+            argb: a32 | r32 | g32 | b32,
+        }
+    }
+
+    pub fn from_u32(argb: u32) -> ArgbColor
+        ensures { result ≡ argb }
+    {
+        ArgbColor { argb }
+    }
+
+    pub fn alpha(self) -> u8 {
+        ((self.argb >> 24) & 0xff) as u8
+    }
+
+    pub fn red(self) -> u8 {
+        ((self.argb >> 16) & 0xff) as u8
+    }
+
+    pub fn green(self) -> u8 {
+        ((self.argb >> 8) & 0xff) as u8
+    }
+
+    pub fn blue(self) -> u8 {
+        (self.argb & 0xff) as u8
+    }
+
+    /// Scales the alpha channel by `factor` in `0..=255`.
+    pub fn with_scaled_alpha(self, factor: u8) -> ArgbColor {
+        let a = self.alpha() as u32;
+        let f = factor as u32;
+        let scaled = ((a * f + 127) / 255) as u8;
+        ArgbColor::from_channels(scaled, self.red(), self.green(), self.blue())
+    }
+}
+
+/// Verified integer Porter-Duff `SrcOver` channel blend.
+///
+/// Proves that `(src * alpha + dst * (255 - alpha) + 127) / 255` never overflows `u32`
+/// and always yields a valid 8-bit value (`≤ 255`), matching the exact formula in `specs`.
+pub fn blend_channel(src: u8, dst: u8, alpha: u8) -> u8
+    ensures { result ≡ specs.blend_channel_spec src dst alpha }
+{
+    let s = src as u32;
+    let d = dst as u32;
+    let a = alpha as u32;
+    let inv = 255 - a;
+    let numer = s * a + d * inv + 127;
+    (numer / 255) as u8
+}
+
+/// Composites `src` over `dst` using straight-alpha Porter-Duff `SrcOver`.
+pub fn blend_argb_over(src: ArgbColor, dst: ArgbColor) -> ArgbColor {
+    let sa = src.alpha();
+    if sa == 0 {
+        return dst;
+    }
+    if sa == 255 {
+        return src;
+    }
+    let da = dst.alpha();
+    let out_r = blend_channel(src.red(), dst.red(), sa);
+    let out_g = blend_channel(src.green(), dst.green(), sa);
+    let out_b = blend_channel(src.blue(), dst.blue(), sa);
+    let out_a = blend_channel(255, da, sa);
+    ArgbColor::from_channels(out_a, out_r, out_g, out_b)
+}
+
+/// An integer 2D bounding rectangle carrying a ghost invariant `left ≤ right × top ≤ bottom`.
+#[derive(Clone, Copy)]
+pub struct BoundsRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    ghost ordered: { (left ≤ℤ right) × (top ≤ℤ bottom) },
+}
+
+impl BoundsRect {
+    /// Creates an empty rectangle at `(0, 0)`.
+    pub fn empty() -> BoundsRect
+        ensures {
+            (result.left ≡ pos 0)
+            × (result.top ≡ pos 0)
+            × (result.right ≡ pos 0)
+            × (result.bottom ≡ pos 0)
+        }
+    {
+        BoundsRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        }
+    }
+
+    /// Creates a normalized rectangle, clamping `right ≥ left` and `bottom ≥ top`.
+    pub fn normalized(left: i32, top: i32, right: i32, bottom: i32) -> BoundsRect {
+        let r = if right < left { left } else { right };
+        let b = if bottom < top { top } else { bottom };
+        BoundsRect {
+            left,
+            top,
+            right: r,
+            bottom: b,
+        }
+    }
+
+    /// Creates a viewport rectangle `[0, width) × [0, height)` for non-negative dimensions.
+    pub fn viewport(width: u16, height: u16) -> BoundsRect
+        ensures {
+            (result.left ≡ pos 0)
+            × (result.top ≡ pos 0)
+            × (result.right ≡ pos width)
+            × (result.bottom ≡ pos height)
+        }
+    {
+        BoundsRect {
+            left: 0,
+            top: 0,
+            right: width as i32,
+            bottom: height as i32,
+        }
+    }
+
+    /// Returns `true` iff the rectangle has zero area.
+    pub fn is_empty(&self) -> bool {
+        self.left == self.right || self.top == self.bottom
+    }
+
+    /// Intersects two rectangles, preserving the `left ≤ right × top ≤ bottom` invariant.
+    pub fn intersect(self, other: BoundsRect) -> BoundsRect {
+        let l = if self.left > other.left {
+            self.left
+        } else {
+            other.left
+        };
+        let t = if self.top > other.top {
+            self.top
+        } else {
+            other.top
+        };
+        let r = if self.right < other.right {
+            self.right
+        } else {
+            other.right
+        };
+        let b = if self.bottom < other.bottom {
+            self.bottom
+        } else {
+            other.bottom
+        };
+        if l >= r || t >= b {
+            BoundsRect::empty()
+        } else {
+            BoundsRect {
+                left: l,
+                top: t,
+                right: r,
+                bottom: b,
+            }
+        }
+    }
+}

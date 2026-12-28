@@ -1,0 +1,16 @@
+load("@rattle//bazel/rattle:defs.bzl", "rattle_library")
+
+rattle_library(
+    name = "rc_raster",
+    srcs = glob(["src/**/*.rt"]),
+    root = "src/lib.rt",
+    specs = glob(["specs/**/*.antt"]),
+    proofs = glob(["proofs/**/*.antt"]),
+    deps = [
+        "@rattle//rattle/library/core",
+        "@rattle//rattle/library/std",
+        "//crates/rc_wire",
+        "//crates/rc_eval",
+    ],
+    visibility = ["//visibility:public"],
+)

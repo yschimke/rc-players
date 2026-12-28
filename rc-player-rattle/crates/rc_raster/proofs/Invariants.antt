@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌<◌
+from Rattle.rc_raster.crate.given use png-adler32_update-given
+
+abbrev pub png-adler32_update {𝓁} : png-adler32_update-given {𝓁, _}
+png-adler32_update = record {
+  loop-b = λ state. (state.s1 < 65521) × (state.s2 < 65521);
+}

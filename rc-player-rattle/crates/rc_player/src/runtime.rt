@@ -1,0 +1,731 @@
+//! Reactive expression and variable runtime powered by formally verified [`rc_eval`].
+
+use crate::model::{RcDocument, RcTextOp};
+use rc_eval::{
+    JavaRandom, eval_color_attr, eval_float_rpn, eval_int_rpn, hsv_to_argb, interpolate_argb,
+    pack_argb_floats, sanitize_maybe_nan,
+};
+use rc_raster::font::measure_text_px;
+use rc_wire::constants::{color_expr_mode, system_var};
+use rc_wire::{ArgbColor, FloatWord, FloatWordKind};
+use std::string::String;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct EvalConfig {
+    pub width: i32,
+    pub height: i32,
+    pub density: f32,
+    pub time_sec: f32,
+    pub dark_theme: bool,
+    pub overrides: Vec<(String, String)>,
+}
+
+impl EvalConfig {
+    pub fn default_config(width: i32, height: i32) -> EvalConfig {
+        EvalConfig {
+            width,
+            height,
+            density: 1.0,
+            time_sec: 0.0,
+            dark_theme: false,
+            overrides: Vec::new(),
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct EvalState {
+    pub floats: Vec<(i32, f32)>,
+    pub ints: Vec<(i32, i32)>,
+    pub longs: Vec<(i32, i64)>,
+    pub bools: Vec<(i32, bool)>,
+    pub colors: Vec<(i32, ArgbColor)>,
+    pub texts: Vec<(i32, String)>,
+    pub rng: JavaRandom,
+    pub dark_theme: bool,
+    pub density: f32,
+}
+
+impl EvalState {
+    pub fn new(doc: &RcDocument, cfg: &EvalConfig) -> EvalState {
+        let mut st = EvalState {
+            floats: Vec::new(),
+            ints: Vec::new(),
+            longs: Vec::new(),
+            bools: Vec::new(),
+            colors: Vec::new(),
+            texts: Vec::new(),
+            rng: JavaRandom::new(0x5DEECE66Du64),
+            dark_theme: cfg.dark_theme,
+            density: cfg.density,
+        };
+
+        // System variables
+        let w = cfg.width as f32;
+        let h = cfg.height as f32;
+        let t = cfg.time_sec;
+        st.set_float(system_var::CONTINUOUS_SEC, t);
+        st.set_float(system_var::TIME_IN_SEC, t % 60.0);
+        st.set_float(system_var::TIME_IN_MIN, (t / 60.0) % 60.0);
+        st.set_float(system_var::TIME_IN_HR, (t / 3600.0) % 24.0);
+        st.set_float(system_var::WINDOW_WIDTH, w);
+        st.set_float(system_var::WINDOW_HEIGHT, h);
+        st.set_float(system_var::DENSITY, cfg.density);
+        st.set_float(system_var::ANIMATION_TIME, t);
+        st.set_float(system_var::ANIMATION_DELTA_TIME, 0.016);
+        st.set_float(system_var::FONT_SIZE, 16.0);
+        st.set_float(system_var::YEAR, 2026.0);
+        st.set_float(system_var::CALENDAR_MONTH, 12.0);
+        st.set_float(system_var::DAY_OF_MONTH, 28.0);
+        st.set_float(system_var::WEEK_DAY, 1.0);
+        st.set_float(system_var::DAY_OF_YEAR, 362.0);
+
+        // Document constants
+        let mut i = 0usize;
+        while i < doc.floats.len() {
+            let (id, v) = doc.floats[i];
+            st.set_float(id, v);
+            i += 1;
+        }
+        let mut j = 0usize;
+        while j < doc.ints.len() {
+            let (id, v) = doc.ints[j];
+            st.set_int(id, v);
+            j += 1;
+        }
+        let mut k = 0usize;
+        while k < doc.longs.len() {
+            let (id, v) = doc.longs[k];
+            st.set_long(id, v);
+            k += 1;
+        }
+        let mut b = 0usize;
+        while b < doc.bools.len() {
+            let (id, v) = doc.bools[b];
+            st.set_bool(id, v);
+            b += 1;
+        }
+        let mut c = 0usize;
+        while c < doc.colors.len() {
+            let (id, argb) = doc.colors[c];
+            st.set_color(id, ArgbColor::from_u32(argb));
+            c += 1;
+        }
+        let mut ti = 0usize;
+        while ti < doc.texts.len() {
+            let id = doc.texts[ti].0;
+            let s = doc.texts[ti].1.clone();
+            st.set_text(id, s);
+            ti += 1;
+        }
+
+        // Apply CLI --set overrides via NamedVariable table
+        let mut ov = 0usize;
+        while ov < cfg.overrides.len() {
+            let key = &cfg.overrides[ov].0;
+            let raw_val = &cfg.overrides[ov].1;
+            let mut nv = 0usize;
+            while nv < doc.named_vars.len() {
+                let (nid, ntype, ref nname) = doc.named_vars[nv];
+                if nname.as_str() == key.as_str() {
+                    // AndroidX NamedVariable types: 0=STRING, 1=INT, 2=FLOAT, 3=COLOR
+                    if ntype == 0 {
+                        st.set_text(nid, raw_val.clone());
+                    } else if ntype == 1 {
+                        if let Some(iv) = parse_i32_str(raw_val.as_str()) {
+                            st.set_int(nid, iv);
+                        }
+                    } else if ntype == 2 {
+                        if let Some(fv) = parse_f32_str(raw_val.as_str()) {
+                            st.set_float(nid, fv);
+                        }
+                    } else if ntype == 3 {
+                        if let Some(cv) = parse_hex_u32(raw_val.as_str()) {
+                            st.set_color(nid, ArgbColor::from_u32(cv));
+                        }
+                    }
+                }
+                nv += 1;
+            }
+            ov += 1;
+        }
+
+        st.evaluate(doc);
+        st
+    }
+
+    pub fn set_float(&mut self, id: i32, val: f32) {
+        let mut i = 0usize;
+        while i < self.floats.len() {
+            if self.floats[i].0 == id {
+                self.floats[i].1 = val;
+                return;
+            }
+            i += 1;
+        }
+        self.floats.push((id, val));
+    }
+
+    pub fn get_float(&self, id: i32) -> f32 {
+        let mut i = 0usize;
+        while i < self.floats.len() {
+            if self.floats[i].0 == id {
+                return self.floats[i].1;
+            }
+            i += 1;
+        }
+        // Fallback: integer variable referenced as float
+        let mut j = 0usize;
+        while j < self.ints.len() {
+            if self.ints[j].0 == id {
+                return self.ints[j].1 as f32;
+            }
+            j += 1;
+        }
+        0.0
+    }
+
+    pub fn resolve_word(&self, w: FloatWord) -> f32 {
+        match w.classify() {
+            FloatWordKind::Literal(bits) => {
+                let v = f32::from_bits(bits);
+                if v.is_finite() { v } else { 0.0 }
+            }
+            FloatWordKind::Reference(id) => self.get_float(id as i32),
+            FloatWordKind::FloatOp(_) | FloatWordKind::MatrixOp(_) => 0.0,
+        }
+    }
+
+    pub fn resolve_word_or(&self, w: FloatWord, default_val: f32) -> f32 {
+        match w.classify() {
+            FloatWordKind::Literal(bits) => {
+                let v = f32::from_bits(bits);
+                if v.is_finite() { v } else { default_val }
+            }
+            FloatWordKind::Reference(id) => self.get_float(id as i32),
+            FloatWordKind::FloatOp(_) | FloatWordKind::MatrixOp(_) => default_val,
+        }
+    }
+
+    pub fn set_int(&mut self, id: i32, val: i32) {
+        let mut i = 0usize;
+        while i < self.ints.len() {
+            if self.ints[i].0 == id {
+                self.ints[i].1 = val;
+                return;
+            }
+            i += 1;
+        }
+        self.ints.push((id, val));
+    }
+
+    pub fn get_int(&self, id: i32) -> i32 {
+        let mut i = 0usize;
+        while i < self.ints.len() {
+            if self.ints[i].0 == id {
+                return self.ints[i].1;
+            }
+            i += 1;
+        }
+        let mut j = 0usize;
+        while j < self.floats.len() {
+            if self.floats[j].0 == id {
+                return self.floats[j].1 as i32;
+            }
+            j += 1;
+        }
+        0
+    }
+
+    pub fn set_long(&mut self, id: i32, val: i64) {
+        let mut i = 0usize;
+        while i < self.longs.len() {
+            if self.longs[i].0 == id {
+                self.longs[i].1 = val;
+                return;
+            }
+            i += 1;
+        }
+        self.longs.push((id, val));
+    }
+
+    pub fn set_bool(&mut self, id: i32, val: bool) {
+        let mut i = 0usize;
+        while i < self.bools.len() {
+            if self.bools[i].0 == id {
+                self.bools[i].1 = val;
+                return;
+            }
+            i += 1;
+        }
+        self.bools.push((id, val));
+    }
+
+    pub fn set_color(&mut self, id: i32, val: ArgbColor) {
+        let mut i = 0usize;
+        while i < self.colors.len() {
+            if self.colors[i].0 == id {
+                self.colors[i].1 = val;
+                return;
+            }
+            i += 1;
+        }
+        self.colors.push((id, val));
+    }
+
+    pub fn get_color(&self, id: i32) -> ArgbColor {
+        let mut i = 0usize;
+        while i < self.colors.len() {
+            if self.colors[i].0 == id {
+                return self.colors[i].1;
+            }
+            i += 1;
+        }
+        // Fallback: some docs store color in int table
+        let mut j = 0usize;
+        while j < self.ints.len() {
+            if self.ints[j].0 == id {
+                return ArgbColor::from_u32(self.ints[j].1 as u32);
+            }
+            j += 1;
+        }
+        ArgbColor::from_u32(0xFF00_0000)
+    }
+
+    pub fn set_text(&mut self, id: i32, val: String) {
+        let mut i = 0usize;
+        while i < self.texts.len() {
+            if self.texts[i].0 == id {
+                self.texts[i].1 = val;
+                return;
+            }
+            i += 1;
+        }
+        self.texts.push((id, val));
+    }
+
+    pub fn get_text(&self, id: i32) -> String {
+        let mut i = 0usize;
+        while i < self.texts.len() {
+            if self.texts[i].0 == id {
+                return self.texts[i].1.clone();
+            }
+            i += 1;
+        }
+        String::new()
+    }
+
+    /// Evaluates all integer, float, color, theme, and text expressions using
+    /// formally verified [`rc_eval`] kernels. Runs two passes to resolve dependencies.
+    pub fn evaluate(&mut self, doc: &RcDocument) {
+        let mut pass = 0usize;
+        while pass < 2 {
+            // 1. Integer RPN expressions (verified `rc_eval::eval_int_rpn`)
+            let mut i = 0usize;
+            while i < doc.int_exprs.len() {
+                let id = doc.int_exprs[i].id;
+                let mask = doc.int_exprs[i].mask;
+                let v = eval_int_rpn(mask, doc.int_exprs[i].values.as_slice(), self.ints.as_slice());
+                self.set_int(id, v);
+                self.set_float(id, v as f32);
+                i += 1;
+            }
+
+            // 2. Float RPN expressions (verified `rc_eval::eval_float_rpn`)
+            let mut f = 0usize;
+            while f < doc.float_exprs.len() {
+                let id = doc.float_exprs[f].id;
+                let vars = [0.0f32, 0.0f32, 0.0f32];
+                let v = eval_float_rpn(
+                    doc.float_exprs[f].words.as_slice(),
+                    self.floats.as_slice(),
+                    &vars,
+                    &mut self.rng,
+                );
+                let clean = sanitize_maybe_nan(core::num::MaybeNan::<f32>::new(v));
+                self.set_float(id, clean);
+                f += 1;
+            }
+
+            // 3. Color themes
+            let mut ct = 0usize;
+            while ct < doc.color_themes.len() {
+                let theme = &doc.color_themes[ct];
+                let argb = if self.dark_theme {
+                    theme.dark_fallback
+                } else {
+                    theme.light_fallback
+                };
+                self.set_color(theme.id, ArgbColor::from_u32(argb));
+                ct += 1;
+            }
+
+            // 4. Color expressions (verified `rc_eval::interpolate_argb`, `hsv_to_argb`, `pack_argb_floats`)
+            let mut ce = 0usize;
+            while ce < doc.color_exprs.len() {
+                let expr = &doc.color_exprs[ce];
+                let mode = (expr.mode_and_alpha as u32) & 0xFF;
+                let out = match mode {
+                    color_expr_mode::COLOR_COLOR => {
+                        let c1 = ArgbColor::from_u32(expr.first as u32);
+                        let c2 = ArgbColor::from_u32(expr.second as u32);
+                        let tw = self.resolve_word(FloatWord { bits: expr.third as u32 });
+                        interpolate_argb(c1, c2, tw)
+                    }
+                    color_expr_mode::ID_COLOR => {
+                        let c1 = self.get_color(expr.first);
+                        let c2 = ArgbColor::from_u32(expr.second as u32);
+                        let tw = self.resolve_word(FloatWord { bits: expr.third as u32 });
+                        interpolate_argb(c1, c2, tw)
+                    }
+                    color_expr_mode::COLOR_ID => {
+                        let c1 = ArgbColor::from_u32(expr.first as u32);
+                        let c2 = self.get_color(expr.second);
+                        let tw = self.resolve_word(FloatWord { bits: expr.third as u32 });
+                        interpolate_argb(c1, c2, tw)
+                    }
+                    color_expr_mode::ID_ID => {
+                        let c1 = self.get_color(expr.first);
+                        let c2 = self.get_color(expr.second);
+                        let tw = self.resolve_word(FloatWord { bits: expr.third as u32 });
+                        interpolate_argb(c1, c2, tw)
+                    }
+                    color_expr_mode::HSV => {
+                        let alpha = (((expr.mode_and_alpha as u32) >> 16) & 0xFF) as f32 / 255.0;
+                        let h = self.resolve_word(FloatWord { bits: expr.first as u32 });
+                        let s = self.resolve_word(FloatWord { bits: expr.second as u32 });
+                        let v = self.resolve_word(FloatWord { bits: expr.third as u32 });
+                        hsv_to_argb(alpha, h, s, v)
+                    }
+                    color_expr_mode::ARGB => {
+                        let alpha = (((expr.mode_and_alpha as u32) >> 16) & 0xFF) as f32 / 255.0;
+                        let r = self.resolve_word(FloatWord { bits: expr.first as u32 });
+                        let g = self.resolve_word(FloatWord { bits: expr.second as u32 });
+                        let b = self.resolve_word(FloatWord { bits: expr.third as u32 });
+                        pack_argb_floats(alpha, r, g, b)
+                    }
+                    color_expr_mode::ID_ARGB => {
+                        let aid = (expr.mode_and_alpha >> 16) & 0xFFFF;
+                        let alpha = self.get_float(aid);
+                        let r = self.resolve_word(FloatWord { bits: expr.first as u32 });
+                        let g = self.resolve_word(FloatWord { bits: expr.second as u32 });
+                        let b = self.resolve_word(FloatWord { bits: expr.third as u32 });
+                        pack_argb_floats(alpha, r, g, b)
+                    }
+                    _ => ArgbColor::from_u32(0xFF00_0000),
+                };
+                self.set_color(expr.id, out);
+                ce += 1;
+            }
+
+            // 5. Color attributes (verified `rc_eval::eval_color_attr`)
+            let mut ca = 0usize;
+            while ca < doc.color_attrs.len() {
+                let a = &doc.color_attrs[ca];
+                let col = self.get_color(a.color_id);
+                let val = eval_color_attr(a.attr_type, col);
+                self.set_float(a.out_id, val);
+                ca += 1;
+            }
+
+            // 6. Text operations
+            let mut to = 0usize;
+            while to < doc.text_ops.len() {
+                match &doc.text_ops[to] {
+                    RcTextOp::Merge { out_id, left_id, right_id } => {
+                        let mut s = self.get_text(*left_id);
+                        s.push_str(self.get_text(*right_id).as_str());
+                        self.set_text(*out_id, s);
+                    }
+                    RcTextOp::FromFloat { out_id, value, before: _, after, flags } => {
+                        let fv = self.resolve_word(*value);
+                        let formatted = format_rc_float(fv, *after, *flags);
+                        self.set_text(*out_id, formatted);
+                    }
+                    RcTextOp::Subtext { out_id, text_id, start, len } => {
+                        let src = self.get_text(*text_id);
+                        let s_idx = self.resolve_word(*start);
+                        let l_val = self.resolve_word(*len);
+                        let sub = slice_ascii(src.as_str(), s_idx as i32, l_val as i32);
+                        self.set_text(*out_id, sub);
+                    }
+                    RcTextOp::Transform { out_id, text_id, start, len, op } => {
+                        let src = self.get_text(*text_id);
+                        let s_idx = self.resolve_word(*start) as i32;
+                        let l_val = self.resolve_word(*len) as i32;
+                        let base = if l_val > 0 {
+                            slice_ascii(src.as_str(), s_idx, l_val)
+                        } else {
+                            src
+                        };
+                        let res = match *op {
+                            1 => to_upper_ascii(base.as_str()),
+                            2 => to_lower_ascii(base.as_str()),
+                            3 => trim_ascii(base.as_str()),
+                            _ => base,
+                        };
+                        self.set_text(*out_id, res);
+                    }
+                    RcTextOp::Lookup { out_id, list_id, index } => {
+                        let idx = self.resolve_word(*index) as i32;
+                        let resolved = lookup_id_list_text(doc, self, *list_id, idx);
+                        self.set_text(*out_id, resolved);
+                    }
+                    RcTextOp::LookupInt { out_id, list_id, index_id } => {
+                        let idx = self.get_int(*index_id);
+                        let resolved = lookup_id_list_text(doc, self, *list_id, idx);
+                        self.set_text(*out_id, resolved);
+                    }
+                    RcTextOp::Length { out_id, text_id } => {
+                        let len = self.get_text(*text_id).len() as f32;
+                        self.set_float(*out_id, len);
+                    }
+                    RcTextOp::Measure { out_id, text_id, mtype } => {
+                        let s = self.get_text(*text_id);
+                        let (w, h) = measure_text_px(s.as_bytes(), 16.0);
+                        let v = if *mtype == 1 { h } else { w };
+                        self.set_float(*out_id, v);
+                    }
+                }
+                to += 1;
+            }
+
+            pass += 1;
+        }
+    }
+}
+
+fn lookup_id_list_text(doc: &RcDocument, st: &EvalState, list_id: i32, idx: i32) -> String {
+    if idx < 0 {
+        return String::new();
+    }
+    let mut i = 0usize;
+    while i < doc.id_lists.len() {
+        if doc.id_lists[i].0 == list_id {
+            let list = &doc.id_lists[i].1;
+            let iu = idx as usize;
+            if iu < list.len() {
+                return st.get_text(list[iu]);
+            }
+            return String::new();
+        }
+        i += 1;
+    }
+    String::new()
+}
+
+fn format_rc_float(val: f32, after_raw: i32, _flags: i32) -> String {
+    let v = if val.is_finite() { val } else { 0.0 };
+    let after = if after_raw < 0 {
+        0
+    } else if after_raw > 6 {
+        6
+    } else {
+        after_raw
+    };
+    let neg = v < 0.0;
+    let av = if neg { -v } else { v };
+    let mut pow10: i64 = 1;
+    let mut k = 0;
+    while k < after {
+        pow10 *= 10;
+        k += 1;
+    }
+    let scaled = ((av as f64) * (pow10 as f64) + 0.5) as i64;
+    let whole = scaled / pow10;
+    let frac = scaled % pow10;
+    let mut out = String::new();
+    if neg && scaled != 0 {
+        out.push('-');
+    }
+    out.push_str(format!("{}", whole).as_str());
+    if after > 0 {
+        out.push('.');
+        let frac_s = format!("{}", frac);
+        let pad = (after as usize).saturating_sub(frac_s.len());
+        let mut p = 0usize;
+        while p < pad {
+            out.push('0');
+            p += 1;
+        }
+        out.push_str(frac_s.as_str());
+    }
+    out
+}
+
+fn slice_ascii(s: &str, start: i32, len: i32) -> String {
+    let b = s.as_bytes();
+    let st = if start < 0 { 0usize } else { start as usize };
+    if st >= b.len() || len <= 0 {
+        return String::new();
+    }
+    let end = if st + (len as usize) > b.len() { b.len() } else { st + (len as usize) };
+    let mut out = String::new();
+    let mut i = st;
+    while i < end {
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+fn to_upper_ascii(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        let ch = b[i];
+        if ch >= b'a' && ch <= b'z' {
+            out.push((ch - 32) as char);
+        } else {
+            out.push(ch as char);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn to_lower_ascii(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        let ch = b[i];
+        if ch >= b'A' && ch <= b'Z' {
+            out.push((ch + 32) as char);
+        } else {
+            out.push(ch as char);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn trim_ascii(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut lo = 0usize;
+    while lo < b.len() && (b[lo] == b' ' || b[lo] == b'\t' || b[lo] == b'\n' || b[lo] == b'\r') {
+        lo += 1;
+    }
+    let mut hi = b.len();
+    while hi > lo && (b[hi - 1] == b' ' || b[hi - 1] == b'\t' || b[hi - 1] == b'\n' || b[hi - 1] == b'\r') {
+        hi -= 1;
+    }
+    let mut out = String::new();
+    let mut i = lo;
+    while i < hi {
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+pub fn parse_i32_str(s: &str) -> Option<i32> {
+    let b = s.as_bytes();
+    if b.is_empty() {
+        return None;
+    }
+    let mut idx = 0usize;
+    let neg = if b[0] == b'-' {
+        idx = 1;
+        true
+    } else if b[0] == b'+' {
+        idx = 1;
+        false
+    } else {
+        false
+    };
+    if idx >= b.len() {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    while idx < b.len() {
+        let c = b[idx];
+        if c < b'0' || c > b'9' {
+            return None;
+        }
+        acc = acc * 10 + ((c - b'0') as i64);
+        if acc > 2_147_483_648 {
+            return None;
+        }
+        idx += 1;
+    }
+    if neg {
+        Some((-acc) as i32)
+    } else {
+        Some(acc as i32)
+    }
+}
+
+pub fn parse_f32_str(s: &str) -> Option<f32> {
+    let b = s.as_bytes();
+    if b.is_empty() {
+        return None;
+    }
+    let mut idx = 0usize;
+    let neg = if b[0] == b'-' {
+        idx = 1;
+        true
+    } else if b[0] == b'+' {
+        idx = 1;
+        false
+    } else {
+        false
+    };
+    if idx >= b.len() {
+        return None;
+    }
+    let mut whole: f64 = 0.0;
+    let mut saw_digit = false;
+    while idx < b.len() && b[idx] >= b'0' && b[idx] <= b'9' {
+        saw_digit = true;
+        whole = whole * 10.0 + ((b[idx] - b'0') as f64);
+        idx += 1;
+    }
+    let mut frac: f64 = 0.0;
+    let mut scale: f64 = 0.1;
+    if idx < b.len() && b[idx] == b'.' {
+        idx += 1;
+        while idx < b.len() && b[idx] >= b'0' && b[idx] <= b'9' {
+            saw_digit = true;
+            frac += ((b[idx] - b'0') as f64) * scale;
+            scale *= 0.1;
+            idx += 1;
+        }
+    }
+    if !saw_digit || idx != b.len() {
+        return None;
+    }
+    let v = (whole + frac) as f32;
+    Some(if neg { -v } else { v })
+}
+
+pub fn parse_hex_u32(s: &str) -> Option<u32> {
+    let b = s.as_bytes();
+    let mut idx = 0usize;
+    if b.len() >= 2 && b[0] == b'0' && (b[1] == b'x' || b[1] == b'X') {
+        idx = 2;
+    } else if b.len() >= 1 && b[0] == b'#' {
+        idx = 1;
+    }
+    if idx >= b.len() {
+        return None;
+    }
+    let mut acc: u32 = 0;
+    while idx < b.len() {
+        let c = b[idx];
+        let d: u32 = if c >= b'0' && c <= b'9' {
+            (c - b'0') as u32
+        } else if c >= b'a' && c <= b'f' {
+            (c - b'a' + 10) as u32
+        } else if c >= b'A' && c <= b'F' {
+            (c - b'A' + 10) as u32
+        } else {
+            return None;
+        };
+        acc = (acc << 4) | d;
+        idx += 1;
+    }
+    Some(acc)
+}

@@ -1,0 +1,8 @@
+module(
+    name = "rc_player_rattle",
+    version = "0.1.0",
+)
+
+# Depends on the Rattle toolchain & standard library rules from anthropics/rattle.
+# Override via --override_module=rattle=/path/to/rattle or a local_path_override.
+bazel_dep(name = "rattle", version = "0.0.0")

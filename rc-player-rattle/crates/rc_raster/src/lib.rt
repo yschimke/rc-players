@@ -1,0 +1,1261 @@
+//! `rc_raster`: Formally verified 2D software rasterizer for Remote Compose.
+//!
+//! # Rattle Features Showcased
+//! - `#![total]`, zero `unsafe`, zero axioms.
+//! - **Dependent-invariant `Framebuffer`**: `width`, `height`, and `pixels.len() == width * height`
+//!   are enforced by ghost invariants, guaranteeing panic-free scanline & pixel indexing.
+//! - **First-class portable SIMD (`core::simd::u32x8`)**: 8-pixel-at-a-time scanline fills
+//!   and Porter-Duff `SrcOver` alpha compositing ([`simd_ops`]).
+//! - **Linear `CanvasSaveToken`** (no `Drop`, no `Copy`): `canvas.save()` returns a linear token
+//!   that MUST be passed back to `canvas.restore(token)`. Unbalanced save/restore is a
+//!   compile-time error.
+//! - **Linear typestate `PngEncoder`** ([`png`]): `PngStarted` -> `PngHeaderWritten` ->
+//!   `PngDataWritten` -> `Vec<u8>` statically prevents missing/out-of-order PNG chunks, with
+//!   an explicit AnTT loop invariant in `proofs/Invariants.antt` for `adler32_update`.
+//! - **Explicit `MaybeNan<f32>` vs `f32`**: all floating-point geometry runs in `MaybeNan<f32>`
+//!   and projects to non-NaN `f32` via verified [`rc_eval::sanitize_maybe_nan`].
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod font;
+pub mod png;
+pub mod simd_ops;
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use rc_eval::{interpolate_argb, sanitize_maybe_nan, unit_float_to_u8};
+use rc_wire::{ArgbColor, BoundsRect, blend_argb_over};
+use std::vec::{Vec, from_elem};
+
+pub const MAX_CANVAS_DIM: usize = 4096;
+pub const MAX_SAVE_DEPTH: usize = 64;
+
+#[inline]
+fn mn(x: f32) -> MaybeNan<f32> {
+    MaybeNan::<f32>::new(x)
+}
+
+#[inline]
+fn fadd(a: f32, b: f32) -> f32 {
+    sanitize_maybe_nan(mn(a) + mn(b))
+}
+
+#[inline]
+fn fsub(a: f32, b: f32) -> f32 {
+    sanitize_maybe_nan(mn(a) - mn(b))
+}
+
+#[inline]
+fn fmul(a: f32, b: f32) -> f32 {
+    sanitize_maybe_nan(mn(a) * mn(b))
+}
+
+#[inline]
+fn fdiv(a: f32, b: f32) -> f32 {
+    sanitize_maybe_nan(mn(a) / mn(b))
+}
+
+#[inline]
+fn fsqrt(x: f32) -> f32 {
+    if !x.is_finite() || x <= 0.0 { 0.0 } else { x.sqrt() }
+}
+
+#[inline]
+fn fsin(x: f32) -> f32 {
+    if !x.is_finite() { 0.0 } else { x.sin() }
+}
+
+#[inline]
+fn fcos(x: f32) -> f32 {
+    if !x.is_finite() { 1.0 } else { x.cos() }
+}
+
+#[inline]
+fn fatan2(y: f32, x: f32) -> f32 {
+    if !x.is_finite() || !y.is_finite() { 0.0 } else { y.atan2_nearest(x) }
+}
+
+#[inline]
+fn u2f(n: usize) -> f32 {
+    let v: MaybeNan<f32> = FloatCast::cast(n);
+    sanitize_maybe_nan(v)
+}
+
+#[inline]
+fn u8_to_f32(n: u8) -> f32 {
+    let v: MaybeNan<f32> = FloatCast::cast(n);
+    sanitize_maybe_nan(v)
+}
+
+#[inline]
+fn f32_to_i32_sat(x: f32) -> i32 {
+    if !x.is_finite() {
+        0
+    } else {
+        FloatCast::cast(mn(x))
+    }
+}
+
+#[inline]
+fn floor_i32(x: f32) -> i32 {
+    f32_to_i32_sat(sanitize_maybe_nan(mn(x).floor()))
+}
+
+#[inline]
+fn ceil_i32(x: f32) -> i32 {
+    f32_to_i32_sat(sanitize_maybe_nan(mn(x).ceil()))
+}
+
+#[inline]
+fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if !x.is_finite() {
+        lo
+    } else if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+#[inline]
+fn scale_alpha(color: ArgbColor, factor: f32) -> ArgbColor {
+    let f = clamp_f32(factor, 0.0, 1.0);
+    let a = unit_float_to_u8(fmul(fdiv(u8_to_f32(color.alpha()), 255.0), f));
+    ArgbColor::from_channels(a, color.red(), color.green(), color.blue())
+}
+
+/// ARGB8888 pixel buffer with a ghost invariant tying `pixels.len() == width * height`.
+#[derive(Drop)]
+pub struct Framebuffer {
+    width: usize,
+    height: usize,
+    pixels: Vec<u32>,
+    ghost valid_dims: {
+        (0 < width)
+            × (width ≤ 4096)
+            × (0 < height)
+            × (height ≤ 4096)
+            × (length pixels ≡ width * height)
+    },
+}
+
+impl Framebuffer {
+    /// Allocates a `width x height` ARGB framebuffer filled with `bg_argb`.
+    pub fn new(width: usize, height: usize, bg_argb: u32) -> Framebuffer
+        requires { (0 < width) × (width ≤ 4096) × (0 < height) × (height ≤ 4096) }
+        ensures { (result.width ≡ width) × (result.height ≡ height) }
+    {
+        let total = width * height;
+        let pixels = from_elem(bg_argb, total);
+        Framebuffer { width, height, pixels }
+    }
+
+    #[inline]
+    pub fn width(&self) -> usize
+        ensures { (0 < result) × (result ≤ 4096) × (result ≡ self.now.width) }
+    {
+        self.width
+    }
+
+    #[inline]
+    pub fn height(&self) -> usize
+        ensures { (0 < result) × (result ≤ 4096) × (result ≡ self.now.height) }
+    {
+        self.height
+    }
+
+    #[inline]
+    pub fn pixels(&self) -> &[u32]
+        ensures { length result.now ≡ self.now.width * self.now.height }
+    {
+        self.pixels.as_slice()
+    }
+
+    /// Clears the entire framebuffer using SIMD `u32x8` fills.
+    pub fn clear(&mut self, argb: u32)
+        ensures { (self.new.width ≡ self.old.width) × (self.new.height ≡ self.old.height) }
+    {
+        simd_ops::fill_span_simd(self.pixels.as_mut_slice(), argb);
+    }
+
+    /// Reads the ARGB pixel at `(x, y)` (returns 0 if out of bounds).
+    #[inline]
+    pub fn get_pixel(&self, x: usize, y: usize) -> u32 {
+        if x >= self.width || y >= self.height {
+            return 0;
+        }
+        let idx = y * self.width + x;
+        self.pixels.as_slice()[idx]
+    }
+
+    /// Writes `argb` directly at `(x, y)` if in bounds.
+    #[inline]
+    pub fn put_pixel(&mut self, x: usize, y: usize, argb: u32)
+        ensures { (self.new.width ≡ self.old.width) × (self.new.height ≡ self.old.height) }
+    {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let idx = y * self.width + x;
+        let slice = self.pixels.as_mut_slice();
+        slice[idx] = argb;
+    }
+
+    /// Porter-Duff `SrcOver` blends `src` onto pixel `(x, y)` if in bounds.
+    #[inline]
+    pub fn blend_pixel(&mut self, x: usize, y: usize, src: ArgbColor)
+        ensures { (self.new.width ≡ self.old.width) × (self.new.height ≡ self.old.height) }
+    {
+        if src.alpha() == 0 || x >= self.width || y >= self.height {
+            return;
+        }
+        let idx = y * self.width + x;
+        let slice = self.pixels.as_mut_slice();
+        if src.alpha() == 255 {
+            slice[idx] = src.argb;
+        } else {
+            let bg = ArgbColor::from_u32(slice[idx]);
+            slice[idx] = blend_argb_over(src, bg).argb;
+        }
+    }
+
+    /// Blends a horizontal scanline span `[x0, x1)` at row `y` using portable SIMD `u32x8`.
+    pub fn blend_row_span(&mut self, y: usize, x0: usize, x1: usize, src: ArgbColor)
+        ensures { (self.new.width ≡ self.old.width) × (self.new.height ≡ self.old.height) }
+    {
+        if src.alpha() == 0 || y >= self.height || x0 >= x1 || x0 >= self.width {
+            return;
+        }
+        let end_x = if x1 > self.width { self.width } else { x1 };
+        let row_start = y * self.width;
+        let slice = self.pixels.as_mut_slice();
+        simd_ops::blend_span_simd(&mut slice[row_start + x0..row_start + end_x], src);
+    }
+
+    /// Encodes the framebuffer as a valid RGBA8 PNG file via the linear typestate encoder.
+    pub fn to_png(&self) -> Vec<u8> {
+        png::encode_argb_png(self.width, self.height, self.pixels.as_slice())
+    }
+}
+
+/// 2D affine transform matrix:
+/// `x' = a*x + c*y + tx`, `y' = b*x + d*y + ty`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Affine2D {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+    pub d: f32,
+    pub tx: f32,
+    pub ty: f32,
+}
+
+impl Affine2D {
+    #[inline]
+    pub fn identity() -> Affine2D {
+        Affine2D { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 }
+    }
+
+    #[inline]
+    pub fn translate(dx: f32, dy: f32) -> Affine2D {
+        Affine2D { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: dx, ty: dy }
+    }
+
+    #[inline]
+    pub fn scale(sx: f32, sy: f32) -> Affine2D {
+        Affine2D { a: sx, b: 0.0, c: 0.0, d: sy, tx: 0.0, ty: 0.0 }
+    }
+
+    #[inline]
+    pub fn rotate_deg(deg: f32) -> Affine2D {
+        let rad = fmul(deg, 0.017453292519943295);
+        let co = fcos(rad);
+        let si = fsin(rad);
+        Affine2D { a: co, b: si, c: -si, d: co, tx: 0.0, ty: 0.0 }
+    }
+
+    /// Concatenates `self * next` (applies `next`, then `self`).
+    #[inline]
+    pub fn concat(self, next: Affine2D) -> Affine2D {
+        Affine2D {
+            a: fadd(fmul(self.a, next.a), fmul(self.c, next.b)),
+            b: fadd(fmul(self.b, next.a), fmul(self.d, next.b)),
+            c: fadd(fmul(self.a, next.c), fmul(self.c, next.d)),
+            d: fadd(fmul(self.b, next.c), fmul(self.d, next.d)),
+            tx: fadd(fadd(fmul(self.a, next.tx), fmul(self.c, next.ty)), self.tx),
+            ty: fadd(fadd(fmul(self.b, next.tx), fmul(self.d, next.ty)), self.ty),
+        }
+    }
+
+    #[inline]
+    pub fn transform_point(self, x: f32, y: f32) -> (f32, f32) {
+        (
+            fadd(fadd(fmul(self.a, x), fmul(self.c, y)), self.tx),
+            fadd(fadd(fmul(self.b, x), fmul(self.d, y)), self.ty),
+        )
+    }
+
+    /// True if this matrix is pure translation (`a == 1, d == 1, b == 0, c == 0`).
+    #[inline]
+    pub fn is_translation_only(self) -> bool {
+        self.a == 1.0 && self.d == 1.0 && self.b == 0.0 && self.c == 0.0
+    }
+}
+
+/// Optional rounded clip region in framebuffer pixel coordinates.
+#[derive(Clone, Copy)]
+pub struct RoundClip {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub rx: f32,
+    pub ry: f32,
+}
+
+impl RoundClip {
+    #[inline]
+    pub fn none() -> RoundClip {
+        RoundClip { active: false, x: 0.0, y: 0.0, w: 0.0, h: 0.0, rx: 0.0, ry: 0.0 }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SavedState {
+    clip: BoundsRect,
+    round_clip: RoundClip,
+    transform: Affine2D,
+    alpha: f32,
+}
+
+/// Linear save/restore token returned by [`Canvas::save`].
+///
+/// Intentionally has NO `Drop`, NO `Copy`, and NO `Clone`. Because Rattle types
+/// are linear by default, forgetting to call [`Canvas::restore`] on ANY code
+/// path is a compile-time error!
+pub struct CanvasSaveToken {
+    saved_depth: usize,
+}
+
+impl CanvasSaveToken {
+    #[inline]
+    pub fn saved_depth(&self) -> usize {
+        self.saved_depth
+    }
+}
+
+/// Signed distance from point `(px, py)` to a rounded rectangle `[x, x+w] x [y, y+h]`
+/// with corner radii `(rx, ry)`. Negative inside, positive outside.
+#[inline]
+pub fn rounded_rect_sdf(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32) -> f32 {
+    let hw = fmul(w, 0.5);
+    let hh = fmul(h, 0.5);
+    if hw <= 0.0 || hh <= 0.0 {
+        return 100.0;
+    }
+    let mut r = if ry < rx { ry } else { rx };
+    if r < 0.0 {
+        r = 0.0;
+    }
+    let min_half = if hw < hh { hw } else { hh };
+    if r > min_half {
+        r = min_half;
+    }
+    let cx = fadd(x, hw);
+    let cy = fadd(y, hh);
+    let dx = fsub(fsub(px, cx).abs(), fsub(hw, r));
+    let dy = fsub(fsub(py, cy).abs(), fsub(hh, r));
+    let ox = if dx > 0.0 { dx } else { 0.0 };
+    let oy = if dy > 0.0 { dy } else { 0.0 };
+    let outside = fsqrt(fadd(fmul(ox, ox), fmul(oy, oy)));
+    let max_d = if dx > dy { dx } else { dy };
+    let inside = if max_d < 0.0 { max_d } else { 0.0 };
+    fsub(fadd(outside, inside), r)
+}
+
+/// Smooth coverage in `[0.0, 1.0]` for signed distance `sdf` (1px AA band).
+#[inline]
+fn sdf_coverage(sdf: f32) -> f32 {
+    clamp_f32(fsub(0.5, sdf), 0.0, 1.0)
+}
+
+/// Distance from point `(px, py)` to line segment `(x0, y0) -> (x1, y1)`.
+#[inline]
+fn point_segment_dist(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    let vx = fsub(x1, x0);
+    let vy = fsub(y1, y0);
+    let wx = fsub(px, x0);
+    let wy = fsub(py, y0);
+    let len2 = fadd(fmul(vx, vx), fmul(vy, vy));
+    let t = if len2 <= 0.000001 {
+        0.0
+    } else {
+        clamp_f32(fdiv(fadd(fmul(wx, vx), fmul(wy, vy)), len2), 0.0, 1.0)
+    };
+    let dx = fsub(px, fadd(x0, fmul(t, vx)));
+    let dy = fsub(py, fadd(y0, fmul(t, vy)));
+    fsqrt(fadd(fmul(dx, dx), fmul(dy, dy)))
+}
+
+/// Color stop for linear and radial gradients.
+#[derive(Clone, Copy)]
+pub struct GradientStop {
+    pub pos: f32,
+    pub color: ArgbColor,
+}
+
+/// Samples a multi-stop gradient at normalized parameter `t` in `[0.0, 1.0]`.
+pub fn sample_gradient(stops: &[GradientStop], t: f32) -> ArgbColor {
+    if stops.len() == 0 {
+        return ArgbColor::from_u32(0);
+    }
+    let tc = clamp_f32(t, 0.0, 1.0);
+    if stops.len() == 1 || tc <= stops[0].pos {
+        return stops[0].color;
+    }
+    let last = stops.len() - 1;
+    if tc >= stops[last].pos {
+        return stops[last].color;
+    }
+    for i in 0usize..last {
+        let a = stops[i];
+        let b = stops[i + 1];
+        if tc >= a.pos && tc <= b.pos {
+            let span = fsub(b.pos, a.pos);
+            let frac = if span <= 0.000001 { 0.0 } else { fdiv(fsub(tc, a.pos), span) };
+            return interpolate_argb(a.color, b.color, frac);
+        }
+    }
+    stops[last].color
+}
+
+/// Stateful 2D vector & UI drawing canvas backed by a verified [`Framebuffer`].
+#[derive(Drop)]
+pub struct Canvas {
+    pub fb: Framebuffer,
+    clip: BoundsRect,
+    round_clip: RoundClip,
+    transform: Affine2D,
+    alpha: f32,
+    stack: [SavedState; 64],
+    depth: usize,
+    ghost bounded_depth: { depth ≤ 64 },
+}
+
+impl Canvas {
+    /// Creates a new canvas of size `width x height` cleared to `bg_argb`.
+    pub fn new(width: usize, height: usize, bg_argb: u32) -> Canvas
+        requires { (0 < width) × (width ≤ 4096) × (0 < height) × (height ≤ 4096) }
+    {
+        let fb = Framebuffer::new(width, height, bg_argb);
+        let w_i32 = width as i32;
+        let h_i32 = height as i32;
+        let full_clip = BoundsRect::normalized(0, 0, w_i32, h_i32);
+        let init_state = SavedState {
+            clip: full_clip,
+            round_clip: RoundClip::none(),
+            transform: Affine2D::identity(),
+            alpha: 1.0,
+        };
+        Canvas {
+            fb,
+            clip: full_clip,
+            round_clip: RoundClip::none(),
+            transform: Affine2D::identity(),
+            alpha: 1.0,
+            stack: [init_state; 64],
+            depth: 0,
+        }
+    }
+
+    #[inline]
+    pub fn width(&self) -> usize {
+        self.fb.width()
+    }
+
+    #[inline]
+    pub fn height(&self) -> usize {
+        self.fb.height()
+    }
+
+    #[inline]
+    pub fn save_depth(&self) -> usize
+        ensures { (result ≤ 64) × (result ≡ self.now.depth) }
+    {
+        self.depth
+    }
+
+    /// Saves clip, rounded clip, affine transform, and layer alpha, returning a
+    /// **linear** [`CanvasSaveToken`] that must be consumed by [`Canvas::restore`].
+    pub fn save(&mut self) -> CanvasSaveToken {
+        let saved_depth = self.depth;
+        if self.depth < MAX_SAVE_DEPTH {
+            let idx = self.depth;
+            self.stack[idx] = SavedState {
+                clip: self.clip,
+                round_clip: self.round_clip,
+                transform: self.transform,
+                alpha: self.alpha,
+            };
+            self.depth += 1;
+        }
+        CanvasSaveToken { saved_depth }
+    }
+
+    /// Consumes the linear [`CanvasSaveToken`] and restores the saved canvas state.
+    pub fn restore(&mut self, token: CanvasSaveToken) {
+        let CanvasSaveToken { saved_depth } = token;
+        if saved_depth < self.depth && saved_depth < MAX_SAVE_DEPTH {
+            let st = self.stack[saved_depth];
+            self.clip = st.clip;
+            self.round_clip = st.round_clip;
+            self.transform = st.transform;
+            self.alpha = st.alpha;
+            self.depth = saved_depth;
+        }
+    }
+
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        self.transform = self.transform.concat(Affine2D::translate(dx, dy));
+    }
+
+    pub fn scale(&mut self, sx: f32, sy: f32) {
+        self.transform = self.transform.concat(Affine2D::scale(sx, sy));
+    }
+
+    pub fn rotate_deg(&mut self, deg: f32) {
+        self.transform = self.transform.concat(Affine2D::rotate_deg(deg));
+    }
+
+    pub fn concat_transform(&mut self, m: Affine2D) {
+        self.transform = self.transform.concat(m);
+    }
+
+    pub fn multiply_alpha(&mut self, a: f32) {
+        self.alpha = clamp_f32(fmul(self.alpha, clamp_f32(a, 0.0, 1.0)), 0.0, 1.0);
+    }
+
+    /// Intersects the active rectangular clip with `(x, y, w, h)` in local coordinates.
+    pub fn clip_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let (x0, y0) = self.transform.transform_point(x, y);
+        let (x1, y1) = self.transform.transform_point(fadd(x, w), fadd(y, h));
+        let l = floor_i32(if x0 < x1 { x0 } else { x1 });
+        let r = ceil_i32(if x0 > x1 { x0 } else { x1 });
+        let t = floor_i32(if y0 < y1 { y0 } else { y1 });
+        let b = ceil_i32(if y0 > y1 { y0 } else { y1 });
+        let rect = BoundsRect::normalized(l, t, r, b);
+        self.clip = self.clip.intersect(rect);
+    }
+
+    /// Clips to a rounded rectangle `(x, y, w, h, rx, ry)` in local coordinates.
+    pub fn clip_round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32) {
+        self.clip_rect(x, y, w, h);
+        let (tx, ty) = self.transform.transform_point(x, y);
+        let (tx2, ty2) = self.transform.transform_point(fadd(x, w), fadd(y, h));
+        let x0 = if tx < tx2 { tx } else { tx2 };
+        let y0 = if ty < ty2 { ty } else { ty2 };
+        let rw = fsub(tx2, tx).abs();
+        let rh = fsub(ty2, ty).abs();
+        self.round_clip = RoundClip { active: true, x: x0, y: y0, w: rw, h: rh, rx, ry };
+    }
+
+    #[inline]
+    fn clip_bounds_usize(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> (usize, usize, usize, usize)
+        ensures { (result.0 ≤ 4096) × (result.1 ≤ 4096) × (result.2 ≤ 4096) × (result.3 ≤ 4096) }
+    {
+        let fb_w = self.fb.width() as i32;
+        let fb_h = self.fb.height() as i32;
+        let fb_rect = BoundsRect::normalized(0, 0, fb_w, fb_h);
+        let req = BoundsRect::normalized(x0, y0, x1, y1);
+        let clipped = self.clip.intersect(fb_rect).intersect(req);
+        if clipped.is_empty() {
+            return (0, 0, 0, 0);
+        }
+        let lx = if clipped.left < 0 { 0usize } else if clipped.left > 4096 { 4096usize } else { clipped.left as usize };
+        let ty = if clipped.top < 0 { 0usize } else if clipped.top > 4096 { 4096usize } else { clipped.top as usize };
+        let rx = if clipped.right < 0 { 0usize } else if clipped.right > 4096 { 4096usize } else { clipped.right as usize };
+        let by = if clipped.bottom < 0 { 0usize } else if clipped.bottom > 4096 { 4096usize } else { clipped.bottom as usize };
+        (lx, ty, rx, by)
+    }
+
+    #[inline]
+    fn round_clip_cov(&self, px: f32, py: f32) -> f32 {
+        if !self.round_clip.active {
+            return 1.0;
+        }
+        let rc = self.round_clip;
+        let d = rounded_rect_sdf(px, py, rc.x, rc.y, rc.w, rc.h, rc.rx, rc.ry);
+        sdf_coverage(d)
+    }
+
+    #[inline]
+    fn effective_color(&self, color: ArgbColor) -> ArgbColor {
+        if self.alpha >= 0.999 {
+            color
+        } else {
+            scale_alpha(color, self.alpha)
+        }
+    }
+
+    /// Fills an axis-aligned or transformed rectangle.
+    /// When pure-translation and no rounded clip is active, uses the `u32x8` SIMD span fast path!
+    pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: ArgbColor) {
+        let col = self.effective_color(color);
+        if col.alpha() == 0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        if self.transform.is_translation_only() {
+            let x0 = fadd(x, self.transform.tx);
+            let y0 = fadd(y, self.transform.ty);
+            let ix0 = floor_i32(x0);
+            let iy0 = floor_i32(y0);
+            let ix1 = ceil_i32(fadd(x0, w));
+            let iy1 = ceil_i32(fadd(y0, h));
+            let (lx, ty, rx, by) = self.clip_bounds_usize(ix0, iy0, ix1, iy1);
+            if lx >= rx || ty >= by {
+                return;
+            }
+            if !self.round_clip.active {
+                for py in ty..by {
+                    self.fb.blend_row_span(py, lx, rx, col);
+                }
+                return;
+            }
+            for py in ty..by {
+                let fy = fadd(u2f(py), 0.5);
+                for px in lx..rx {
+                    let cov = self.round_clip_cov(fadd(u2f(px), 0.5), fy);
+                    if cov > 0.002 {
+                        let c = if cov >= 0.998 { col } else { scale_alpha(col, cov) };
+                        self.fb.blend_pixel(px, py, c);
+                    }
+                }
+            }
+            return;
+        }
+
+        let p0 = self.transform.transform_point(x, y);
+        let p1 = self.transform.transform_point(fadd(x, w), y);
+        let p2 = self.transform.transform_point(fadd(x, w), fadd(y, h));
+        let p3 = self.transform.transform_point(x, fadd(y, h));
+        let quad = [p0, p1, p2, p3];
+        self.fill_polygon_screen(&quad, col);
+    }
+
+    /// Fills a smooth antialiased rounded rectangle.
+    /// Uses the `u32x8` SIMD span fast path for interior non-corner scanlines!
+    pub fn fill_round_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rx: f32,
+        ry: f32,
+        color: ArgbColor,
+    ) {
+        let col = self.effective_color(color);
+        if col.alpha() == 0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        if rx <= 0.5 && ry <= 0.5 {
+            self.fill_rect(x, y, w, h, color);
+            return;
+        }
+        let (tx0, ty0) = self.transform.transform_point(x, y);
+        let (tx1, ty1) = self.transform.transform_point(fadd(x, w), fadd(y, h));
+        let bx = if tx0 < tx1 { tx0 } else { tx1 };
+        let by_f = if ty0 < ty1 { ty0 } else { ty1 };
+        let bw = fsub(tx1, tx0).abs();
+        let bh = fsub(ty1, ty0).abs();
+        let sx = if w > 0.0001 { fdiv(bw, w) } else { 1.0 };
+        let sy = if h > 0.0001 { fdiv(bh, h) } else { 1.0 };
+        let srx = fmul(rx, sx);
+        let sry = fmul(ry, sy);
+
+        let (lx, ty, rx_u, by) = self.clip_bounds_usize(
+            floor_i32(fsub(bx, 1.0)),
+            floor_i32(fsub(by_f, 1.0)),
+            ceil_i32(fadd(fadd(bx, bw), 1.0)),
+            ceil_i32(fadd(fadd(by_f, bh), 1.0)),
+        );
+        if lx >= rx_u || ty >= by {
+            return;
+        }
+
+        let r_max = if srx > sry { srx } else { sry };
+        let inner_y0 = ceil_i32(fadd(fadd(by_f, r_max), 1.0));
+        let inner_y1 = floor_i32(fsub(fsub(fadd(by_f, bh), r_max), 1.0));
+        let inner_x0 = ceil_i32(fadd(bx, 1.0));
+        let inner_x1 = floor_i32(fsub(fadd(bx, bw), 1.0));
+
+        for py in ty..by {
+            let py_i = py as i32;
+            if !self.round_clip.active
+                && py_i >= inner_y0
+                && py_i < inner_y1
+                && inner_x0 >= 0
+                && inner_x1 > inner_x0
+            {
+                let sl = if (inner_x0 as usize) > lx { inner_x0 as usize } else { lx };
+                let sr = if (inner_x1 as usize) < rx_u { inner_x1 as usize } else { rx_u };
+                if sl < sr {
+                    self.fb.blend_row_span(py, sl, sr, col);
+                    let fy = fadd(u2f(py), 0.5);
+                    for px in lx..sl {
+                        let cov = sdf_coverage(rounded_rect_sdf(fadd(u2f(px), 0.5), fy, bx, by_f, bw, bh, srx, sry));
+                        if cov > 0.002 {
+                            self.fb.blend_pixel(px, py, scale_alpha(col, cov));
+                        }
+                    }
+                    for px in sr..rx_u {
+                        let cov = sdf_coverage(rounded_rect_sdf(fadd(u2f(px), 0.5), fy, bx, by_f, bw, bh, srx, sry));
+                        if cov > 0.002 {
+                            self.fb.blend_pixel(px, py, scale_alpha(col, cov));
+                        }
+                    }
+                    continue;
+                }
+            }
+
+            let fy = fadd(u2f(py), 0.5);
+            for px in lx..rx_u {
+                let fx = fadd(u2f(px), 0.5);
+                let d = rounded_rect_sdf(fx, fy, bx, by_f, bw, bh, srx, sry);
+                let cov = fmul(sdf_coverage(d), self.round_clip_cov(fx, fy));
+                if cov > 0.002 {
+                    let c = if cov >= 0.998 { col } else { scale_alpha(col, cov) };
+                    self.fb.blend_pixel(px, py, c);
+                }
+            }
+        }
+    }
+
+    /// Strokes a smooth antialiased rounded rectangle border (inward by `stroke_width`).
+    pub fn stroke_round_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rx: f32,
+        ry: f32,
+        stroke_width: f32,
+        color: ArgbColor,
+    ) {
+        let col = self.effective_color(color);
+        if col.alpha() == 0 || w <= 0.0 || h <= 0.0 || stroke_width <= 0.0 {
+            return;
+        }
+        let (tx0, ty0) = self.transform.transform_point(x, y);
+        let (tx1, ty1) = self.transform.transform_point(fadd(x, w), fadd(y, h));
+        let bx = if tx0 < tx1 { tx0 } else { tx1 };
+        let by_f = if ty0 < ty1 { ty0 } else { ty1 };
+        let bw = fsub(tx1, tx0).abs();
+        let bh = fsub(ty1, ty0).abs();
+        let half_sw = fmul(stroke_width, 0.5);
+
+        let (lx, ty, rx_u, by) = self.clip_bounds_usize(
+            floor_i32(fsub(fsub(bx, half_sw), 1.0)),
+            floor_i32(fsub(fsub(by_f, half_sw), 1.0)),
+            ceil_i32(fadd(fadd(fadd(bx, bw), half_sw), 1.0)),
+            ceil_i32(fadd(fadd(fadd(by_f, bh), half_sw), 1.0)),
+        );
+        if lx >= rx_u || ty >= by {
+            return;
+        }
+
+        for py in ty..by {
+            let fy = fadd(u2f(py), 0.5);
+            for px in lx..rx_u {
+                let fx = fadd(u2f(px), 0.5);
+                let outer_d = rounded_rect_sdf(fx, fy, bx, by_f, bw, bh, rx, ry);
+                let band_d = fsub(fadd(outer_d, half_sw).abs(), half_sw);
+                let cov = fmul(sdf_coverage(band_d), self.round_clip_cov(fx, fy));
+                if cov > 0.002 {
+                    let c = if cov >= 0.998 { col } else { scale_alpha(col, cov) };
+                    self.fb.blend_pixel(px, py, c);
+                }
+            }
+        }
+    }
+
+    /// Fills a rounded rectangle with a linear gradient from `(gx0, gy0)` to `(gx1, gy1)`.
+    pub fn fill_linear_gradient_round_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rx: f32,
+        ry: f32,
+        gx0: f32,
+        gy0: f32,
+        gx1: f32,
+        gy1: f32,
+        stops: &[GradientStop],
+    ) {
+        if stops.len() == 0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let (tx0, ty0) = self.transform.transform_point(x, y);
+        let (tx1, ty1) = self.transform.transform_point(fadd(x, w), fadd(y, h));
+        let (sgx0, sgy0) = self.transform.transform_point(gx0, gy0);
+        let (sgx1, sgy1) = self.transform.transform_point(gx1, gy1);
+        let bx = if tx0 < tx1 { tx0 } else { tx1 };
+        let by_f = if ty0 < ty1 { ty0 } else { ty1 };
+        let bw = fsub(tx1, tx0).abs();
+        let bh = fsub(ty1, ty0).abs();
+        let vx = fsub(sgx1, sgx0);
+        let vy = fsub(sgy1, sgy0);
+        let len2 = fadd(fmul(vx, vx), fmul(vy, vy));
+
+        let (lx, ty, rx_u, by) = self.clip_bounds_usize(
+            floor_i32(fsub(bx, 1.0)),
+            floor_i32(fsub(by_f, 1.0)),
+            ceil_i32(fadd(fadd(bx, bw), 1.0)),
+            ceil_i32(fadd(fadd(by_f, bh), 1.0)),
+        );
+        if lx >= rx_u || ty >= by {
+            return;
+        }
+
+        for py in ty..by {
+            let fy = fadd(u2f(py), 0.5);
+            for px in lx..rx_u {
+                let fx = fadd(u2f(px), 0.5);
+                let d = rounded_rect_sdf(fx, fy, bx, by_f, bw, bh, rx, ry);
+                let cov = fmul(sdf_coverage(d), self.round_clip_cov(fx, fy));
+                if cov > 0.002 {
+                    let t = if len2 <= 0.000001 {
+                        0.0
+                    } else {
+                        fdiv(fadd(fmul(fsub(fx, sgx0), vx), fmul(fsub(fy, sgy0), vy)), len2)
+                    };
+                    let base = self.effective_color(sample_gradient(stops, t));
+                    let c = if cov >= 0.998 { base } else { scale_alpha(base, cov) };
+                    self.fb.blend_pixel(px, py, c);
+                }
+            }
+        }
+    }
+
+    /// Fills a smooth antialiased circle at `(cx, cy)` with radius `r`.
+    pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, color: ArgbColor) {
+        if r <= 0.0 {
+            return;
+        }
+        let d = fmul(r, 2.0);
+        self.fill_round_rect(fsub(cx, r), fsub(cy, r), d, d, r, r, color);
+    }
+
+    /// Strokes a smooth antialiased circle outline at `(cx, cy)` with radius `r`.
+    pub fn stroke_circle(&mut self, cx: f32, cy: f32, r: f32, stroke_width: f32, color: ArgbColor) {
+        if r <= 0.0 {
+            return;
+        }
+        let d = fmul(r, 2.0);
+        self.stroke_round_rect(fsub(cx, r), fsub(cy, r), d, d, r, r, stroke_width, color);
+    }
+
+    /// Fills an oval bounded by `[x, x+w] x [y, y+h]`.
+    pub fn fill_oval(&mut self, x: f32, y: f32, w: f32, h: f32, color: ArgbColor) {
+        let col = self.effective_color(color);
+        if col.alpha() == 0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let (tx0, ty0) = self.transform.transform_point(x, y);
+        let (tx1, ty1) = self.transform.transform_point(fadd(x, w), fadd(y, h));
+        let bx = if tx0 < tx1 { tx0 } else { tx1 };
+        let by_f = if ty0 < ty1 { ty0 } else { ty1 };
+        let bw = fsub(tx1, tx0).abs();
+        let bh = fsub(ty1, ty0).abs();
+        let rx_e = fmul(bw, 0.5);
+        let ry_e = fmul(bh, 0.5);
+        if rx_e <= 0.001 || ry_e <= 0.001 {
+            return;
+        }
+        let cx = fadd(bx, rx_e);
+        let cy = fadd(by_f, ry_e);
+        let min_r = if rx_e < ry_e { rx_e } else { ry_e };
+
+        let (lx, ty, rx_u, by) = self.clip_bounds_usize(
+            floor_i32(fsub(bx, 1.0)),
+            floor_i32(fsub(by_f, 1.0)),
+            ceil_i32(fadd(fadd(bx, bw), 1.0)),
+            ceil_i32(fadd(fadd(by_f, bh), 1.0)),
+        );
+        for py in ty..by {
+            let fy = fadd(u2f(py), 0.5);
+            let ny = fdiv(fsub(fy, cy), ry_e);
+            for px in lx..rx_u {
+                let fx = fadd(u2f(px), 0.5);
+                let nx = fdiv(fsub(fx, cx), rx_e);
+                let dist = fmul(fsub(fsqrt(fadd(fmul(nx, nx), fmul(ny, ny))), 1.0), min_r);
+                let cov = fmul(sdf_coverage(dist), self.round_clip_cov(fx, fy));
+                if cov > 0.002 {
+                    let c = if cov >= 0.998 { col } else { scale_alpha(col, cov) };
+                    self.fb.blend_pixel(px, py, c);
+                }
+            }
+        }
+    }
+
+    /// Draws an antialiased circular arc stroke (great for progress rings & gauges).
+    pub fn stroke_arc(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        start_deg: f32,
+        sweep_deg: f32,
+        stroke_width: f32,
+        color: ArgbColor,
+    ) {
+        let col = self.effective_color(color);
+        if col.alpha() == 0 || w <= 0.0 || h <= 0.0 || stroke_width <= 0.0 || sweep_deg.abs() <= 0.01 {
+            return;
+        }
+        let (tx0, ty0) = self.transform.transform_point(x, y);
+        let (tx1, ty1) = self.transform.transform_point(fadd(x, w), fadd(y, h));
+        let bx = if tx0 < tx1 { tx0 } else { tx1 };
+        let by_f = if ty0 < ty1 { ty0 } else { ty1 };
+        let bw = fsub(tx1, tx0).abs();
+        let bh = fsub(ty1, ty0).abs();
+        let r = fmul(if bw < bh { bw } else { bh }, 0.5);
+        let cx = fadd(bx, fmul(bw, 0.5));
+        let cy = fadd(by_f, fmul(bh, 0.5));
+        let half_sw = fmul(stroke_width, 0.5);
+
+        let pad = fadd(fadd(r, half_sw), 1.0);
+        let (lx, ty, rx_u, by) = self.clip_bounds_usize(
+            floor_i32(fsub(cx, pad)),
+            floor_i32(fsub(cy, pad)),
+            ceil_i32(fadd(cx, pad)),
+            ceil_i32(fadd(cy, pad)),
+        );
+        let rad_to_deg: f32 = 57.29577951308232;
+
+        for py in ty..by {
+            let fy = fadd(u2f(py), 0.5);
+            let dy = fsub(fy, cy);
+            for px in lx..rx_u {
+                let fx = fadd(u2f(px), 0.5);
+                let dx = fsub(fx, cx);
+                let rad_dist = fsqrt(fadd(fmul(dx, dx), fmul(dy, dy)));
+                let ring_d = fsub(fsub(rad_dist, r).abs(), half_sw);
+                if ring_d > 1.0 {
+                    continue;
+                }
+                let ang = fmul(fatan2(dy, dx), rad_to_deg);
+                let mut rel = fsub(ang, start_deg);
+                for _wrap in 0usize..8 {
+                    if rel < 0.0 {
+                        rel = fadd(rel, 360.0);
+                    } else if rel >= 360.0 {
+                        rel = fsub(rel, 360.0);
+                    } else {
+                        break;
+                    }
+                }
+                let in_arc = if sweep_deg >= 0.0 {
+                    sweep_deg >= 360.0 || rel <= sweep_deg
+                } else {
+                    let abs_sw = -sweep_deg;
+                    abs_sw >= 360.0 || fsub(360.0, rel) <= abs_sw
+                };
+                if in_arc {
+                    let cov = fmul(sdf_coverage(ring_d), self.round_clip_cov(fx, fy));
+                    if cov > 0.002 {
+                        let c = if cov >= 0.998 { col } else { scale_alpha(col, cov) };
+                        self.fb.blend_pixel(px, py, c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draws an antialiased round-capped line segment from `(x0, y0)` to `(x1, y1)`.
+    pub fn draw_line(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        stroke_width: f32,
+        color: ArgbColor,
+    ) {
+        let col = self.effective_color(color);
+        let sw = if stroke_width < 1.0 { 1.0 } else { stroke_width };
+        if col.alpha() == 0 {
+            return;
+        }
+        let (sx0, sy0) = self.transform.transform_point(x0, y0);
+        let (sx1, sy1) = self.transform.transform_point(x1, y1);
+        let half_sw = fmul(sw, 0.5);
+        let pad = fadd(half_sw, 1.0);
+        let min_x = if sx0 < sx1 { sx0 } else { sx1 };
+        let max_x = if sx0 > sx1 { sx0 } else { sx1 };
+        let min_y = if sy0 < sy1 { sy0 } else { sy1 };
+        let max_y = if sy0 > sy1 { sy0 } else { sy1 };
+
+        let (lx, ty, rx_u, by) = self.clip_bounds_usize(
+            floor_i32(fsub(min_x, pad)),
+            floor_i32(fsub(min_y, pad)),
+            ceil_i32(fadd(max_x, pad)),
+            ceil_i32(fadd(max_y, pad)),
+        );
+        for py in ty..by {
+            let fy = fadd(u2f(py), 0.5);
+            for px in lx..rx_u {
+                let fx = fadd(u2f(px), 0.5);
+                let d = fsub(point_segment_dist(fx, fy, sx0, sy0, sx1, sy1), half_sw);
+                let cov = fmul(sdf_coverage(d), self.round_clip_cov(fx, fy));
+                if cov > 0.002 {
+                    let c = if cov >= 0.998 { col } else { scale_alpha(col, cov) };
+                    self.fb.blend_pixel(px, py, c);
+                }
+            }
+        }
+    }
+
+    /// Scanline even-odd polygon fill for pre-transformed screen-space vertices.
+    fn fill_polygon_screen(&mut self, pts: &[(f32, f32)], col: ArgbColor) {
+        let n = pts.len();
+        if n < 3 || col.alpha() == 0 {
+            return;
+        }
+        let mut min_x = pts[0].0;
+        let mut max_x = pts[0].0;
+        let mut min_y = pts[0].1;
+        let mut max_y = pts[0].1;
+        for i in 1usize..n {
+            let (px, py) = pts[i];
+            if px < min_x { min_x = px; }
+            if px > max_x { max_x = px; }
+            if py < min_y { min_y = py; }
+            if py > max_y { max_y = py; }
+        }
+        let (lx, ty, rx_u, by) =
+            self.clip_bounds_usize(floor_i32(min_x), floor_i32(min_y), ceil_i32(max_x), ceil_i32(max_y));
+        if lx >= rx_u || ty >= by {
+            return;
+        }
+        for py in ty..by {
+            let fy = fadd(u2f(py), 0.5);
+            for px in lx..rx_u {
+                let fx = fadd(u2f(px), 0.5);
+                let mut inside = false;
+                for i in 0usize..n {
+                    let j = if i == 0 { n - 1 } else { i - 1 };
+                    let (xi, yi) = pts[i];
+                    let (xj, yj) = pts[j];
+                    let crosses = (yi > fy) != (yj > fy);
+                    if crosses {
+                        let denom = fsub(yj, yi);
+                        if denom != 0.0 {
+                            let x_int = fadd(xi, fdiv(fmul(fsub(fy, yi), fsub(xj, xi)), denom));
+                            if fx < x_int {
+                                inside = !inside;
+                            }
+                        }
+                    }
+                }
+                if inside {
+                    let cov = self.round_clip_cov(fx, fy);
+                    if cov > 0.002 {
+                        let c = if cov >= 0.998 { col } else { scale_alpha(col, cov) };
+                        self.fb.blend_pixel(px, py, c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fills a polygon in local canvas coordinates.
+    pub fn fill_polygon(&mut self, pts: &[(f32, f32)], color: ArgbColor) {
+        let col = self.effective_color(color);
+        if pts.len() < 3 || col.alpha() == 0 {
+            return;
+        }
+        let mut screen = Vec::with_capacity(pts.len());
+        for i in 0usize..pts.len() {
+            let (x, y) = pts[i];
+            screen.push(self.transform.transform_point(x, y));
+        }
+        self.fill_polygon_screen(screen.as_slice(), col);
+    }
+
+    /// Strokes a polyline in local coordinates.
+    pub fn stroke_polyline(&mut self, pts: &[(f32, f32)], closed: bool, width: f32, color: ArgbColor) {
+        let n = pts.len();
+        if n < 2 {
+            return;
+        }
+        for i in 0usize..(n - 1) {
+            let (x0, y0) = pts[i];
+            let (x1, y1) = pts[i + 1];
+            self.draw_line(x0, y0, x1, y1, width, color);
+        }
+        if closed {
+            let (x0, y0) = pts[n - 1];
+            let (x1, y1) = pts[0];
+            self.draw_line(x0, y0, x1, y1, width, color);
+        }
+    }
+
+    /// Renders ASCII/UTF-8 text at `(x, y)` (top-left of text box) using the built-in 8x8 bitmap font.
+    pub fn draw_text(&mut self, text: &[u8], x: f32, y: f32, font_size: f32, color: ArgbColor) {
+        let col = self.effective_color(color);
+        if col.alpha() == 0 || text.len() == 0 {
+            return;
+        }
+        let fs = if font_size < 6.0 { 6.0 } else { font_size };
+        let scale = fdiv(fs, 8.0);
+        let adv = font::glyph_advance(fs);
+        let lh = font::line_height(fs);
+
+        let mut cur_x = x;
+        let mut cur_y = fadd(y, fmul(fs, 0.12));
+        let n = text.len();
+        let mut i: usize = 0;
+
+        for _step in 0usize..n {
+            if i >= n {
+                break;
+            }
+            let b = text[i];
+            if b == 10 {
+                cur_x = x;
+                cur_y = fadd(cur_y, lh);
+                i += 1;
+                continue;
+            }
+            if b == 13 {
+                i += 1;
+                continue;
+            }
+            let ch = if b < 0x80 {
+                i += 1;
+                b
+            } else {
+                i += 1;
+                for _cont in 0usize..3 {
+                    if i < n && (text[i] & 0xC0) == 0x80 {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                63u8
+            };
+
+            let (sx, sy) = self.transform.transform_point(cur_x, cur_y);
+            let gw = fmul(scale, 8.0);
+            let gh = fmul(scale, 8.0);
+            let (lx, ty, rx_u, by) = self.clip_bounds_usize(
+                floor_i32(sx),
+                floor_i32(sy),
+                ceil_i32(fadd(sx, gw)),
+                ceil_i32(fadd(sy, gh)),
+            );
+            if lx < rx_u && ty < by && scale > 0.001 {
+                for py in ty..by {
+                    let fy = fadd(u2f(py), 0.5);
+                    let gy_f = fdiv(fsub(fy, sy), scale);
+                    if gy_f < 0.0 || gy_f >= 8.0 {
+                        continue;
+                    }
+                    let gy_i = floor_i32(gy_f);
+                    if gy_i < 0 || gy_i >= 8 {
+                        continue;
+                    }
+                    let row_bits = font::glyph_row(ch, gy_i as usize);
+                    if row_bits == 0 {
+                        continue;
+                    }
+                    for px in lx..rx_u {
+                        let fx = fadd(u2f(px), 0.5);
+                        let gx_f = fdiv(fsub(fx, sx), scale);
+                        if gx_f < 0.0 || gx_f >= 8.0 {
+                            continue;
+                        }
+                        let gx_i = floor_i32(gx_f);
+                        if gx_i < 0 || gx_i >= 8 {
+                            continue;
+                        }
+                        let bit_shift = (7 - gx_i) as u32;
+                        if ((row_bits >> bit_shift) & 1) != 0 {
+                            let cov = self.round_clip_cov(fx, fy);
+                            if cov > 0.002 {
+                                let c = if cov >= 0.998 { col } else { scale_alpha(col, cov) };
+                                self.fb.blend_pixel(px, py, c);
+                            }
+                        }
+                    }
+                }
+            }
+            cur_x = fadd(cur_x, adv);
+        }
+    }
+
+    /// Blits an ARGB8888 bitmap into destination rectangle `(dx, dy, dw, dh)`.
+    pub fn blit_argb(
+        &mut self,
+        src_w: usize,
+        src_h: usize,
+        src_pixels: &[u32],
+        dx: f32,
+        dy: f32,
+        dw: f32,
+        dh: f32,
+    )
+        requires { (0 < src_w) × (0 < src_h) × (length src_pixels.now ≡ src_w * src_h) }
+    {
+        if dw <= 0.0 || dh <= 0.0 {
+            return;
+        }
+        let (tx0, ty0) = self.transform.transform_point(dx, dy);
+        let (tx1, ty1) = self.transform.transform_point(fadd(dx, dw), fadd(dy, dh));
+        let bx = if tx0 < tx1 { tx0 } else { tx1 };
+        let by_f = if ty0 < ty1 { ty0 } else { ty1 };
+        let bw = fsub(tx1, tx0).abs();
+        let bh = fsub(ty1, ty0).abs();
+        if bw <= 0.001 || bh <= 0.001 {
+            return;
+        }
+        let (lx, ty, rx_u, by) = self.clip_bounds_usize(
+            floor_i32(bx),
+            floor_i32(by_f),
+            ceil_i32(fadd(bx, bw)),
+            ceil_i32(fadd(by_f, bh)),
+        );
+        let sw_f = u2f(src_w);
+        let sh_f = u2f(src_h);
+        for py in ty..by {
+            let fy = fadd(u2f(py), 0.5);
+            let v = clamp_f32(fdiv(fsub(fy, by_f), bh), 0.0, 0.999999);
+            let sy_i = floor_i32(fmul(v, sh_f));
+            let sy = if sy_i < 0 { 0usize } else if (sy_i as usize) >= src_h { src_h - 1 } else { sy_i as usize };
+            let row_off = sy * src_w;
+            for px in lx..rx_u {
+                let fx = fadd(u2f(px), 0.5);
+                let u = clamp_f32(fdiv(fsub(fx, bx), bw), 0.0, 0.999999);
+                let sx_i = floor_i32(fmul(u, sw_f));
+                let sx = if sx_i < 0 { 0usize } else if (sx_i as usize) >= src_w { src_w - 1 } else { sx_i as usize };
+                let p = src_pixels[row_off + sx];
+                let col = self.effective_color(ArgbColor::from_u32(p));
+                let cov = self.round_clip_cov(fx, fy);
+                if col.alpha() > 0 && cov > 0.002 {
+                    let c = if cov >= 0.998 { col } else { scale_alpha(col, cov) };
+                    self.fb.blend_pixel(px, py, c);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "rc_wire",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/core"],
+)

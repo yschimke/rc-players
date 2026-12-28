@@ -1,0 +1,151 @@
+//! First-class portable SIMD (`core::simd::u32x8`) scanline operations.
+//!
+//! Rattle provides portable SIMD vectors directly in `core::simd` with full
+//! formal specifications in AnTT and x86-64-v3 (AVX2) code generation.
+//! All routines below are `#![total]`, zero-`unsafe`, and panic-free.
+
+use core::simd::u32x8;
+use rc_wire::{ArgbColor, blend_argb_over};
+
+/// Fast SIMD integer division by 255 with round-to-nearest for lanes in `0..=65025`:
+/// `((x + 128) + ((x + 128) >> 8)) >> 8 == (x + 127) / 255`.
+#[inline]
+fn div255_round_x8(x: u32x8) -> u32x8 {
+    let bias = u32x8::splat(128);
+    let shift8 = u32x8::splat(8);
+    let t = x + bias;
+    (t + (t >> shift8)) >> shift8
+}
+
+/// Blends 8 destination ARGB pixels under a constant source color `src` using
+/// Porter-Duff `SrcOver` in a single `u32x8` vector pass.
+#[inline]
+pub fn blend_8_over_const(dst: u32x8, src: ArgbColor) -> u32x8 {
+    let sa_u32 = src.alpha() as u32;
+    if sa_u32 == 0 {
+        return dst;
+    }
+    if sa_u32 == 255 {
+        return u32x8::splat(src.argb);
+    }
+
+    let mask = u32x8::splat(0xFF);
+    let sh8 = u32x8::splat(8);
+    let sh16 = u32x8::splat(16);
+    let sh24 = u32x8::splat(24);
+
+    let sa = u32x8::splat(sa_u32);
+    let inv_a = u32x8::splat(255 - sa_u32);
+
+    let sr = u32x8::splat(src.red() as u32);
+    let sg = u32x8::splat(src.green() as u32);
+    let sb = u32x8::splat(src.blue() as u32);
+
+    let da = (dst >> sh24) & mask;
+    let dr = (dst >> sh16) & mask;
+    let dg = (dst >> sh8) & mask;
+    let db = dst & mask;
+
+    let out_a = sa + div255_round_x8(da * inv_a);
+    let out_r = div255_round_x8(sr * sa + dr * inv_a);
+    let out_g = div255_round_x8(sg * sa + dg * inv_a);
+    let out_b = div255_round_x8(sb * sa + db * inv_a);
+
+    (out_a << sh24) | (out_r << sh16) | (out_g << sh8) | out_b
+}
+
+/// Blends 8 source ARGB pixels over 8 destination ARGB pixels (`SrcOver`).
+#[inline]
+pub fn blend_8_over_8(dst: u32x8, src: u32x8) -> u32x8 {
+    let mask = u32x8::splat(0xFF);
+    let full = u32x8::splat(255);
+    let sh8 = u32x8::splat(8);
+    let sh16 = u32x8::splat(16);
+    let sh24 = u32x8::splat(24);
+
+    let sa = (src >> sh24) & mask;
+    let inv_a = full - sa;
+
+    let sr = (src >> sh16) & mask;
+    let sg = (src >> sh8) & mask;
+    let sb = src & mask;
+
+    let da = (dst >> sh24) & mask;
+    let dr = (dst >> sh16) & mask;
+    let dg = (dst >> sh8) & mask;
+    let db = dst & mask;
+
+    let out_a = sa + div255_round_x8(da * inv_a);
+    let out_r = div255_round_x8(sr * sa + dr * inv_a);
+    let out_g = div255_round_x8(sg * sa + dg * inv_a);
+    let out_b = div255_round_x8(sb * sa + db * inv_a);
+
+    (out_a << sh24) | (out_r << sh16) | (out_g << sh8) | out_b
+}
+
+/// Fills an ARGB span 8 pixels at a time using `u32x8::splat`.
+pub fn fill_span_simd(dst: &mut [u32], color: u32)
+    ensures { length dst.new ≡ length dst.old }
+{
+    let n = dst.len();
+    let chunks = n / 8;
+    let vec_color = u32x8::splat(color);
+    for c in 0usize..chunks {
+        let start = c * 8;
+        vec_color.copy_to_slice(&mut dst[start..start + 8]);
+    }
+    let tail_start = chunks * 8;
+    for i in tail_start..n {
+        dst[i] = color;
+    }
+}
+
+/// Alpha-composites a constant ARGB color over a destination span using `u32x8`
+/// for 8-pixel chunks and verified `rc_wire::blend_argb_over` for the tail.
+pub fn blend_span_simd(dst: &mut [u32], src: ArgbColor)
+    ensures { length dst.new ≡ length dst.old }
+{
+    let sa = src.alpha();
+    if sa == 0 {
+        return;
+    }
+    if sa == 255 {
+        fill_span_simd(dst, src.argb);
+        return;
+    }
+    let n = dst.len();
+    let chunks = n / 8;
+    for c in 0usize..chunks {
+        let start = c * 8;
+        let d_vec = u32x8::from_slice(&dst[start..start + 8]);
+        let blended = blend_8_over_const(d_vec, src);
+        blended.copy_to_slice(&mut dst[start..start + 8]);
+    }
+    let tail_start = chunks * 8;
+    for i in tail_start..n {
+        let bg = ArgbColor::from_u32(dst[i]);
+        dst[i] = blend_argb_over(src, bg).argb;
+    }
+}
+
+/// Per-pixel SIMD `SrcOver` composite of `src` over `dst`.
+pub fn blend_pixels_simd(dst: &mut [u32], src: &[u32])
+    requires { length src.now ≡ length dst.old }
+    ensures { length dst.new ≡ length dst.old }
+{
+    let n = dst.len();
+    let chunks = n / 8;
+    for c in 0usize..chunks {
+        let start = c * 8;
+        let d_vec = u32x8::from_slice(&dst[start..start + 8]);
+        let s_vec = u32x8::from_slice(&src[start..start + 8]);
+        let blended = blend_8_over_8(d_vec, s_vec);
+        blended.copy_to_slice(&mut dst[start..start + 8]);
+    }
+    let tail_start = chunks * 8;
+    for i in tail_start..n {
+        let fg = ArgbColor::from_u32(src[i]);
+        let bg = ArgbColor::from_u32(dst[i]);
+        dst[i] = blend_argb_over(fg, bg).argb;
+    }
+}

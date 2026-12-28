@@ -1,0 +1,405 @@
+// Copyright 2026 Remote Compose Rattle Player Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Remote Compose wire opcodes matching `rc-operations.manifest` / AndroidX `Operations`.
+
+pub const HEADER: u8 = 0;
+pub const COMPONENT_START: u8 = 2;
+pub const ANIMATION_SPEC: u8 = 14;
+pub const MODIFIER_WIDTH: u8 = 16;
+pub const CLIP_PATH: u8 = 38;
+pub const CLIP_RECT: u8 = 39;
+pub const PAINT_VALUES: u8 = 40;
+pub const BINARY_DATA: u8 = 41;
+pub const DRAW_RECT: u8 = 42;
+pub const DRAW_TEXT_RUN: u8 = 43;
+pub const DRAW_BITMAP: u8 = 44;
+pub const DATA_SHADER: u8 = 45;
+pub const DRAW_CIRCLE: u8 = 46;
+pub const DRAW_LINE: u8 = 47;
+pub const DRAW_BITMAP_FONT_TEXT_RUN: u8 = 48;
+pub const DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH: u8 = 49;
+pub const DRAW_ROUND_RECT: u8 = 51;
+pub const DRAW_SECTOR: u8 = 52;
+pub const DRAW_TEXT_ON_PATH: u8 = 53;
+pub const MODIFIER_ROUNDED_CLIP_RECT: u8 = 54;
+pub const MODIFIER_BACKGROUND: u8 = 55;
+pub const DRAW_OVAL: u8 = 56;
+pub const DRAW_TEXT_ON_CIRCLE: u8 = 57;
+pub const MODIFIER_PADDING: u8 = 58;
+pub const MODIFIER_CLICK: u8 = 59;
+pub const LAYOUT_TEXT_INPUT: u8 = 60;
+pub const THEME: u8 = 63;
+pub const CLICK_AREA: u8 = 64;
+pub const ROOT_CONTENT_BEHAVIOR: u8 = 65;
+pub const DRAW_BITMAP_INT: u8 = 66;
+pub const MODIFIER_HEIGHT: u8 = 67;
+pub const DATA_FLOAT: u8 = 80;
+pub const ANIMATED_FLOAT: u8 = 81;
+pub const MODIFIER_MULTI_CLICK: u8 = 83;
+pub const LAYOUT_CUSTOM: u8 = 93;
+pub const MODIFIER_PROPERTY_BUNDLE: u8 = 95;
+pub const PROPERTY_BUNDLE_LOOKUP: u8 = 96;
+pub const MODIFIER_EVENT_HANDLER: u8 = 100;
+pub const DATA_BITMAP: u8 = 101;
+pub const DATA_TEXT: u8 = 102;
+pub const ROOT_CONTENT_DESCRIPTION: u8 = 103;
+pub const ADD_MESH_2D: u8 = 104;
+pub const DRAW_MESH_2D: u8 = 105;
+pub const MATRIX_FROM_MESH_2D: u8 = 106;
+pub const MODIFIER_BORDER: u8 = 107;
+pub const MODIFIER_CLIP_RECT: u8 = 108;
+pub const MODIFIER_CLIP_PATH: u8 = 109;
+pub const LAYOUT_RC_DOC: u8 = 121;
+pub const MAP_RC_DOC_VARIABLES: u8 = 122;
+pub const DATA_PATH: u8 = 123;
+pub const DRAW_PATH: u8 = 124;
+pub const DRAW_TWEEN_PATH: u8 = 125;
+pub const MATRIX_SCALE: u8 = 126;
+pub const MATRIX_TRANSLATE: u8 = 127;
+pub const MATRIX_SKEW: u8 = 128;
+pub const MATRIX_ROTATE: u8 = 129;
+pub const MATRIX_SAVE: u8 = 130;
+pub const MATRIX_RESTORE: u8 = 131;
+pub const DRAW_TEXT_ANCHOR: u8 = 133;
+pub const COLOR_EXPRESSIONS: u8 = 134;
+pub const TEXT_FROM_FLOAT: u8 = 135;
+pub const TEXT_MERGE: u8 = 136;
+pub const NAMED_VARIABLE: u8 = 137;
+pub const COLOR_CONSTANT: u8 = 138;
+pub const DRAW_CONTENT: u8 = 139;
+pub const DATA_INT: u8 = 140;
+pub const PLAY_SOUND: u8 = 141;
+pub const REFERENCED_OPERATIONS: u8 = 142;
+pub const DATA_BOOLEAN: u8 = 143;
+pub const INTEGER_EXPRESSION: u8 = 144;
+pub const ID_MAP: u8 = 145;
+pub const ID_LIST: u8 = 146;
+pub const FLOAT_LIST: u8 = 147;
+pub const DATA_LONG: u8 = 148;
+pub const DRAW_BITMAP_SCALED: u8 = 149;
+pub const COMPONENT_VALUE: u8 = 150;
+pub const TEXT_LOOKUP: u8 = 151;
+pub const DRAW_ARC: u8 = 152;
+pub const TEXT_LOOKUP_INT: u8 = 153;
+pub const DATA_MAP_LOOKUP: u8 = 154;
+pub const TEXT_MEASURE: u8 = 155;
+pub const TEXT_LENGTH: u8 = 156;
+pub const TOUCH_EXPRESSION: u8 = 157;
+pub const PATH_TWEEN: u8 = 158;
+pub const PATH_CREATE: u8 = 159;
+pub const PATH_ADD: u8 = 160;
+pub const PARTICLE_DEFINE: u8 = 161;
+pub const PARTICLE_LOOP: u8 = 163;
+pub const IMPULSE_START: u8 = 164;
+pub const IMPULSE_PROCESS: u8 = 165;
+pub const FUNCTION_CALL: u8 = 166;
+pub const DATA_BITMAP_FONT: u8 = 167;
+pub const FUNCTION_DEFINE: u8 = 168;
+pub const DATA_SOUND: u8 = 169;
+pub const ATTRIBUTE_TEXT: u8 = 170;
+pub const ATTRIBUTE_IMAGE: u8 = 171;
+pub const ATTRIBUTE_TIME: u8 = 172;
+pub const CANVAS_OPERATIONS: u8 = 173;
+pub const MODIFIER_DRAW_CONTENT: u8 = 174;
+pub const PATH_COMBINE: u8 = 175;
+pub const LAYOUT_FIT_BOX: u8 = 176;
+pub const HAPTIC_FEEDBACK: u8 = 177;
+pub const CONDITIONAL_OPERATIONS: u8 = 178;
+pub const DEBUG_MESSAGE: u8 = 179;
+pub const ATTRIBUTE_COLOR: u8 = 180;
+pub const MATRIX_FROM_PATH: u8 = 181;
+pub const TEXT_SUBTEXT: u8 = 182;
+pub const BITMAP_TEXT_MEASURE: u8 = 183;
+pub const DRAW_BITMAP_TEXT_ANCHORED: u8 = 184;
+pub const REM: u8 = 185;
+pub const MATRIX_CONSTANT: u8 = 186;
+pub const MATRIX_EXPRESSION: u8 = 187;
+pub const MATRIX_VECTOR_MATH: u8 = 188;
+pub const DATA_FONT: u8 = 189;
+pub const DRAW_TO_BITMAP: u8 = 190;
+pub const WAKE_IN: u8 = 191;
+pub const ID_LOOKUP: u8 = 192;
+pub const PATH_EXPRESSION: u8 = 193;
+pub const PARTICLE_COMPARE: u8 = 194;
+pub const COLOR_THEME: u8 = 196;
+pub const DYNAMIC_FLOAT_LIST: u8 = 197;
+pub const UPDATE_DYNAMIC_FLOAT_LIST: u8 = 198;
+pub const TEXT_TRANSFORM: u8 = 199;
+pub const LAYOUT_ROOT: u8 = 200;
+pub const LAYOUT_CONTENT: u8 = 201;
+pub const LAYOUT_BOX: u8 = 202;
+pub const LAYOUT_ROW: u8 = 203;
+pub const LAYOUT_COLUMN: u8 = 204;
+pub const LAYOUT_CANVAS: u8 = 205;
+pub const SOUND_EXPRESSION: u8 = 206;
+pub const LAYOUT_CANVAS_CONTENT: u8 = 207;
+pub const LAYOUT_TEXT: u8 = 208;
+pub const HOST_ACTION: u8 = 209;
+pub const HOST_NAMED_ACTION: u8 = 210;
+pub const MODIFIER_VISIBILITY: u8 = 211;
+pub const VALUE_INTEGER_CHANGE_ACTION: u8 = 212;
+pub const VALUE_STRING_CHANGE_ACTION: u8 = 213;
+pub const CONTAINER_END: u8 = 214;
+pub const LOOP_START: u8 = 215;
+pub const HOST_METADATA_ACTION: u8 = 216;
+pub const LAYOUT_STATE: u8 = 217;
+pub const VALUE_INTEGER_EXPRESSION_CHANGE_ACTION: u8 = 218;
+pub const MODIFIER_TOUCH_DOWN: u8 = 219;
+pub const MODIFIER_TOUCH_UP: u8 = 220;
+pub const MODIFIER_OFFSET: u8 = 221;
+pub const VALUE_FLOAT_CHANGE_ACTION: u8 = 222;
+pub const MODIFIER_ZINDEX: u8 = 223;
+pub const MODIFIER_GRAPHICS_LAYER: u8 = 224;
+pub const MODIFIER_TOUCH_CANCEL: u8 = 225;
+pub const MODIFIER_SCROLL: u8 = 226;
+pub const VALUE_FLOAT_EXPRESSION_CHANGE_ACTION: u8 = 227;
+pub const MODIFIER_MARQUEE: u8 = 228;
+pub const MODIFIER_RIPPLE: u8 = 229;
+pub const LAYOUT_COLLAPSIBLE_ROW: u8 = 230;
+pub const MODIFIER_WIDTH_IN: u8 = 231;
+pub const MODIFIER_HEIGHT_IN: u8 = 232;
+pub const LAYOUT_COLLAPSIBLE_COLUMN: u8 = 233;
+pub const LAYOUT_IMAGE: u8 = 234;
+pub const MODIFIER_COLLAPSIBLE_PRIORITY: u8 = 235;
+pub const RUN_ACTION: u8 = 236;
+pub const MODIFIER_ALIGN_BY: u8 = 237;
+pub const LAYOUT_COMPUTE: u8 = 238;
+pub const CORE_TEXT: u8 = 239;
+pub const LAYOUT_FLOW: u8 = 240;
+pub const SKIP: u8 = 241;
+pub const TEXT_STYLE: u8 = 242;
+pub const MODIFIER_DIMENSION_CONSTRAINTS: u8 = 243;
+pub const MACRO_FOR_EACH: u8 = 244;
+pub const INCLUDE_REFERENCED_OPERATIONS: u8 = 245;
+pub const MACRO_DEFINE: u8 = 246;
+pub const MACRO_CALL: u8 = 247;
+pub const MACRO_ARGUMENT: u8 = 248;
+pub const MACRO_BLOCK: u8 = 249;
+pub const ACCESSIBILITY_SEMANTICS: u8 = 250;
+
+/// Returns `true` iff `op` opens a container closed by [`CONTAINER_END`] (214).
+pub fn is_container_start(op: u8) -> bool {
+    match op {
+        CANVAS_OPERATIONS
+        | MODIFIER_CLICK
+        | MODIFIER_MULTI_CLICK
+        | MODIFIER_TOUCH_DOWN
+        | MODIFIER_TOUCH_UP
+        | MODIFIER_TOUCH_CANCEL
+        | MODIFIER_SCROLL
+        | RUN_ACTION
+        | LAYOUT_CANVAS_CONTENT
+        | FUNCTION_DEFINE
+        | IMPULSE_START
+        | IMPULSE_PROCESS
+        | CONDITIONAL_OPERATIONS
+        | LOOP_START
+        | PARTICLE_LOOP
+        | PARTICLE_COMPARE
+        | LAYOUT_ROOT
+        | LAYOUT_CONTENT
+        | LAYOUT_CUSTOM
+        | LAYOUT_BOX
+        | LAYOUT_TEXT_INPUT
+        | LAYOUT_ROW
+        | LAYOUT_COLUMN
+        | LAYOUT_STATE
+        | LAYOUT_FLOW
+        | LAYOUT_COLLAPSIBLE_ROW
+        | LAYOUT_COLLAPSIBLE_COLUMN
+        | LAYOUT_COMPUTE
+        | LAYOUT_CANVAS
+        | LAYOUT_FIT_BOX
+        | LAYOUT_IMAGE
+        | LAYOUT_RC_DOC
+        | LAYOUT_TEXT
+        | CORE_TEXT
+        | COMPONENT_START
+        | REFERENCED_OPERATIONS
+        | MACRO_FOR_EACH
+        | MACRO_CALL
+        | MACRO_BLOCK => true,
+        _ => false,
+    }
+}
+
+/// Human-readable operation name for structural dumps and diagnostics.
+pub fn name(op: u8) -> &'static str {
+    match op {
+        HEADER => "Header",
+        COMPONENT_START => "ComponentStart",
+        ANIMATION_SPEC => "AnimationSpec",
+        MODIFIER_WIDTH => "ModifierWidth",
+        CLIP_PATH => "ClipPath",
+        CLIP_RECT => "ClipRect",
+        PAINT_VALUES => "PaintValues",
+        BINARY_DATA => "BinaryData",
+        DRAW_RECT => "DrawRect",
+        DRAW_TEXT_RUN => "DrawTextRun",
+        DRAW_BITMAP => "DrawBitmap",
+        DATA_SHADER => "DataShader",
+        DRAW_CIRCLE => "DrawCircle",
+        DRAW_LINE => "DrawLine",
+        DRAW_BITMAP_FONT_TEXT_RUN => "DrawBitmapFontTextRun",
+        DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH => "DrawBitmapFontTextRunOnPath",
+        DRAW_ROUND_RECT => "DrawRoundRect",
+        DRAW_SECTOR => "DrawSector",
+        DRAW_TEXT_ON_PATH => "DrawTextOnPath",
+        MODIFIER_ROUNDED_CLIP_RECT => "ModifierRoundedClipRect",
+        MODIFIER_BACKGROUND => "ModifierBackground",
+        DRAW_OVAL => "DrawOval",
+        DRAW_TEXT_ON_CIRCLE => "DrawTextOnCircle",
+        MODIFIER_PADDING => "ModifierPadding",
+        MODIFIER_CLICK => "ModifierClick",
+        LAYOUT_TEXT_INPUT => "LayoutTextInput",
+        THEME => "Theme",
+        CLICK_AREA => "ClickArea",
+        ROOT_CONTENT_BEHAVIOR => "RootContentBehavior",
+        DRAW_BITMAP_INT => "DrawBitmapInt",
+        MODIFIER_HEIGHT => "ModifierHeight",
+        DATA_FLOAT => "DataFloat",
+        ANIMATED_FLOAT => "AnimatedFloat",
+        MODIFIER_MULTI_CLICK => "ModifierMultiClick",
+        LAYOUT_CUSTOM => "LayoutCustom",
+        MODIFIER_PROPERTY_BUNDLE => "ModifierPropertyBundle",
+        PROPERTY_BUNDLE_LOOKUP => "PropertyBundleLookup",
+        DATA_BITMAP => "DataBitmap",
+        DATA_TEXT => "DataText",
+        ROOT_CONTENT_DESCRIPTION => "RootContentDescription",
+        ADD_MESH_2D => "AddMesh2D",
+        DRAW_MESH_2D => "DrawMesh2D",
+        MATRIX_FROM_MESH_2D => "MatrixFromMesh2D",
+        MODIFIER_BORDER => "ModifierBorder",
+        MODIFIER_CLIP_RECT => "ModifierClipRect",
+        MODIFIER_CLIP_PATH => "ModifierClipPath",
+        LAYOUT_RC_DOC => "LayoutRcDoc",
+        MAP_RC_DOC_VARIABLES => "MapRcDocVariables",
+        DATA_PATH => "DataPath",
+        DRAW_PATH => "DrawPath",
+        DRAW_TWEEN_PATH => "DrawTweenPath",
+        MATRIX_SCALE => "MatrixScale",
+        MATRIX_TRANSLATE => "MatrixTranslate",
+        MATRIX_SKEW => "MatrixSkew",
+        MATRIX_ROTATE => "MatrixRotate",
+        MATRIX_SAVE => "MatrixSave",
+        MATRIX_RESTORE => "MatrixRestore",
+        DRAW_TEXT_ANCHOR => "DrawTextAnchor",
+        COLOR_EXPRESSIONS => "ColorExpressions",
+        TEXT_FROM_FLOAT => "TextFromFloat",
+        TEXT_MERGE => "TextMerge",
+        NAMED_VARIABLE => "NamedVariable",
+        COLOR_CONSTANT => "ColorConstant",
+        DRAW_CONTENT => "DrawContent",
+        DATA_INT => "DataInt",
+        PLAY_SOUND => "PlaySound",
+        REFERENCED_OPERATIONS => "ReferencedOperations",
+        DATA_BOOLEAN => "DataBoolean",
+        INTEGER_EXPRESSION => "IntegerExpression",
+        ID_MAP => "IdMap",
+        ID_LIST => "IdList",
+        FLOAT_LIST => "FloatList",
+        DATA_LONG => "DataLong",
+        DRAW_BITMAP_SCALED => "DrawBitmapScaled",
+        COMPONENT_VALUE => "ComponentValue",
+        TEXT_LOOKUP => "TextLookup",
+        DRAW_ARC => "DrawArc",
+        TEXT_LOOKUP_INT => "TextLookupInt",
+        DATA_MAP_LOOKUP => "DataMapLookup",
+        TEXT_MEASURE => "TextMeasure",
+        TEXT_LENGTH => "TextLength",
+        TOUCH_EXPRESSION => "TouchExpression",
+        PATH_TWEEN => "PathTween",
+        PATH_CREATE => "PathCreate",
+        PATH_ADD => "PathAdd",
+        PARTICLE_DEFINE => "ParticleDefine",
+        PARTICLE_LOOP => "ParticleLoop",
+        IMPULSE_START => "ImpulseStart",
+        IMPULSE_PROCESS => "ImpulseProcess",
+        FUNCTION_CALL => "FunctionCall",
+        DATA_BITMAP_FONT => "DataBitmapFont",
+        FUNCTION_DEFINE => "FunctionDefine",
+        DATA_SOUND => "DataSound",
+        ATTRIBUTE_TEXT => "AttributeText",
+        ATTRIBUTE_IMAGE => "AttributeImage",
+        ATTRIBUTE_TIME => "AttributeTime",
+        CANVAS_OPERATIONS => "CanvasOperations",
+        MODIFIER_DRAW_CONTENT => "ModifierDrawContent",
+        PATH_COMBINE => "PathCombine",
+        LAYOUT_FIT_BOX => "LayoutFitBox",
+        HAPTIC_FEEDBACK => "HapticFeedback",
+        CONDITIONAL_OPERATIONS => "ConditionalOperations",
+        DEBUG_MESSAGE => "DebugMessage",
+        ATTRIBUTE_COLOR => "AttributeColor",
+        MATRIX_FROM_PATH => "MatrixFromPath",
+        TEXT_SUBTEXT => "TextSubtext",
+        BITMAP_TEXT_MEASURE => "BitmapTextMeasure",
+        DRAW_BITMAP_TEXT_ANCHORED => "DrawBitmapTextAnchored",
+        REM => "Rem",
+        MATRIX_CONSTANT => "MatrixConstant",
+        MATRIX_EXPRESSION => "MatrixExpression",
+        MATRIX_VECTOR_MATH => "MatrixVectorMath",
+        DATA_FONT => "DataFont",
+        DRAW_TO_BITMAP => "DrawToBitmap",
+        WAKE_IN => "WakeIn",
+        ID_LOOKUP => "IdLookup",
+        PATH_EXPRESSION => "PathExpression",
+        PARTICLE_COMPARE => "ParticleCompare",
+        COLOR_THEME => "ColorTheme",
+        DYNAMIC_FLOAT_LIST => "DynamicFloatList",
+        UPDATE_DYNAMIC_FLOAT_LIST => "UpdateDynamicFloatList",
+        TEXT_TRANSFORM => "TextTransform",
+        LAYOUT_ROOT => "LayoutRoot",
+        LAYOUT_CONTENT => "LayoutContent",
+        LAYOUT_BOX => "LayoutBox",
+        LAYOUT_ROW => "LayoutRow",
+        LAYOUT_COLUMN => "LayoutColumn",
+        LAYOUT_CANVAS => "LayoutCanvas",
+        SOUND_EXPRESSION => "SoundExpression",
+        LAYOUT_CANVAS_CONTENT => "LayoutCanvasContent",
+        LAYOUT_TEXT => "LayoutText",
+        HOST_ACTION => "HostAction",
+        HOST_NAMED_ACTION => "HostNamedAction",
+        MODIFIER_VISIBILITY => "ModifierVisibility",
+        VALUE_INTEGER_CHANGE_ACTION => "ValueIntegerChangeAction",
+        VALUE_STRING_CHANGE_ACTION => "ValueStringChangeAction",
+        CONTAINER_END => "ContainerEnd",
+        LOOP_START => "LoopStart",
+        HOST_METADATA_ACTION => "HostMetadataAction",
+        LAYOUT_STATE => "LayoutState",
+        VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => "ValueIntegerExpressionChangeAction",
+        MODIFIER_TOUCH_DOWN => "ModifierTouchDown",
+        MODIFIER_TOUCH_UP => "ModifierTouchUp",
+        MODIFIER_OFFSET => "ModifierOffset",
+        VALUE_FLOAT_CHANGE_ACTION => "ValueFloatChangeAction",
+        MODIFIER_ZINDEX => "ModifierZIndex",
+        MODIFIER_GRAPHICS_LAYER => "ModifierGraphicsLayer",
+        MODIFIER_TOUCH_CANCEL => "ModifierTouchCancel",
+        MODIFIER_SCROLL => "ModifierScroll",
+        VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => "ValueFloatExpressionChangeAction",
+        MODIFIER_MARQUEE => "ModifierMarquee",
+        MODIFIER_RIPPLE => "ModifierRipple",
+        LAYOUT_COLLAPSIBLE_ROW => "LayoutCollapsibleRow",
+        MODIFIER_WIDTH_IN => "ModifierWidthIn",
+        MODIFIER_HEIGHT_IN => "ModifierHeightIn",
+        LAYOUT_COLLAPSIBLE_COLUMN => "LayoutCollapsibleColumn",
+        LAYOUT_IMAGE => "LayoutImage",
+        MODIFIER_COLLAPSIBLE_PRIORITY => "ModifierCollapsiblePriority",
+        RUN_ACTION => "RunAction",
+        MODIFIER_ALIGN_BY => "ModifierAlignBy",
+        LAYOUT_COMPUTE => "LayoutCompute",
+        CORE_TEXT => "CoreText",
+        LAYOUT_FLOW => "LayoutFlow",
+        SKIP => "Skip",
+        TEXT_STYLE => "TextStyle",
+        MODIFIER_DIMENSION_CONSTRAINTS => "ModifierDimensionConstraints",
+        MACRO_FOR_EACH => "MacroForEach",
+        INCLUDE_REFERENCED_OPERATIONS => "IncludeReferencedOperations",
+        MACRO_DEFINE => "MacroDefine",
+        MACRO_CALL => "MacroCall",
+        MACRO_ARGUMENT => "MacroArgument",
+        MACRO_BLOCK => "MacroBlock",
+        ACCESSIBILITY_SEMANTICS => "AccessibilitySemantics",
+        _ => "Unknown",
+    }
+}

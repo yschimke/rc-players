@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "rc_player",
+    srcs = [
+        "src/decoder.rt",
+        "src/layout.rt",
+        "src/main.rt",
+        "src/model.rt",
+        "src/render.rt",
+        "src/runtime.rt",
+    ],
+    root = "src/main.rt",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/rc_eval",
+        "//crates/rc_raster",
+        "//crates/rc_wire",
+        "@rattle//library/std",
+    ],
+)

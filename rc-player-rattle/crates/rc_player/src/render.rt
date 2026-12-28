@@ -1,0 +1,973 @@
+//! Software renderer walking the laid-out Remote Compose tree and canvas draw ops.
+//!
+//! Draws through the formally verified [`rc_raster::Canvas`] (SIMD-accelerated spans,
+//! dependent-invariant [`rc_raster::Framebuffer`], linear [`rc_raster::CanvasSaveToken`],
+//! and linear typestate PNG encoding).
+
+use crate::layout::{LayoutBox, paint_order_children, resolve_node_font_size};
+use crate::model::{NodeKind, RcCanvasOp, RcDocument, RcModifier, RcNode};
+use crate::runtime::EvalState;
+use rc_eval::{pack_argb_floats, unit_float_to_u8};
+use rc_raster::font::{line_height, measure_text_px};
+use rc_raster::{Canvas, CanvasSaveToken, GradientStop};
+use rc_wire::constants::{paint_cmd, path_cmd};
+use rc_wire::{ArgbColor, FloatWord};
+use std::vec::Vec;
+
+#[derive(Clone, Drop)]
+struct PaintState {
+    color: ArgbColor,
+    stroke_width: f32,
+    style: u32, // 0 = FILL, 1 = STROKE, 2 = FILL_AND_STROKE
+    text_size: f32,
+    alpha: f32,
+    has_gradient: bool,
+    grad_x0: f32,
+    grad_y0: f32,
+    grad_x1: f32,
+    grad_y1: f32,
+    grad_stops: Vec<GradientStop>,
+}
+
+impl PaintState {
+    fn default_paint() -> PaintState {
+        PaintState {
+            color: ArgbColor::from_u32(0xFF00_0000),
+            stroke_width: 2.0,
+            style: 0,
+            text_size: 16.0,
+            alpha: 1.0,
+            has_gradient: false,
+            grad_x0: 0.0,
+            grad_y0: 0.0,
+            grad_x1: 100.0,
+            grad_y1: 0.0,
+            grad_stops: Vec::new(),
+        }
+    }
+
+    fn effective_color(&self) -> ArgbColor {
+        if self.alpha >= 0.999 {
+            return self.color;
+        }
+        let a = unit_float_to_u8((self.color.alpha() as f32 / 255.0) * self.alpha);
+        ArgbColor::from_channels(a, self.color.red(), self.color.green(), self.color.blue())
+    }
+}
+
+fn apply_paint_bundle(words: &[i32], st: &EvalState, paint: &mut PaintState) {
+    let mut i = 0usize;
+    let n = words.len();
+    while i < n {
+        let cmd = words[i] as u32;
+        i += 1;
+        let kind = cmd & 0xFFFF;
+        let hi = cmd >> 16;
+        match kind {
+            paint_cmd::TEXT_SIZE => {
+                if i < n {
+                    let v = st.resolve_word_or(FloatWord { bits: words[i] as u32 }, 16.0);
+                    if v > 0.5 && v < 512.0 {
+                        paint.text_size = v;
+                    }
+                    i += 1;
+                }
+            }
+            paint_cmd::COLOR => {
+                if i < n {
+                    paint.color = ArgbColor::from_u32(words[i] as u32);
+                    paint.has_gradient = false;
+                    i += 1;
+                }
+            }
+            paint_cmd::COLOR_ID => {
+                if i < n {
+                    paint.color = st.get_color(words[i]);
+                    paint.has_gradient = false;
+                    i += 1;
+                }
+            }
+            paint_cmd::STROKE_WIDTH => {
+                if i < n {
+                    let v = st.resolve_word_or(FloatWord { bits: words[i] as u32 }, 1.0);
+                    if v >= 0.0 {
+                        paint.stroke_width = v;
+                    }
+                    i += 1;
+                }
+            }
+            paint_cmd::ALPHA => {
+                if i < n {
+                    let v = st.resolve_word_or(FloatWord { bits: words[i] as u32 }, 1.0);
+                    paint.alpha = if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v };
+                    i += 1;
+                }
+            }
+            paint_cmd::STYLE => {
+                paint.style = hi;
+            }
+            paint_cmd::STROKE_MITER | paint_cmd::SHADER_MATRIX => {
+                if i < n {
+                    i += 1;
+                }
+            }
+            paint_cmd::SHADER
+            | paint_cmd::TYPEFACE
+            | paint_cmd::COLOR_FILTER
+            | paint_cmd::COLOR_FILTER_ID
+            | paint_cmd::TEXTURE
+            | paint_cmd::FALLBACK_TYPEFACE => {
+                if i < n {
+                    i += 1;
+                }
+            }
+            paint_cmd::FONT_AXIS => {
+                let pairs = hi as usize;
+                let step = pairs.saturating_mul(2);
+                if i + step <= n {
+                    i += step;
+                } else {
+                    i = n;
+                }
+            }
+            paint_cmd::PATH_EFFECT => {
+                let cnt = hi as usize;
+                if i + cnt <= n {
+                    i += cnt;
+                } else {
+                    i = n;
+                }
+            }
+            paint_cmd::GRADIENT => {
+                if i >= n {
+                    break;
+                }
+                let control = words[i] as u32;
+                i += 1;
+                let color_count = (control & 0xFF) as usize;
+                let id_mask = (control >> 16) & 0xFFFF;
+                let mut gcolors: Vec<ArgbColor> = Vec::new();
+                let mut c = 0usize;
+                while c < color_count && i < n {
+                    let raw = words[i];
+                    i += 1;
+                    let col = if c < 16 && (id_mask & (1u32 << c)) != 0 {
+                        st.get_color(raw)
+                    } else {
+                        ArgbColor::from_u32(raw as u32)
+                    };
+                    gcolors.push(col);
+                    c += 1;
+                }
+                let stop_count = if i < n {
+                    let sc = words[i];
+                    i += 1;
+                    if sc > 0 { sc as usize } else { 0usize }
+                } else {
+                    0usize
+                };
+                let mut gpos: Vec<f32> = Vec::new();
+                let mut s = 0usize;
+                while s < stop_count && i < n {
+                    let p = st.resolve_word(FloatWord { bits: words[i] as u32 });
+                    gpos.push(p);
+                    i += 1;
+                    s += 1;
+                }
+                let x0 = if i < n {
+                    let v = st.resolve_word(FloatWord { bits: words[i] as u32 });
+                    i += 1;
+                    v
+                } else {
+                    0.0
+                };
+                let y0 = if i < n {
+                    let v = st.resolve_word(FloatWord { bits: words[i] as u32 });
+                    i += 1;
+                    v
+                } else {
+                    0.0
+                };
+                let mut x1 = x0 + 100.0;
+                let mut y1 = y0;
+                if hi == 0 {
+                    // Linear gradient
+                    if i + 2 <= n {
+                        x1 = st.resolve_word(FloatWord { bits: words[i] as u32 });
+                        y1 = st.resolve_word(FloatWord { bits: words[i + 1] as u32 });
+                        i += 2;
+                    }
+                } else if hi == 1 {
+                    // Radial gradient: radius
+                    if i < n {
+                        let rad = st.resolve_word(FloatWord { bits: words[i] as u32 });
+                        x1 = x0 + rad;
+                        y1 = y0;
+                        i += 1;
+                    }
+                } else if hi == 3 {
+                    if i + 4 <= n {
+                        i += 4;
+                    }
+                }
+                if i < n {
+                    i += 1; // tile mode
+                }
+
+                let mut stops: Vec<GradientStop> = Vec::new();
+                let mut gi = 0usize;
+                let denom = if gcolors.len() > 1 { (gcolors.len() - 1) as f32 } else { 1.0 };
+                while gi < gcolors.len() {
+                    let pos = if gi < gpos.len() { gpos[gi] } else { (gi as f32) / denom };
+                    stops.push(GradientStop { pos, color: gcolors[gi] });
+                    gi += 1;
+                }
+                if !stops.is_empty() {
+                    paint.has_gradient = true;
+                    paint.grad_x0 = x0;
+                    paint.grad_y0 = y0;
+                    paint.grad_x1 = x1;
+                    paint.grad_y1 = y1;
+                    paint.grad_stops = stops;
+                }
+            }
+            // Zero-payload commands (STROKE_CAP=7, ANTI_ALIAS=14, STROKE_JOIN=15,
+            // FILTER_BITMAP=17, BLEND_MODE=18, CLEAR_COLOR_FILTER=21, etc.)
+            _ => {}
+        }
+    }
+}
+
+fn resolve_modifier_color(
+    flags: i32,
+    color_id: i32,
+    r: FloatWord,
+    g: FloatWord,
+    b: FloatWord,
+    a: FloatWord,
+    st: &EvalState,
+) -> ArgbColor {
+    // AndroidX Background/Border modifier: COLOR_REFERENCE_FLAG = 2 (bit 1) indicates colorId is used
+    let use_id = (flags & 2) != 0 && color_id >= 0;
+    if use_id {
+        st.get_color(color_id)
+    } else {
+        let rf = st.resolve_word(r);
+        let gf = st.resolve_word(g);
+        let bf = st.resolve_word(b);
+        let af = st.resolve_word_or(a, 1.0);
+        pack_argb_floats(af, rf, gf, bf)
+    }
+}
+
+fn resolve_text_color(doc: &RcDocument, node: &RcNode, st: &EvalState) -> ArgbColor {
+    if node.text_color_id >= 0 {
+        return st.get_color(node.text_color_id);
+    }
+    if node.parent_style_id >= 0 {
+        let mut i = 0usize;
+        while i < doc.text_styles.len() {
+            if doc.text_styles[i].id == node.parent_style_id && doc.text_styles[i].has_color {
+                if doc.text_styles[i].color_id >= 0 {
+                    return st.get_color(doc.text_styles[i].color_id);
+                }
+                return ArgbColor::from_u32(doc.text_styles[i].color);
+            }
+            i += 1;
+        }
+    }
+    ArgbColor::from_u32(node.text_color)
+}
+
+fn draw_path_op(
+    doc: &RcDocument,
+    st: &EvalState,
+    path_id: i32,
+    paint: &PaintState,
+    canvas: &mut Canvas,
+) {
+    let mut pi = 0usize;
+    while pi < doc.paths.len() {
+        if doc.paths[pi].id == path_id {
+            let words = &doc.paths[pi].words;
+            let mut pts: Vec<(f32, f32)> = Vec::new();
+            let mut cur_x = 0.0f32;
+            let mut cur_y = 0.0f32;
+            let mut closed = false;
+            let mut i = 0usize;
+            while i < words.len() {
+                let w = words[i];
+                i += 1;
+                if w.is_nan_encoded() {
+                    let cmd = w.bits & FloatWord::REFERENCE_MASK;
+                    match cmd {
+                        path_cmd::MOVE => {
+                            if i + 2 <= words.len() {
+                                if pts.len() >= 2 {
+                                    flush_path_subpath(&pts, closed, paint, canvas);
+                                }
+                                pts.clear();
+                                closed = false;
+                                cur_x = st.resolve_word(words[i]);
+                                cur_y = st.resolve_word(words[i + 1]);
+                                pts.push((cur_x, cur_y));
+                                i += 2;
+                            }
+                        }
+                        path_cmd::LINE => {
+                            if i + 2 <= words.len() {
+                                cur_x = st.resolve_word(words[i]);
+                                cur_y = st.resolve_word(words[i + 1]);
+                                pts.push((cur_x, cur_y));
+                                i += 2;
+                            }
+                        }
+                        path_cmd::QUADRATIC => {
+                            if i + 4 <= words.len() {
+                                let cx = st.resolve_word(words[i]);
+                                let cy = st.resolve_word(words[i + 1]);
+                                let ex = st.resolve_word(words[i + 2]);
+                                let ey = st.resolve_word(words[i + 3]);
+                                let sx = cur_x;
+                                let sy = cur_y;
+                                let mut s = 1usize;
+                                while s <= 8 {
+                                    let t = (s as f32) / 8.0;
+                                    let mt = 1.0 - t;
+                                    let px = mt * mt * sx + 2.0 * mt * t * cx + t * t * ex;
+                                    let py = mt * mt * sy + 2.0 * mt * t * cy + t * t * ey;
+                                    pts.push((px, py));
+                                    s += 1;
+                                }
+                                cur_x = ex;
+                                cur_y = ey;
+                                i += 4;
+                            }
+                        }
+                        path_cmd::CONIC => {
+                            if i + 5 <= words.len() {
+                                let cx = st.resolve_word(words[i]);
+                                let cy = st.resolve_word(words[i + 1]);
+                                let ex = st.resolve_word(words[i + 2]);
+                                let ey = st.resolve_word(words[i + 3]);
+                                let sx = cur_x;
+                                let sy = cur_y;
+                                let mut s = 1usize;
+                                while s <= 8 {
+                                    let t = (s as f32) / 8.0;
+                                    let mt = 1.0 - t;
+                                    let px = mt * mt * sx + 2.0 * mt * t * cx + t * t * ex;
+                                    let py = mt * mt * sy + 2.0 * mt * t * cy + t * t * ey;
+                                    pts.push((px, py));
+                                    s += 1;
+                                }
+                                cur_x = ex;
+                                cur_y = ey;
+                                i += 5;
+                            }
+                        }
+                        path_cmd::CUBIC => {
+                            if i + 6 <= words.len() {
+                                let c1x = st.resolve_word(words[i]);
+                                let c1y = st.resolve_word(words[i + 1]);
+                                let c2x = st.resolve_word(words[i + 2]);
+                                let c2y = st.resolve_word(words[i + 3]);
+                                let ex = st.resolve_word(words[i + 4]);
+                                let ey = st.resolve_word(words[i + 5]);
+                                let sx = cur_x;
+                                let sy = cur_y;
+                                let mut s = 1usize;
+                                while s <= 12 {
+                                    let t = (s as f32) / 12.0;
+                                    let mt = 1.0 - t;
+                                    let px = mt * mt * mt * sx
+                                        + 3.0 * mt * mt * t * c1x
+                                        + 3.0 * mt * t * t * c2x
+                                        + t * t * t * ex;
+                                    let py = mt * mt * mt * sy
+                                        + 3.0 * mt * mt * t * c1y
+                                        + 3.0 * mt * t * t * c2y
+                                        + t * t * t * ey;
+                                    pts.push((px, py));
+                                    s += 1;
+                                }
+                                cur_x = ex;
+                                cur_y = ey;
+                                i += 6;
+                            }
+                        }
+                        path_cmd::CLOSE => {
+                            closed = true;
+                        }
+                        path_cmd::DONE => {
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if pts.len() >= 2 {
+                flush_path_subpath(&pts, closed, paint, canvas);
+            }
+            return;
+        }
+        pi += 1;
+    }
+}
+
+fn flush_path_subpath(
+    pts: &[(f32, f32)],
+    closed: bool,
+    paint: &PaintState,
+    canvas: &mut Canvas,
+) {
+    let col = paint.effective_color();
+    if paint.style == 0 || paint.style == 2 {
+        if pts.len() >= 3 {
+            canvas.fill_polygon(pts, col);
+        }
+    }
+    if paint.style == 1 || paint.style == 2 {
+        canvas.stroke_polyline(pts, closed, paint.stroke_width, col);
+    }
+}
+
+fn render_canvas_ops(
+    doc: &RcDocument,
+    st: &EvalState,
+    ops: &[RcCanvasOp],
+    canvas: &mut Canvas,
+) {
+    let mut paint = PaintState::default_paint();
+    // Hold linear `CanvasSaveToken`s for explicit MatrixSave / MatrixRestore ops!
+    let mut save_tokens: Vec<CanvasSaveToken> = Vec::new();
+
+    let mut i = 0usize;
+    while i < ops.len() {
+        match &ops[i] {
+            RcCanvasOp::Paint(words) => {
+                apply_paint_bundle(words.as_slice(), st, &mut paint);
+            }
+            RcCanvasOp::DrawRect(l, t, r, b) => {
+                let x = st.resolve_word(*l);
+                let y = st.resolve_word(*t);
+                let w = st.resolve_word(*r) - x;
+                let h = st.resolve_word(*b) - y;
+                let col = paint.effective_color();
+                if paint.style == 0 || paint.style == 2 {
+                    if paint.has_gradient {
+                        canvas.fill_linear_gradient_round_rect(
+                            x,
+                            y,
+                            w,
+                            h,
+                            0.0,
+                            0.0,
+                            paint.grad_x0,
+                            paint.grad_y0,
+                            paint.grad_x1,
+                            paint.grad_y1,
+                            paint.grad_stops.as_slice(),
+                        );
+                    } else {
+                        canvas.fill_rect(x, y, w, h, col);
+                    }
+                }
+                if paint.style == 1 || paint.style == 2 {
+                    canvas.stroke_round_rect(x, y, w, h, 0.0, 0.0, paint.stroke_width, col);
+                }
+            }
+            RcCanvasOp::DrawRoundRect(l, t, r, b, rx, ry) => {
+                let x = st.resolve_word(*l);
+                let y = st.resolve_word(*t);
+                let w = st.resolve_word(*r) - x;
+                let h = st.resolve_word(*b) - y;
+                let crx = st.resolve_word(*rx);
+                let cry = st.resolve_word(*ry);
+                let col = paint.effective_color();
+                if paint.style == 0 || paint.style == 2 {
+                    if paint.has_gradient {
+                        canvas.fill_linear_gradient_round_rect(
+                            x,
+                            y,
+                            w,
+                            h,
+                            crx,
+                            cry,
+                            paint.grad_x0,
+                            paint.grad_y0,
+                            paint.grad_x1,
+                            paint.grad_y1,
+                            paint.grad_stops.as_slice(),
+                        );
+                    } else {
+                        canvas.fill_round_rect(x, y, w, h, crx, cry, col);
+                    }
+                }
+                if paint.style == 1 || paint.style == 2 {
+                    canvas.stroke_round_rect(x, y, w, h, crx, cry, paint.stroke_width, col);
+                }
+            }
+            RcCanvasOp::DrawCircle(cx, cy, rad) => {
+                let x = st.resolve_word(*cx);
+                let y = st.resolve_word(*cy);
+                let r = st.resolve_word(*rad);
+                let col = paint.effective_color();
+                if paint.style == 0 || paint.style == 2 {
+                    canvas.fill_circle(x, y, r, col);
+                }
+                if paint.style == 1 || paint.style == 2 {
+                    canvas.stroke_circle(x, y, r, paint.stroke_width, col);
+                }
+            }
+            RcCanvasOp::DrawOval(l, t, r, b) => {
+                let x = st.resolve_word(*l);
+                let y = st.resolve_word(*t);
+                let w = st.resolve_word(*r) - x;
+                let h = st.resolve_word(*b) - y;
+                let col = paint.effective_color();
+                if paint.style == 0 || paint.style == 2 {
+                    canvas.fill_oval(x, y, w, h, col);
+                }
+                if paint.style == 1 || paint.style == 2 {
+                    canvas.stroke_round_rect(x, y, w, h, w * 0.5, h * 0.5, paint.stroke_width, col);
+                }
+            }
+            RcCanvasOp::DrawLine(x1, y1, x2, y2) => {
+                let a = st.resolve_word(*x1);
+                let b = st.resolve_word(*y1);
+                let c = st.resolve_word(*x2);
+                let d = st.resolve_word(*y2);
+                canvas.draw_line(a, b, c, d, paint.stroke_width, paint.effective_color());
+            }
+            RcCanvasOp::DrawArc(l, t, r, b, sa, sw)
+            | RcCanvasOp::DrawSector(l, t, r, b, sa, sw) => {
+                let x = st.resolve_word(*l);
+                let y = st.resolve_word(*t);
+                let w = st.resolve_word(*r) - x;
+                let h = st.resolve_word(*b) - y;
+                let start = st.resolve_word(*sa);
+                let sweep = st.resolve_word(*sw);
+                let sw_px = if paint.stroke_width > 0.5 { paint.stroke_width } else { 3.0 };
+                canvas.stroke_arc(x, y, w, h, start, sweep, sw_px, paint.effective_color());
+            }
+            RcCanvasOp::DrawPath(pid) => {
+                draw_path_op(doc, st, *pid, &paint, canvas);
+            }
+            RcCanvasOp::DrawTextRun { text_id, start, end, x, y } => {
+                let txt = st.get_text(*text_id);
+                let bytes = txt.as_bytes();
+                let s0 = if *start < 0 { 0usize } else if (*start as usize) > bytes.len() { bytes.len() } else { *start as usize };
+                let e0 = if *end < 0 || (*end as usize) > bytes.len() { bytes.len() } else { *end as usize };
+                let slice = if s0 < e0 { &bytes[s0..e0] } else { bytes };
+                let px = st.resolve_word(*x);
+                let py = st.resolve_word(*y);
+                let lh = line_height(paint.text_size);
+                // Android Canvas.drawText uses baseline y; offset upward by ~0.8 * line_height
+                canvas.draw_text(slice, px, py - lh * 0.8, paint.text_size, paint.effective_color());
+            }
+            RcCanvasOp::DrawTextAnchored { text_id, x, y, pan_x, pan_y, flags: _ } => {
+                let txt = st.get_text(*text_id);
+                let px = st.resolve_word(*x);
+                let py = st.resolve_word(*y);
+                let panx = st.resolve_word(*pan_x);
+                let pany = st.resolve_word(*pan_y);
+                let (tw, th) = measure_text_px(txt.as_bytes(), paint.text_size);
+                // pan = -1 => start/top aligned, 0 => centered, +1 => end/bottom aligned
+                let dx = px - tw * (panx + 1.0) * 0.5;
+                let dy = py - th * (pany + 1.0) * 0.5;
+                canvas.draw_text(txt.as_bytes(), dx, dy, paint.text_size, paint.effective_color());
+            }
+            RcCanvasOp::DrawBitmap { image_id, left, top, right, bottom } => {
+                let lx = st.resolve_word(*left);
+                let ty = st.resolve_word(*top);
+                let rw = st.resolve_word(*right) - lx;
+                let bh = st.resolve_word(*bottom) - ty;
+                draw_bitmap_by_id(doc, *image_id, lx, ty, rw, bh, canvas);
+            }
+            RcCanvasOp::ClipRect(l, t, r, b) => {
+                let x = st.resolve_word(*l);
+                let y = st.resolve_word(*t);
+                let w = st.resolve_word(*r) - x;
+                let h = st.resolve_word(*b) - y;
+                canvas.clip_rect(x, y, w, h);
+            }
+            RcCanvasOp::MatrixSave => {
+                let tok = canvas.save();
+                save_tokens.push(tok);
+            }
+            RcCanvasOp::MatrixRestore => {
+                if let Some(tok) = save_tokens.pop() {
+                    canvas.restore(tok);
+                }
+            }
+            RcCanvasOp::MatrixTranslate(dx, dy) => {
+                canvas.translate(st.resolve_word(*dx), st.resolve_word(*dy));
+            }
+            RcCanvasOp::MatrixScale(sx, sy, px, py) => {
+                let cx = st.resolve_word(*px);
+                let cy = st.resolve_word(*py);
+                canvas.translate(cx, cy);
+                canvas.scale(st.resolve_word(*sx), st.resolve_word(*sy));
+                canvas.translate(-cx, -cy);
+            }
+            RcCanvasOp::MatrixRotate(deg, px, py) => {
+                let cx = st.resolve_word(*px);
+                let cy = st.resolve_word(*py);
+                canvas.translate(cx, cy);
+                canvas.rotate_deg(st.resolve_word(*deg));
+                canvas.translate(-cx, -cy);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    // Drain any unbalanced MatrixSave tokens — required because CanvasSaveToken is linear!
+    // Vec<CanvasSaveToken> does not implement Drop, so destroy_empty() proves/enforces
+    // that every saved canvas token was restored before freeing the backing buffer.
+    while let Some(tok) = save_tokens.pop() {
+        canvas.restore(tok);
+    }
+    save_tokens.destroy_empty();
+}
+
+fn draw_bitmap_by_id(
+    doc: &RcDocument,
+    image_id: i32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    canvas: &mut Canvas,
+) {
+    let mut bi = 0usize;
+    while bi < doc.bitmaps.len() {
+        if doc.bitmaps[bi].id == image_id {
+            let bmp = &doc.bitmaps[bi];
+            if bmp.width > 0 && bmp.height > 0 {
+                let expected_argb = bmp.width.saturating_mul(bmp.height).saturating_mul(4);
+                // Raw RGBA8888 / ABGR8888 uncompressed bitmap
+                if bmp.encoding == 1 && bmp.data.len() >= expected_argb {
+                    let mut pixels: Vec<u32> = Vec::new();
+                    let count = bmp.width * bmp.height;
+                    let mut p = 0usize;
+                    while p < count {
+                        let o = p * 4;
+                        let r = bmp.data[o] as u32;
+                        let g = bmp.data[o + 1] as u32;
+                        let b = bmp.data[o + 2] as u32;
+                        let a = bmp.data[o + 3] as u32;
+                        pixels.push((a << 24) | (r << 16) | (g << 8) | b);
+                        p += 1;
+                    }
+                    canvas.blit_argb(bmp.width, bmp.height, pixels.as_slice(), x, y, w, h);
+                    return;
+                }
+            }
+            // Encoded PNG/JPEG placeholder swatch with border
+            canvas.fill_round_rect(x, y, w, h, 4.0, 4.0, ArgbColor::from_u32(0xFF33_4455));
+            canvas.stroke_round_rect(x, y, w, h, 4.0, 4.0, 1.0, ArgbColor::from_u32(0xFF77_99BB));
+            return;
+        }
+        bi += 1;
+    }
+}
+
+fn draw_wrapped_text(
+    text: &[u8],
+    x: f32,
+    y: f32,
+    box_w: f32,
+    font_size: f32,
+    text_align: i32,
+    max_lines: i32,
+    color: ArgbColor,
+    canvas: &mut Canvas,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let fs = if font_size < 6.0 { 16.0f32 } else { font_size };
+    let lh = line_height(fs);
+    let limit = if max_lines > 0 { max_lines as usize } else { 64usize };
+
+    let mut line_start = 0usize;
+    let mut line_idx = 0usize;
+    let n = text.len();
+
+    while line_start < n && line_idx < limit {
+        // Scan until newline or width overflow
+        let mut end = line_start;
+        let mut last_space: Option<usize> = None;
+        while end < n {
+            if text[end] == b'\n' {
+                break;
+            }
+            if text[end] == b' ' {
+                last_space = Some(end);
+            }
+            let (cw, _) = measure_text_px(&text[line_start..end + 1], fs);
+            if box_w > 0.0 && cw > box_w + 1.5 && end > line_start {
+                if let Some(sp) = last_space {
+                    if sp > line_start {
+                        end = sp;
+                    }
+                }
+                break;
+            }
+            end += 1;
+        }
+        let seg = &text[line_start..end];
+        let (lw, _) = measure_text_px(seg, fs);
+        let dx = if text_align == 3 {
+            // Center
+            x + (if box_w > lw { (box_w - lw) * 0.5 } else { 0.0 })
+        } else if text_align == 2 || text_align == 6 {
+            // Right / End
+            x + (if box_w > lw { box_w - lw } else { 0.0 })
+        } else {
+            x
+        };
+        let dy = y + (line_idx as f32) * lh;
+        canvas.draw_text(seg, dx, dy, font_size, color);
+
+        line_idx += 1;
+        if end < n && (text[end] == b'\n' || text[end] == b' ') {
+            line_start = end + 1;
+        } else {
+            line_start = end;
+        }
+    }
+}
+
+fn render_node(
+    doc: &RcDocument,
+    st: &EvalState,
+    boxes: &[LayoutBox],
+    idx: usize,
+    canvas: &mut Canvas,
+) {
+    let b = boxes[idx];
+    if b.gone || b.collapsed || !b.visible {
+        return;
+    }
+    let node = &doc.nodes[idx];
+
+    // Save canvas state; Rattle's linear type system guarantees `canvas.restore(tok)` is called!
+    let tok: CanvasSaveToken = canvas.save();
+
+    // First pass over modifiers: transforms, alpha, clips, backgrounds
+    let mut corner_r = 0.0f32;
+    let mut mi = 0usize;
+    while mi < node.modifiers.len() {
+        match &node.modifiers[mi] {
+            RcModifier::GraphicsLayer {
+                has_alpha,
+                alpha,
+                has_scale_x,
+                scale_x,
+                has_scale_y,
+                scale_y,
+                has_rot_z,
+                rot_z,
+                has_trans_x,
+                trans_x,
+                has_trans_y,
+                trans_y,
+                clip,
+                shape_radius,
+            } => {
+                if *has_alpha {
+                    canvas.multiply_alpha(st.resolve_word_or(*alpha, 1.0));
+                }
+                let tx = if *has_trans_x { st.resolve_word(*trans_x) } else { 0.0 };
+                let ty = if *has_trans_y { st.resolve_word(*trans_y) } else { 0.0 };
+                if tx != 0.0 || ty != 0.0 {
+                    canvas.translate(tx, ty);
+                }
+                let cx = b.x + b.width * 0.5;
+                let cy = b.y + b.height * 0.5;
+                if *has_rot_z {
+                    let deg = st.resolve_word(*rot_z);
+                    if deg != 0.0 {
+                        canvas.translate(cx, cy);
+                        canvas.rotate_deg(deg);
+                        canvas.translate(-cx, -cy);
+                    }
+                }
+                if *has_scale_x || *has_scale_y {
+                    let sx = if *has_scale_x { st.resolve_word_or(*scale_x, 1.0) } else { 1.0 };
+                    let sy = if *has_scale_y { st.resolve_word_or(*scale_y, 1.0) } else { 1.0 };
+                    if sx != 1.0 || sy != 1.0 {
+                        canvas.translate(cx, cy);
+                        canvas.scale(sx, sy);
+                        canvas.translate(-cx, -cy);
+                    }
+                }
+                let sr = st.resolve_word(*shape_radius);
+                if sr > corner_r {
+                    corner_r = sr;
+                }
+                if *clip {
+                    if sr > 0.5 {
+                        canvas.clip_round_rect(b.x, b.y, b.width, b.height, sr, sr);
+                    } else {
+                        canvas.clip_rect(b.x, b.y, b.width, b.height);
+                    }
+                }
+            }
+            RcModifier::ClipRect => {
+                canvas.clip_rect(b.x, b.y, b.width, b.height);
+            }
+            RcModifier::RoundedClipRect { top_start, top_end, bottom_start, bottom_end } => {
+                let r1 = st.resolve_word(*top_start);
+                let r2 = st.resolve_word(*top_end);
+                let r3 = st.resolve_word(*bottom_start);
+                let r4 = st.resolve_word(*bottom_end);
+                let mut r = r1;
+                if r2 > r { r = r2; }
+                if r3 > r { r = r3; }
+                if r4 > r { r = r4; }
+                if r > corner_r {
+                    corner_r = r;
+                }
+                canvas.clip_round_rect(b.x, b.y, b.width, b.height, r, r);
+            }
+            RcModifier::Background { flags, color_id, r, g, b: cb, a, shape_type } => {
+                let col = resolve_modifier_color(*flags, *color_id, *r, *g, *cb, *a, st);
+                if *shape_type == 1 {
+                    // Circle shape
+                    let rad = if b.width < b.height { b.width * 0.5 } else { b.height * 0.5 };
+                    canvas.fill_circle(b.x + b.width * 0.5, b.y + b.height * 0.5, rad, col);
+                } else if corner_r > 0.5 {
+                    canvas.fill_round_rect(b.x, b.y, b.width, b.height, corner_r, corner_r, col);
+                } else {
+                    canvas.fill_rect(b.x, b.y, b.width, b.height, col);
+                }
+            }
+            _ => {}
+        }
+        mi += 1;
+    }
+
+    // Node content
+    match node.kind {
+        NodeKind::Text | NodeKind::CoreText | NodeKind::TextInput => {
+            let txt = st.get_text(node.text_id);
+            let fs = resolve_node_font_size(doc, node, st);
+            let col = resolve_text_color(doc, node, st);
+            let ix = b.x + b.pad_left;
+            let iy = b.y + b.pad_top;
+            let iw = if b.width > b.pad_left + b.pad_right {
+                b.width - b.pad_left - b.pad_right
+            } else {
+                0.0
+            };
+            draw_wrapped_text(
+                txt.as_bytes(),
+                ix,
+                iy,
+                iw,
+                fs,
+                node.text_align,
+                node.max_lines,
+                col,
+                canvas,
+            );
+        }
+        NodeKind::Image => {
+            let ix = b.x + b.pad_left;
+            let iy = b.y + b.pad_top;
+            let iw = if b.width > b.pad_left + b.pad_right {
+                b.width - b.pad_left - b.pad_right
+            } else {
+                b.width
+            };
+            let ih = if b.height > b.pad_top + b.pad_bottom {
+                b.height - b.pad_top - b.pad_bottom
+            } else {
+                b.height
+            };
+            draw_bitmap_by_id(doc, node.bitmap_id, ix, iy, iw, ih, canvas);
+        }
+        _ => {}
+    }
+
+    // Canvas draw operations attached to this node (e.g., Canvas / CanvasContent)
+    if !node.canvas_ops.is_empty() {
+        let ctok = canvas.save();
+        canvas.translate(b.x + b.pad_left, b.y + b.pad_top);
+        render_canvas_ops(doc, st, node.canvas_ops.as_slice(), canvas);
+        canvas.restore(ctok);
+    }
+
+    // Children rendered in z-index order using Rattle's named trait impl `ByZIndex`!
+    if !node.children.is_empty() {
+        let ordered = paint_order_children(node.children.as_slice(), boxes);
+        let mut ci = 0usize;
+        while ci < ordered.len() {
+            render_node(doc, st, boxes, ordered[ci], canvas);
+            ci += 1;
+        }
+    }
+
+    // Borders drawn on top of backgrounds/children
+    let mut bi = 0usize;
+    while bi < node.modifiers.len() {
+        if let RcModifier::Border {
+            flags,
+            color_id,
+            width,
+            radius,
+            r,
+            g,
+            b: cb,
+            a,
+            shape_type,
+        } = &node.modifiers[bi]
+        {
+            let col = resolve_modifier_color(*flags, *color_id, *r, *g, *cb, *a, st);
+            let bw = st.resolve_word_or(*width, 1.0);
+            let br = st.resolve_word(*radius);
+            let rad = if br > 0.5 { br } else { corner_r };
+            if *shape_type == 1 {
+                let cr = if b.width < b.height { b.width * 0.5 } else { b.height * 0.5 };
+                canvas.stroke_circle(b.x + b.width * 0.5, b.y + b.height * 0.5, cr, bw, col);
+            } else {
+                canvas.stroke_round_rect(b.x, b.y, b.width, b.height, rad, rad, bw, col);
+            }
+        }
+        bi += 1;
+    }
+
+    canvas.restore(tok);
+}
+
+/// Renders an evaluated and laid-out [`RcDocument`] into an RGBA PNG byte vector.
+pub fn render_document_to_png(
+    doc: &RcDocument,
+    st: &EvalState,
+    boxes: &[LayoutBox],
+    width: usize,
+    height: usize,
+    bg_argb: u32,
+) -> Vec<u8> {
+    let w = if width == 0 { 1 } else if width > 4096 { 4096 } else { width };
+    let h = if height == 0 { 1 } else if height > 4096 { 4096 } else { height };
+    let mut canvas = Canvas::new(w, h, bg_argb);
+
+    // Direct root canvas draw ops (for non-layout canvas documents)
+    if !doc.root_draw_ops.is_empty() {
+        render_canvas_ops(doc, st, doc.root_draw_ops.as_slice(), &mut canvas);
+    }
+
+    // Layout component tree
+    let mut r = 0usize;
+    while r < doc.root_nodes.len() {
+        render_node(doc, st, boxes, doc.root_nodes[r], &mut canvas);
+        r += 1;
+    }
+
+    canvas.fb.to_png()
+}

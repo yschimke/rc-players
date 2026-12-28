@@ -1,0 +1,10 @@
+filegroup(
+    name = "all_crates",
+    srcs = [
+        "//crates/rc_eval",
+        "//crates/rc_player",
+        "//crates/rc_raster",
+        "//crates/rc_wire",
+    ],
+    visibility = ["//visibility:public"],
+)
