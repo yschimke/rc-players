@@ -114,6 +114,8 @@ val RcMediaPlayersTest by testSuite {
     testScope.advanceTimeBy(2.seconds)
     assertEquals(RcMediaStatus.Ended, players.status("talk"))
     assertNotNull(players.picture("talk"))
+    testScope.advanceTimeBy(10500.milliseconds)
+    assertEquals(12, players.ageSeconds("talk"))
     follower.again()
     testScope.runCurrent()
     assertEquals(RcMediaStatus.Playing, players.status("talk"))

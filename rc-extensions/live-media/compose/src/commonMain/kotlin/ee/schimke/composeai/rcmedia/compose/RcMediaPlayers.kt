@@ -140,7 +140,8 @@ public class RcMediaPlayers(
       playing = scope.launch {
         val ages = launch { keepAge() }
         playUntilOver()
-        ages.cancel()
+        // The last picture of a video that has ended still shows, and grows older.
+        if (picture == null) ages.cancel()
       }
     }
 

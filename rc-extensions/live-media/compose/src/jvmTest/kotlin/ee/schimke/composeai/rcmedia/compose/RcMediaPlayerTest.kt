@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
@@ -102,6 +103,22 @@ val RcMediaPlayerTest by testSuite {
       camera.show(Color.Green)
       assertEquals(Color.Green, pixel(50, 150))
       assertEquals(2, camera.plays)
+    }
+  }
+
+  test("one document stays paused while another plays on in the same bitmap") {
+    played({ 2 }) { camera ->
+      val bitmap = picture(Color.Red)
+      camera.pictures.trySend(bitmap)
+      waitForIdle()
+      onAllNodesWithText("status 2, age 0")[0].performTouchInput { click() }
+      waitForIdle()
+      Canvas(bitmap).drawRect(0f, 0f, 16f, 9f, Paint().apply { color = Color.Blue })
+      camera.pictures.trySend(bitmap)
+      waitForIdle()
+      assertEquals(Color.Red, pixel(50, 150))
+      assertEquals(Color.Blue, pixel(50, 350))
+      onNodeWithText("status 3, age -1").assertExists()
     }
   }
 

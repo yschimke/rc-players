@@ -1,6 +1,10 @@
 package ee.schimke.composeai.rcmedia.compose
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
@@ -72,7 +76,9 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
         values.setInteger(operation.mediaId, status.wireValue)
       }
       is RcMediaAge -> {
-        val name = sources[operation.mediaId]?.name(values.state)
+        // The source may play on for another document, past the picture this one is paused at.
+        val source = sources[operation.mediaId]?.takeIf { it.plays(values.state) }
+        val name = source?.name(values.state)
         values.setInteger(operation.ageId, name?.let(players::ageSeconds) ?: -1)
       }
     }
@@ -101,7 +107,7 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
     if (!source.plays(state)) {
       if (!now.paused) {
         now.paused = true
-        now.pausedAt = players.picture(name)
+        now.pausedAt = players.picture(name)?.kept()
         now.close()
       }
       return now.pausedAt
@@ -117,6 +123,17 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
     shown.values.forEach { it.close() }
     shown.clear()
   }
+}
+
+/**
+ * This picture, which stays as it is: the provider may put its next one in the same bitmap. One on
+ * the GPU can't be changed, nor drawn into another.
+ */
+private fun ImageBitmap.kept(): ImageBitmap {
+  if (config == ImageBitmapConfig.Gpu) return this
+  val copy = ImageBitmap(width, height, hasAlpha = hasAlpha, colorSpace = colorSpace)
+  Canvas(copy).drawImage(this, Offset.Zero, Paint())
+  return copy
 }
 
 private fun DrawScope.drawPicture(
