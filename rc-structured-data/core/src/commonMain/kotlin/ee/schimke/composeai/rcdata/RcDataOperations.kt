@@ -179,8 +179,13 @@ private object DataSourceCodec : RcOperationCodec<RcDataSource> {
 private object DataRefCodec : RcOperationCodec<RcDataRef> {
   override val spec = RcOperationSpec(dataOpcode(2), "DataRef")
 
+  // A row's key is the data's own, of any length, and a loop that is written out is read back.
   override fun decode(input: RcWireReader) =
-    RcDataRef(input.readDeclaredId("id"), input.readId("parentId"), input.readSteps("steps"))
+    RcDataRef(
+      input.readDeclaredId("id"),
+      input.readId("parentId"),
+      input.readSteps("steps", MaxDataBytes),
+    )
 
   override fun encode(output: RcWireWriter, value: RcDataRef) {
     output.writeInt(value.id)
@@ -279,7 +284,7 @@ internal fun RcWireReader.readType(field: String): RcDataType {
   return RcDataType.entries.firstOrNull { it.wire == wire } ?: fail(field, "Unknown type $wire")
 }
 
-/** A path, whose names and keys have up to [maxText] bytes: a document's own is short. */
+/** A path, whose names and keys have up to [maxText] bytes: a loop's own is short. */
 internal fun RcWireReader.readSteps(
   field: String,
   maxText: Int = MaxDataTextBytes,
