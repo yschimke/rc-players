@@ -157,15 +157,27 @@ internal class RemotePart(
     }
   }
 
+  /** The steps from [other] to this, a part of it or itself; null for one that is not in it. */
+  fun within(other: RemotePart): List<RcDataStep>? =
+    if (base === other.base && steps.take(other.steps.size) == other.steps)
+      steps.drop(other.steps.size)
+    else null
+
+  /** What is there as [type], or what an action that is being recorded assigned to it. */
   @Suppress("UNCHECKED_CAST")
   fun <V : RemoteValue<*>> value(
     type: RcDataType,
     fallback: String,
     create: (RemoteExtensionScope.(id: Int) -> RcExtensionOperation) -> V,
+  ): V = changes.of(this, type) as V? ?: changes.origin(this).read(type, fallback, create)
+
+  @Suppress("UNCHECKED_CAST")
+  private fun <V : RemoteValue<*>> read(
+    type: RcDataType,
+    fallback: String,
+    create: (RemoteExtensionScope.(id: Int) -> RcExtensionOperation) -> V,
   ): V =
-    changes.of(this, type) as V?
-      ?: values.getOrPut(type to fallback) { create { RcDataValue(it, id(id), type, fallback) } }
-        as V
+    values.getOrPut(type to fallback) { create { RcDataValue(it, id(id), type, fallback) } } as V
 }
 
 private val NoData = byteArrayOf()
@@ -300,6 +312,16 @@ public operator fun <T : Any> KProperty1<T, Double?>.setValue(
   data[this] = value
 }
 
+@ExperimentalRcStructuredData
+@JvmName("setPartProperty")
+public operator fun <T : Any, R : Any> KProperty1<T, R?>.setValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+  value: RemoteData<R>,
+) {
+  data[this] = value
+}
+
 /** Changes the part [property] is, as assigning a name of its own does. */
 @ExperimentalRcStructuredData
 @JvmName("setText")
@@ -352,13 +374,27 @@ private fun <T : Any> RemoteData<T>.change(
   part.changes.add(RemoteDataChange(data, type, value))
 }
 
-/** A [value] that [recordChanges] was given for [data]. */
+/** Changes the part [property] is to all that is in [value], an object or a list. */
+@ExperimentalRcStructuredData
+@JvmName("setPart")
+public operator fun <T : Any, R : Any> RemoteData<T>.set(
+  property: KProperty1<T, R?>,
+  value: RemoteData<R>,
+) {
+  part.changes.addWhole(this[property], value)
+}
+
+/**
+ * What [recordChanges] was given for [data]: a [value] of the type [type], or with no type all that
+ * is in another part, whose [RemoteData.partId] is the value.
+ */
 @ExperimentalRcStructuredData
 public class RemoteDataChange
 internal constructor(
   public val data: RemoteData<*>,
-  public val type: RcDataType,
+  public val type: RcDataType?,
   public val value: RemoteValue<*>,
+  internal val from: RemotePart? = null,
 )
 
 /**
@@ -377,13 +413,40 @@ internal class PendingChanges {
   fun of(part: RemotePart, type: RcDataType): RemoteValue<*>? =
     made?.get(part)?.takeIf { it.type == type }?.value
 
-  fun add(change: RemoteDataChange) {
-    val changes =
-      checkNotNull(made) {
-        "Data can only be assigned in an action that changes its source, such as optimisticUpdate"
-      }
-    changes[change.data.part] = change
+  /** The part that [part] was taken from when one around it was assigned, or [part] itself. */
+  fun origin(part: RemotePart): RemotePart {
+    val changes = made ?: return part
+    for (change in changes.values.reversed()) {
+      val rest = part.within(change.data.part) ?: continue
+      return change.from?.at(rest) ?: continue
+    }
+    return part
   }
+
+  fun add(change: RemoteDataChange) {
+    recording()[change.data.part] = change
+  }
+
+  /** [to] is all that [value] is now, with what was assigned in it. */
+  fun addWhole(to: RemoteData<*>, value: RemoteData<*>) {
+    val changes = recording()
+    if (to.part === value.part) return
+    val from = value.part.changes.origin(value.part)
+    val inside =
+      value.part.changes.made.orEmpty().values.mapNotNull { change ->
+        change.data.part.within(value.part)?.takeIf { it.isNotEmpty() }?.let { it to change }
+      }
+    changes.keys.removeAll { it.within(to.part) != null }
+    add(RemoteDataChange(to, null, from.id, from))
+    for ((rest, change) in inside) {
+      add(RemoteDataChange(to.part<Any>(rest), change.type, change.value, change.from))
+    }
+  }
+
+  private fun recording() =
+    checkNotNull(made) {
+      "Data can only be assigned in an action that changes its source, such as optimisticUpdate"
+    }
 
   fun record(block: () -> Unit): List<RemoteDataChange> {
     val before = made

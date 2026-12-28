@@ -21,6 +21,7 @@ import ee.schimke.composeai.rcdata.RcJson
 import ee.schimke.composeai.rcdata.asText
 import ee.schimke.composeai.rcdata.creation.RemoteData
 import ee.schimke.composeai.rcdata.creation.RemoteForEach
+import ee.schimke.composeai.rcdata.creation.get
 import ee.schimke.composeai.rcdata.creation.getValue
 import ee.schimke.composeai.rcdata.creation.rememberDataSource
 import ee.schimke.composeai.rcdata.creation.setValue
@@ -45,7 +46,7 @@ private class Poll(val votes: Int, val mine: Boolean)
 private class Option(val id: String, val label: String, val count: Int)
 
 private val RemoteData<Agenda>.talks by Agenda::talks
-private val RemoteData<Talk>.poll by Talk::poll
+private var RemoteData<Talk>.poll by Talk::poll
 private val RemoteData<Talk>.options by Talk::options
 private var RemoteData<Poll>.votes by Poll::votes
 private var RemoteData<Poll>.mine by Poll::mine
@@ -60,7 +61,6 @@ val NestedUpdateTest by testSuite {
 
     test("a field of an object in a row changes at once, and $outcome") {
       polls(refuses) { polls ->
-        shows("2 votes", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
         tap(0)
         shows("3 with yours", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
         polls.answer.complete(Unit)
@@ -70,9 +70,18 @@ val NestedUpdateTest by testSuite {
       }
     }
 
+    test("a whole object is taken from another part, and $outcome") {
+      polls(refuses, { talk, first -> talk.poll = first }) { polls ->
+        tap(3)
+        shows("2 votes", "Yes 1", "No 1", "2 votes", "Yes 0", "No 0")
+        polls.answer.complete(Unit)
+        if (refuses) shows("2 votes", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
+        else shows("2 votes", "Yes 1", "No 1", "9 with yours", "Yes 0", "No 0")
+      }
+    }
+
     test("an element of a row's list changes with the row around it, and $outcome") {
       polls(refuses) { polls ->
-        shows("2 votes", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
         tap(5)
         shows("2 votes", "Yes 1", "No 1", "1 with yours", "Yes 0", "No 1")
         polls.answer.complete(Unit)
@@ -84,18 +93,82 @@ val NestedUpdateTest by testSuite {
   }
 }
 
+/** What a tap on the second talk's poll shows, when its update assigns more than one thing. */
+@OptIn(ExperimentalTestApi::class)
+val WholeObjectTest by testSuite {
+  val cases =
+    mapOf<String, Pair<String, Join>>(
+      "a field of it that is assigned later" to
+        ("2 with yours" to
+          { talk, first ->
+            talk.poll = first
+            talk.poll.mine = true.rb
+          }),
+      "a value that is read from it later" to
+        ("5 votes" to
+          { talk, first ->
+            talk.poll = first
+            talk.poll.votes = talk.poll.votes + 3.ri
+          }),
+      "what was assigned in the object it is taken from" to
+        ("7 votes" to
+          { talk, first ->
+            first.votes = 7.ri
+            talk.poll = first
+          }),
+      "nothing of what was assigned to it before" to
+        ("2 votes" to
+          { talk, first ->
+            talk.poll.votes = 8.ri
+            talk.poll.mine = true.rb
+            talk.poll = first
+          }),
+    )
+  for ((name, case) in cases) {
+    test("an assigned object has $name") {
+      val (shown, change) = case
+      polls(refuses = true, change) { polls ->
+        tap(3)
+        waitUntil(timeoutMillis = 10_000) { texts()[3] == shown }
+        polls.answer.complete(Unit)
+        shows("2 votes", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
+      }
+    }
+  }
+
+  test("an object can be one the document brings itself") {
+    polls(refuses = true, { talk, _ -> talk.poll = this }) { polls ->
+      tap(3)
+      shows("2 votes", "Yes 1", "No 1", "100 with yours", "Yes 0", "No 0")
+      polls.answer.complete(Unit)
+      shows("2 votes", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
+    }
+  }
+}
+
+private fun join(talk: RemoteData<Talk>) {
+  talk.poll.votes = talk.poll.votes + 1.ri
+  talk.poll.mine = true.rb
+}
+
+/** What joining a talk's poll shows, given the first talk's and one that is the document's own. */
+private typealias Join = RemoteData<Poll>.(talk: RemoteData<Talk>, first: RemoteData<Poll>) -> Unit
+
 @Composable
-private fun PollList() {
+private fun PollList(join: Join) {
+  val full =
+    rememberDataSource<Poll>(
+      "full",
+      RcJson,
+      initial = """{"votes":100,"mine":true}""".encodeToByteArray(),
+    )
   val agenda = rememberDataSource<Agenda>("agenda", RcJson)
   RemoteColumn {
     RemoteForEach(agenda.talks, key = Talk::id) { talk ->
       RemoteText(
         talk.poll.votes.toRemoteString() + talk.poll.mine.select(" with yours".rs, " votes".rs),
         RemoteModifier.clickable(
-          optimisticUpdate("join", talk.poll) {
-            talk.poll.votes = talk.poll.votes + 1.ri
-            talk.poll.mine = true.rb
-          },
+          optimisticUpdate("join", talk.poll) { full.join(talk, agenda.talks[0].poll) },
         ),
       )
       RemoteForEach(talk.options, key = Option::id) { option ->
@@ -117,7 +190,7 @@ private fun PollList() {
 /**
  * Two polls, whose outcome of a vote is a count of 9, so that it isn't what was shown meanwhile.
  */
-private class Polls(scope: CoroutineScope, refuses: Boolean) {
+private class Polls(scope: CoroutineScope, refuses: Boolean, join: Join) {
   val asked = ArrayList<String>()
   val answer = CompletableDeferred<Unit>()
 
@@ -156,15 +229,22 @@ private class Polls(scope: CoroutineScope, refuses: Boolean) {
       },
     )
 
-  val host = scope.sessionHost(feeds) { PollList() }
+  val host = scope.sessionHost(feeds) { PollList(join) }
 }
 
 @OptIn(ExperimentalTestApi::class)
-private fun polls(refuses: Boolean, block: ComposeUiTest.(Polls) -> Unit) {
+private fun polls(
+  refuses: Boolean,
+  join: Join = { talk, _ -> join(talk) },
+  block: ComposeUiTest.(Polls) -> Unit,
+) {
   val scope = CoroutineScope(Dispatchers.Default)
   try {
-    val polls = Polls(scope, refuses)
-    play(Player(polls.host, live = RcReactivePlayer())) { block(polls) }
+    val polls = Polls(scope, refuses, join)
+    play(Player(polls.host, live = RcReactivePlayer())) {
+      shows("2 votes", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
+      block(polls)
+    }
   } finally {
     scope.cancel()
   }

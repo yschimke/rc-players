@@ -7,8 +7,8 @@
     "OptimisticChange": {
       "fields": [
         {"name": "refId", "type": "int", "role": "idRef", "description": "The part that changes, as a DataRef of structured-data.json declares it"},
-        {"name": "valueType", "type": "byte", "description": "0 text, 1 integer, 2 float, 3 boolean"},
-        {"name": "valueId", "type": "int", "role": "idRef"}
+        {"name": "valueType", "type": "byte", "description": "0 text, 1 integer, 2 float, 3 boolean, 255 a whole part"},
+        {"name": "valueId", "type": "int", "role": "idRef", "description": "The value, or for a whole part the DataRef it is taken from"}
       ]
     }
   },

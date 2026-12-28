@@ -20,8 +20,11 @@ public data class RcOptimisticUpdate(
   val refId: Int,
   val changes: List<Change>,
 ) : RcExtensionOperation {
-  /** The part [refId] is to show the value [valueId] has, of the type [type], when it runs. */
-  public data class Change(val refId: Int, val type: RcDataType, val valueId: Int) {
+  /**
+   * The part [refId] is to show the value [valueId] has, of the type [type], when it runs. With no
+   * type [valueId] is another part, and [refId] shows all that is in it: an object or a list.
+   */
+  public data class Change(val refId: Int, val type: RcDataType?, val valueId: Int) {
     init {
       require(type != RcDataType.Count && type != RcDataType.Presence) { "$type cannot be written" }
     }
@@ -49,8 +52,10 @@ internal object OptimisticUpdateCodec : RcOperationCodec<RcOptimisticUpdate> {
         RcOptimisticUpdate.Change(
           input.readId("refId"),
           input.readU8("valueType").let { wire ->
-            WRITTEN.firstOrNull { it.wire == wire }
-              ?: input.fail("valueType", "No type $wire that can be written")
+            if (wire == PART) null
+            else
+              WRITTEN.firstOrNull { it.wire == wire }
+                ?: input.fail("valueType", "No type $wire that can be written")
           },
           input.readId("valueId"),
         )
@@ -63,13 +68,16 @@ internal object OptimisticUpdateCodec : RcOperationCodec<RcOptimisticUpdate> {
     output.writeU16(value.changes.size)
     for (change in value.changes) {
       output.writeInt(change.refId)
-      output.writeU8(change.type.wire)
+      output.writeU8(change.type?.wire ?: PART)
       output.writeInt(change.valueId)
     }
   }
 }
 
 private const val MAX_NAME_BYTES = 4_000
+
+/** What is written in the place of a type when a change is a whole part. */
+private const val PART = 255
 
 private val WRITTEN =
   listOf(RcDataType.Text, RcDataType.Integer, RcDataType.Float, RcDataType.Boolean)

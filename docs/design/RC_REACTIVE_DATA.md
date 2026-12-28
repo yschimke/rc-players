@@ -92,7 +92,25 @@ The host is asked for `choose` at `.talks[id=b].options[id=n]`.
 - Kotlin can't let only a property's setter ask for a scope, so an assignment anywhere else compiles,
   and fails when the document is recorded.
 - In the block a part that was assigned reads as what it was assigned, as a variable does.
-- Only strings, numbers and booleans can be assigned, one by one, not an object or a list.
+
+An object or a list is assigned from another part of the data. It is all that is in that part when the
+update runs, known to the document or not:
+
+```kotlin
+var RemoteData<Talk>.poll by Talk::poll
+
+optimisticUpdate("copy", talk) {
+  talk.poll = other.poll
+  talk.poll.mine = true.rb
+}
+```
+
+- What is assigned in the object afterwards goes over it, and what was assigned in it before is gone.
+- The other part can be in another source of the same format, such as one the document brings with its
+  first value. There is no way to put a new object together from its fields: assign the fields.
+- In JSON it can be any object or list, in protobuf a message but not a repeated field, and in XML an
+  element of the same name. Where a place can't hold it, or the other part has nothing, that change is
+  passed over and the host is still asked.
 
 The app then needs no `expect`, and a design can change what shows meanwhile without a new app. The
 host gets the same mutation as from `hostAction("vote", talk)`, and is not told what was shown.

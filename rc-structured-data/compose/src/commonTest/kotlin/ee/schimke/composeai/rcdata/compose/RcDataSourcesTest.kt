@@ -129,4 +129,36 @@ val RcDataSourcesTest by testSuite {
     hold.release()
     assertEquals(rows(row("a", 8), row("b", 2)), sources.shown())
   }
+
+  test("a held row goes over what is written in it, and what is held in it later goes over it") {
+    val sources = RcDataSources()
+    sources.apply(feed.snapshot())
+    val n = rcDataPath(".rows[id=a].n")
+    val whole = RcDataChange.Put(at("a"), row("a", 7).encodeToByteArray())
+    val earlier = sources.hold("rows", n, RcDataScalar.Integer(3))!!
+    val row = sources.hold("rows", whole)!!
+    assertEquals(rows(row("a", 7), row("b", 2)), sources.shown())
+    val later = sources.hold("rows", n, RcDataScalar.Integer(4))!!
+    val next = feed.changed(RcDataChange.Move(at("a")))
+    sources.apply(next.since(feed.revision)!!)
+    assertEquals(rows(row("b", 2), row("a", 4)), sources.shown())
+    later.release()
+    assertEquals(rows(row("b", 2), row("a", 7)), sources.shown())
+    row.release()
+    assertEquals(rows(row("b", 2), row("a", 3)), sources.shown())
+    earlier.release()
+    assertEquals(rows(row("b", 2), row("a", 1)), sources.shown())
+  }
+
+  test("an earlier write in a held row does not show again once the row is answered") {
+    val sources = RcDataSources()
+    sources.apply(feed.snapshot())
+    sources.hold("rows", rcDataPath(".rows[id=a].n"), RcDataScalar.Integer(3))
+    val change = RcDataChange.Put(at("a"), row("a", 7).encodeToByteArray())
+    val row = sources.hold("rows", change)!!
+    val next = feed.changed(change)
+    sources.apply(next.since(feed.revision)!!)
+    row.release(next.revision)
+    assertEquals(rows(row("a", 7), row("b", 2)), sources.shown())
+  }
 }

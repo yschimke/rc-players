@@ -35,6 +35,7 @@ import ee.schimke.composeai.rcdata.readOr
 import ee.schimke.composeai.rcdata.set
 import ee.schimke.composeai.rcdata.toMessage
 import ee.schimke.composeai.rcdata.with
+import ee.schimke.composeai.rcdata.withPart
 import ee.schimke.composeai.rcexpansion.RcExpansionRewriter
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcExtensionConnection
@@ -83,12 +84,18 @@ public class RcDataSources(
     val former: Set<Long> = emptySet(),
   )
 
-  /** [value] written at [path]; [hold] keeps it there when an update changes the same part. */
-  private class LocalWrite(
-    val path: List<RcDataStep>,
-    val value: RcDataScalar,
-    val hold: RcDataHold? = null,
-  )
+  /** A [change] made here; [hold] keeps it there when an update changes the same part. */
+  private class LocalWrite(val change: RcDataChange, val hold: RcDataHold? = null) {
+    val path: List<RcDataStep>
+      get() = change.path
+
+    fun at(path: List<RcDataStep>) =
+      when (change) {
+        is RcDataChange.Set -> LocalWrite(change.copy(path = path), hold)
+        is RcDataChange.Put -> LocalWrite(RcDataChange.Put(path, change.bytes), hold)
+        else -> this
+      }
+  }
 
   private class Parsed(val format: String, val bytes: ByteArray, val node: RcDataNode?)
 
@@ -171,7 +178,7 @@ public class RcDataSources(
           last.writes
             .filter { it.hold == null }
             .fold(last.given) { node, write ->
-              node?.set(write.path, write.value) ?: node
+              node?.withPart(write.change) ?: node
             }
         checkNotNull(written).with(update.changes, format)
       }
@@ -181,7 +188,7 @@ public class RcDataSources(
     val all =
       last?.writes.orEmpty().map { write ->
         val path = last?.given?.keyed(write.path, update.changes) ?: write.path
-        if (path == write.path) write else LocalWrite(path, write.value, write.hold)
+        if (path == write.path) write else write.at(path)
       }
     val writes = all.without { hold ->
       // One that nothing holds is in the value now, or in none that is left. An answer of another
@@ -207,21 +214,29 @@ public class RcDataSources(
     path: List<RcDataStep>,
     value: RcDataScalar,
     by: List<RcDataStep> = path,
+  ): RcDataHold? = hold(source, RcDataChange.Set(path, value), by)
+
+  /** As the other [hold], for a [change] that sets a scalar or puts a whole part. */
+  public fun hold(
+    source: String,
+    change: RcDataChange,
+    by: List<RcDataStep> = change.path,
   ): RcDataHold? {
+    require(change is RcDataChange.Set || change is RcDataChange.Put) { "$change can't be held" }
     val current = held[source]
     val hold = RcDataHold(this, source)
-    val write = LocalWrite(by, value, hold)
+    val write = LocalWrite(change, hold).at(by)
     val last = current?.writes?.lastOrNull()
-    if (current != null && last?.hold == null && last?.path == path && last.value == value) {
+    if (current != null && last != null && last.hold == null && last.change == change) {
       held[source] = current.with(current.writes.dropLast(1) + write)
       return hold
     }
     val declaration = declared[source]
     val base = current?.node ?: declaration?.let(::data)
-    val next = base?.set(path, value) ?: return null
+    val next = base?.withPart(change) ?: return null
     if (current != null && current.bytes == null)
       held[source] = current.with(current.writes + write)
-    else write(declaration ?: return null, by, value, next, hold)
+    else write(declaration ?: return null, write, next)
     return hold
   }
 
@@ -246,7 +261,7 @@ public class RcDataSources(
     return asReversed()
       .filter { write ->
         if (ended(write.hold)) gone += write.path
-        write.path !in gone
+        gone.none { it == write.path.take(it.size) }
       }
       .asReversed()
   }
@@ -263,7 +278,7 @@ public class RcDataSources(
     former: Set<Long> = emptySet(),
   ) =
     Held(
-      writes.fold(given) { node, write -> node?.set(write.path, write.value) ?: node },
+      writes.fold(given) { node, write -> node?.withPart(write.change) ?: node },
       writtenOver = writtenOver,
       revision = revision,
       given = given,
@@ -281,8 +296,9 @@ public class RcDataSources(
     path: List<RcDataStep>,
     value: RcDataScalar,
     data: RcDataNode,
-    hold: RcDataHold? = null,
-  ) {
+  ): Unit = write(source, LocalWrite(RcDataChange.Set(path, value)), data)
+
+  private fun write(source: RcDataSource, write: LocalWrite, data: RcDataNode) {
     val before = data(source)
     val current =
       held[source.name]?.takeIf {
@@ -290,14 +306,14 @@ public class RcDataSources(
       }
     val fromInitial = current == null || current.writtenOver != null
     // Only the last one says anything, unless one is held.
-    val earlier = current?.writes.orEmpty().filter { it.hold != null || it.path != path }
+    val earlier = current?.writes.orEmpty().filter { it.hold != null || it.path != write.path }
     held[source.name] =
       Held(
         data,
         writtenOver = source.initial.takeIf { fromInitial },
         revision = current?.revision,
         given = if (current == null || current.bytes != null) before else current.given,
-        writes = earlier + LocalWrite(path, value, hold),
+        writes = earlier + write,
         former = current?.former.orEmpty(),
       )
   }

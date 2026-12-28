@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import ee.schimke.composeai.rcdata.RcDataChange
 import ee.schimke.composeai.rcdata.RcDataEvent
 import ee.schimke.composeai.rcdata.RcDataMessage
+import ee.schimke.composeai.rcdata.RcDataPart
 import ee.schimke.composeai.rcdata.RcDataParts
 import ee.schimke.composeai.rcdata.RcDataScalar
 import ee.schimke.composeai.rcdata.RcDataStep
@@ -86,10 +87,10 @@ public class RcReactivePlayer(
   }
 
   /** Asks for what [event] says, and shows [shown] of its source until there is an answer. */
-  private fun mutate(event: RcDataEvent, shown: List<RcDataChange.Set>) {
+  private fun mutate(event: RcDataEvent, shown: List<RcDataChange>) {
     // By its key what is held stays with its row, though the whole list comes anew.
     val holds = shown.mapNotNull {
-      sources.hold(event.source, it.path, it.value, by = keyed(event.source, it.path))
+      sources.hold(event.source, it, by = keyed(event.source, it.path))
     }
     if (pending.size >= RcReactiveData.MAX_PENDING) {
       holds.forEach { it.release() }
@@ -156,10 +157,22 @@ public class RcReactivePlayer(
           require(changed.source == part.source) {
             "\"${operation.name}\" is about \"${part.source}\", and can't change \"${changed.source}\""
           }
-          RcDataChange.Set(changed.path, values.state.dataScalar(change.valueId, change.type))
+          when (val type = change.type) {
+            null -> parts[change.valueId]?.let { put(it, changed) }
+            else -> RcDataChange.Set(changed.path, values.state.dataScalar(change.valueId, type))
+          }
         }
       val held = part.node(sources.data(part.source))
       mutate(RcDataEvent.Action(operation.name, part.source, part.path, held), shown)
+    }
+
+    /** All that is in [from] at [to]; null when there is nothing in it, which changes nothing. */
+    private fun put(from: RcDataPart, to: RcDataPart): RcDataChange.Put? {
+      require(from.declaration.format == to.declaration.format) {
+        "\"${from.source}\" is not in the format of \"${to.source}\""
+      }
+      val node = from.node(sources.data(from.source)) ?: return null
+      return RcDataChange.Put(to.path, node.encode())
     }
   }
 

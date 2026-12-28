@@ -19,15 +19,17 @@ val RcOptimisticUpdateTest by testSuite {
       listOf(
         RcOptimisticUpdate.Change(44, RcDataType.Integer, 45),
         RcOptimisticUpdate.Change(46, RcDataType.Boolean, 47),
+        RcOptimisticUpdate.Change(48, null, 49),
       ),
     )
   val golden =
     "ff59530010" +
       "00000004766f7465" +
       "0000002b" +
-      "0002" +
+      "0003" +
       "0000002c010000002d" +
-      "0000002e030000002f"
+      "0000002e030000002f" +
+      "00000030ff00000031"
 
   test("it is the bytes its schema says, and is read back") {
     val bytes = RcDocumentCodec.encode(RcDocument(testHeader, listOf(update)))
