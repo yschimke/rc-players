@@ -48,7 +48,7 @@ abstract interface ee.schimke.composeai.rccreation.bridge/RcStreamExtension { //
         abstract fun <get-wire>(): ee.schimke.composeai.rcplayer.protocol/RcWireExtension // ee.schimke.composeai.rccreation.bridge/RcStreamExtension.wire.<get-wire>|<get-wire>(){}[0]
 
     open fun connect(kotlinx.coroutines.flow/Flow<kotlin/ByteArray>?): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // ee.schimke.composeai.rccreation.bridge/RcStreamExtension.connect|connect(kotlinx.coroutines.flow.Flow<kotlin.ByteArray>?){}[0]
-    open fun createFlattener(): ee.schimke.composeai.rccreation.bridge/RcStreamFlattener? // ee.schimke.composeai.rccreation.bridge/RcStreamExtension.createFlattener|createFlattener(){}[0]
+    open fun createFlattener(ee.schimke.composeai.rcplayer.protocol/RcWireExtensions): ee.schimke.composeai.rccreation.bridge/RcStreamFlattener? // ee.schimke.composeai.rccreation.bridge/RcStreamExtension.createFlattener|createFlattener(ee.schimke.composeai.rcplayer.protocol.RcWireExtensions){}[0]
     open fun onEvent(ee.schimke.composeai.rcplayer.editstream/RcStreamEvent): kotlin/Boolean // ee.schimke.composeai.rccreation.bridge/RcStreamExtension.onEvent|onEvent(ee.schimke.composeai.rcplayer.editstream.RcStreamEvent){}[0]
 }
 

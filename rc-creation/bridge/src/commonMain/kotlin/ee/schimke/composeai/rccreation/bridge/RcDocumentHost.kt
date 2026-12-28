@@ -117,7 +117,9 @@ internal constructor(
 
   private val extensions = extensions.associateBy { it.wire.id }
   private val flattenable =
-    extensions.filter { it.createFlattener() != null }.associate { it.wire.id to it.wire.version }
+    extensions
+      .filter { it.createFlattener(options.extensions) != null }
+      .associate { it.wire.id to it.wire.version }
 
   /** The extensions to flatten for a player that reads [versions] of those it has. */
   private fun flattenedFor(versions: Map<String, Int>): Set<String> =
@@ -142,7 +144,9 @@ internal constructor(
 
   /** Makes the versions of a [Shown] that flattens, each from one of the composition's. */
   private inner class Flattening(ids: Set<String>) {
-    private val flatteners = ids.map { checkNotNull(extensions.getValue(it).createFlattener()) }
+    private val flatteners = ids.map {
+      checkNotNull(extensions.getValue(it).createFlattener(options.extensions))
+    }
     val changes: Flow<*> = merge(*flatteners.map { it.changes }.toTypedArray())
 
     /** Encodes only the operations a flattener did not keep from the last version. */

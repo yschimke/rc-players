@@ -139,14 +139,14 @@ public final class ee/schimke/composeai/rccreation/bridge/RcRenderedVersion {
 
 public abstract interface class ee/schimke/composeai/rccreation/bridge/RcStreamExtension {
 	public fun connect (Lkotlinx/coroutines/flow/Flow;)Lkotlinx/coroutines/flow/Flow;
-	public fun createFlattener ()Lee/schimke/composeai/rccreation/bridge/RcStreamFlattener;
+	public fun createFlattener (Lee/schimke/composeai/rcplayer/protocol/RcWireExtensions;)Lee/schimke/composeai/rccreation/bridge/RcStreamFlattener;
 	public abstract fun getWire ()Lee/schimke/composeai/rcplayer/protocol/RcWireExtension;
 	public fun onEvent (Lee/schimke/composeai/rcplayer/editstream/RcStreamEvent;)Z
 }
 
 public final class ee/schimke/composeai/rccreation/bridge/RcStreamExtension$DefaultImpls {
 	public static fun connect (Lee/schimke/composeai/rccreation/bridge/RcStreamExtension;Lkotlinx/coroutines/flow/Flow;)Lkotlinx/coroutines/flow/Flow;
-	public static fun createFlattener (Lee/schimke/composeai/rccreation/bridge/RcStreamExtension;)Lee/schimke/composeai/rccreation/bridge/RcStreamFlattener;
+	public static fun createFlattener (Lee/schimke/composeai/rccreation/bridge/RcStreamExtension;Lee/schimke/composeai/rcplayer/protocol/RcWireExtensions;)Lee/schimke/composeai/rccreation/bridge/RcStreamFlattener;
 	public static fun onEvent (Lee/schimke/composeai/rccreation/bridge/RcStreamExtension;Lee/schimke/composeai/rcplayer/editstream/RcStreamEvent;)Z
 }
 

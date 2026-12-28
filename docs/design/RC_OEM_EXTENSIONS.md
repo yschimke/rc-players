@@ -133,8 +133,8 @@ A changeset treats the operations as any others: a value keeps its state while i
 A live document can also have the creator's half of an extension, an `RcStreamExtension` given to
 `rcDocumentHost(extensions = …)`. It does two things, each optional:
 
-- **Flatten.** `createFlattener()` makes the document without the operations, for a player that
-  doesn't read them. `RcStreamPlayer` tells the creator which extensions are installed and the
+- **Flatten.** `createFlattener(extensions)` makes the document without the operations, for a player
+  that doesn't read them; `extensions` are the host's, for other vendors' operations in it. `RcStreamPlayer` tells the creator which extensions are installed and the
   `RcWireExtension.version` of each. With `extensionForm = RcExtensionForm.Negotiated` (the default) a
   player that reads the version the creator has, or a later one, gets the operations and any other the
   flattened document. With `Flattened`, every player gets the flattened one.
