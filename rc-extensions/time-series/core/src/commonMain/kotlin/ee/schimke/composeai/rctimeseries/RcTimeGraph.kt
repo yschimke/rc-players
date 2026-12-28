@@ -293,13 +293,16 @@ public fun bandRuns(
 ): List<Pair<RcTimeRun, RcTimeRun>> {
   val (lows, highs) = low.runs(frame, columns) to high.runs(frame, columns)
   val bands = ArrayList<Pair<RcTimeRun, RcTimeRun>>()
-  for (bottom in lows) for (top in highs) {
+  // Both are in order of time, so each step leaves behind the run that ends first.
+  var i = 0
+  var j = 0
+  while (i < lows.size && j < highs.size) {
+    val bottom = lows[i]
+    val top = highs[j]
     val from = max(bottom.x(0), top.x(0))
     val to = min(bottom.x(bottom.size - 1), top.x(top.size - 1))
-    if (from > to) continue
-    val a = bottom.between(from, to)
-    val b = top.between(from, to)
-    bands += a to b
+    if (from <= to) bands += bottom.between(from, to) to top.between(from, to)
+    if (bottom.x(bottom.size - 1) < top.x(top.size - 1)) i++ else j++
   }
   return bands
 }
@@ -307,20 +310,34 @@ public fun bandRuns(
 /** The part of this from [from] to [to], which starts and ends there. */
 private fun RcTimeRun.between(from: Float, to: Float): RcTimeRun {
   val part = RcTimeRun()
+  var index = firstFrom(from)
+  var start = valueAt(from)
   // Of a step at the start, what is after it.
-  val start = (0..<size).lastOrNull { x(it) == from }
-  part.add(from, if (start != null) value(start) else valueAt(from))
-  for (i in 0..<size) if (x(i) > from && x(i) < to) part.add(x(i), value(i))
+  while (index < size && x(index) == from) start = value(index++)
+  part.add(from, start)
+  while (index < size && x(index) < to) {
+    part.add(x(index), value(index))
+    index++
+  }
   part.add(to, valueAt(to))
   return part
 }
 
-private fun RcTimeRun.valueAt(x: Float): Float {
-  for (i in 0..<size) {
-    if (x(i) < x) continue
-    if (i == 0 || x(i) == x) return value(i)
-    val part = (x - x(i - 1)) / (x(i) - x(i - 1))
-    return value(i - 1) + (value(i) - value(i - 1)) * part
+/** The first place that is not before [x]; [RcTimeRun.size] when all are. */
+private fun RcTimeRun.firstFrom(x: Float): Int {
+  var low = 0
+  var high = size
+  while (low < high) {
+    val middle = (low + high) / 2
+    if (x(middle) < x) low = middle + 1 else high = middle
   }
-  return value(size - 1)
+  return low
+}
+
+private fun RcTimeRun.valueAt(x: Float): Float {
+  val i = firstFrom(x)
+  if (i == size) return value(size - 1)
+  if (i == 0 || x(i) == x) return value(i)
+  val part = (x - x(i - 1)) / (x(i) - x(i - 1))
+  return value(i - 1) + (value(i) - value(i - 1)) * part
 }

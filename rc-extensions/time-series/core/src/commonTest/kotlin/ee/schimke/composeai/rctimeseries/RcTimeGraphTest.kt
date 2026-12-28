@@ -3,6 +3,8 @@ package ee.schimke.composeai.rctimeseries
 import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTimedValue
 
 /** The scale, gaps, buckets and thinning of a graph. */
 val RcTimeGraphTest by testSuite {
@@ -132,6 +134,28 @@ val RcTimeGraphTest by testSuite {
     val (a, b) = bandRuns(low, high, RcTimeFrame(0, 20, 0f, 10f), 100).single()
     assertEquals(listOf(0.25f, 0.5f, 0.75f), List(a.size, a::x))
     assertEquals(listOf(2f, 4f), b.values())
+  }
+
+  test("a band has a part for each overlap of the two series' parts") {
+    // One goes on through the other's gap, and then the other way around.
+    val low = readings(0L to 1f, 20L to 1f, 30L to Float.NaN, 40L to 1f, 50L to 1f, 60L to 1f)
+    val high = readings(0L to 2f, 5L to 2f, 6L to Float.NaN, 10L to 3f, 45L to 3f)
+    val bands = bandRuns(low, high, RcTimeFrame(0, 100, 0f, 10f), 100)
+    val parts = bands.map { (a, b) -> listOf(a.x(0), a.x(a.size - 1)) to b.value(0) }
+    assertEquals(
+      listOf(listOf(0f, 0.05f) to 2f, listOf(0.1f, 0.2f) to 3f, listOf(0.4f, 0.45f) to 3f),
+      parts,
+    )
+  }
+
+  test("a band of 100,000 readings with a gap after each is drawn in one pass") {
+    val times = LongArray(100_000) { it.toLong() }
+    val values = FloatArray(times.size) { if (it % 2 == 0) 1f else Float.NaN }
+    val readings = RcTimeReadings(RcTimePoints.of(times, values))
+    val frame = RcTimeFrame(0, 99_999, 0f, 10f)
+    val (bands, took) = measureTimedValue { bandRuns(readings, readings, frame, 1000) }
+    assertEquals(50_000, bands.size)
+    assertTrue(took < 5.seconds, "$took")
   }
 
   test("a band that starts at a step has the value after it") {
