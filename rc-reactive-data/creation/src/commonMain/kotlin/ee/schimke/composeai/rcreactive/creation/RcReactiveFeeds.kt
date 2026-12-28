@@ -16,13 +16,13 @@ import ee.schimke.composeai.rcreactive.RcReactiveReply
 import ee.schimke.composeai.rcreactive.RcReactiveRequest
 import ee.schimke.composeai.rcreactive.RcRow
 import ee.schimke.composeai.rcreactive.rcRowChanges
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,9 +98,9 @@ public class RcReactiveFeeds(
           null
         } catch (refusal: RcMutationRefused) {
           refusal.message.take(MAX_REASON)
-        } catch (cancelled: CancellationException) {
-          throw cancelled
         } catch (_: Exception) {
+          // One that ran out of its own time is answered; one whose scope ended is not.
+          ensureActive()
           // The reason may be about the server: it is not the player's to know.
           ""
         }

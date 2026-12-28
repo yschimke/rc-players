@@ -39,14 +39,19 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 
 /** The whole path over a database that does as each test says. */
 @OptIn(ExperimentalTestApi::class)
@@ -292,6 +297,30 @@ val ReactiveTest by testSuite {
       }
       slow.complete(Unit)
       assertEquals(1L to null, answers.receive().let { it.number to it.refused })
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  test("a mutation that runs out of its own time is answered, as is one after it") {
+    val scope = CoroutineScope(Dispatchers.Default)
+    try {
+      val feeds =
+        RcReactiveFeeds(listOf(sessionFeed().changed(ONE)), scope) {
+          if (it.number == 1L) withTimeout(10) { awaitCancellation() }
+        }
+      val asking = Channel<ByteArray>(Channel.UNLIMITED)
+      val vote = RcDataMessage.Action(VOTE, SESSIONS, ROWS + RcDataStep.Key(ID, "1"))
+      asking.send(RcReactiveRequest.Hello(1).encode())
+      asking.send(RcReactiveRequest.Mutate(1, 1, vote).encode())
+      asking.send(RcReactiveRequest.Mutate(2, 1, vote).encode())
+      val answers =
+        feeds.extensions[1]
+          .connect(asking.receiveAsFlow())
+          .mapNotNull { RcReactiveReply.decode(it) as? RcReactiveReply.Answer }
+          .take(2)
+          .toList()
+      assertEquals(mapOf(1L to "", 2L to null), answers.associate { it.number to it.refused })
     } finally {
       scope.cancel()
     }
