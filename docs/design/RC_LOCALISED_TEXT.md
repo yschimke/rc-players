@@ -68,6 +68,8 @@ RcTimeFields.of(RcDateFields.MonthDayWeekday, RcTimePrecision.Minute, length = R
 the pattern's in every language, which is seldom right for more than one. Text goes in quotes. The
 fields are `G y M L d D E c a h H K m s S z O v x X`. ICU4X also has `U r u F g e b A V`, which the
 browser's `Intl` can't write, and which are refused as the document is made, as is the six-letter weekday.
+A browser also has fewer names than ICU for a calendar that isn't usual in the reader's language, and
+writes the month's number there.
 
 **Numbers.** `RcNumberPattern` is a UTS 35 pattern: `#,##0.00`, `000`, `0.0%`, `~#,##0 'talks'`. ICU4X
 has no such patterns, only the options they stand for, which are `RcNumberFormat`: how many digits,

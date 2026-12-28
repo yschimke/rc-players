@@ -54,6 +54,10 @@ val RcPatternsTest by testSuite {
       Written("fa", "y D", "۱۴۰۵ ۳۱"),
       Written("zh-u-ca-chinese", "y", "43"),
       Written("ko-u-ca-dangi", "yy", "43"),
+      // The sixth month a second time, on 1 August 2025.
+      Written("en-u-ca-chinese", "M MM", "6bis 06bis", 1_754_006_400_000L),
+      // The first day of an era, 1 May 2019, which isn't the first of a year.
+      Written("en-u-ca-japanese", "y D", "1 121", 1_556_668_800_000L),
       Written("en-u-nu-deva", "HH:mm", "१४:०५"),
     )
   for (case in patterns) {

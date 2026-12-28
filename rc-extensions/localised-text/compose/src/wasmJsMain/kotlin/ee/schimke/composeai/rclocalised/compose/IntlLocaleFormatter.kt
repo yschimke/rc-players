@@ -246,9 +246,9 @@ private fun intlField(
         case 'M':
         case 'L': {
           if (length < 3) {
-            // Some calendars' months have names and no number here, as the Hebrew one's.
-            const month = number('month', { month: 'numeric' });
-            return isNaN(month) ? part('month', { month: 'numeric' }) : digits(month, length);
+            // Not always a number: the Hebrew calendar's have names, and China's leap months a mark.
+            return part('month', { month: 'numeric', numberingSystem: 'latn' })
+              .replace(/[0-9]+/, (month) => digits(Number(month), length));
           }
           // All of it: in Japanese the month is a number, and what says so isn't in its part.
           const options = { month: width };
@@ -263,8 +263,12 @@ private fun intlField(
         case 'D': {
           // Counted back to the year before, since the year is that of the language's calendar. In
           // UTC, where every day has 24 hours.
-          const year = new Intl.DateTimeFormat(language,
-            { year: 'numeric', numberingSystem: 'latn', timeZone: 'UTC' });
+          const options = { year: 'numeric', numberingSystem: 'latn', timeZone: 'UTC' };
+          // Japan's years are the Gregorian ones, but are numbered again as an era begins.
+          if (new Intl.DateTimeFormat(language).resolvedOptions().calendar === 'japanese') {
+            options.calendar = 'gregory';
+          }
+          const year = new Intl.DateTimeFormat(language, options);
           const local = millis + offset() * 1000;
           const shown = year.format(local);
           let day = 1;
