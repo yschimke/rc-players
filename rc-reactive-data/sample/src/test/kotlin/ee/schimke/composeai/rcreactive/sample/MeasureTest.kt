@@ -144,6 +144,9 @@ private fun median(times: Int = 30, warm: Int = 40, block: () -> Unit): Double {
     .sorted()[times / 2]
 }
 
+/** What a player is sent, by whether it reads the extensions. */
+private val FORMS = listOf("extension" to true, "flattened" to false)
+
 /** Says how many bytes come until rows have changed, plain and compressed. */
 private fun Raw.next(wire: Wire, what: String, reads: Boolean) = runBlocking {
   withTimeout(20_000) {
@@ -204,13 +207,13 @@ val MeasureTest by
     testConfig = if (MEASURE) TestConfig.testScope(isEnabled = false) else TestConfig.disable(),
   ) {
     for (count in listOf(20, 100, 1000)) {
-      test("bytes $count") {
-        val scope = CoroutineScope(Dispatchers.Default)
-        val server = Server(scope, rows(count))
-        for (reads in listOf(true, false)) {
+      for ((form, reads) in FORMS) {
+        test("bytes $count $form") {
+          val scope = CoroutineScope(Dispatchers.Default)
+          val server = Server(scope, rows(count))
           val raw = Raw(scope, server, reads)
           val wire = Wire()
-          val name = "$count ${if (reads) "extension" else "flattened"}"
+          val name = "$count $form"
           raw.next(wire, "$name first", reads)
           Thread.sleep(300)
           while (raw.down.tryReceive().isSuccess) Unit
@@ -225,15 +228,18 @@ val MeasureTest by
           server.show(server.rows.toMutableList().also { it.add(0, it.removeAt(count / 2)) })
           raw.next(wire, "$name move", reads)
           server.show(
-            listOf(Session(5000 + if (reads) 1 else 2, "a brand new talk", 0)) + server.rows,
+            listOf(Session(5001, "a brand new talk", 0)) + server.rows,
           )
           raw.next(wire, "$name insert", reads)
           server.show(server.rows.drop(1))
           raw.next(wire, "$name remove", reads)
+          scope.cancel()
         }
+      }
+
+      test("bytes $count at least") {
         val wire = Wire()
         say(" bytes $count least vote: " + List(4) { wire.size(least(count / 2 + it, 500 + it)) })
-        scope.cancel()
       }
     }
 
@@ -305,7 +311,13 @@ val MeasureTest by
           " player $count: decode %.4f, first apply %.3f, server change and one apply %.3f"
             .format(decode, apply, step),
         )
-        for (reads in listOf(true, false)) {
+        scope.cancel()
+      }
+
+      for ((form, reads) in FORMS) {
+        test("player $count frames $form") {
+          val scope = CoroutineScope(Dispatchers.Default)
+          val server = Server(scope, rows(count))
           val player = Player(server.host, reads)
           play(player, height = 520f) {
             waitUntil(timeoutMillis = 20_000) { texts().isNotEmpty() }
@@ -319,12 +331,12 @@ val MeasureTest by
             val idle = median { waitForIdle() }
             val found = texts()[1].replace(",", "")
             say(
-              "frame $count reads=$reads: %.2f ms; idle %.2f; shows $found of ${server.rows[0].votes}"
+              "frame $count $form: %.2f ms; idle %.2f; shows $found of ${server.rows[0].votes}"
                 .format(times.drop(30).sorted()[15], idle),
             )
           }
+          scope.cancel()
         }
-        scope.cancel()
       }
     }
 
