@@ -121,13 +121,14 @@ class OrderPage internal constructor(val format: OrderFormat, val card: RcDataDo
   internal var shown: Order? = null
 
   internal fun show(order: Order) {
-    wrote(format.encode(order))
+    take(textForm.layOut(textForm.write(format.encode(order))))
     shown = order
   }
 
-  /** Takes [written], the whole of the data as the host or the card made it. */
-  internal fun wrote(written: ByteArray): Order? {
-    val written = textForm.write(written)
+  /** Takes [written], the whole of the data as the card made it. */
+  internal fun wrote(written: ByteArray): Order? = take(textForm.write(written))
+
+  private fun take(written: String): Order? {
     val cursor = text.selection.end.coerceAtMost(written.length)
     return edit(TextFieldValue(written, TextRange(cursor)))
   }
@@ -154,6 +155,8 @@ private class OrderText(
   val title: String,
   val write: (ByteArray) -> String,
   val read: (String) -> ByteArray = String::encodeToByteArray,
+  /** Lays out the text of an order the app encoded, where spaces between its parts say nothing. */
+  val layOut: (String) -> String = { it },
 ) {
   companion object {
     private val json = Json {
@@ -172,7 +175,7 @@ private class OrderText(
             { json.encodeToString(Order.serializer(), format.decode(it)) },
             { format.encode(json.decodeFromString(Order.serializer(), it)) },
           )
-        RcXml -> OrderText("XML", { indentedXml(it.decodeToString()) })
+        RcXml -> OrderText("XML", ByteArray::decodeToString, layOut = ::indentedXml)
         else ->
           OrderText(
             "JSON",
@@ -186,11 +189,10 @@ private class OrderText(
 }
 
 /**
- * [xml] with each element on a line. Text that is indented already stays as it is, and so does what
- * is not XML after all: a title with a control character, which JSON and protobuf can hold.
+ * [xml] with each element on a line. What is not XML after all stays as it is: a title with a
+ * control character, which JSON and protobuf can hold.
  */
 private fun indentedXml(xml: String): String {
-  if ('\n' in xml) return xml
   val out = StringWriter()
   with(TransformerFactory.newInstance().newTransformer()) {
     setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes")

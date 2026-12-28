@@ -116,6 +116,20 @@ val OrderEditorTest by testSuite {
     }
   }
 
+  test("a write adds no space to XML on one line, where it could be part of a title") {
+    val editor = OrderEditor.of(SampleOrder)
+    editing(editor) {
+      open("XML")
+      val line =
+        editor.page.text.text
+          .replace(Regex("\\n *"), "")
+          .replace("<title>Bread</title>", "<title>Br<b>ea</b>d</title>")
+      edit(line)
+      tap("1 ×")
+      assertEquals(line.replace("quantity=\"1\"", "quantity=\"2\""), editor.page.text.text)
+    }
+  }
+
   test("a price that is not a number stays out of the other formats") {
     val editor = OrderEditor.of(SampleOrder)
     editing(editor) {
