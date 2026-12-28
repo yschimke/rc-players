@@ -341,8 +341,7 @@ val MeasureTest by
     }
 
     test("real database") {
-      if (SPACETIME == null) return@test
-      spacetime(rows = 100) { db ->
+      room(rows = 100) { db ->
         val scope = CoroutineScope(Dispatchers.Default)
         waitFor { db.shown > 0 }
         val up = Channel<RcStreamMessage.Upstream>(Channel.UNLIMITED)
@@ -385,7 +384,7 @@ val MeasureTest by
             }
             .drop(40)
         say(
-          "real: ms from asking to the server hearing the database %.2f, to the player's data %.2f, answer %.2f"
+          "real: ms from asking to the server reading the database %.2f, to the player's data %.2f, answer %.2f"
             .format(
               asked.map { it.first }.sorted()[50],
               asked.map { it.second }.sorted()[50],

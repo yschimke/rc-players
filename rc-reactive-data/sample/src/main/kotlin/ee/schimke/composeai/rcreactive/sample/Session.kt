@@ -2,6 +2,8 @@ package ee.schimke.composeai.rcreactive.sample
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.room3.Entity
+import androidx.room3.PrimaryKey
 import ee.schimke.composeai.rccreation.compose.action.valueChangeAction
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
@@ -29,7 +31,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** A row of the database's table. */
-data class Session(val id: Int, val title: String, val votes: Int, val open: Boolean = true)
+@Entity
+data class Session(
+  @PrimaryKey val id: Int,
+  val title: String,
+  val votes: Int,
+  val open: Boolean = true,
+)
 
 /** What the document reads. */
 class Sessions(val rows: List<Session>)

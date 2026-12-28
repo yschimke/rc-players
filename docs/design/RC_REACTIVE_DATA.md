@@ -1,12 +1,13 @@
 # Reactive data
 
-An experiment: a Remote Compose document over a database's live queries, such as SpacetimeDB's or
+An experiment: a Remote Compose document over a database's live queries, such as Room's or
 Convex's. A server follows the queries, players are sent only the rows that changed, and a tap is a
 mutation that shows at once, is answered, and goes back if it is refused.
 
 Nothing here is published, and nothing is on by default. All of the code is in `rc-reactive-data/`,
 stacked on [structured data](RC_STRUCTURED_DATA.md) and the stream ([`RC_STREAM.md`](RC_STREAM.md)).
-No module here knows a database: `rc-reactive-data/sample` has the adapter for SpacetimeDB.
+No module here knows a database: `rc-reactive-data/sample` has the one for a
+[Room](https://developer.android.com/kotlin/multiplatform/room) database, `RoomSessions`.
 
 ## Who does what
 
@@ -40,6 +41,12 @@ if (!player.status.connected) Text("Offline")
 
 A write in the document is shown at once by itself. An action is only a name to the player, so
 `expect` says what it should look like meanwhile.
+
+A mutation returns once the rows it changed have been shown. A query that returns a `Flow` doesn't say
+which of its results is the first to have a write, so `RoomSessions` takes only the news that the
+table changed from Room, and reads it in one place, after each vote too. A database that isn't in the
+same process can go away: `live` is how players hear of it, which `ReactiveTest` tries with a
+simulated one.
 
 ## On the wire
 
@@ -79,7 +86,7 @@ So a connection wants compression: without it an update is mostly the names of i
 | --- | --- |
 | Find what changed in 1,000 rows | 0.2 ms, once for all players |
 | Send it to 1,000 players | 6 to 8 ms, 0.02 to 0.03 ms of processor time each |
-| Tap to outcome, on a local SpacetimeDB | 2.2 ms, of which the database and its adapter are 1.9 |
+| Tap to outcome, on a Room database in memory of 100 rows | 1.7 ms, of which the database and `RoomSessions` are 1.6 |
 | Player, from the change to its frame, at 20, 100 and 1,000 rows | 6, 10 and 28 to 33 ms |
 
 The last is the one far from the least. At 1,000 rows about 60% of it is the player drawing every row,

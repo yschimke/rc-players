@@ -1,21 +1,24 @@
 # Reactive data sample
 
-A list of sessions people vote on, over [SpacetimeDB](https://spacetimedb.com). The design is
+A list of sessions people vote on, kept in a
+[Room](https://developer.android.com/kotlin/multiplatform/room) database with the SQLite it bundles.
+There is nothing to install or start. The design is
 [`RC_REACTIVE_DATA.md`](../../docs/design/RC_REACTIVE_DATA.md).
 
-`ReactiveTest` runs in every build, with a database in memory. The other two need asking for:
+- `Session.kt`: the table's row, and the document that shows the rows.
+- `RoomSessions.kt`: the queries, and what follows them for the document.
 
 ```sh
-# With SpacetimeDB 2.19 installed, in two terminals:
-spacetime start --listen-addr 127.0.0.1:3111
-cd rc-reactive-data/sample/database && npm install &&
-  spacetime publish live-votes --server http://127.0.0.1:3111 --anonymous
+./gradlew :rc-reactive-data-sample:test
+```
 
-./gradlew :rc-reactive-data-sample:test --tests '*SpacetimeTest*' \
-  -Prc.reactive.spacetime=ws://127.0.0.1:3111
+`RoomTest` is the whole path, from a tap to the database and back to every player. `ReactiveTest` has
+a simulated database, which can also be slow, or go away and come back.
 
-# Prints to /tmp/measure.txt; add the property above for the database's part.
+```sh
+# The numbers in the design note. It writes them to measure.txt in the temporary directory.
 ./gradlew :rc-reactive-data-sample:test --tests '*MeasureTest*' -Prc.reactive.measure=1
 ```
 
-SpacetimeDB publishes a TypeScript reducer in snake case: `setOpen` is called as `set_open`.
+Room tells of changes made through the same `SessionDatabase`; those another process makes don't show
+by themselves.
