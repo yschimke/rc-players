@@ -59,7 +59,7 @@ private fun Element.item() =
     sku = attribute("sku"),
     title = text("title"),
     quantity = attribute("quantity") { it.toIntOrNull() },
-    price = text("price") { it.toDoubleOrNull() },
+    price = text("price") { price -> price.toDoubleOrNull()?.takeIf { it.isFinite() } },
     packed =
       if (hasAttribute("packed")) attribute("packed") { it.toBooleanStrictOrNull() } else false,
   )

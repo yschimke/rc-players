@@ -16,6 +16,7 @@ import ee.schimke.composeai.rcdata.compose.RcDataDocument
 import java.io.StringReader
 import java.io.StringWriter
 import javax.xml.transform.OutputKeys
+import javax.xml.transform.TransformerException
 import javax.xml.transform.TransformerFactory
 import javax.xml.transform.stream.StreamResult
 import javax.xml.transform.stream.StreamSource
@@ -184,7 +185,10 @@ private class OrderText(
   }
 }
 
-/** [xml] with each element on a line. Text that is indented already stays as it is. */
+/**
+ * [xml] with each element on a line. Text that is indented already stays as it is, and so does what
+ * is not XML after all: a title with a control character, which JSON and protobuf can hold.
+ */
 private fun indentedXml(xml: String): String {
   if ('\n' in xml) return xml
   val out = StringWriter()
@@ -192,7 +196,11 @@ private fun indentedXml(xml: String): String {
     setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes")
     setOutputProperty(OutputKeys.INDENT, "yes")
     setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "2")
-    transform(StreamSource(StringReader(xml)), StreamResult(out))
+    try {
+      transform(StreamSource(StringReader(xml)), StreamResult(out))
+    } catch (_: TransformerException) {
+      return xml
+    }
   }
   return out.toString().trim()
 }

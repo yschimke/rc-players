@@ -39,7 +39,7 @@ private val moreBread =
 val OrderEditorTest by testSuite {
   for ((title, edit) in moreBread) {
     testSuite("editing $title") {
-      test("an edit shows in the card, and in the other formats") {
+      test("an edit shows in the card") {
         val editor = OrderEditor.of(SampleOrder)
         editing(editor) {
           open(title)
@@ -47,7 +47,15 @@ val OrderEditorTest by testSuite {
           assertNull(editor.page.error)
           assertNull(editor.page.warning)
           assertShows("5 ×")
-          for (other in moreBread.keys - title) {
+        }
+      }
+
+      for (other in moreBread.keys - title) {
+        test("an edit shows in $other") {
+          val editor = OrderEditor.of(SampleOrder)
+          editing(editor) {
+            open(title)
+            replace(edit.first, edit.second)
             open(other)
             assertTrue(moreBread.getValue(other).second in editor.page.text.text)
             assertShows("5 ×")
@@ -105,6 +113,27 @@ val OrderEditorTest by testSuite {
         open(title)
         assertTrue(missing !in editor.page.text.text)
       }
+    }
+  }
+
+  test("a price that is not a number stays out of the other formats") {
+    val editor = OrderEditor.of(SampleOrder)
+    editing(editor) {
+      open("XML")
+      replace("<price>2.25</price>", "<price>NaN</price>")
+      assertNotNull(editor.page.warning)
+      open("Protobuf")
+      assertShows("2.25")
+    }
+  }
+
+  test("a character that XML can't have still opens as XML") {
+    val editor = OrderEditor.of(SampleOrder)
+    editing(editor) {
+      replace("Bread", "Br\\u0001ead")
+      assertNull(editor.page.warning)
+      open("XML")
+      assertNotNull(editor.page.warning)
     }
   }
 
