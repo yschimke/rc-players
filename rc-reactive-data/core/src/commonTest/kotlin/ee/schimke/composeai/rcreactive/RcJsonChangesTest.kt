@@ -94,11 +94,13 @@ val RcJsonChangesTest by testSuite {
       "with no key" to """{"n":1}""",
       "that is no object" to "3",
     )) {
-    test("a list that has an element $name is put whole") {
-      val before = Json.parseToJsonElement("""{"talks":[{"id":"a","n":1}]}""")
-      val broken = Json.parseToJsonElement("""{"talks":[{"id":"a","n":2},$row]}""")
-      for ((from, to) in listOf(before to broken, broken to before)) {
-        val change = assertIs<RcDataChange.Put>(changes(from, to).single())
+    val fine = """{"talks":[{"id":"a","n":1}]}"""
+    val broken = """{"talks":[{"id":"a","n":2},$row]}"""
+    for ((had, before, after) in
+      listOf(Triple("gets", fine, broken), Triple("loses", broken, fine))) {
+      test("a list that $had an element $name is put whole") {
+        val changes = changes(Json.parseToJsonElement(before), Json.parseToJsonElement(after))
+        val change = assertIs<RcDataChange.Put>(changes.single())
         assertEquals(rcDataPath(".talks"), change.path)
       }
     }
