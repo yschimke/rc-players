@@ -268,7 +268,8 @@ private fun intlField(
           while (day < 400 && year.format(local - day * 86400000) === shown) day++;
           return digits(day, length);
         }
-        case 'E':
+        // In a date, which some languages have another form of the short name for, as German's.
+        case 'E': return part('weekday', { weekday: width, day: 'numeric' });
         case 'c': return part('weekday', { weekday: width });
         case 'a': return part('dayPeriod', { hour: 'numeric', hourCycle: 'h12' });
         case 'h': return digits(clock('hour') % 12 || 12, length);

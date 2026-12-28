@@ -203,9 +203,10 @@ public data class RcTimePattern(val pattern: String) : RcTimeFormat {
           'L' to 1..5,
           'd' to 1..2,
           'D' to 1..3,
-          'E' to 1..6,
+          // Six would be the shortest name, which browsers don't have.
+          'E' to 1..5,
           // One or two would be the weekday's number, which browsers don't tell.
-          'c' to 3..6,
+          'c' to 3..5,
           'a' to 1..3,
           'h' to 1..2,
           'H' to 1..2,

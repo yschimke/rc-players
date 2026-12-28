@@ -25,6 +25,9 @@ val RcPatternsTest by testSuite {
     listOf(
       Written("en", "EEE d MMM, HH:mm", "Mon 20 Apr, 14:05"),
       Written("de", "EEEE, d. MMMM yyyy", "Montag, 20. April 2026"),
+      // The weekday in a date, and alone.
+      Written("de", "EEE", "Mo."),
+      Written("de", "ccc", "Mo"),
       Written("es", "d 'de' MMMM 'de' y", "20 de abril de 2026"),
       // A month in a date, and one on its own.
       Written("pl", "d MMMM", "20 kwietnia"),

@@ -101,7 +101,7 @@ val RcLocalisedTextTest by testSuite {
     )
   }
 
-  for (pattern in listOf("", "d de MMMM", "Y", "ddd", "HH 'h", "E e")) {
+  for (pattern in listOf("", "d de MMMM", "Y", "ddd", "HH 'h", "E e", "EEEEEE")) {
     test("'$pattern' is refused as a pattern of a time") {
       assertFailsWith<IllegalArgumentException> { RcTimePattern(pattern) }
     }
