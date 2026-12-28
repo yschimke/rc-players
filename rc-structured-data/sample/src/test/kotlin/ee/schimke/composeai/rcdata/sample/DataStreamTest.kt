@@ -100,7 +100,10 @@ val DataStreamTest by testSuite {
 
     test("a row of $form keeps its own state as it moves") {
       votes { creator ->
-        play(creator.player(reads)) {
+        val player = creator.player(reads)
+        // A version for its size that also moves rows has them by place without the extension.
+        player.speaks = { it !is RcStreamMessage.Display }
+        play(player) {
           shows("A", "1", "0", "B", "2", "0")
           tap(row = 1, target = SELECT)
           shows("A", "1", "0", "B", "2", "1")
@@ -379,6 +382,7 @@ private class Player(host: RcDocumentHost, reads: Boolean, val sources: RcDataSo
   val extensions =
     if (reads) RcPlayerExtensions(RcDataExtension(sources)) else RcPlayerExtensions.None
 
+  @Volatile var speaks: (RcStreamMessage.Upstream) -> Boolean = { true }
   @Volatile var held = false
   @Volatile var dropping = false
   @Volatile var dropped = 0
@@ -429,7 +433,7 @@ private fun play(player: Player, block: ComposeUiTest.() -> Unit) =
     setContent {
       RcStreamPlayer(
         player.stream,
-        { player.up.trySend(it) },
+        { if (player.speaks(it)) player.up.trySend(it) },
         player.extensions,
         Modifier.fillMaxSize(),
       )
