@@ -1,7 +1,6 @@
 package ee.schimke.composeai.rcreactive.sample
 
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,7 +21,6 @@ import ee.schimke.composeai.rccreation.bridge.rcDocumentHost
 import ee.schimke.composeai.rccreation.common.RcPlatformProfiles
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
 import ee.schimke.composeai.rcdata.RcStructuredData
-import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
@@ -100,14 +98,13 @@ internal fun play(player: Player, height: Float = 520f, block: ComposeUiTest.() 
   runSkikoComposeUiTest(Size(720f, height), Density(2f)) {
     player.connect()
     setContent {
-      CompositionLocalProvider(LocalRcPlayerExtensions provides player.extensions) {
-        RcStreamPlayer(
-          player.connection,
-          player::say,
-          Modifier.fillMaxSize(),
-          receiver = player.receiver,
-        )
-      }
+      RcStreamPlayer(
+        player.connection,
+        player::say,
+        player.extensions,
+        Modifier.fillMaxSize(),
+        receiver = player.receiver,
+      )
     }
     block()
   }

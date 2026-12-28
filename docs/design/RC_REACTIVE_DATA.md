@@ -33,11 +33,8 @@ rcDocumentHost(display, extensions = feeds.extensions, …) { SessionList() }
 
 ```kotlin
 val player = remember { RcReactivePlayer(expect = ::expectVote) }
-CompositionLocalProvider(
-  LocalRcPlayerExtensions provides RcPlayerExtensions(*player.extensions.toTypedArray())
-) {
-  RcStreamPlayer(…)
-}
+val extensions = remember { RcPlayerExtensions(*player.extensions.toTypedArray()) }
+RcStreamPlayer(downstream, onUpstream, extensions)
 if (!player.status.connected) Text("Offline")
 ```
 
