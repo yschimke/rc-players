@@ -53,6 +53,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import ee.schimke.composeai.rcplayer.runtime.RcTimeSource
+import java.util.TimeZone
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
@@ -188,6 +189,29 @@ val LocalisedTextPlayerTest by testSuite {
       reader.settings = RcLocaleSettings("en-GB", "America/New_York")
       reader.values["USER:zone"] = RcNamedValue.Text("Mars/Base")
       assertEquals(listOf("10:05", "09:30"), texts())
+    }
+  }
+
+  test("a reader with no zone of their own has the device's, and the next one when it changes") {
+    val reader = Reader("en-GB").apply { settings = RcLocaleSettings("en-GB") }
+    val before = TimeZone.getDefault()
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+      played(
+        reader,
+        {
+          val zone = remember { RemoteString.createNamedRemoteString("zone", "") }
+          RemoteText(rememberDateTime(RemoteInstant.ofEpochMillis(START), RcTimeFields.Time, zone))
+        },
+      ) {
+        assertEquals(listOf("14:05"), texts())
+        TimeZone.setDefault(TimeZone.getTimeZone("Europe/Rome"))
+        // Has it written again, with a zone that is still none.
+        reader.values["USER:zone"] = RcNamedValue.Text("Mars/Base")
+        assertEquals(listOf("16:05"), texts())
+      }
+    } finally {
+      TimeZone.setDefault(before)
     }
   }
 

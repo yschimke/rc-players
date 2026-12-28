@@ -16,6 +16,9 @@ internal actual fun zoneOffsetSeconds(zone: String?, epochMillis: Long): Int? =
   if (zone == null || intlHasZone(zone)) intlOffset(epochMillis.toDouble(), zone.orEmpty())
   else null
 
+internal actual fun deviceTimeZone(): String =
+  js("new Intl.DateTimeFormat().resolvedOptions().timeZone || ''")
+
 public actual fun platformLocaleFormatter(settings: RcLocaleSettings): RcLocaleFormatter =
   IntlLocaleFormatter(settings)
 

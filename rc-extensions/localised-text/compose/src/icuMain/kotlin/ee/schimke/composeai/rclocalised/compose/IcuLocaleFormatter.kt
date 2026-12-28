@@ -23,10 +23,15 @@ import java.util.Date
 import kotlin.math.abs
 
 internal actual fun zoneOffsetSeconds(zone: String?, epochMillis: Long): Int? {
-  val timeZone = if (zone == null) TimeZone.getDefault() else TimeZone.getTimeZone(zone)
+  val timeZone = if (zone == null) deviceZone() else TimeZone.getTimeZone(zone)
   return if (timeZone.id == TimeZone.UNKNOWN_ZONE_ID) null
   else timeZone.getOffset(epochMillis) / 1000
 }
+
+internal actual fun deviceTimeZone(): String = java.util.TimeZone.getDefault().id
+
+/** Java's, since ICU4J keeps the first default it had. */
+private fun deviceZone(): TimeZone = TimeZone.getTimeZone(deviceTimeZone())
 
 public actual fun platformLocaleFormatter(settings: RcLocaleSettings): RcLocaleFormatter =
   IcuLocaleFormatter(settings)
@@ -103,7 +108,7 @@ private class IcuLocaleFormatter(private val settings: RcLocaleSettings) : RcLoc
   private fun timeZone(id: String?): TimeZone =
     listOfNotNull(id, settings.timeZone).map(TimeZone::getTimeZone).firstOrNull {
       it.id != TimeZone.UNKNOWN_ZONE_ID
-    } ?: TimeZone.getDefault()
+    } ?: deviceZone()
 
   override fun dateTime(epochMillis: Long, format: RcTimeFormat, timeZone: String?): String {
     val zone = timeZone(timeZone)

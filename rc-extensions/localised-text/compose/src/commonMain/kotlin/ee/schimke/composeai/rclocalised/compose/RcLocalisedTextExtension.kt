@@ -172,7 +172,9 @@ private class RcLocalisedTextSession(private val formatter: () -> RcLocaleFormat
   ) {
     if (inputs == null) return values.setText(operation.outId, "")
     val formatter = formatter()
-    val key = Triple(operation, formatter, inputs)
+    // For a reader with no zone of their own, the device's can change with nothing else.
+    val zone = formatter.timeZone ?: deviceTimeZone()
+    val key = listOf(operation, formatter, zone, inputs)
     val known = written[operation.outId]?.takeIf { it.first == key }
     val made = known ?: (key to formatter.text()).also { written[operation.outId] = it }
     values.setText(operation.outId, made.second)

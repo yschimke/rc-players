@@ -80,6 +80,9 @@ public expect fun platformLocaleFormatter(settings: RcLocaleSettings): RcLocaleF
  */
 internal expect fun zoneOffsetSeconds(zone: String?, epochMillis: Long): Int?
 
+/** The id of the device's zone now, which changes as its reader travels. */
+internal expect fun deviceTimeZone(): String
+
 /**
  * These fields, with the minute there or not where it is one that is left out when it is nought.
  */

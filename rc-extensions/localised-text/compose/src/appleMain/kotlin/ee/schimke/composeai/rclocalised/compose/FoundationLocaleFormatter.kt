@@ -61,6 +61,8 @@ internal actual fun zoneOffsetSeconds(zone: String?, epochMillis: Long): Int? {
   return timeZone.secondsFromGMTForDate(date(epochMillis)).toInt()
 }
 
+internal actual fun deviceTimeZone(): String = NSTimeZone.localTimeZone.name
+
 private fun date(epochMillis: Long) = NSDate.dateWithTimeIntervalSince1970(epochMillis / 1000.0)
 
 public actual fun platformLocaleFormatter(settings: RcLocaleSettings): RcLocaleFormatter =
