@@ -33,6 +33,8 @@ val RcPatternsTest by testSuite {
       Written("pl", "d MMMM", "20 kwietnia"),
       Written("pl", "LLLL", "kwiecień"),
       Written("ja", "y年MMMMd日 EEEE", "2026年4月20日 月曜日"),
+      Written("ja", "MMMMM LLLLL MMM LLL", "4 4 4月 4月"),
+      Written("fi", "MMMMM LLLLL", "H H"),
       Written("en", "dd/MM/yy", "20/04/26"),
       Written("en", "hh:mm:ss a", "02:05:07 PM"),
       Written("en", "H 'o''clock'", "14 o'clock"),

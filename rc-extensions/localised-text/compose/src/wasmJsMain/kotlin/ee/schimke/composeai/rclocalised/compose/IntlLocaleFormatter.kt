@@ -252,10 +252,12 @@ private fun intlField(
             return part('month', { month: 'numeric', numberingSystem: 'latn' })
               .replace(/[0-9]+/, (month) => digits(Number(month), length));
           }
-          // All of it: in Japanese the month is a number, and what says so isn't in its part.
+          // All of it: in Japanese the month is a number, and what says so isn't in its part. The
+          // narrow name is without that.
           const options = { month: width };
           if (zone) options.timeZone = zone;
-          const alone = new Intl.DateTimeFormat(language, options).format(millis);
+          const alone = length === 5 ? part('month', options)
+            : new Intl.DateTimeFormat(language, options).format(millis);
           if (symbol === 'L') return alone;
           // In a date, which some languages have another form of the name for, but others a number.
           const dated = part('month', { month: width, day: 'numeric' });
