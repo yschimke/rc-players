@@ -251,6 +251,24 @@ include(":rc-extension-expansion")
 
 project(":rc-extension-expansion").projectDir = file("rc-extensions/expansion")
 
+// Graphs of readings over time, as an AndroidX OEM extension: the operations, a recorder over the
+// creation library, a player, and a sample. Not published. See docs/design/RC_TIME_SERIES.md.
+include(":rc-time-series")
+
+project(":rc-time-series").projectDir = file("rc-extensions/time-series/core")
+
+include(":rc-time-series-creation")
+
+project(":rc-time-series-creation").projectDir = file("rc-extensions/time-series/creation")
+
+include(":rc-time-series-compose")
+
+project(":rc-time-series-compose").projectDir = file("rc-extensions/time-series/compose")
+
+include(":rc-time-series-sample")
+
+project(":rc-time-series-sample").projectDir = file("rc-extensions/time-series/sample")
+
 // Experimental operations that read JSON, protobuf and XML inside a document, as an AndroidX OEM
 // extension: the operations and the binder, a recorder over the creation library, a player, and a
 // sample. None of it is published. See docs/design/RC_STRUCTURED_DATA.md.
