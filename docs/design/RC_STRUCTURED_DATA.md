@@ -14,6 +14,13 @@ only what any vendor's extension can ([`RC_OEM_EXTENSIONS.md`](RC_OEM_EXTENSIONS
 | --- | --- | --- |
 | ![Two items](../../renders/structured-data/json-1-order.png) | ![Three items](../../renders/structured-data/json-2-update.png) | ![Quantity 4, and bread packed](../../renders/structured-data/json-3-write-back.png) |
 
+`./gradlew :rc-structured-data-sample:run` opens the card in a desktop window beside its data. The data
+can be edited as JSON, as XML, or as protobuf in its JSON form with the bytes shown below it. An edit
+shows in the card at once, a tap on the card shows in the data, and the other formats take the order
+over.
+
+![The card beside protobuf's JSON form and its bytes](../../renders/structured-data/editor-protobuf.png)
+
 ## What an author writes
 
 ```kotlin
@@ -45,6 +52,22 @@ selected.
 `RcDataNames` says where a serializer keeps a property. The sample has one for Moshi's `@Json`, one
 for kotlinx.serialization's `@ProtoNumber` and `@ProtoType`, and one for XML. The card itself is the
 same function for all three. `order.at<String>(".customer.name")` is the untyped form.
+
+A row is known by its key, so it keeps its state when others are added, removed or moved. A type's key
+can be given once, with the names, and every `RemoteForEach` over it that has no `key` of its own uses
+it:
+
+```kotlin
+val order = rememberDataSource<Order>("order", RcJson, MoshiNames.keyedBy(Item::sku))
+
+RemoteForEach(order[Order::items]) { item -> … }
+```
+
+An app whose serializer or annotations already say what a key is can override `RcDataNames.key`
+instead. The key is worked out while recording, so the document has the same `DataForEach` either way.
+Without one a row is known by its position, and its state stays there when the list changes. A property
+called `id` is not taken as a key by itself: common Kotlin can't look for one, and it may not be what
+the list is unique by.
 
 ## What a host writes
 
