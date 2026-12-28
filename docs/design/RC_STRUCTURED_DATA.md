@@ -86,7 +86,8 @@ val update = feeds.change("talks", RcDataChange.Put(rcDataPath(".rows[id=c]"), r
 A change names what it changes by path, and a list's element by its key: `Set` a scalar, `Put` a part
 or an element, `Move` or `Remove` an element. A player that reads the extension gets the document once
 and then each change alone. Any other gets the document flattened, by `RcDataFlattener`: the rows
-written out, and each value a constant.
+written out, and each value a constant. A text over 16,384 characters, the most a player puts together,
+is cut there.
 
 **The same update can come another way**, such as a push message: `change` returns it,
 `RcDataUpdate.encode()` is its bytes, and the app hands it to `RcDataSources.apply`. An update says
