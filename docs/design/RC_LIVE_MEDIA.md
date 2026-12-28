@@ -32,7 +32,8 @@ RemoteText("Pause".rs, RemoteModifier.clickable(valueChangeAction(play, !play)))
   needed for that.
 - **Playing is a boolean of the document's.** A pause button is an ordinary action on it, and the
   player keeps it as it keeps any state, also from one version of a stream to the next.
-- **The status and the picture's age are integers**, to choose text by, or show and hide things.
+- **The status and the picture's age are integers**, to choose text by, or show and hide things. The
+  age counts on when a source is lost, so a card can say when the camera was last seen.
 
 `drawMedia` draws the picture in a canvas of the document's own, clipped or transformed as anything
 in it is, at the paint's opacity.

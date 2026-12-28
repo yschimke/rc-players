@@ -31,7 +31,10 @@ public class RemoteMedia internal constructor(source: RemoteString, play: Remote
   /** An [RcMediaStatus], as its number; [isStatus] reads it. */
   public val status: RemoteInt = remoteExtensionInt { RcMediaSource(it, id(source), id(play)) }
 
-  /** The whole seconds since the last picture came, and -1 when there is none, or it is paused. */
+  /**
+   * The whole seconds since the last picture came, and -1 before the first and while it is paused.
+   * It counts on after the source is lost, to say when it was last seen.
+   */
   public val pictureAgeSeconds: RemoteInt = remoteExtensionInt { RcMediaAge(it, id(status)) }
 
   public fun isStatus(status: RcMediaStatus): RemoteBoolean =

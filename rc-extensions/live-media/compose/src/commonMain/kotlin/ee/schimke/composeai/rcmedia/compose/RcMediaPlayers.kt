@@ -162,12 +162,15 @@ public class RcMediaPlayers(
           return
         } catch (_: RcMediaUnavailableException) {
           picture = null
+          lastPicture = null
+          ageSeconds = -1
           status = RcMediaStatus.Unavailable
           return
         } catch (_: Exception) {
           // Cancelled, unless the cancellation is one of the provider's own, such as a timeout.
           currentCoroutineContext().ensureActive()
-          // The last picture of a camera that is lost would pass for what it sees now.
+          // The last picture of a camera that is lost would pass for what it sees now. Its age
+          // counts on, for a document to say when the camera was last seen.
           picture = null
           status = RcMediaStatus.Failed
         }

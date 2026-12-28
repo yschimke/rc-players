@@ -78,8 +78,9 @@ public data class RcMediaSource(val mediaId: Int, val sourceId: Int, val playId:
 }
 
 /**
- * Declares the integer [ageId]: the whole seconds since [mediaId]'s last picture came, and -1 when
- * there is none, or it is paused.
+ * Declares the integer [ageId]: the whole seconds since [mediaId]'s last picture came, and -1
+ * before the first and while it is paused. It counts on after the source is lost, to say when it
+ * was last seen.
  */
 @ExperimentalRcLiveMedia
 public data class RcMediaAge(val ageId: Int, val mediaId: Int) : RcMediaOperation {

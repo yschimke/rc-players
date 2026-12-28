@@ -71,7 +71,10 @@ val RcMediaPlayersTest by testSuite {
     testScope.advanceTimeBy(4.seconds)
     assertEquals(RcMediaStatus.Failed, players.status("door"))
     assertNull(players.picture("door"))
-    testScope.advanceTimeBy(30.seconds)
+    // When it was last seen.
+    testScope.advanceTimeBy(10500.milliseconds)
+    assertEquals(14, players.ageSeconds("door"))
+    testScope.advanceTimeBy(20.seconds)
     assertEquals(RcMediaStatus.Playing, players.status("door"))
     assertEquals(2, camera.plays)
   }
