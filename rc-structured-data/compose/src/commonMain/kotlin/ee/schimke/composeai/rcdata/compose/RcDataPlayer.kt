@@ -198,11 +198,19 @@ public class RcDataSources(
    * Shows [value] at [path] of [source] over whatever updates make of it, until the hold is
    * released: a change that was asked for, while the answer is on its way. A write the document
    * just made there is the same one. Null when the source has no place for it.
+   *
+   * [by] is another path to the same part, one that names a row by its key where [path] has it by
+   * its place: the value then stays with the row when a whole new value has it somewhere else.
    */
-  public fun hold(source: String, path: List<RcDataStep>, value: RcDataScalar): RcDataHold? {
+  public fun hold(
+    source: String,
+    path: List<RcDataStep>,
+    value: RcDataScalar,
+    by: List<RcDataStep> = path,
+  ): RcDataHold? {
     val current = held[source]
     val hold = RcDataHold(this, source)
-    val write = LocalWrite(path, value, hold)
+    val write = LocalWrite(by, value, hold)
     val last = current?.writes?.lastOrNull()
     if (current != null && last?.hold == null && last?.path == path && last.value == value) {
       held[source] = current.with(current.writes.dropLast(1) + write)
@@ -213,7 +221,7 @@ public class RcDataSources(
     val next = base?.set(path, value) ?: return null
     if (current != null && current.bytes == null)
       held[source] = current.with(current.writes + write)
-    else write(declaration ?: return null, path, value, next, hold)
+    else write(declaration ?: return null, by, value, next, hold)
     return hold
   }
 

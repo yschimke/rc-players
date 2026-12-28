@@ -179,6 +179,24 @@ val ReactiveTest by testSuite {
     }
   }
 
+  test("a vote for the first row shows on the row it was when the whole list comes anew") {
+    sessions(content = { FirstSession() }) { db ->
+      val player = Player(db.host)
+      play(player) {
+        shows("A", "2")
+        waitUntil(timeoutMillis = 10_000) { player.live.status.connected }
+        db.answers = false
+        onNode(hasClickAction()).performTouchInput { click() }
+        shows("A", "3")
+        runOnIdle {
+          player.live.sources.apply(startedAgain(Session(2, "B", 1), Session(1, "A", 2)))
+          assertEquals(listOf("1", "3"), player.live.sources.allVotes())
+        }
+        shows("B", "1")
+      }
+    }
+  }
+
   for (lost in listOf("the asking", "the answer")) {
     test("a vote is made once, though the connection went with $lost") {
       sessions { db ->
@@ -333,12 +351,17 @@ val ReactiveTest by testSuite {
 
 private val ONE = RcDataChange.Put(ROWS + RcDataStep.Key(ID, "1"), Session(1, "A", 0).row().bytes)
 
-private fun RcDataSources.votes() =
-  Regex("\"votes\":(\\d+)").find(data(SESSIONS)!!.encode().decodeToString())?.groupValues?.get(1)
+private fun RcDataSources.votes() = allVotes().firstOrNull()
+
+private fun RcDataSources.allVotes(): List<String> =
+  Regex("\"votes\":(\\d+)")
+    .findAll(data(SESSIONS)!!.encode().decodeToString())
+    .map { it.groupValues[1] }
+    .toList()
 
 /** What a server that started again sends first. */
-private fun startedAgain(row: Session): RcDataUpdate {
-  val whole = """{"rows":[${row.row().bytes.decodeToString()}]}"""
+private fun startedAgain(vararg rows: Session): RcDataUpdate {
+  val whole = """{"rows":[${rows.joinToString(",") { it.row().bytes.decodeToString() }}]}"""
   return RcDataFeed(SESSIONS, RcJson, RcJson.parse(whole)).snapshot()
 }
 

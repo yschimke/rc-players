@@ -76,7 +76,10 @@ public class RcReactivePlayer(
         is RcDataEvent.Write -> listOf(RcDataChange.Set(event.path, event.value))
         is RcDataEvent.Action -> expect(event)
       }
-    val holds = shown.mapNotNull { sources.hold(event.source, it.path, it.value) }
+    // By its key what is held stays with its row, though the whole list comes anew.
+    val holds = shown.mapNotNull {
+      sources.hold(event.source, it.path, it.value, by = keyed(event.source, it.path))
+    }
     if (pending.size >= RcReactiveData.MAX_PENDING) {
       holds.forEach { it.release() }
       status = status.copy(refused = "Too many at once")

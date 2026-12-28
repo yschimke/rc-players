@@ -102,6 +102,22 @@ val RcDataSourcesTest by testSuite {
     }
   }
 
+  for (written in listOf(true, false)) {
+    test("a write held by its row's key stays with it in a whole new value, written: $written") {
+      val sources = RcDataSources()
+      sources.apply(feed.snapshot())
+      if (written) sources.wrote(".rows[0].n", 5)
+      val five = RcDataScalar.Integer(5)
+      val by = rcDataPath(".rows[id=a].n")
+      val hold = sources.hold("rows", rcDataPath(".rows[0].n"), five, by)!!
+      assertEquals(rows(row("a", 5), row("b", 2)), sources.shown())
+      sources.apply(feed.changed(RcDataChange.Move(at("a"))).snapshot())
+      assertEquals(rows(row("b", 2), row("a", 5)), sources.shown())
+      hold.release()
+      assertEquals(rows(row("b", 2), row("a", 1)), sources.shown())
+    }
+  }
+
   test("a held write stays over updates, and goes back to them") {
     val sources = RcDataSources()
     sources.apply(feed.snapshot())
