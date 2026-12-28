@@ -185,4 +185,31 @@ val RcDataSourcesTest by testSuite {
       assertEquals("""{"rows":[{"id":"a","n":10,"m":1}]}""", sources.shown())
     }
   }
+
+  test(
+    "a field answered in a row that is still held shows, though the held row has no such field",
+  ) {
+    val sources = RcDataSources()
+    sources.apply(feed.snapshot())
+    val n = rcDataPath(".rows[id=a].n")
+    sources.hold("rows", RcDataChange.Put(at("a"), """{"id":"a"}""".encodeToByteArray()))
+    val field = sources.hold("rows", n, RcDataScalar.Integer(3))!!
+    val nine = feed.changed(RcDataChange.Set(n, RcDataScalar.Integer(9)))
+    sources.apply(nine.since(feed.revision)!!)
+    field.release(nine.revision)
+    assertEquals(rows(row("a", 9), row("b", 2)), sources.shown())
+  }
+
+  test("a field answered in a row that a held list has not got shows nowhere") {
+    val sources = RcDataSources()
+    sources.apply(feed.snapshot())
+    val n = rcDataPath(".rows[id=a].n")
+    val list = "[${row("b", 7)}]".encodeToByteArray()
+    val field = sources.hold("rows", n, RcDataScalar.Integer(3))!!
+    sources.hold("rows", RcDataChange.Put(rcDataPath(".rows"), list))
+    val again = sources.hold("rows", n, RcDataScalar.Integer(3))
+    assertEquals(null, again)
+    field.release()
+    assertEquals(rows(row("b", 7)), sources.shown())
+  }
 }
