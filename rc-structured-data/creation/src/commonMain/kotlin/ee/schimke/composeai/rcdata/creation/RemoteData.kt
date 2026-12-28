@@ -103,6 +103,12 @@ internal constructor(internal val part: RemotePart, internal val names: RcDataNa
   internal fun <R : Any> part(steps: List<RcDataStep>): RemoteData<R> =
     RemoteData(part.at(steps), names)
 
+  /**
+   * What the part is declared under, for a field of another extension's operation that reads it.
+   */
+  public val partId: RemoteInt
+    get() = part.id
+
   /** Whether the part is there. */
   public val exists: RemoteBoolean
     get() = boolean(RcDataType.Presence)

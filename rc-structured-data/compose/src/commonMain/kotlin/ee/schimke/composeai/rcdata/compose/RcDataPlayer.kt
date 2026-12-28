@@ -505,6 +505,16 @@ public class RcDataExtension(
   }
 }
 
+/** The document's value [id] as an action writes it into a part of [type]. */
+@ExperimentalRcStructuredData
+public fun RcPlayerState.dataScalar(id: Int, type: RcDataType): RcDataScalar =
+  when (type) {
+    RcDataType.Text -> RcDataScalar.Text(currentText(id).orEmpty())
+    RcDataType.Float -> RcDataScalar.Float(float(id) ?: 0f)
+    RcDataType.Boolean -> RcDataScalar.Boolean((integer(id) ?: 0) != 0)
+    else -> RcDataScalar.Integer(integer(id) ?: 0)
+  }
+
 private class RcDataSession(
   document: RcDocument,
   private val data: RcDataSources,
@@ -536,15 +546,7 @@ private class RcDataSession(
     when (operation) {
       is RcDataWrite -> {
         val part = parts[operation.refId] ?: return
-        val state = values.state
-        val id = operation.valueId
-        val value =
-          when (operation.type) {
-            RcDataType.Text -> RcDataScalar.Text(state.currentText(id).orEmpty())
-            RcDataType.Float -> RcDataScalar.Float(state.float(id) ?: 0f)
-            RcDataType.Boolean -> RcDataScalar.Boolean((state.integer(id) ?: 0) != 0)
-            else -> RcDataScalar.Integer(state.integer(id) ?: 0)
-          }
+        val value = values.state.dataScalar(operation.valueId, operation.type)
         // Null where the element it is in has gone.
         val next = data.data(part.declaration)?.set(part.path, value) ?: return
         data.write(part.declaration, part.path, value, next)

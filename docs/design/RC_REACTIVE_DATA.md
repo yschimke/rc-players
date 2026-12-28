@@ -39,8 +39,8 @@ RcStreamPlayer(downstream, onUpstream, extensions)
 if (!player.status.connected) Text("Offline")
 ```
 
-A write in the document is shown at once by itself. An action is only a name to the player, so
-`expect` says what it should look like meanwhile.
+A write in the document is shown at once by itself. An action is only a name to the player: either
+the document says what it should look like meanwhile (below), or the app does, with `expect`.
 
 A mutation returns once the rows it changed have been shown. A query that returns a `Flow` doesn't say
 which of its results is the first to have a write, so `RoomSessions` takes only the news that the
@@ -48,9 +48,40 @@ table changed from Room, and reads it in one place, after each vote too. A datab
 same process can go away: `live` is how players hear of it, which `ReactiveTest` tries with a
 simulated one.
 
+## Optimistic updates
+
+`optimisticUpdate` is an action for a click or any other handler. It changes the data, calls the
+host's action, and undoes the changes if the host refuses it or fails:
+
+```kotlin
+RemoteModifier.clickable(
+  optimisticUpdate("vote", talk) {
+    set(talk[Talk::votes], talk[Talk::votes].value + 1.ri)
+    set(talk[Talk::voted], true.rb)
+  }
+)
+```
+
+The app then needs no `expect`, and a design can change what shows meanwhile without a new app. The
+host gets the same mutation as from `hostAction("vote", talk)`, and is not told what was shown.
+
+- What it sets is a part of the data, in the same source as the part it is about. A state of the
+  document's own, such as `remember { MutableRemoteBoolean(false) }`, is not undone, so it can't be
+  set here.
+- All the values are worked out when it runs, before the first is shown.
+- When it succeeds, the changes give way to the data's own values in one step. The host decides what
+  those are: a change that it does not make itself is gone then.
+- A refusal undoes this update's changes only. Another that is still waiting goes on showing its own.
+
+It is one operation of `RcReactiveData`, `OptimisticUpdate(name, ref, changes)` with the local id 16
+of structured data's vendor
+([`reactive-data.json`](../../rc-reactive-data/core/reactive-data.json)). Name the extension in the
+host's `RcStreamOptions` too. For a player without it, `RcReactiveFeeds` makes the operation a
+`DataHostAction`, or the plain host action that becomes: such a player shows the outcome only.
+
 ## On the wire
 
-`RcReactiveData` is a wire extension with no operations, so a document never needs it. Its messages
+`RcReactiveData` is a wire extension whose one operation is the optimistic update. Its messages
 travel in the stream's extension messages, once both sides have said they have it.
 
 | | Message | |

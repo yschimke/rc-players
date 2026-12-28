@@ -7,20 +7,25 @@ import androidx.compose.runtime.setValue
 import ee.schimke.composeai.rcdata.RcDataChange
 import ee.schimke.composeai.rcdata.RcDataEvent
 import ee.schimke.composeai.rcdata.RcDataMessage
+import ee.schimke.composeai.rcdata.RcDataParts
 import ee.schimke.composeai.rcdata.RcDataScalar
 import ee.schimke.composeai.rcdata.RcDataStep
 import ee.schimke.composeai.rcdata.RcDataType
 import ee.schimke.composeai.rcdata.compose.RcDataExtension
 import ee.schimke.composeai.rcdata.compose.RcDataHold
 import ee.schimke.composeai.rcdata.compose.RcDataSources
+import ee.schimke.composeai.rcdata.compose.dataScalar
 import ee.schimke.composeai.rcdata.get
 import ee.schimke.composeai.rcdata.toMessage
 import ee.schimke.composeai.rcplayer.compose.RcExtensionConnection
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
+import ee.schimke.composeai.rcplayer.runtime.RcExtensionValues
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
+import ee.schimke.composeai.rcreactive.RcOptimisticUpdate
 import ee.schimke.composeai.rcreactive.RcReactiveData
 import ee.schimke.composeai.rcreactive.RcReactiveList
 import ee.schimke.composeai.rcreactive.RcReactiveReply
@@ -42,8 +47,9 @@ public data class RcReactiveStatus(
  * the player may connect again.
  *
  * What the document writes to [sources] shows at once and stays, whatever comes meanwhile, until
- * the creator has answered and its outcome is here. A refused one goes back. An action writes
- * nothing by itself: [expect] says what it should be shown to have done meanwhile, in its own
+ * the creator has answered and its outcome is here. A refused one goes back. The document's
+ * optimistic updates ([RcOptimisticUpdate]) say themselves what to show meanwhile; any other action
+ * writes nothing by itself, and [expect] says what it should be shown to have done, in its own
  * source. What was asked while there was no connection is sent with the next one.
  *
  * The creator has to have `RcReactiveFeeds`: nothing else answers.
@@ -76,6 +82,11 @@ public class RcReactivePlayer(
         is RcDataEvent.Write -> listOf(RcDataChange.Set(event.path, event.value))
         is RcDataEvent.Action -> expect(event)
       }
+    mutate(event, shown)
+  }
+
+  /** Asks for what [event] says, and shows [shown] of its source until there is an answer. */
+  private fun mutate(event: RcDataEvent, shown: List<RcDataChange.Set>) {
     // By its key what is held stays with its row, though the whole list comes anew.
     val holds = shown.mapNotNull {
       sources.hold(event.source, it.path, it.value, by = keyed(event.source, it.path))
@@ -132,13 +143,32 @@ public class RcReactivePlayer(
     }
   }
 
+  private inner class Session(document: RcDocument) : RcExtensionSession {
+    private val parts = RcDataParts().also { document.operations.forEach(it::add) }
+
+    override fun perform(operation: RcExtensionOperation, values: RcExtensionValues) {
+      if (operation !is RcOptimisticUpdate) return
+      val part = parts[operation.refId] ?: return
+      // All are read before the first is shown, as one may be worked out from another.
+      val shown =
+        operation.changes.mapNotNull { change ->
+          val changed = parts[change.refId] ?: return@mapNotNull null
+          require(changed.source == part.source) {
+            "\"${operation.name}\" is about \"${part.source}\", and can't change \"${changed.source}\""
+          }
+          RcDataChange.Set(changed.path, values.state.dataScalar(change.valueId, change.type))
+        }
+      val held = part.node(sources.data(part.source))
+      mutate(RcDataEvent.Action(operation.name, part.source, part.path, held), shown)
+    }
+  }
+
   private inner class Connection : RcPlayerExtension {
     override val wire: RcWireExtension
       get() = RcReactiveData
 
-    /** A document has nothing of this extension in it. */
     override fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession =
-      object : RcExtensionSession {}
+      Session(document)
 
     override fun connect(send: (payload: ByteArray) -> Unit): RcExtensionConnection {
       val tell = { request: RcReactiveRequest -> send(request.encode()) }
