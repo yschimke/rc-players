@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcreactive.sample
 
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -100,17 +101,21 @@ val RoomTest by testSuite {
         val players = List(3) { Player(db.host, reads = it < 2) }
         var tapped = 0
         together(players) { index, scene ->
+          // Six rows, which only ever get more: from here on there is one to tap.
+          scene.waitUntil(timeoutMillis = 10_000) {
+            Snapshot.sendApplyNotifications()
+            scene.texts().size >= 18
+          }
           repeat(20) {
             when (random.nextInt(6)) {
               0 -> db.change { vote(random.nextInt(6)) }
               1 ->
                 db.change { add(Session(100 + it + index * 100, "New ${random.nextInt(99)}", 0)) }
               2 -> scene.runOnIdle { players[index].connect() }
-              else ->
-                if (scene.texts().size >= 9) {
-                  scene.vote(row = random.nextInt(3))
-                  tapped++
-                }
+              else -> {
+                scene.vote(row = random.nextInt(3))
+                tapped++
+              }
             }
             scene.waitForIdle()
           }
