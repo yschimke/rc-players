@@ -30,7 +30,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
  * for a boolean, whose value is 1 or 0. The document itself does not change until it is flattened
  * again. [RcDataMessage] is what either says ([rcDataMessage]).
  *
- * A text longer than a plain document may have in one is put together from several.
+ * A text longer than a plain document may have in one is put together from several. A player puts
+ * together at most 16,384 characters, so a longer value is cut there, and an action whose place is
+ * longer is left out: a part of its place would name another.
  *
  * One flattener makes the versions of one document: a row keeps its ids by its key from one to the
  * next, so a player keeps what it holds. [data] is a source's value at the time. [extensions] are
@@ -98,7 +100,7 @@ public class RcDataFlattener(
         is RcDataValue -> {
           val part = part(operation.refId)
           val value = part.node(data(part.declaration)).readOr(operation.fallback, operation.type)
-          val parts = (value as? RcDataScalar.Text)?.value?.parts().orEmpty()
+          val parts = (value as? RcDataScalar.Text)?.value?.cut()?.parts().orEmpty()
           body +=
             same(
               if (operation.type == RcDataType.Text && parts.size > 1)
@@ -107,8 +109,11 @@ public class RcDataFlattener(
             )
         }
         is RcDataHostAction -> {
-          val place = RcHostNamedActionValue.TextValue(text(part(operation.refId).place))
-          body += same(RcHostNamedAction(text(DO + operation.name), place))
+          val place = part(operation.refId).place
+          if (place.length <= MAX_TEXT) {
+            val at = RcHostNamedActionValue.TextValue(text(place))
+            body += same(RcHostNamedAction(text(DO + operation.name), at))
+          }
         }
         is RcDataWrite -> {
           val value =
@@ -118,7 +123,8 @@ public class RcDataFlattener(
               else -> RcHostNamedActionValue.IntegerValue(operation.valueId)
             }
           val set = if (operation.type == RcDataType.Boolean) SET_BOOLEAN else SET
-          body += same(RcHostNamedAction(text(set + part(operation.refId).place), value))
+          val name = set + part(operation.refId).place
+          if (name.length <= MAX_TEXT) body += same(RcHostNamedAction(text(name), value))
         }
         is RcDataForEach ->
           throw IllegalArgumentException("A loop over data in a macro cannot be written out")
@@ -195,6 +201,17 @@ public class RcDataFlattener(
     const val TEXT_IDS = 0x80000
   }
 }
+
+/** The characters a player puts together at most in one text, as `RcTextMerge` does in AndroidX. */
+private const val MAX_TEXT = 16 * 1024
+
+/** As much of this as a player can put together, not ending within a character. */
+private fun String.cut(): String =
+  when {
+    length <= MAX_TEXT -> this
+    this[MAX_TEXT - 1].isHighSurrogate() && this[MAX_TEXT].isLowSurrogate() -> take(MAX_TEXT - 1)
+    else -> take(MAX_TEXT)
+  }
 
 /** This in parts that each fit in a document's text, none of which ends within a character. */
 private fun String.parts(): List<String> {

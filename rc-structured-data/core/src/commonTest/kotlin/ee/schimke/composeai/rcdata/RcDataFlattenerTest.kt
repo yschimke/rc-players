@@ -12,6 +12,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
+import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -81,6 +82,14 @@ private fun List<RcOperation>.joinedTitles(): List<String> {
     .filter { it.startsWith("- ") }
 }
 
+/** The first row's title in a player of these. */
+private fun List<RcOperation>.playedTitle(): String? {
+  val player = RcPlayerState(RcDocument(testHeader, this))
+  // The design puts this one after another text.
+  val title = first { it is RcTextMerge && texts()[it.leftId] == "- " } as RcTextMerge
+  return player.currentText(title.rightId)
+}
+
 private fun titled(text: String, first: String = "a", second: String = "b") =
   """{"items":[{"id":"$first","title":"$text","n":1},{"id":"$second","title":"$text","n":1}]}"""
 
@@ -140,7 +149,7 @@ val RcDataFlattenerTest by testSuite {
     listOf(
       "just short enough" to "x".repeat(4_000),
       "a byte too long" to "x".repeat(4_001),
-      "of several parts" to (0 until 5_000).joinToString(" "),
+      "of several parts" to (0 until 3_000).joinToString(" "),
       "with characters of two, three and four bytes" to "aé€😀".repeat(1_500),
     )) {
     test("a text $name is in a document that can be read") {
@@ -157,6 +166,31 @@ val RcDataFlattenerTest by testSuite {
         moved.filterIsInstance<RcTextMerge>().toSet(),
       )
     }
+  }
+
+  for ((name, text, shown) in
+    listOf(
+      Triple("of as many characters as a player puts together", 16_384, 16_384),
+      Triple("a character longer than that", 16_385, 16_384),
+      Triple("much longer than that", 50_000, 16_384),
+    )) {
+    test("a text $name is one a player shows") {
+      val title = "x".repeat(text)
+      assertEquals(title.take(shown), Flat().show(titled(title)).playedTitle())
+    }
+  }
+
+  test("a text too long for a player is not cut within a character") {
+    val title = "x".repeat(16_383) + "😀"
+    assertEquals("x".repeat(16_383), Flat().show(titled(title)).playedTitle())
+  }
+
+  test("an action whose place is longer than a player puts together is left out") {
+    val made = Flat().show(titled("A", first = "k".repeat(16_384)))
+    assertEquals(
+      listOf("do open" to "order.items[id=b]", "set order.items[id=b].n" to null),
+      made.actions(),
+    )
   }
 
   test("a row with a key longer than one text is in a document that can be read") {
