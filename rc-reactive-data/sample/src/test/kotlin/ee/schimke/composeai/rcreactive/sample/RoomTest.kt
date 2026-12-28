@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcreactive.creation.RcReactiveFeeds
 import kotlin.random.Random
 import kotlin.test.assertEquals
@@ -26,7 +27,10 @@ val RoomTest by testSuite {
   for (reads in listOf(true, false)) {
     test("votes go to the database and come from it, extensions: $reads") {
       room(rows = 2) { db ->
-        play(Player(db.host, reads)) {
+        val player = Player(db.host, reads)
+        // A version for its size that also moves rows has them by place without the extensions.
+        player.speaks = { it !is RcStreamMessage.Display }
+        play(player) {
           shows("Session 0", "0", "0", "Session 1", "0", "0")
           vote(row = 1)
           shows("Session 1", "1", "0", "Session 0", "0", "0")
