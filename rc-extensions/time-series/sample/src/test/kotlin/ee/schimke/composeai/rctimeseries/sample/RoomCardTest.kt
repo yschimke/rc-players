@@ -151,6 +151,18 @@ val RoomCardTest by testSuite {
     }
   }
 
+  test("a store's limit counts what the document starts with too") {
+    val store = RcTimeSeriesStore(limit = 3)
+    playing(store, { FirstTime(RcTimePoints.of(0L to 1f, MINUTE to 2f)) }) {
+      assertEquals(listOf("00:00"), texts())
+      for ((minute, first) in listOf(2 to "00:00", 3 to "00:01", 4 to "00:02", 5 to "00:03")) {
+        store.append("s", minute * MINUTE, 3f)
+        waitForIdle()
+        assertEquals(listOf(first), texts())
+      }
+    }
+  }
+
   test("buckets that are of each other have nothing in them") {
     val bytes =
       RcDocumentCodec.encode(

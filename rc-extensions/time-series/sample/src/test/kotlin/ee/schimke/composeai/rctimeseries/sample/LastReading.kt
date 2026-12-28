@@ -33,3 +33,10 @@ fun LastMinute() {
   val scale = rememberTimeScale(rememberTimeSeries("s"), length = 1.minutes, end = RcTimeEnd.Now)
   RemoteText(rememberTimeAt(scale, 1f.rf))
 }
+
+/** The time of the first reading of the series `s`. */
+@Composable
+@RemoteComposable
+fun FirstTime(initial: RcTimePoints) {
+  RemoteText(rememberTimeAt(rememberTimeScale(rememberTimeSeries("s", initial)), 0f.rf))
+}

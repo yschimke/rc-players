@@ -69,7 +69,9 @@ public class RcTimeSeriesStore(private val limit: Int = 10_000) {
     val held = held[series.name] ?: return series.initial
     val initial = series.initial
     if (!held.follows || initial.size == 0) return held.points
-    return initial + held.points.after(initial.time(initial.size - 1))
+    val added = held.points.after(initial.time(initial.size - 1))
+    // The limit is on both together, and the oldest go first.
+    return initial.takeLast(limit - added.size) + added
   }
 
   internal val revisions: Map<String, RcTimeRevision>
