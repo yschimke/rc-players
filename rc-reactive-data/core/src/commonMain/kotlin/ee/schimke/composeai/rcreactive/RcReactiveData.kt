@@ -20,6 +20,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
 public object RcReactiveData : RcWireExtension {
   override val id: String = "ee.schimke.composeai.rcreactive"
 
+  /** 2 since [RcOptimisticUpdate]: a player that reads 1 is sent the plain host action instead. */
+  override val version: Int = 2
+
   /** The vendor of `RcStructuredData`, whose own operations are numbered below 16. */
   internal const val VENDOR_ID: Int = 0x5953
 

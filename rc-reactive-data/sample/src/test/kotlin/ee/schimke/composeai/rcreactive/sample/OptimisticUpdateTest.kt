@@ -21,7 +21,15 @@ import ee.schimke.composeai.rcdata.creation.RemoteForEach
 import ee.schimke.composeai.rcdata.creation.getValue
 import ee.schimke.composeai.rcdata.creation.rememberDataSource
 import ee.schimke.composeai.rcdata.creation.value
+import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
+import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
+import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
+import ee.schimke.composeai.rcreactive.RcReactiveData
 import ee.schimke.composeai.rcreactive.compose.RcReactivePlayer
 import ee.schimke.composeai.rcreactive.creation.optimisticUpdate
 import kotlin.test.assertEquals
@@ -120,6 +128,7 @@ val OptimisticUpdateTest by testSuite {
     mapOf(
       "either extension" to RcPlayerExtensions.None,
       "the reactive one" to RcPlayerExtensions(RcDataExtension(RcDataSources())),
+      "the operation" to RcPlayerExtensions(RcDataExtension(RcDataSources()), FirstVersion),
     )
   for ((name, extensions) in lacking) {
     test("a player without $name calls the host, and shows the outcome") {
@@ -133,6 +142,19 @@ val OptimisticUpdateTest by testSuite {
       }
     }
   }
+}
+
+/** The reactive extension as it was before it had an operation: it can't read one. */
+private object FirstVersion : RcPlayerExtension {
+  override val wire =
+    object : RcWireExtension {
+      override val id = RcReactiveData.id
+      override val version = 1
+      override val codecs = emptyList<RcOperationCodec<out RcExtensionOperation>>()
+    }
+
+  override fun createSession(document: RcDocument, state: RcPlayerState): RcExtensionSession =
+    error("no document has its operations")
 }
 
 private fun player(db: Database) = Player(db.host, live = RcReactivePlayer())
