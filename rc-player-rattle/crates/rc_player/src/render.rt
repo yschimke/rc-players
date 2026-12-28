@@ -4,7 +4,7 @@
 //! dependent-invariant [`rc_raster::Framebuffer`], linear [`rc_raster::CanvasSaveToken`],
 //! and linear typestate PNG encoding).
 
-use crate::layout::{LayoutBox, paint_order_children, resolve_node_font_size};
+use crate::layout::{LayoutBox, paint_order_children, resolve_node_font_size, utf8_char_count};
 use crate::model::{NodeKind, RcCanvasOp, RcDocument, RcModifier, RcNode};
 use crate::runtime::EvalState;
 use rc_eval::{pack_argb_floats, unit_float_to_u8};
@@ -439,6 +439,16 @@ fn render_canvas_ops(
     canvas: &mut Canvas,
 ) {
     let mut paint = PaintState::default_paint();
+    execute_canvas_ops_with_paint(doc, ops, st, canvas, &mut paint);
+}
+
+fn execute_canvas_ops_with_paint(
+    doc: &RcDocument,
+    ops: &[RcCanvasOp],
+    st: &EvalState,
+    canvas: &mut Canvas,
+    paint: &mut PaintState,
+) {
     // Hold linear `CanvasSaveToken`s for explicit MatrixSave / MatrixRestore ops!
     let mut save_tokens: Vec<CanvasSaveToken> = Vec::new();
 
@@ -446,7 +456,7 @@ fn render_canvas_ops(
     while i < ops.len() {
         match &ops[i] {
             RcCanvasOp::Paint(words) => {
-                apply_paint_bundle(words.as_slice(), st, &mut paint);
+                apply_paint_bundle(words.as_slice(), st, paint);
             }
             RcCanvasOp::DrawRect(l, t, r, b) => {
                 let x = st.resolve_word(*l);
@@ -552,7 +562,7 @@ fn render_canvas_ops(
                 canvas.stroke_arc(x, y, w, h, start, sweep, sw_px, paint.effective_color());
             }
             RcCanvasOp::DrawPath(pid) => {
-                draw_path_op(doc, st, *pid, &paint, canvas);
+                draw_path_op(doc, st, *pid, paint, canvas);
             }
             RcCanvasOp::DrawTextRun { text_id, start, end, x, y } => {
                 let txt = st.get_text(*text_id);
@@ -562,9 +572,13 @@ fn render_canvas_ops(
                 let slice = if s0 < e0 { &bytes[s0..e0] } else { bytes };
                 let px = st.resolve_word(*x);
                 let py = st.resolve_word(*y);
-                let lh = line_height(paint.text_size);
-                // Android Canvas.drawText uses baseline y; offset upward by ~0.8 * line_height
-                canvas.draw_text(slice, px, py - lh * 0.8, paint.text_size, paint.effective_color());
+                if st.ahem_metrics {
+                    draw_ahem_span(slice, px, py - paint.text_size * 0.8, paint.text_size, paint.effective_color(), canvas);
+                } else {
+                    let lh = line_height(paint.text_size);
+                    // Android Canvas.drawText uses baseline y; offset upward by ~0.8 * line_height
+                    canvas.draw_text(slice, px, py - lh * 0.8, paint.text_size, paint.effective_color());
+                }
             }
             RcCanvasOp::DrawTextAnchored { text_id, x, y, pan_x, pan_y, flags: _ } => {
                 let txt = st.get_text(*text_id);
@@ -572,11 +586,19 @@ fn render_canvas_ops(
                 let py = st.resolve_word(*y);
                 let panx = st.resolve_word(*pan_x);
                 let pany = st.resolve_word(*pan_y);
-                let (tw, th) = measure_text_px(txt.as_bytes(), paint.text_size);
-                // pan = -1 => start/top aligned, 0 => centered, +1 => end/bottom aligned
-                let dx = px - tw * (panx + 1.0) * 0.5;
-                let dy = py - th * (pany + 1.0) * 0.5;
-                canvas.draw_text(txt.as_bytes(), dx, dy, paint.text_size, paint.effective_color());
+                if st.ahem_metrics {
+                    let tw = (utf8_char_count(txt.as_bytes()) as f32) * paint.text_size;
+                    let th = paint.text_size;
+                    let dx = px - tw * (panx + 1.0) * 0.5;
+                    let dy = py - th * (pany + 1.0) * 0.5;
+                    draw_ahem_span(txt.as_bytes(), dx, dy, paint.text_size, paint.effective_color(), canvas);
+                } else {
+                    let (tw, th) = measure_text_px(txt.as_bytes(), paint.text_size);
+                    // pan = -1 => start/top aligned, 0 => centered, +1 => end/bottom aligned
+                    let dx = px - tw * (panx + 1.0) * 0.5;
+                    let dy = py - th * (pany + 1.0) * 0.5;
+                    canvas.draw_text(txt.as_bytes(), dx, dy, paint.text_size, paint.effective_color());
+                }
             }
             RcCanvasOp::DrawBitmap { image_id, left, top, right, bottom } => {
                 let lx = st.resolve_word(*left);
@@ -617,6 +639,22 @@ fn render_canvas_ops(
                 canvas.translate(cx, cy);
                 canvas.rotate_deg(st.resolve_word(*deg));
                 canvas.translate(-cx, -cy);
+            }
+            RcCanvasOp::Conditional { ctype, left, right, ops: branch_ops } => {
+                let a = st.resolve_word(*left);
+                let b = st.resolve_word(*right);
+                let take = match *ctype {
+                    0 => a == b,
+                    1 => a != b,
+                    2 => a < b,
+                    3 => a <= b,
+                    4 => a > b,
+                    5 => a >= b,
+                    _ => true,
+                };
+                if take {
+                    execute_canvas_ops_with_paint(doc, branch_ops.as_slice(), st, canvas, paint);
+                }
             }
             _ => {}
         }
@@ -674,6 +712,30 @@ fn draw_bitmap_by_id(
     }
 }
 
+fn draw_ahem_span(
+    text: &[u8],
+    x: f32,
+    y: f32,
+    font_size: f32,
+    color: ArgbColor,
+    canvas: &mut Canvas,
+) {
+    let fs = if font_size < 1.0 { 16.0f32 } else { font_size };
+    let block_h = fs * 0.8;
+    let mut gx = x;
+    let mut i = 0usize;
+    while i < text.len() {
+        let b = text[i];
+        if (b & 0xC0) != 0x80 {
+            if b != b' ' && b != b'\t' && b != b'\n' && b != b'\r' {
+                canvas.fill_rect(gx, y, fs, block_h, color);
+            }
+            gx += fs;
+        }
+        i += 1;
+    }
+}
+
 fn draw_wrapped_text(
     text: &[u8],
     x: f32,
@@ -683,13 +745,20 @@ fn draw_wrapped_text(
     text_align: i32,
     max_lines: i32,
     color: ArgbColor,
+    ahem_metrics: bool,
     canvas: &mut Canvas,
 ) {
     if text.is_empty() {
         return;
     }
-    let fs = if font_size < 6.0 { 16.0f32 } else { font_size };
-    let lh = line_height(fs);
+    let fs = if ahem_metrics {
+        if font_size < 1.0 { 16.0f32 } else { font_size }
+    } else if font_size < 6.0 {
+        16.0f32
+    } else {
+        font_size
+    };
+    let lh = if ahem_metrics { fs } else { line_height(fs) };
     let limit = if max_lines > 0 { max_lines as usize } else { 64usize };
 
     let mut line_start = 0usize;
@@ -707,8 +776,14 @@ fn draw_wrapped_text(
             if text[end] == b' ' {
                 last_space = Some(end);
             }
-            let (cw, _) = measure_text_px(&text[line_start..end + 1], fs);
-            if box_w > 0.0 && cw > box_w + 1.5 && end > line_start {
+            let cw = if ahem_metrics {
+                (utf8_char_count(&text[line_start..end + 1]) as f32) * fs
+            } else {
+                let (w0, _) = measure_text_px(&text[line_start..end + 1], fs);
+                w0
+            };
+            let tol = if ahem_metrics { 0.01f32 } else { 1.5f32 };
+            if box_w > 0.0 && cw > box_w + tol && end > line_start && max_lines != 1 {
                 if let Some(sp) = last_space {
                     if sp > line_start {
                         end = sp;
@@ -719,7 +794,12 @@ fn draw_wrapped_text(
             end += 1;
         }
         let seg = &text[line_start..end];
-        let (lw, _) = measure_text_px(seg, fs);
+        let lw = if ahem_metrics {
+            (utf8_char_count(seg) as f32) * fs
+        } else {
+            let (w0, _) = measure_text_px(seg, fs);
+            w0
+        };
         let dx = if text_align == 3 {
             // Center
             x + (if box_w > lw { (box_w - lw) * 0.5 } else { 0.0 })
@@ -730,7 +810,11 @@ fn draw_wrapped_text(
             x
         };
         let dy = y + (line_idx as f32) * lh;
-        canvas.draw_text(seg, dx, dy, font_size, color);
+        if ahem_metrics {
+            draw_ahem_span(seg, dx, dy, fs, color, canvas);
+        } else {
+            canvas.draw_text(seg, dx, dy, font_size, color);
+        }
 
         line_idx += 1;
         if end < n && (text[end] == b'\n' || text[end] == b' ') {
@@ -873,6 +957,7 @@ fn render_node(
                 node.text_align,
                 node.max_lines,
                 col,
+                st.ahem_metrics,
                 canvas,
             );
         }

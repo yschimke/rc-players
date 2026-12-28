@@ -63,6 +63,57 @@ Tested against real `.rc` documents committed in this repository:
 - **`--batch-verify renders/swift-creation`**: **22/22 passed (0 failed)**, 49 distinct opcodes exercised (including `card.rc`, `border.rc`, `background.rc`, `hierarchical.rc`, `int-text.rc`, `state.rc`, `spacer-row.rc`, `floats-18.rc`, `floats-27.rc`, `scroll-*.rc`, `carousel*.rc`, and all 5 `apple/*.rc` widgets/controls).
 - **`--batch-verify scripts/rc-catalog-corpus/corpus`**: **701/701 passed (0 failed)**, 58 distinct opcodes exercised across the full Material 3 / Wear OS Remote Compose catalog corpus.
 
+## Conformance Suite (`:rc-conformance`)
+
+`rc-player-rattle` is wired into the repository's `:rc-conformance` harness via [`RattleEngine`](../rc-conformance/src/test/kotlin/ee/schimke/composeai/rcconformance/engine/RattleEngine.kt), which launches the native binary in `--conformance-daemon` mode and exchanges newline-delimited protocol commands over stdin/stdout (supports multi-frame timelines, theme/viewport resets, touch/click/long-press/double-click dispatch, Ahem text metrics mode, variable/color/text/tree/branch/host-action probes, and optional PNG raster output).
+
+### Running Conformance
+
+```bash
+# Build the native binary first
+rc-player-rattle/scripts/build.sh /tmp/rattle-build/rc-player-rattle
+
+# Run the external AndroidX conformance corpus against rattle
+./gradlew :rc-conformance:conformance --max-workers=4 --console=plain \
+  -Prc.player=rattle \
+  -Prc.specDir=/path/to/compose/remote/specification/conformance \
+  -Prc.rattlePlayer=/tmp/rattle-build/rc-player-rattle
+```
+
+`rc.rattlePlayer` defaults to `/tmp/rattle-build/rc-player-rattle` if omitted (or `RC_RATTLE_PLAYER` in the environment). Reports are written to `rc-conformance/build/conformance/scorecard.md` and `conformance-results.json`.
+
+### Scorecard (413-Gold External AndroidX Corpus)
+
+| Profile | Golds | Passed | Pass Rate |
+| --- | ---: | ---: | ---: |
+| Core profile | 403 | 304 | 75.4% |
+| Extended profile | 10 | 8 | 80.0% |
+| **All scored** | **413** | **312** | **75.5%** |
+
+`0` skipped, `0` errored during loading or playback. Progression across integration & fix passes: `237/413` (57.4% initial wire-up) → `264/413` (63.9%, layout & decoder) → `295/413` (71.4%, clock/text/data/color/probes) → `306/413` (74.1%, hit-testing & conditional branches) → **`312/413` (75.5%)**.
+
+| Subsystem | Golds | Passed | Pass Rate |
+| --- | ---: | ---: | ---: |
+| `animationspec` | 11 | 11 | 100.0% |
+| `colortheme` | 10 | 10 | 100.0% |
+| `conditionals` | 10 | 10 | 100.0% |
+| `dataoperations` | 10 | 10 | 100.0% |
+| `expressions` | 16 | 16 | 100.0% |
+| `interactivity` | 13 | 13 | 100.0% |
+| `pathoperations` | 10 | 10 | 100.0% |
+| `scheduling` | 10 | 10 | 100.0% |
+| `semantics` | 10 | 10 | 100.0% |
+| `textoperations` | 11 | 11 | 100.0% |
+| `shaders` | 10 | 9 | 90.0% |
+| `wire` | 10 | 9 | 90.0% |
+| `layout` | 183 | 147 | 80.3% |
+| `clock` | 10 | 8 | 80.0% |
+| `matrixmath` | 11 | 7 | 63.6% |
+| `loom` | 10 | 4 | 40.0% |
+| `canvas` | 13 | 4 | 30.8% |
+| `lean_oracles` | 45 | 13 | 28.9% |
+| `particles` | 10 | 0 | 0.0% |
+
 ## Building, Proving, and Running
 
 Requires a Linux x86-64 Rattle toolchain (pinned commit `3237c14` of `anthropics/rattle` or compatible prebuilt bundle) and, for formal verification, the checked AnTT logic + stdlib `.contracts` cache.
@@ -91,7 +142,9 @@ rc-player-rattle/scripts/build.sh /tmp/rattle-build/rc-player-rattle
 
 ## Known Limitations & Caveats
 
-- **Typography**: Uses an embedded, formally verified 5×7 ASCII bitmap font (`rc_raster/src/font.rt`) rather than system TrueType/OpenType shaping. Non-ASCII glyphs (such as `°` U+00B0) fall back to `?`, and pixel metrics differ from Compose JVM's HarfBuzz/Skia typography.
-- **Rasterizer scope**: Software CPU rasterizer supporting AA rectangles, rounded rectangles, circles, ovals, arcs, lines, polyline/quadratic/cubic path approximation, clip rects/round-rects, affine transforms, and raw ARGB/RGBA bitmaps. Compressed PNG/JPEG embedded `BITMAP_DATA` decoding, complex gradient/blur shaders, interactive touch physics, and multi-frame animation playback are simplified or static single-frame snapshots.
+- **Typography**: Uses an embedded, formally verified 5×7 ASCII bitmap font (`rc_raster/src/font.rt`, plus Ahem square-block metrics when requested by conformance) rather than system TrueType/OpenType shaping. Non-ASCII glyphs (such as `°` U+00B0) fall back to `?`, and pixel metrics differ from Compose JVM's HarfBuzz/Skia typography.
+- **Unimplemented subsystems**: Particle simulation (`particles`), 3D mesh/camera pipeline ops, Loom macro/loop expansion and referenced-operation replay, matrix/vector expression ops, scroll physics and scrollable-container sizing, animated layout-bound interpolation across frames, `CoreText` autosizing, and canvas text-on-path/anchored-pan trace records are not yet implemented.
+- **Rasterizer scope**: Software CPU rasterizer supporting AA rectangles, rounded rectangles, circles, ovals, arcs, lines, polyline/quadratic/cubic path approximation, clip rects/round-rects, affine transforms, and raw ARGB/RGBA bitmaps. Compressed PNG/JPEG embedded `BITMAP_DATA` decoding and AGSL runtime shaders remain simplified.
 - **PNG compression**: Emits valid, uncompressed (stored-block) RFC 1950 zlib + RFC 2083 PNG files with formally proved CRC32 and Adler-32 checksums (deterministic and fast, larger on disk than DEFLATE-compressed PNGs).
 - **Toolchain maturity**: Rattle is an experimental language whose compiler and Bazel rules are evolving rapidly; `scripts/prove-crate.sh` and `scripts/build.sh` invoke the `rattle` CLI directly so verification works without requiring a full upstream Bazel build of `anthropics/rattle`.
+

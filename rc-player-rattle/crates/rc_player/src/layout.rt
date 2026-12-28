@@ -8,13 +8,15 @@ use rc_eval::{
     AxisConstraints, ByCollapsiblePriority, ByZIndex, ChildLayoutMeta, Reversed, sort_by_rank,
 };
 use rc_raster::font::measure_text_px;
-use rc_wire::constants::{dim_type, positioning, visibility};
+use rc_wire::constants::{density_behavior, dim_type, positioning, visibility};
 use std::vec::Vec;
 
 #[derive(Clone, Copy, Drop)]
 pub struct LayoutBox {
     pub x: f32,
     pub y: f32,
+    pub rel_x: f32,
+    pub rel_y: f32,
     pub width: f32,
     pub height: f32,
     pub pad_left: f32,
@@ -35,6 +37,8 @@ impl LayoutBox {
         LayoutBox {
             x: 0.0,
             y: 0.0,
+            rel_x: 0.0,
+            rel_y: 0.0,
             width: 0.0,
             height: 0.0,
             pad_left: 0.0,
@@ -53,26 +57,15 @@ impl LayoutBox {
 }
 
 #[derive(Clone, Copy, Drop)]
-struct DimSpec {
-    kind: i32, // dim_type::*
-    value: f32,
-    min_val: f32,
-    max_val: f32,
-    has_min: bool,
-    has_max: bool,
-}
-
-impl DimSpec {
-    fn wrap() -> DimSpec {
-        DimSpec {
-            kind: dim_type::WRAP,
-            value: 0.0,
-            min_val: 0.0,
-            max_val: 1_000_000.0,
-            has_min: false,
-            has_max: false,
-        }
-    }
+struct ModStep {
+    // 0 = Padding, 1 = SizeClamp (required constraint unwind)
+    kind: u8,
+    outer_min_w: u32,
+    outer_max_w: u32,
+    outer_min_h: u32,
+    outer_max_h: u32,
+    pad_h: u32,
+    pad_v: u32,
 }
 
 fn clamp_pos(v: f32) -> f32 {
@@ -90,6 +83,32 @@ fn to_u32_px(v: f32) -> u32 {
     (c + 0.5) as u32
 }
 
+fn clamp_u32(v: u32, lo: u32, hi: u32) -> u32 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+fn dp_scale(doc: &RcDocument, st: &EvalState) -> f32 {
+    if doc.header.density_behavior == density_behavior::DP {
+        st.density
+    } else {
+        1.0
+    }
+}
+
+fn constraint_scale(doc: &RcDocument, st: &EvalState) -> f32 {
+    if doc.header.density_behavior == density_behavior::PIXELS {
+        1.0
+    } else {
+        st.density
+    }
+}
+
 /// Converts a floating-point ordering key (z-index or collapsible priority)
 /// into a monotonic `u32` rank suitable for [`rc_eval::ChildLayoutMeta`].
 pub fn f32_to_rank_u32(v: f32) -> u32 {
@@ -105,166 +124,139 @@ pub fn f32_to_rank_u32(v: f32) -> u32 {
     ((c + 100_000.0) * 1000.0) as u32
 }
 
-fn extract_node_props(
-    node: &RcNode,
-    st: &EvalState,
-    w_spec: &mut DimSpec,
-    h_spec: &mut DimSpec,
-    lbox: &mut LayoutBox,
-) {
+fn child_main_weight(node: &RcNode, st: &EvalState, horizontal: bool) -> Option<f32> {
+    let mut weight: Option<f32> = None;
     let mut i = 0usize;
     while i < node.modifiers.len() {
         match &node.modifiers[i] {
             RcModifier::Width { dim_type: dt, value } => {
-                let raw = st.resolve_word(*value);
-                let v = if *dt == dim_type::EXACT_DP { raw * st.density } else { raw };
-                w_spec.kind = *dt;
-                w_spec.value = v;
+                if horizontal {
+                    if *dt == dim_type::WEIGHT {
+                        let w = st.resolve_word(*value);
+                        if w.is_finite() && w > 0.0 {
+                            weight = Some(w);
+                        }
+                    } else {
+                        weight = None;
+                    }
+                }
             }
             RcModifier::Height { dim_type: dt, value } => {
-                let raw = st.resolve_word(*value);
-                let v = if *dt == dim_type::EXACT_DP { raw * st.density } else { raw };
-                h_spec.kind = *dt;
-                h_spec.value = v;
-            }
-            RcModifier::WidthIn { min, max } => {
-                let mn = st.resolve_word_or(*min, -1.0);
-                let mx = st.resolve_word_or(*max, -1.0);
-                if mn >= 0.0 {
-                    w_spec.has_min = true;
-                    w_spec.min_val = mn;
-                }
-                if mx >= 0.0 && mx < 1_000_000.0 {
-                    w_spec.has_max = true;
-                    w_spec.max_val = mx;
-                }
-            }
-            RcModifier::HeightIn { min, max } => {
-                let mn = st.resolve_word_or(*min, -1.0);
-                let mx = st.resolve_word_or(*max, -1.0);
-                if mn >= 0.0 {
-                    h_spec.has_min = true;
-                    h_spec.min_val = mn;
-                }
-                if mx >= 0.0 && mx < 1_000_000.0 {
-                    h_spec.has_max = true;
-                    h_spec.max_val = mx;
-                }
-            }
-            RcModifier::DimConstraints { ctype, min, max } => {
-                let mn = st.resolve_word_or(*min, -1.0);
-                let mx = st.resolve_word_or(*max, -1.0);
-                if *ctype == 0 || *ctype == 2 {
-                    if mn >= 0.0 {
-                        w_spec.has_min = true;
-                        w_spec.min_val = mn;
-                    }
-                    if mx >= 0.0 && mx < 1_000_000.0 {
-                        w_spec.has_max = true;
-                        w_spec.max_val = mx;
-                    }
-                } else {
-                    if mn >= 0.0 {
-                        h_spec.has_min = true;
-                        h_spec.min_val = mn;
-                    }
-                    if mx >= 0.0 && mx < 1_000_000.0 {
-                        h_spec.has_max = true;
-                        h_spec.max_val = mx;
+                if !horizontal {
+                    if *dt == dim_type::WEIGHT {
+                        let w = st.resolve_word(*value);
+                        if w.is_finite() && w > 0.0 {
+                            weight = Some(w);
+                        }
+                    } else {
+                        weight = None;
                     }
                 }
-            }
-            RcModifier::Padding { left, top, right, bottom } => {
-                lbox.pad_left += clamp_pos(st.resolve_word(*left));
-                lbox.pad_top += clamp_pos(st.resolve_word(*top));
-                lbox.pad_right += clamp_pos(st.resolve_word(*right));
-                lbox.pad_bottom += clamp_pos(st.resolve_word(*bottom));
-            }
-            RcModifier::Offset { x, y } => {
-                lbox.offset_x += st.resolve_word(*x);
-                lbox.offset_y += st.resolve_word(*y);
-            }
-            RcModifier::ZIndex { value } => {
-                lbox.z_index = st.resolve_word(*value);
-            }
-            RcModifier::Visibility { vis_id } => {
-                let v = st.get_int(*vis_id);
-                if v == visibility::GONE {
-                    lbox.gone = true;
-                    lbox.visible = false;
-                } else if v == visibility::INVISIBLE {
-                    lbox.visible = false;
-                }
-            }
-            RcModifier::CollapsiblePriority { orientation: _, priority } => {
-                lbox.collapsible_priority = st.resolve_word(*priority);
             }
             _ => {}
         }
         i += 1;
     }
-
-    // Theme filtering (-1 = all, 1 = light, 2 = dark)
-    if node.theme_filter == 1 && st.dark_theme {
-        lbox.gone = true;
-        lbox.visible = false;
-    } else if node.theme_filter == 2 && !st.dark_theme {
-        lbox.gone = true;
-        lbox.visible = false;
-    }
+    weight
 }
 
-fn resolve_axis_constraint(spec: DimSpec, parent_max: u32, force_fill: bool) -> AxisConstraints {
-    let mut lo: u32 = 0;
-    let mut hi: u32 = parent_max;
-
-    if spec.kind == dim_type::EXACT || spec.kind == dim_type::EXACT_DP {
-        let px = to_u32_px(spec.value);
-        lo = px;
-        hi = px;
-    } else if spec.kind == dim_type::FILL
-        || spec.kind == dim_type::FILL_PARENT_MAX_WIDTH
-        || spec.kind == dim_type::FILL_PARENT_MAX_HEIGHT
-        || force_fill
-    {
-        lo = parent_max;
-        hi = parent_max;
+fn is_node_explicitly_gone(node: &RcNode, st: &EvalState) -> bool {
+    if node.theme_filter == 1 && st.dark_theme {
+        return true;
     }
-
-    if spec.has_min {
-        let m = to_u32_px(spec.min_val);
-        if m > lo {
-            lo = m;
-        }
-        if m > hi {
-            hi = m;
-        }
+    if node.theme_filter == 2 && !st.dark_theme {
+        return true;
     }
-    if spec.has_max {
-        let m = to_u32_px(spec.max_val);
-        if m < hi {
-            hi = m;
+    let mut i = 0usize;
+    while i < node.modifiers.len() {
+        if let RcModifier::Visibility { vis_id } = &node.modifiers[i] {
+            if st.get_int(*vis_id) == visibility::GONE {
+                return true;
+            }
         }
-        if lo > hi {
-            lo = hi;
-        }
+        i += 1;
     }
-    AxisConstraints::bounded(lo, hi)
+    false
 }
 
 pub fn resolve_node_font_size(doc: &RcDocument, node: &RcNode, st: &EvalState) -> f32 {
-    let mut fs = st.resolve_word_or(node.font_size, 16.0);
+    let dp_s = dp_scale(doc, st);
+    let mut word = node.font_size;
+    let mut fs = st.resolve_word_or(word, 16.0);
     if fs <= 0.5 && node.parent_style_id >= 0 {
         let mut i = 0usize;
         while i < doc.text_styles.len() {
             if doc.text_styles[i].id == node.parent_style_id && doc.text_styles[i].has_font_size {
-                fs = st.resolve_word_or(doc.text_styles[i].font_size, 16.0);
+                word = doc.text_styles[i].font_size;
+                fs = st.resolve_word_or(word, 16.0);
                 break;
             }
             i += 1;
         }
     }
+    if !word.is_nan_encoded() {
+        fs = fs * dp_s;
+    }
     if fs < 6.0 { 16.0 } else if fs > 256.0 { 256.0 } else { fs }
+}
+
+pub fn utf8_char_count(bytes: &[u8]) -> usize {
+    let mut count = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if (bytes[i] & 0xC0) != 0x80 {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+}
+
+pub fn measure_ahem_text(text: &[u8], font_size: f32, max_w: f32, max_lines: i32) -> (f32, f32) {
+    let fs = if font_size < 1.0 { 16.0f32 } else { font_size };
+    if text.is_empty() {
+        return (0.0, fs);
+    }
+    let limit = if max_lines > 0 { max_lines as usize } else { 64usize };
+    let n = text.len();
+    let mut line_start = 0usize;
+    let mut line_idx = 0usize;
+    let mut max_line_w = 0.0f32;
+
+    while line_start < n && line_idx < limit {
+        let mut end = line_start;
+        let mut last_space: Option<usize> = None;
+        while end < n {
+            if text[end] == b'\n' {
+                break;
+            }
+            if text[end] == b' ' {
+                last_space = Some(end);
+            }
+            let cw = (utf8_char_count(&text[line_start..end + 1]) as f32) * fs;
+            if max_w > 0.0 && cw > max_w + 0.01 && end > line_start && max_lines != 1 {
+                if let Some(sp) = last_space {
+                    if sp > line_start {
+                        end = sp;
+                    }
+                }
+                break;
+            }
+            end += 1;
+        }
+        let lw = (utf8_char_count(&text[line_start..end]) as f32) * fs;
+        if lw > max_line_w {
+            max_line_w = lw;
+        }
+        line_idx += 1;
+        if end < n && (text[end] == b'\n' || text[end] == b' ') {
+            line_start = end + 1;
+        } else {
+            line_start = end;
+        }
+    }
+    let lines = if line_idx == 0 { 1usize } else { line_idx };
+    (max_line_w, (lines as f32) * fs)
 }
 
 fn measure_node(
@@ -275,25 +267,306 @@ fn measure_node(
     avail_h: u32,
     boxes: &mut [LayoutBox],
 ) {
+    measure_node_ext(doc, st, idx, 0, avail_w, 0, avail_h, false, boxes);
+}
+
+fn measure_node_ext(
+    doc: &RcDocument,
+    st: &EvalState,
+    idx: usize,
+    in_min_w: u32,
+    in_max_w: u32,
+    in_min_h: u32,
+    in_max_h: u32,
+    ignore_own_visibility: bool,
+    boxes: &mut [LayoutBox],
+) {
     let node = &doc.nodes[idx];
-    let mut w_spec = DimSpec::wrap();
-    let mut h_spec = DimSpec::wrap();
     let mut lbox = LayoutBox::empty();
-    extract_node_props(node, st, &mut w_spec, &mut h_spec, &mut lbox);
+    let dp_s = dp_scale(doc, st);
+    let cs = constraint_scale(doc, st);
+
+    // Theme filtering (-1 = all, 1 = light, 2 = dark)
+    if node.theme_filter == 1 && st.dark_theme {
+        lbox.gone = true;
+        lbox.visible = false;
+        boxes[idx] = lbox;
+        return;
+    } else if node.theme_filter == 2 && !st.dark_theme {
+        lbox.gone = true;
+        lbox.visible = false;
+        boxes[idx] = lbox;
+        return;
+    }
+
+    let is_root_like = node.kind == NodeKind::Root || node.kind == NodeKind::Content;
+    let is_state = node.kind == NodeKind::State;
+    let mut c_min_w = if is_root_like { in_max_w } else { in_min_w };
+    let mut c_max_w = in_max_w;
+    let mut c_min_h = if is_root_like { in_max_h } else { in_min_h };
+    let mut c_max_h = in_max_h;
+    let mut has_explicit_w = false;
+    let mut has_explicit_h = false;
+
+    let mut steps: Vec<ModStep> = Vec::new();
+
+    // Walk Compose modifier chain outer-to-inner.
+    let mut mi = 0usize;
+    while mi < node.modifiers.len() {
+        match &node.modifiers[mi] {
+            RcModifier::Visibility { vis_id } => {
+                if !ignore_own_visibility {
+                    let v = st.get_int(*vis_id);
+                    if v == visibility::GONE {
+                        lbox.gone = true;
+                        lbox.visible = false;
+                    } else if v == visibility::INVISIBLE {
+                        lbox.visible = false;
+                    }
+                }
+            }
+            RcModifier::Offset { x, y } => {
+                lbox.offset_x += st.resolve_word(*x) * dp_s;
+                lbox.offset_y += st.resolve_word(*y) * dp_s;
+            }
+            RcModifier::ZIndex { value } => {
+                lbox.z_index = st.resolve_word(*value);
+            }
+            RcModifier::CollapsiblePriority { orientation: _, priority } => {
+                lbox.collapsible_priority = st.resolve_word(*priority);
+            }
+            RcModifier::Padding { left, top, right, bottom } => {
+                if !is_state {
+                    let pl = clamp_pos(st.resolve_word(*left) * dp_s);
+                    let pt = clamp_pos(st.resolve_word(*top) * dp_s);
+                    let pr = clamp_pos(st.resolve_word(*right) * dp_s);
+                    let pb = clamp_pos(st.resolve_word(*bottom) * dp_s);
+                    let ph = to_u32_px(pl + pr);
+                    let pv = to_u32_px(pt + pb);
+                    steps.push(ModStep {
+                        kind: 0,
+                        outer_min_w: c_min_w,
+                        outer_max_w: c_max_w,
+                        outer_min_h: c_min_h,
+                        outer_max_h: c_max_h,
+                        pad_h: ph,
+                        pad_v: pv,
+                    });
+                    c_min_w = c_min_w.saturating_sub(ph);
+                    c_max_w = c_max_w.saturating_sub(ph);
+                    c_min_h = c_min_h.saturating_sub(pv);
+                    c_max_h = c_max_h.saturating_sub(pv);
+                    lbox.pad_left += pl;
+                    lbox.pad_top += pt;
+                    lbox.pad_right += pr;
+                    lbox.pad_bottom += pb;
+                }
+            }
+            RcModifier::Width { dim_type: dt, value } => {
+                if !is_state {
+                    let raw = st.resolve_word(*value);
+                    if *dt == dim_type::EXACT {
+                        let px = clamp_u32(to_u32_px(raw * dp_s), c_min_w, c_max_w);
+                        c_min_w = px;
+                        c_max_w = px;
+                        has_explicit_w = true;
+                    } else if *dt == dim_type::EXACT_DP {
+                        let px = clamp_u32(to_u32_px(raw * st.density), c_min_w, c_max_w);
+                        c_min_w = px;
+                        c_max_w = px;
+                        has_explicit_w = true;
+                    } else if *dt == dim_type::FILL || *dt == dim_type::FILL_PARENT_MAX_WIDTH {
+                        if c_max_w < 16384 {
+                            let frac = if raw.is_finite() && raw > 0.0 && raw <= 1.0 {
+                                raw
+                            } else {
+                                1.0
+                            };
+                            let px = clamp_u32(
+                                to_u32_px((c_max_w as f32) * frac),
+                                c_min_w,
+                                c_max_w,
+                            );
+                            c_min_w = px;
+                            c_max_w = px;
+                        }
+                        has_explicit_w = true;
+                    }
+                }
+            }
+            RcModifier::Height { dim_type: dt, value } => {
+                if !is_state {
+                    let raw = st.resolve_word(*value);
+                    if *dt == dim_type::EXACT {
+                        let px = clamp_u32(to_u32_px(raw * dp_s), c_min_h, c_max_h);
+                        c_min_h = px;
+                        c_max_h = px;
+                        has_explicit_h = true;
+                    } else if *dt == dim_type::EXACT_DP {
+                        let px = clamp_u32(to_u32_px(raw * st.density), c_min_h, c_max_h);
+                        c_min_h = px;
+                        c_max_h = px;
+                        has_explicit_h = true;
+                    } else if *dt == dim_type::FILL || *dt == dim_type::FILL_PARENT_MAX_HEIGHT {
+                        if c_max_h < 16384 {
+                            let frac = if raw.is_finite() && raw > 0.0 && raw <= 1.0 {
+                                raw
+                            } else {
+                                1.0
+                            };
+                            let px = clamp_u32(
+                                to_u32_px((c_max_h as f32) * frac),
+                                c_min_h,
+                                c_max_h,
+                            );
+                            c_min_h = px;
+                            c_max_h = px;
+                        }
+                        has_explicit_h = true;
+                    }
+                }
+            }
+            RcModifier::WidthIn { min, max } => {
+                if !is_state {
+                    let mn = st.resolve_word_or(*min, -1.0);
+                    let mx = st.resolve_word_or(*max, -1.0);
+                    let orig_min = c_min_w;
+                    let orig_max = c_max_w;
+                    if mn >= 0.0 {
+                        let m = clamp_u32(to_u32_px(mn * cs), orig_min, orig_max);
+                        if m > c_min_w {
+                            c_min_w = m;
+                        }
+                    }
+                    if mx >= 0.0 && mx < 1_000_000.0 {
+                        let m = clamp_u32(to_u32_px(mx * cs), orig_min, orig_max);
+                        if m < c_max_w {
+                            c_max_w = m;
+                        }
+                    }
+                    if c_min_w > c_max_w {
+                        c_min_w = c_max_w;
+                    }
+                }
+            }
+            RcModifier::HeightIn { min, max } => {
+                if !is_state {
+                    let mn = st.resolve_word_or(*min, -1.0);
+                    let mx = st.resolve_word_or(*max, -1.0);
+                    let orig_min = c_min_h;
+                    let orig_max = c_max_h;
+                    if mn >= 0.0 {
+                        let m = clamp_u32(to_u32_px(mn * cs), orig_min, orig_max);
+                        if m > c_min_h {
+                            c_min_h = m;
+                        }
+                    }
+                    if mx >= 0.0 && mx < 1_000_000.0 {
+                        let m = clamp_u32(to_u32_px(mx * cs), orig_min, orig_max);
+                        if m < c_max_h {
+                            c_max_h = m;
+                        }
+                    }
+                    if c_min_h > c_max_h {
+                        c_min_h = c_max_h;
+                    }
+                }
+            }
+            RcModifier::DimConstraints { ctype, min, max } => {
+                if !is_state {
+                    let mn = st.resolve_word_or(*min, -1.0);
+                    let mx = st.resolve_word_or(*max, -1.0);
+                    if *ctype == 0 {
+                        let orig_min = c_min_w;
+                        let orig_max = c_max_w;
+                        if mn >= 0.0 {
+                            let m = clamp_u32(to_u32_px(mn * cs), orig_min, orig_max);
+                            if m > c_min_w {
+                                c_min_w = m;
+                            }
+                        }
+                        if mx >= 0.0 && mx < 1_000_000.0 {
+                            let m = clamp_u32(to_u32_px(mx * cs), orig_min, orig_max);
+                            if m < c_max_w {
+                                c_max_w = m;
+                            }
+                        }
+                        if c_min_w > c_max_w {
+                            c_min_w = c_max_w;
+                        }
+                    } else if *ctype == 1 {
+                        let orig_min = c_min_h;
+                        let orig_max = c_max_h;
+                        if mn >= 0.0 {
+                            let m = clamp_u32(to_u32_px(mn * cs), orig_min, orig_max);
+                            if m > c_min_h {
+                                c_min_h = m;
+                            }
+                        }
+                        if mx >= 0.0 && mx < 1_000_000.0 {
+                            let m = clamp_u32(to_u32_px(mx * cs), orig_min, orig_max);
+                            if m < c_max_h {
+                                c_max_h = m;
+                            }
+                        }
+                        if c_min_h > c_max_h {
+                            c_min_h = c_max_h;
+                        }
+                    } else if *ctype == 2 {
+                        steps.push(ModStep {
+                            kind: 1,
+                            outer_min_w: c_min_w,
+                            outer_max_w: c_max_w,
+                            outer_min_h: c_min_h,
+                            outer_max_h: c_max_h,
+                            pad_h: 0,
+                            pad_v: 0,
+                        });
+                        c_min_w = if mn >= 0.0 { to_u32_px(mn * cs) } else { 0 };
+                        c_max_w = if mx >= 0.0 && mx < 1_000_000.0 {
+                            to_u32_px(mx * cs)
+                        } else {
+                            16384
+                        };
+                        if c_min_w > c_max_w {
+                            c_max_w = c_min_w;
+                        }
+                    } else if *ctype == 3 {
+                        steps.push(ModStep {
+                            kind: 1,
+                            outer_min_w: c_min_w,
+                            outer_max_w: c_max_w,
+                            outer_min_h: c_min_h,
+                            outer_max_h: c_max_h,
+                            pad_h: 0,
+                            pad_v: 0,
+                        });
+                        c_min_h = if mn >= 0.0 { to_u32_px(mn * cs) } else { 0 };
+                        c_max_h = if mx >= 0.0 && mx < 1_000_000.0 {
+                            to_u32_px(mx * cs)
+                        } else {
+                            16384
+                        };
+                        if c_min_h > c_max_h {
+                            c_max_h = c_min_h;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        mi += 1;
+    }
 
     if lbox.gone {
         boxes[idx] = lbox;
         return;
     }
 
-    let is_root_like = node.kind == NodeKind::Root || node.kind == NodeKind::Content;
-    let cw = resolve_axis_constraint(w_spec, avail_w, is_root_like);
-    let ch = resolve_axis_constraint(h_spec, avail_h, is_root_like);
-
-    let pad_h = lbox.pad_left + lbox.pad_right;
-    let pad_v = lbox.pad_top + lbox.pad_bottom;
-    let inner_max_w = cw.max.saturating_sub(to_u32_px(pad_h));
-    let inner_max_h = ch.max.saturating_sub(to_u32_px(pad_v));
+    let cw = AxisConstraints::bounded(c_min_w, c_max_w);
+    let ch = AxisConstraints::bounded(c_min_h, c_max_h);
+    let inner_max_w = cw.max;
+    let inner_max_h = ch.max;
 
     let mut content_w: f32 = 0.0;
     let mut content_h: f32 = 0.0;
@@ -302,17 +575,23 @@ fn measure_node(
         NodeKind::Text | NodeKind::CoreText | NodeKind::TextInput => {
             let txt = st.get_text(node.text_id);
             let fs = resolve_node_font_size(doc, node, st);
-            let (tw, th) = measure_text_px(txt.as_bytes(), fs);
             let max_w_f = inner_max_w as f32;
-            if max_w_f > 0.0 && tw > max_w_f && node.max_lines != 1 {
-                let lines = ((tw / max_w_f) + 0.99) as u32;
-                let max_l = if node.max_lines > 0 { node.max_lines as u32 } else { 64 };
-                let clamped_lines = if lines > max_l { max_l } else { lines };
-                content_w = max_w_f;
-                content_h = th * (clamped_lines as f32);
+            if st.ahem_metrics {
+                let (aw, ah) = measure_ahem_text(txt.as_bytes(), fs, max_w_f, node.max_lines);
+                content_w = aw;
+                content_h = ah;
             } else {
-                content_w = tw;
-                content_h = th;
+                let (tw, th) = measure_text_px(txt.as_bytes(), fs);
+                if max_w_f > 0.0 && tw > max_w_f && node.max_lines != 1 {
+                    let lines = ((tw / max_w_f) + 0.99) as u32;
+                    let max_l = if node.max_lines > 0 { node.max_lines as u32 } else { 64 };
+                    let clamped_lines = if lines > max_l { max_l } else { lines };
+                    content_w = max_w_f;
+                    content_h = th * (clamped_lines as f32);
+                } else {
+                    content_w = tw;
+                    content_h = th;
+                }
             }
         }
         NodeKind::Image => {
@@ -336,18 +615,20 @@ fn measure_node(
                 let cidx = node.children[ci];
                 measure_node(doc, st, cidx, inner_max_w, inner_max_h, boxes);
                 let cb = boxes[cidx];
-                if cb.width > content_w {
-                    content_w = cb.width;
-                }
-                if cb.height > content_h {
-                    content_h = cb.height;
+                if !cb.gone && !cb.collapsed {
+                    if cb.width > content_w {
+                        content_w = cb.width;
+                    }
+                    if cb.height > content_h {
+                        content_h = cb.height;
+                    }
                 }
                 ci += 1;
             }
-            if content_w <= 0.0 && w_spec.kind == dim_type::WRAP {
+            if content_w <= 0.0 && !has_explicit_w && inner_max_w < 16384 {
                 content_w = inner_max_w as f32;
             }
-            if content_h <= 0.0 && h_spec.kind == dim_type::WRAP {
+            if content_h <= 0.0 && !has_explicit_h && inner_max_h < 16384 {
                 content_h = inner_max_h as f32;
             }
         }
@@ -362,20 +643,88 @@ fn measure_node(
             while ci < node.children.len() {
                 let cidx = node.children[ci];
                 if ci == active {
-                    measure_node(doc, st, cidx, inner_max_w, inner_max_h, boxes);
+                    measure_node_ext(doc, st, cidx, 0, inner_max_w, 0, inner_max_h, true, boxes);
                     let cb = boxes[cidx];
                     content_w = cb.width;
                     content_h = cb.height;
                 } else {
+                    boxes[cidx] = LayoutBox::empty();
                     boxes[cidx].gone = true;
                     boxes[cidx].visible = false;
                 }
                 ci += 1;
             }
         }
+        NodeKind::FitBox => {
+            let own_vis = doc.header.measure_version >= 5;
+            let mut chosen: Option<usize> = None;
+            let mut ci = 0usize;
+            while ci < node.children.len() {
+                let cidx = node.children[ci];
+                let candidate = !own_vis || !is_node_explicitly_gone(&doc.nodes[cidx], st);
+                if candidate {
+                    // Probe unconstrained intrinsic size to test fit against inner_max_w/h.
+                    measure_node_ext(doc, st, cidx, 0, 16384, 0, 16384, !own_vis, boxes);
+                    let cb = boxes[cidx];
+                    if !cb.gone
+                        && cb.width <= (inner_max_w as f32) + 0.01
+                        && cb.height <= (inner_max_h as f32) + 0.01
+                    {
+                        chosen = Some(ci);
+                        break;
+                    }
+                }
+                ci += 1;
+            }
+            match chosen {
+                Some(win) => {
+                    let mut cj = 0usize;
+                    while cj < node.children.len() {
+                        let cidx = node.children[cj];
+                        if cj == win {
+                            measure_node_ext(
+                                doc,
+                                st,
+                                cidx,
+                                0,
+                                inner_max_w,
+                                0,
+                                inner_max_h,
+                                !own_vis,
+                                boxes,
+                            );
+                            content_w = boxes[cidx].width;
+                            content_h = boxes[cidx].height;
+                        } else {
+                            boxes[cidx] = LayoutBox::empty();
+                            boxes[cidx].gone = true;
+                            boxes[cidx].visible = false;
+                        }
+                        cj += 1;
+                    }
+                }
+                None => {
+                    let mut cj = 0usize;
+                    while cj < node.children.len() {
+                        let cidx = node.children[cj];
+                        boxes[cidx] = LayoutBox::empty();
+                        boxes[cidx].gone = true;
+                        boxes[cidx].visible = false;
+                        cj += 1;
+                    }
+                    lbox.gone = true;
+                    lbox.visible = false;
+                    lbox.width = 0.0;
+                    lbox.height = 0.0;
+                    boxes[idx] = lbox;
+                    return;
+                }
+            }
+        }
         NodeKind::Row | NodeKind::CollapsibleRow => {
-            let spacing = clamp_pos(st.resolve_word(node.spaced_by));
+            let spacing = clamp_pos(st.resolve_word(node.spaced_by) * dp_s);
             let n = node.children.len();
+            let is_collapsible = node.kind == NodeKind::CollapsibleRow;
             let mut total_weight: f32 = 0.0;
             let mut fixed_sum: f32 = 0.0;
             let mut visible_count: usize = 0;
@@ -384,20 +733,25 @@ fn measure_node(
             let mut ci = 0usize;
             while ci < n {
                 let cidx = node.children[ci];
-                let mut cw_s = DimSpec::wrap();
-                let mut ch_s = DimSpec::wrap();
-                let mut tmp = LayoutBox::empty();
-                extract_node_props(&doc.nodes[cidx], st, &mut cw_s, &mut ch_s, &mut tmp);
-                if tmp.gone {
-                    boxes[cidx] = tmp;
-                } else if cw_s.kind == dim_type::WEIGHT && cw_s.value > 0.0 {
-                    total_weight += cw_s.value;
+                if is_node_explicitly_gone(&doc.nodes[cidx], st) {
+                    let mut gb = LayoutBox::empty();
+                    gb.gone = true;
+                    gb.visible = false;
+                    boxes[cidx] = gb;
+                } else if let Some(w) = child_main_weight(&doc.nodes[cidx], st, true) {
+                    total_weight += w;
                     visible_count += 1;
                 } else {
-                    let rem = inner_max_w.saturating_sub(to_u32_px(fixed_sum));
-                    measure_node(doc, st, cidx, rem, inner_max_h, boxes);
-                    fixed_sum += boxes[cidx].width;
-                    visible_count += 1;
+                    let child_max_w = if is_collapsible {
+                        16384u32
+                    } else {
+                        inner_max_w.saturating_sub(to_u32_px(fixed_sum))
+                    };
+                    measure_node(doc, st, cidx, child_max_w, inner_max_h, boxes);
+                    if !boxes[cidx].gone && !boxes[cidx].collapsed {
+                        fixed_sum += boxes[cidx].width;
+                        visible_count += 1;
+                    }
                 }
                 ci += 1;
             }
@@ -410,27 +764,33 @@ fn measure_node(
                 let mut ci2 = 0usize;
                 while ci2 < n {
                     let cidx = node.children[ci2];
-                    let mut cw_s = DimSpec::wrap();
-                    let mut ch_s = DimSpec::wrap();
-                    let mut tmp = LayoutBox::empty();
-                    extract_node_props(&doc.nodes[cidx], st, &mut cw_s, &mut ch_s, &mut tmp);
-                    if !tmp.gone && cw_s.kind == dim_type::WEIGHT && cw_s.value > 0.0 {
-                        let share = to_u32_px(rem_w * (cw_s.value / total_weight));
-                        measure_node(doc, st, cidx, share, inner_max_h, boxes);
-                        boxes[cidx].width = share as f32;
+                    if !is_node_explicitly_gone(&doc.nodes[cidx], st) {
+                        if let Some(w) = child_main_weight(&doc.nodes[cidx], st, true) {
+                            let share = to_u32_px(rem_w * (w / total_weight));
+                            measure_node_ext(
+                                doc,
+                                st,
+                                cidx,
+                                share,
+                                share,
+                                0,
+                                inner_max_h,
+                                false,
+                                boxes,
+                            );
+                        }
                     }
                     ci2 += 1;
                 }
             }
 
-            // CollapsibleRow: use Rattle's named trait impl `Reversed<ByCollapsiblePriority>`
-            // so highest-priority children are retained first within `inner_max_w`!
-            if node.kind == NodeKind::CollapsibleRow && n > 0 {
+            // CollapsibleRow: retain highest-priority children fitting within inner_max_w
+            if is_collapsible && n > 0 {
                 let mut metas: Vec<ChildLayoutMeta> = Vec::new();
                 let mut k = 0usize;
                 while k < n {
                     let cidx = node.children[k];
-                    if !boxes[cidx].gone {
+                    if !boxes[cidx].gone && !boxes[cidx].collapsed {
                         metas.push(ChildLayoutMeta {
                             child_index: k as u32,
                             z_order: f32_to_rank_u32(boxes[cidx].z_index),
@@ -442,12 +802,12 @@ fn measure_node(
                 sort_by_rank::<Reversed<ByCollapsiblePriority>>(metas.as_mut_slice());
                 let mut used = 0.0f32;
                 let mut kept = 0usize;
-                let budget = inner_max_w as f32;
+                let budget = (inner_max_w as f32) + 0.01;
                 let mut m = 0usize;
                 while m < metas.len() {
                     let cidx = node.children[metas[m].child_index as usize];
                     let extra = boxes[cidx].width + (if kept > 0 { spacing } else { 0.0 });
-                    if used + extra <= budget || kept == 0 {
+                    if used + extra <= budget {
                         used += extra;
                         kept += 1;
                         boxes[cidx].collapsed = false;
@@ -456,6 +816,14 @@ fn measure_node(
                         boxes[cidx].visible = false;
                     }
                     m += 1;
+                }
+                if kept == 0 && !metas.is_empty() {
+                    lbox.collapsed = true;
+                    lbox.visible = false;
+                    lbox.width = 0.0;
+                    lbox.height = 0.0;
+                    boxes[idx] = lbox;
+                    return;
                 }
             }
 
@@ -483,8 +851,9 @@ fn measure_node(
             content_h = max_h;
         }
         NodeKind::Column | NodeKind::CollapsibleColumn => {
-            let spacing = clamp_pos(st.resolve_word(node.spaced_by));
+            let spacing = clamp_pos(st.resolve_word(node.spaced_by) * dp_s);
             let n = node.children.len();
+            let is_collapsible = node.kind == NodeKind::CollapsibleColumn;
             let mut total_weight: f32 = 0.0;
             let mut fixed_sum: f32 = 0.0;
             let mut visible_count: usize = 0;
@@ -492,20 +861,25 @@ fn measure_node(
             let mut ci = 0usize;
             while ci < n {
                 let cidx = node.children[ci];
-                let mut cw_s = DimSpec::wrap();
-                let mut ch_s = DimSpec::wrap();
-                let mut tmp = LayoutBox::empty();
-                extract_node_props(&doc.nodes[cidx], st, &mut cw_s, &mut ch_s, &mut tmp);
-                if tmp.gone {
-                    boxes[cidx] = tmp;
-                } else if ch_s.kind == dim_type::WEIGHT && ch_s.value > 0.0 {
-                    total_weight += ch_s.value;
+                if is_node_explicitly_gone(&doc.nodes[cidx], st) {
+                    let mut gb = LayoutBox::empty();
+                    gb.gone = true;
+                    gb.visible = false;
+                    boxes[cidx] = gb;
+                } else if let Some(w) = child_main_weight(&doc.nodes[cidx], st, false) {
+                    total_weight += w;
                     visible_count += 1;
                 } else {
-                    let rem = inner_max_h.saturating_sub(to_u32_px(fixed_sum));
-                    measure_node(doc, st, cidx, inner_max_w, rem, boxes);
-                    fixed_sum += boxes[cidx].height;
-                    visible_count += 1;
+                    let child_max_h = if is_collapsible {
+                        16384u32
+                    } else {
+                        inner_max_h.saturating_sub(to_u32_px(fixed_sum))
+                    };
+                    measure_node(doc, st, cidx, inner_max_w, child_max_h, boxes);
+                    if !boxes[cidx].gone && !boxes[cidx].collapsed {
+                        fixed_sum += boxes[cidx].height;
+                        visible_count += 1;
+                    }
                 }
                 ci += 1;
             }
@@ -517,26 +891,33 @@ fn measure_node(
                 let mut ci2 = 0usize;
                 while ci2 < n {
                     let cidx = node.children[ci2];
-                    let mut cw_s = DimSpec::wrap();
-                    let mut ch_s = DimSpec::wrap();
-                    let mut tmp = LayoutBox::empty();
-                    extract_node_props(&doc.nodes[cidx], st, &mut cw_s, &mut ch_s, &mut tmp);
-                    if !tmp.gone && ch_s.kind == dim_type::WEIGHT && ch_s.value > 0.0 {
-                        let share = to_u32_px(rem_h * (ch_s.value / total_weight));
-                        measure_node(doc, st, cidx, inner_max_w, share, boxes);
-                        boxes[cidx].height = share as f32;
+                    if !is_node_explicitly_gone(&doc.nodes[cidx], st) {
+                        if let Some(w) = child_main_weight(&doc.nodes[cidx], st, false) {
+                            let share = to_u32_px(rem_h * (w / total_weight));
+                            measure_node_ext(
+                                doc,
+                                st,
+                                cidx,
+                                0,
+                                inner_max_w,
+                                share,
+                                share,
+                                false,
+                                boxes,
+                            );
+                        }
                     }
                     ci2 += 1;
                 }
             }
 
-            // CollapsibleColumn: keep highest-priority children using `Reversed<ByCollapsiblePriority>`
-            if node.kind == NodeKind::CollapsibleColumn && n > 0 {
+            // CollapsibleColumn: keep highest-priority children fitting within inner_max_h
+            if is_collapsible && n > 0 {
                 let mut metas: Vec<ChildLayoutMeta> = Vec::new();
                 let mut k = 0usize;
                 while k < n {
                     let cidx = node.children[k];
-                    if !boxes[cidx].gone {
+                    if !boxes[cidx].gone && !boxes[cidx].collapsed {
                         metas.push(ChildLayoutMeta {
                             child_index: k as u32,
                             z_order: f32_to_rank_u32(boxes[cidx].z_index),
@@ -548,12 +929,12 @@ fn measure_node(
                 sort_by_rank::<Reversed<ByCollapsiblePriority>>(metas.as_mut_slice());
                 let mut used = 0.0f32;
                 let mut kept = 0usize;
-                let budget = inner_max_h as f32;
+                let budget = (inner_max_h as f32) + 0.01;
                 let mut m = 0usize;
                 while m < metas.len() {
                     let cidx = node.children[metas[m].child_index as usize];
                     let extra = boxes[cidx].height + (if kept > 0 { spacing } else { 0.0 });
-                    if used + extra <= budget || kept == 0 {
+                    if used + extra <= budget {
                         used += extra;
                         kept += 1;
                         boxes[cidx].collapsed = false;
@@ -562,6 +943,14 @@ fn measure_node(
                         boxes[cidx].visible = false;
                     }
                     m += 1;
+                }
+                if kept == 0 && !metas.is_empty() {
+                    lbox.collapsed = true;
+                    lbox.visible = false;
+                    lbox.width = 0.0;
+                    lbox.height = 0.0;
+                    boxes[idx] = lbox;
+                    return;
                 }
             }
 
@@ -588,27 +977,56 @@ fn measure_node(
             content_h = sum_h;
         }
         NodeKind::Flow => {
-            let spacing = clamp_pos(st.resolve_word(node.spaced_by));
+            let spacing = clamp_pos(st.resolve_word(node.spaced_by) * dp_s);
             let mut cur_x = 0.0f32;
             let mut cur_y = 0.0f32;
             let mut row_h = 0.0f32;
             let mut max_w = 0.0f32;
+            let mut items_in_row = 0usize;
+            let mut line_num = 1usize;
+            let max_per_row = if node.max_items_in_row > 0 {
+                node.max_items_in_row as usize
+            } else {
+                usize::MAX
+            };
+            let max_lines = if node.max_lines > 0 {
+                node.max_lines as usize
+            } else {
+                usize::MAX
+            };
             let limit = inner_max_w as f32;
             let mut ci = 0usize;
             while ci < node.children.len() {
                 let cidx = node.children[ci];
                 measure_node(doc, st, cidx, inner_max_w, inner_max_h, boxes);
                 let cb = boxes[cidx];
-                if !cb.gone {
-                    if cur_x > 0.0 && cur_x + spacing + cb.width > limit {
-                        cur_y += row_h + spacing;
+                if !cb.gone && !cb.collapsed {
+                    let need_wrap = items_in_row > 0
+                        && (items_in_row >= max_per_row
+                            || cur_x + spacing + cb.width > limit + 0.01);
+                    if need_wrap {
+                        line_num += 1;
+                        if line_num > max_lines {
+                            boxes[cidx].collapsed = true;
+                            boxes[cidx].visible = false;
+                            ci += 1;
+                            continue;
+                        }
+                        cur_y += row_h;
                         cur_x = 0.0;
                         row_h = 0.0;
+                        items_in_row = 0;
+                    } else if line_num > max_lines {
+                        boxes[cidx].collapsed = true;
+                        boxes[cidx].visible = false;
+                        ci += 1;
+                        continue;
                     }
-                    if cur_x > 0.0 {
+                    if items_in_row > 0 {
                         cur_x += spacing;
                     }
                     cur_x += cb.width;
+                    items_in_row += 1;
                     if cb.height > row_h {
                         row_h = cb.height;
                     }
@@ -622,13 +1040,13 @@ fn measure_node(
             content_h = cur_y + row_h;
         }
         _ => {
-            // Root, Content, Box, FitBox, Custom
+            // Root, Content, Box, Custom
             let mut ci = 0usize;
             while ci < node.children.len() {
                 let cidx = node.children[ci];
                 measure_node(doc, st, cidx, inner_max_w, inner_max_h, boxes);
                 let cb = boxes[cidx];
-                if !cb.gone {
+                if !cb.gone && !cb.collapsed {
                     if cb.width > content_w {
                         content_w = cb.width;
                     }
@@ -641,10 +1059,27 @@ fn measure_node(
         }
     }
 
-    let desired_w = to_u32_px(content_w + pad_h);
-    let desired_h = to_u32_px(content_h + pad_v);
-    lbox.width = cw.clamp(desired_w) as f32;
-    lbox.height = ch.clamp(desired_h) as f32;
+    let mut cur_w = cw.clamp(to_u32_px(content_w));
+    let mut cur_h = ch.clamp(to_u32_px(content_h));
+
+    // Unwind modifier chain inner-to-outer.
+    let mut si = steps.len();
+    while si > 0 {
+        si -= 1;
+        let step = steps[si];
+        let ow = AxisConstraints::bounded(step.outer_min_w, step.outer_max_w);
+        let oh = AxisConstraints::bounded(step.outer_min_h, step.outer_max_h);
+        if step.kind == 0 {
+            cur_w = ow.clamp(cur_w + step.pad_h);
+            cur_h = oh.clamp(cur_h + step.pad_v);
+        } else {
+            cur_w = ow.clamp(cur_w);
+            cur_h = oh.clamp(cur_h);
+        }
+    }
+
+    lbox.width = cur_w as f32;
+    lbox.height = cur_h as f32;
     boxes[idx] = lbox;
 }
 
@@ -663,14 +1098,19 @@ fn place_node(
     idx: usize,
     origin_x: f32,
     origin_y: f32,
+    parent_inner_x: f32,
+    parent_inner_y: f32,
     boxes: &mut [LayoutBox],
 ) {
     let mut b = boxes[idx];
     if b.gone || b.collapsed {
         return;
     }
+    let dp_s = dp_scale(doc, st);
     b.x = origin_x + b.offset_x;
     b.y = origin_y + b.offset_y;
+    b.rel_x = origin_x - parent_inner_x;
+    b.rel_y = origin_y - parent_inner_y;
     boxes[idx] = b;
 
     let inner_x = b.x + b.pad_left;
@@ -683,7 +1123,7 @@ fn place_node(
 
     match node.kind {
         NodeKind::Row | NodeKind::CollapsibleRow => {
-            let spacing = clamp_pos(st.resolve_word(node.spaced_by));
+            let spacing = clamp_pos(st.resolve_word(node.spaced_by) * dp_s);
             let mut total_w = 0.0f32;
             let mut count = 0usize;
             let mut i = 0usize;
@@ -720,14 +1160,14 @@ fn place_node(
                 let cidx = node.children[ci];
                 if !boxes[cidx].gone && !boxes[cidx].collapsed {
                     let cy = inner_y + align_offset(node.v_pos, inner_h, boxes[cidx].height);
-                    place_node(doc, st, cidx, cur_x, cy, boxes);
+                    place_node(doc, st, cidx, cur_x, cy, inner_x, inner_y, boxes);
                     cur_x += boxes[cidx].width + gap;
                 }
                 ci += 1;
             }
         }
         NodeKind::Column | NodeKind::CollapsibleColumn => {
-            let spacing = clamp_pos(st.resolve_word(node.spaced_by));
+            let spacing = clamp_pos(st.resolve_word(node.spaced_by) * dp_s);
             let mut total_h = 0.0f32;
             let mut count = 0usize;
             let mut i = 0usize;
@@ -764,33 +1204,52 @@ fn place_node(
                 let cidx = node.children[ci];
                 if !boxes[cidx].gone && !boxes[cidx].collapsed {
                     let cx = inner_x + align_offset(node.h_pos, inner_w, boxes[cidx].width);
-                    place_node(doc, st, cidx, cx, cur_y, boxes);
+                    place_node(doc, st, cidx, cx, cur_y, inner_x, inner_y, boxes);
                     cur_y += boxes[cidx].height + gap;
                 }
                 ci += 1;
             }
         }
         NodeKind::Flow => {
-            let spacing = clamp_pos(st.resolve_word(node.spaced_by));
+            let spacing = clamp_pos(st.resolve_word(node.spaced_by) * dp_s);
+            let max_per_row = if node.max_items_in_row > 0 {
+                node.max_items_in_row as usize
+            } else {
+                usize::MAX
+            };
             let mut cur_x = 0.0f32;
             let mut cur_y = 0.0f32;
             let mut row_h = 0.0f32;
+            let mut items_in_row = 0usize;
             let mut ci = 0usize;
             while ci < n {
                 let cidx = node.children[ci];
-                if !boxes[cidx].gone {
+                if !boxes[cidx].gone && !boxes[cidx].collapsed {
                     let cw = boxes[cidx].width;
                     let ch = boxes[cidx].height;
-                    if cur_x > 0.0 && cur_x + spacing + cw > inner_w {
-                        cur_y += row_h + spacing;
+                    if items_in_row > 0
+                        && (items_in_row >= max_per_row || cur_x + spacing + cw > inner_w + 0.01)
+                    {
+                        cur_y += row_h;
                         cur_x = 0.0;
                         row_h = 0.0;
+                        items_in_row = 0;
                     }
-                    if cur_x > 0.0 {
+                    if items_in_row > 0 {
                         cur_x += spacing;
                     }
-                    place_node(doc, st, cidx, inner_x + cur_x, inner_y + cur_y, boxes);
+                    place_node(
+                        doc,
+                        st,
+                        cidx,
+                        inner_x + cur_x,
+                        inner_y + cur_y,
+                        inner_x,
+                        inner_y,
+                        boxes,
+                    );
                     cur_x += cw;
+                    items_in_row += 1;
                     if ch > row_h {
                         row_h = ch;
                     }
@@ -805,7 +1264,7 @@ fn place_node(
                 if !boxes[cidx].gone && !boxes[cidx].collapsed {
                     let cx = inner_x + align_offset(node.h_pos, inner_w, boxes[cidx].width);
                     let cy = inner_y + align_offset(node.v_pos, inner_h, boxes[cidx].height);
-                    place_node(doc, st, cidx, cx, cy, boxes);
+                    place_node(doc, st, cidx, cx, cy, inner_x, inner_y, boxes);
                 }
                 ci += 1;
             }
@@ -856,7 +1315,7 @@ pub fn compute_layout(
     while r < doc.root_nodes.len() {
         let ridx = doc.root_nodes[r];
         measure_node(doc, st, ridx, viewport_w, viewport_h, boxes.as_mut_slice());
-        place_node(doc, st, ridx, 0.0, 0.0, boxes.as_mut_slice());
+        place_node(doc, st, ridx, 0.0, 0.0, 0.0, 0.0, boxes.as_mut_slice());
         r += 1;
     }
 

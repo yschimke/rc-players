@@ -135,6 +135,16 @@ tasks.register<Test>("conformance") {
       .get(),
   )
 
+  // The Rattle lane drives `rc-player-rattle` in `--conformance-daemon` mode.
+  systemProperty(
+    "rc.rattlePlayer",
+    providers
+      .gradleProperty("rc.rattlePlayer")
+      .orElse(providers.environmentVariable("RC_RATTLE_PLAYER"))
+      .orElse("/tmp/rattle-build/rc-player-rattle")
+      .get(),
+  )
+
   // A conformance score is a measurement, not a build artifact. Declaring outputs would make the
   // task UP-TO-DATE on the second run — exactly when a re-measure is what was asked for.
   outputs.upToDateWhen { false }

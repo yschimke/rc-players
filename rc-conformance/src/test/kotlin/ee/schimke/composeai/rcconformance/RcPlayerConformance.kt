@@ -4,6 +4,7 @@ import ee.schimke.composeai.rcconformance.corpus.RcCorpus
 import ee.schimke.composeai.rcconformance.engine.CmpEngine
 import ee.schimke.composeai.rcconformance.engine.GpuiEngine
 import ee.schimke.composeai.rcconformance.engine.NativeSwiftEngine
+import ee.schimke.composeai.rcconformance.engine.RattleEngine
 import ee.schimke.composeai.rcconformance.testballoon.OnChange
 import ee.schimke.composeai.rcconformance.testballoon.rcConformanceSuite
 import java.io.File
@@ -47,9 +48,10 @@ private fun engineFor(player: String, specDir: File) =
     "cmp" -> CmpEngine(specDir)
     "native-appkit" -> NativeSwiftEngine(NativeSwiftEngine.defaultBinary(), specDir)
     "gpui" -> GpuiEngine(GpuiEngine.defaultBinary(), specDir)
+    "rattle" -> RattleEngine(RattleEngine.defaultBinary())
     else ->
       error(
-        "unknown player '$player'. Known lanes: cmp, native-appkit, gpui. " +
+        "unknown player '$player'. Known lanes: cmp, native-appkit, gpui, rattle. " +
           "A new lane is a new ConformanceEngine in the engine package.",
       )
   }

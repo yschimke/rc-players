@@ -9,12 +9,14 @@
 //! - [`rc_raster`]: portable `core::simd::u32x8` blending, dependent-invariant
 //!   `Framebuffer`, linear `CanvasSaveToken`, bitmap font, and linear typestate PNG encoder.
 
+mod conformance;
 mod decoder;
 mod layout;
 mod model;
 mod render;
 mod runtime;
 
+use crate::conformance::run_conformance_daemon;
 use crate::decoder::decode_document;
 use crate::layout::compute_layout;
 use crate::model::{RcDocument, RcModifier};
@@ -45,6 +47,7 @@ fn print_usage() {
     println!("  rc-player-rattle --dump <file.rc>");
     println!("  rc-player-rattle --render <file.rc> <out.png> [--width W] [--height H] [--theme dark|light] [--time T] [--bg HEX] [--set k=v]");
     println!("  rc-player-rattle --batch-verify <dir>");
+    println!("  rc-player-rattle --conformance-daemon");
 }
 
 fn check(cond: bool, name: &str, passed: &mut usize, failed: &mut usize) {
@@ -673,6 +676,8 @@ fn main() {
         } else {
             run_batch_verify(args[2].as_str())
         }
+    } else if cmd == "--conformance-daemon" {
+        run_conformance_daemon()
     } else {
         print_usage();
         1

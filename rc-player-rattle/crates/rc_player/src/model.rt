@@ -14,6 +14,8 @@ pub struct RcHeader {
     pub height: i32,
     pub density: f32,
     pub profile: i32,
+    pub density_behavior: i32,
+    pub measure_version: i32,
 }
 
 impl RcHeader {
@@ -27,6 +29,8 @@ impl RcHeader {
             height: 400,
             density: 1.0,
             profile: 0,
+            density_behavior: 0,
+            measure_version: 0,
         }
     }
 }
@@ -133,6 +137,42 @@ pub enum RcModifier {
         shape_radius: FloatWord,
     },
     DrawContent,
+    Click {
+        click_type: i32,
+        actions: Vec<RcAction>,
+    },
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum RcAction {
+    ValueIntChange { target_id: i32, value: i32 },
+    ValueStringChange { target_id: i32, value_id: i32 },
+    ValueIntExprChange { target_id: i32, expr_id: i32 },
+    ValueFloatChange { target_id: i32, value: FloatWord },
+    ValueFloatExprChange { target_id: i32, expr_id: i32 },
+    HostAction { action_id: i32 },
+    HostNamedAction { text_id: i32, value_id: i32, value_type: i32 },
+    HostMetadataAction { action_id: i32, metadata_id: i32 },
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct RcClickArea {
+    pub id: i32,
+    pub content_description_id: i32,
+    pub left: FloatWord,
+    pub top: FloatWord,
+    pub right: FloatWord,
+    pub bottom: FloatWord,
+    pub metadata_id: i32,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcConditionalBranch {
+    pub ctype: i32,
+    pub left: FloatWord,
+    pub right: FloatWord,
+    pub child_ops: usize,
+    pub children: Vec<usize>,
 }
 
 #[derive(Clone, Drop)]
@@ -176,6 +216,12 @@ pub enum RcCanvasOp {
     MatrixScale(FloatWord, FloatWord, FloatWord, FloatWord),
     MatrixRotate(FloatWord, FloatWord, FloatWord),
     DrawContent,
+    Conditional {
+        ctype: i32,
+        left: FloatWord,
+        right: FloatWord,
+        ops: Vec<RcCanvasOp>,
+    },
 }
 
 #[derive(Clone, Drop)]
@@ -194,6 +240,7 @@ pub struct RcNode {
     pub font_style: i32,
     pub text_align: i32,
     pub max_lines: i32,
+    pub max_items_in_row: i32,
     pub parent_style_id: i32,
     pub bitmap_id: i32,
     pub scale_type: i32,
@@ -203,6 +250,7 @@ pub struct RcNode {
     pub children: Vec<usize>,
     pub canvas_ops: Vec<RcCanvasOp>,
     pub alias_component_ids: Vec<i32>,
+    pub anim_spec: Option<RcAnimSpecRecord>,
 }
 
 impl RcNode {
@@ -222,6 +270,7 @@ impl RcNode {
             font_style: 0,
             text_align: 1,
             max_lines: i32::MAX,
+            max_items_in_row: i32::MAX,
             parent_style_id: -1,
             bitmap_id: -1,
             scale_type: 0,
@@ -231,6 +280,7 @@ impl RcNode {
             children: Vec::new(),
             canvas_ops: Vec::new(),
             alias_component_ids: Vec::new(),
+            anim_spec: None,
         }
     }
 }
@@ -284,6 +334,64 @@ pub enum RcTextOp {
     LookupInt { out_id: i32, list_id: i32, index_id: i32 },
     Length { out_id: i32, text_id: i32 },
     Measure { out_id: i32, text_id: i32, mtype: i32 },
+    Attribute { out_id: i32, text_id: i32, attr_type: i32 },
+}
+
+#[derive(Clone, Drop)]
+pub struct RcTimeAttr {
+    pub out_id: i32,
+    pub time_id: i32,
+    pub attr_type: i32,
+    pub args: Vec<i32>,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcIdMapEntry {
+    pub name: String,
+    pub etype: u8,
+    pub id: i32,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcIdMap {
+    pub id: i32,
+    pub entries: Vec<RcIdMapEntry>,
+}
+
+#[derive(Clone, Drop)]
+pub enum RcDataOp {
+    IdLookup { out_id: i32, list_id: i32, index: FloatWord },
+    DataMapLookup { out_id: i32, map_id: i32, key_text_id: i32 },
+    DynamicFloatList { id: i32, length: FloatWord },
+    UpdateDynamicFloatList { list_id: i32, index: FloatWord, value: FloatWord },
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct RcSemanticsRecord {
+    pub content_description_id: i32,
+    pub role: i32,
+    pub text_id: i32,
+    pub state_description_id: i32,
+    pub mode: i32,
+    pub enabled: bool,
+    pub clickable: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct RcAnimSpecRecord {
+    pub animation_id: i32,
+    pub motion_duration: FloatWord,
+    pub motion_easing_type: i32,
+    pub visibility_duration: FloatWord,
+    pub visibility_easing_type: i32,
+    pub enter_animation: i32,
+    pub exit_animation: i32,
+}
+
+#[derive(Clone, Drop)]
+pub struct RcMatrixConstant {
+    pub id: i32,
+    pub values: Vec<FloatWord>,
 }
 
 #[derive(Clone, Drop)]
@@ -350,7 +458,9 @@ pub struct RcComponentValue {
 pub struct RcDocument {
     pub header: RcHeader,
     pub op_count: usize,
+    pub top_level_op_count: usize,
     pub distinct_opcodes: Vec<u8>,
+    pub opcode_counts: Vec<(u8, u32)>,
     pub floats: Vec<(i32, f32)>,
     pub float_exprs: Vec<RcFloatExpr>,
     pub ints: Vec<(i32, i32)>,
@@ -359,20 +469,38 @@ pub struct RcDocument {
     pub bools: Vec<(i32, bool)>,
     pub texts: Vec<(i32, String)>,
     pub text_ops: Vec<RcTextOp>,
+    pub time_attrs: Vec<RcTimeAttr>,
     pub colors: Vec<(i32, u32)>,
     pub color_exprs: Vec<RcColorExpr>,
     pub color_themes: Vec<RcColorTheme>,
     pub color_attrs: Vec<RcColorAttr>,
     pub id_lists: Vec<(i32, Vec<i32>)>,
+    pub id_maps: Vec<RcIdMap>,
     pub float_lists: Vec<(i32, Vec<FloatWord>)>,
+    pub dynamic_float_list_ids: Vec<i32>,
+    pub data_ops: Vec<RcDataOp>,
     pub named_vars: Vec<(i32, i32, String)>,
     pub paths: Vec<RcPathData>,
+    pub path_ids: Vec<i32>,
+    pub path_tween_ids: Vec<i32>,
+    pub impulses: Vec<(FloatWord, FloatWord)>,
+    pub shader_uniforms: Vec<(i32, Vec<String>)>,
+    pub semantics: Vec<RcSemanticsRecord>,
+    pub animation_specs: Vec<RcAnimSpecRecord>,
+    pub matrix_constants: Vec<RcMatrixConstant>,
+    pub draw_log_commands: Vec<&'static str>,
     pub bitmaps: Vec<RcBitmap>,
     pub text_styles: Vec<RcTextStyleDef>,
     pub component_values: Vec<RcComponentValue>,
     pub nodes: Vec<RcNode>,
     pub root_nodes: Vec<usize>,
     pub root_draw_ops: Vec<RcCanvasOp>,
+    pub click_areas: Vec<RcClickArea>,
+    pub conditionals: Vec<RcConditionalBranch>,
+    pub root_conditionals: Vec<usize>,
+    pub cond_stack: Vec<usize>,
+    pub collecting_actions: bool,
+    pub action_buf: Vec<RcAction>,
 }
 
 impl RcDocument {
@@ -380,7 +508,9 @@ impl RcDocument {
         RcDocument {
             header: RcHeader::default_header(),
             op_count: 0,
+            top_level_op_count: 0,
             distinct_opcodes: Vec::new(),
+            opcode_counts: Vec::new(),
             floats: Vec::new(),
             float_exprs: Vec::new(),
             ints: Vec::new(),
@@ -389,34 +519,56 @@ impl RcDocument {
             bools: Vec::new(),
             texts: Vec::new(),
             text_ops: Vec::new(),
+            time_attrs: Vec::new(),
             colors: Vec::new(),
             color_exprs: Vec::new(),
             color_themes: Vec::new(),
             color_attrs: Vec::new(),
             id_lists: Vec::new(),
+            id_maps: Vec::new(),
             float_lists: Vec::new(),
+            dynamic_float_list_ids: Vec::new(),
+            data_ops: Vec::new(),
             named_vars: Vec::new(),
             paths: Vec::new(),
+            path_ids: Vec::new(),
+            path_tween_ids: Vec::new(),
+            impulses: Vec::new(),
+            shader_uniforms: Vec::new(),
+            semantics: Vec::new(),
+            animation_specs: Vec::new(),
+            matrix_constants: Vec::new(),
+            draw_log_commands: Vec::new(),
             bitmaps: Vec::new(),
             text_styles: Vec::new(),
             component_values: Vec::new(),
             nodes: Vec::new(),
             root_nodes: Vec::new(),
             root_draw_ops: Vec::new(),
+            click_areas: Vec::new(),
+            conditionals: Vec::new(),
+            root_conditionals: Vec::new(),
+            cond_stack: Vec::new(),
+            collecting_actions: false,
+            action_buf: Vec::new(),
         }
     }
 
     pub fn record_opcode(&mut self, op: u8) {
         self.op_count += 1;
         let mut seen = false;
-        for i in 0usize..self.distinct_opcodes.len() {
-            if self.distinct_opcodes[i] == op {
+        let mut i = 0usize;
+        while i < self.opcode_counts.len() {
+            if self.opcode_counts[i].0 == op {
+                self.opcode_counts[i].1 += 1;
                 seen = true;
                 break;
             }
+            i += 1;
         }
         if !seen {
             self.distinct_opcodes.push(op);
+            self.opcode_counts.push((op, 1));
         }
     }
 }

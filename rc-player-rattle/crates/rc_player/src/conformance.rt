@@ -1,0 +1,1724 @@
+//! Persistent `--conformance-daemon` worker for the `:rc-conformance` harness.
+//!
+//! Speaks a simple tab-delimited line protocol on stdin (avoiding a hand-rolled JSON
+//! parser in Rattle) and writes one compact JSON response line per job on stdout,
+//! matching the frame/value/tree/records schema consumed by `RattleEngine.kt`.
+
+use crate::decoder::decode_document;
+use crate::layout::{LayoutBox, compute_layout};
+use crate::model::{NodeKind, RcAction, RcAnimSpecRecord, RcDocument, RcModifier};
+use crate::render::render_document_to_png;
+use crate::runtime::{EvalConfig, EvalState, parse_f32_str, parse_i32_str};
+use rc_wire::constants::density_behavior;
+use rc_wire::opcode;
+use std::fs;
+use std::io::{self, Write};
+use std::string::String;
+use std::vec::Vec;
+
+#[derive(Clone, Drop)]
+struct StepSpec {
+    kind: String,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    at: f32,
+}
+
+#[derive(Clone, Drop)]
+struct FrameSpec {
+    id: String,
+    width: i32,
+    height: i32,
+    time: f32,
+    has_wall_clock: bool,
+    wall_clock_ms: i64,
+    has_theme: bool,
+    theme: i32,
+    reset_doc: bool,
+    capture_raster: bool,
+    repaint: bool,
+    paint_frames: i32,
+    has_anim_override: bool,
+    anim_enabled: bool,
+    steps: Vec<StepSpec>,
+}
+
+#[derive(Drop)]
+struct JobSpec {
+    doc_path: String,
+    out_dir: String,
+    ahem_metrics: bool,
+    density: f32,
+    anim_enabled: bool,
+    float_targets: Vec<String>,
+    int_targets: Vec<String>,
+    text_targets: Vec<String>,
+    color_targets: Vec<String>,
+    float_array_targets: Vec<String>,
+    float_array_data_targets: Vec<String>,
+    matrix_targets: Vec<String>,
+    frames: Vec<FrameSpec>,
+}
+
+impl JobSpec {
+    fn empty() -> JobSpec {
+        JobSpec {
+            doc_path: String::new(),
+            out_dir: String::new(),
+            ahem_metrics: false,
+            density: 1.0,
+            anim_enabled: true,
+            float_targets: Vec::new(),
+            int_targets: Vec::new(),
+            text_targets: Vec::new(),
+            color_targets: Vec::new(),
+            float_array_targets: Vec::new(),
+            float_array_data_targets: Vec::new(),
+            matrix_targets: Vec::new(),
+            frames: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Drop)]
+struct TreeEntry {
+    id: i32,
+    kind: &'static str,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    depth: usize,
+    is_gone: bool,
+    visibility: &'static str,
+}
+
+fn parse_i64_str(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.is_empty() {
+        return None;
+    }
+    let mut idx = 0usize;
+    let neg = if b[0] == b'-' {
+        idx = 1;
+        true
+    } else if b[0] == b'+' {
+        idx = 1;
+        false
+    } else {
+        false
+    };
+    if idx >= b.len() {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    while idx < b.len() {
+        let c = b[idx];
+        if c < b'0' || c > b'9' {
+            return None;
+        }
+        acc = acc * 10 + ((c - b'0') as i64);
+        idx += 1;
+    }
+    Some(if neg { -acc } else { acc })
+}
+
+fn trim_eol(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut end = b.len();
+    while end > 0 && (b[end - 1] == b'\n' || b[end - 1] == b'\r') {
+        end -= 1;
+    }
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < end {
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+fn split_tabs(s: &str) -> Vec<String> {
+    let b = s.as_bytes();
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] == b'\t' {
+            parts.push(cur);
+            cur = String::new();
+        } else {
+            cur.push(b[i] as char);
+        }
+        i += 1;
+    }
+    parts.push(cur);
+    parts
+}
+
+fn push_json_escaped(out: &mut String, s: &str) {
+    out.push('"');
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'"' {
+            out.push_str("\\\"");
+        } else if c == b'\\' {
+            out.push_str("\\\\");
+        } else if c == b'\n' {
+            out.push_str("\\n");
+        } else if c == b'\r' {
+            out.push_str("\\r");
+        } else if c == b'\t' {
+            out.push_str("\\t");
+        } else if c < 0x20 {
+            out.push_str(format!("\\u{:04x}", c as u32).as_str());
+        } else {
+            out.push(c as char);
+        }
+        i += 1;
+    }
+    out.push('"');
+}
+
+fn push_json_f32(out: &mut String, v: f32) {
+    if !v.is_finite() {
+        out.push_str("null");
+        return;
+    }
+    let clean = if v == 0.0 { 0.0f32 } else { v };
+    out.push_str(format!("{}", clean).as_str());
+}
+
+/// Maps wire opcodes to exact AndroidX conformance operation class names.
+fn conformance_op_name(op: u8) -> &'static str {
+    match op {
+        opcode::HEADER => "Header",
+        opcode::COMPONENT_START => "ComponentStart",
+        opcode::ANIMATION_SPEC => "AnimationSpec",
+        opcode::MODIFIER_WIDTH => "WidthModifier",
+        opcode::CLIP_PATH => "ClipPath",
+        opcode::CLIP_RECT => "ClipRect",
+        opcode::PAINT_VALUES => "PaintData",
+        opcode::BINARY_DATA => "BinaryData",
+        opcode::DRAW_RECT => "DrawRect",
+        opcode::DRAW_TEXT_RUN => "DrawText",
+        opcode::DRAW_BITMAP => "DrawBitmap",
+        opcode::DATA_SHADER => "ShaderData",
+        opcode::DRAW_CIRCLE => "DrawCircle",
+        opcode::DRAW_LINE => "DrawLine",
+        opcode::DRAW_BITMAP_FONT_TEXT_RUN => "DrawBitmapFontTextRun",
+        opcode::DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH => "DrawBitmapFontTextRunOnPath",
+        opcode::DRAW_ROUND_RECT => "DrawRoundRect",
+        opcode::DRAW_SECTOR => "DrawSector",
+        opcode::DRAW_TEXT_ON_PATH => "DrawTextOnPath",
+        opcode::MODIFIER_ROUNDED_CLIP_RECT => "RoundedClipRectModifier",
+        opcode::MODIFIER_BACKGROUND => "BackgroundModifier",
+        opcode::DRAW_OVAL => "DrawOval",
+        opcode::DRAW_TEXT_ON_CIRCLE => "DrawTextOnCircle",
+        opcode::MODIFIER_PADDING => "PaddingModifier",
+        opcode::MODIFIER_CLICK => "ClickModifier",
+        opcode::LAYOUT_TEXT_INPUT => "TextInputLayout",
+        opcode::THEME => "Theme",
+        opcode::CLICK_AREA => "ClickArea",
+        opcode::ROOT_CONTENT_BEHAVIOR => "RootContentBehavior",
+        opcode::DRAW_BITMAP_INT => "DrawBitmapInt",
+        opcode::MODIFIER_HEIGHT => "HeightModifier",
+        opcode::DATA_FLOAT => "FloatConstant",
+        opcode::ANIMATED_FLOAT => "FloatExpression",
+        opcode::MODIFIER_MULTI_CLICK => "MultiClickModifier",
+        opcode::LAYOUT_CUSTOM => "Custom",
+        opcode::DATA_BITMAP => "BitmapData",
+        opcode::DATA_TEXT => "TextData",
+        opcode::ROOT_CONTENT_DESCRIPTION => "RootContentDescription",
+        opcode::MODIFIER_BORDER => "BorderModifier",
+        opcode::MODIFIER_CLIP_RECT => "ClipRectModifier",
+        opcode::MODIFIER_CLIP_PATH => "ClipPathModifier",
+        opcode::DATA_PATH => "PathData",
+        opcode::DRAW_PATH => "DrawPath",
+        opcode::DRAW_TWEEN_PATH => "DrawTweenPath",
+        opcode::MATRIX_SCALE => "MatrixScale",
+        opcode::MATRIX_TRANSLATE => "MatrixTranslate",
+        opcode::MATRIX_SKEW => "MatrixSkew",
+        opcode::MATRIX_ROTATE => "MatrixRotate",
+        opcode::MATRIX_SAVE => "MatrixSave",
+        opcode::MATRIX_RESTORE => "MatrixRestore",
+        opcode::DRAW_TEXT_ANCHOR => "DrawTextAnchored",
+        opcode::COLOR_EXPRESSIONS => "ColorExpression",
+        opcode::TEXT_FROM_FLOAT => "TextFromFloat",
+        opcode::TEXT_MERGE => "TextMerge",
+        opcode::NAMED_VARIABLE => "NamedVariable",
+        opcode::COLOR_CONSTANT => "ColorConstant",
+        opcode::DRAW_CONTENT => "DrawContent",
+        opcode::DATA_INT => "IntegerConstant",
+        opcode::PLAY_SOUND => "PlaySound",
+        opcode::REFERENCED_OPERATIONS => "ReferencedOperations",
+        opcode::DATA_BOOLEAN => "BooleanConstant",
+        opcode::INTEGER_EXPRESSION => "IntegerExpression",
+        opcode::ID_MAP => "DataMapIds",
+        opcode::ID_LIST => "DataListIds",
+        opcode::FLOAT_LIST => "DataListFloat",
+        opcode::DATA_LONG => "LongConstant",
+        opcode::DRAW_BITMAP_SCALED => "DrawBitmapScaled",
+        opcode::COMPONENT_VALUE => "ComponentValue",
+        opcode::TEXT_LOOKUP => "TextLookup",
+        opcode::DRAW_ARC => "DrawArc",
+        opcode::TEXT_LOOKUP_INT => "TextLookupInt",
+        opcode::DATA_MAP_LOOKUP => "DataMapLookup",
+        opcode::TEXT_MEASURE => "TextMeasure",
+        opcode::TEXT_LENGTH => "TextLength",
+        opcode::TOUCH_EXPRESSION => "TouchExpression",
+        opcode::PATH_TWEEN => "PathTween",
+        opcode::PATH_CREATE => "PathCreate",
+        opcode::PATH_ADD => "PathAdd",
+        opcode::PARTICLE_DEFINE => "ParticlesCreate",
+        opcode::PARTICLE_LOOP => "ParticlesLoop",
+        opcode::IMPULSE_START => "ImpulseOperation",
+        opcode::IMPULSE_PROCESS => "ImpulseProcess",
+        opcode::FUNCTION_CALL => "FunctionCall",
+        opcode::DATA_BITMAP_FONT => "BitmapFontData",
+        opcode::FUNCTION_DEFINE => "FunctionDefine",
+        opcode::DATA_SOUND => "SoundData",
+        opcode::ATTRIBUTE_TEXT => "TextAttribute",
+        opcode::ATTRIBUTE_IMAGE => "ImageAttribute",
+        opcode::ATTRIBUTE_TIME => "TimeAttribute",
+        opcode::CANVAS_OPERATIONS => "CanvasOperationsOp",
+        opcode::MODIFIER_DRAW_CONTENT => "DrawContentModifier",
+        opcode::PATH_COMBINE => "PathCombine",
+        opcode::LAYOUT_FIT_BOX => "FitBoxLayout",
+        opcode::HAPTIC_FEEDBACK => "HapticFeedback",
+        opcode::CONDITIONAL_OPERATIONS => "ConditionalOperations",
+        opcode::DEBUG_MESSAGE => "DebugMessage",
+        opcode::ATTRIBUTE_COLOR => "ColorAttribute",
+        opcode::MATRIX_FROM_PATH => "MatrixFromPath",
+        opcode::TEXT_SUBTEXT => "TextSubtext",
+        opcode::BITMAP_TEXT_MEASURE => "BitmapTextMeasure",
+        opcode::DRAW_BITMAP_TEXT_ANCHORED => "DrawBitmapTextAnchored",
+        opcode::REM => "Rem",
+        opcode::MATRIX_CONSTANT => "MatrixConstant",
+        opcode::MATRIX_EXPRESSION => "MatrixExpression",
+        opcode::MATRIX_VECTOR_MATH => "MatrixVectorMath",
+        opcode::DATA_FONT => "FontData",
+        opcode::DRAW_TO_BITMAP => "DrawToBitmap",
+        opcode::WAKE_IN => "WakeIn",
+        opcode::ID_LOOKUP => "IdLookup",
+        opcode::PATH_EXPRESSION => "PathExpression",
+        opcode::PARTICLE_COMPARE => "ParticlesCompareOp",
+        opcode::COLOR_THEME => "ColorTheme",
+        opcode::DYNAMIC_FLOAT_LIST => "DataDynamicListFloat",
+        opcode::UPDATE_DYNAMIC_FLOAT_LIST => "UpdateDynamicFloatList",
+        opcode::TEXT_TRANSFORM => "TextTransform",
+        opcode::LAYOUT_ROOT => "RootLayoutComponent",
+        opcode::LAYOUT_CONTENT => "LayoutContent",
+        opcode::LAYOUT_BOX => "BoxLayout",
+        opcode::LAYOUT_ROW => "RowLayout",
+        opcode::LAYOUT_COLUMN => "ColumnLayout",
+        opcode::LAYOUT_CANVAS => "CanvasLayout",
+        opcode::SOUND_EXPRESSION => "SoundExpression",
+        opcode::LAYOUT_CANVAS_CONTENT => "CanvasContentLayout",
+        opcode::LAYOUT_TEXT => "TextLayout",
+        opcode::HOST_ACTION => "HostActionOperation",
+        opcode::HOST_NAMED_ACTION => "HostNamedActionOperation",
+        opcode::MODIFIER_VISIBILITY => "VisibilityModifier",
+        opcode::VALUE_INTEGER_CHANGE_ACTION => "ValueIntegerChangeAction",
+        opcode::VALUE_STRING_CHANGE_ACTION => "ValueStringChangeAction",
+        opcode::CONTAINER_END => "ContainerEnd",
+        opcode::LOOP_START => "LoopOperation",
+        opcode::HOST_METADATA_ACTION => "HostActionMetadataOperation",
+        opcode::LAYOUT_STATE => "StateLayout",
+        opcode::VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => "ValueIntegerExpressionChangeAction",
+        opcode::MODIFIER_TOUCH_DOWN => "TouchDownModifier",
+        opcode::MODIFIER_TOUCH_UP => "TouchUpModifier",
+        opcode::MODIFIER_OFFSET => "OffsetModifier",
+        opcode::VALUE_FLOAT_CHANGE_ACTION => "ValueFloatChangeAction",
+        opcode::MODIFIER_ZINDEX => "ZIndexModifier",
+        opcode::MODIFIER_GRAPHICS_LAYER => "GraphicsLayerModifier",
+        opcode::MODIFIER_TOUCH_CANCEL => "TouchCancelModifier",
+        opcode::MODIFIER_SCROLL => "ScrollModifier",
+        opcode::VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => "ValueFloatExpressionChangeAction",
+        opcode::MODIFIER_MARQUEE => "MarqueeModifier",
+        opcode::MODIFIER_RIPPLE => "RippleModifier",
+        opcode::LAYOUT_COLLAPSIBLE_ROW => "CollapsibleRowLayout",
+        opcode::MODIFIER_WIDTH_IN => "WidthInModifier",
+        opcode::MODIFIER_HEIGHT_IN => "HeightInModifier",
+        opcode::LAYOUT_COLLAPSIBLE_COLUMN => "CollapsibleColumnLayout",
+        opcode::LAYOUT_IMAGE => "ImageLayout",
+        opcode::MODIFIER_COLLAPSIBLE_PRIORITY => "CollapsiblePriorityModifier",
+        opcode::RUN_ACTION => "RunActionOperation",
+        opcode::MODIFIER_ALIGN_BY => "AlignByModifier",
+        opcode::LAYOUT_COMPUTE => "LayoutComputeOperation",
+        opcode::CORE_TEXT => "CoreText",
+        opcode::LAYOUT_FLOW => "FlowLayout",
+        opcode::SKIP => "Skip",
+        opcode::TEXT_STYLE => "TextStyle",
+        opcode::MODIFIER_DIMENSION_CONSTRAINTS => "DimensionConstraintsModifier",
+        opcode::ACCESSIBILITY_SEMANTICS => "AccessibilitySemantics",
+        _ => opcode::name(op),
+    }
+}
+
+fn conformance_node_kind(kind: NodeKind) -> Option<&'static str> {
+    match kind {
+        NodeKind::Root => Some("RootLayoutComponent"),
+        NodeKind::Box => Some("BoxLayout"),
+        NodeKind::Row => Some("RowLayout"),
+        NodeKind::Column => Some("ColumnLayout"),
+        NodeKind::CollapsibleRow => Some("CollapsibleRowLayout"),
+        NodeKind::CollapsibleColumn => Some("CollapsibleColumnLayout"),
+        NodeKind::Flow => Some("FlowLayout"),
+        NodeKind::State => Some("StateLayout"),
+        NodeKind::FitBox => Some("FitBoxLayout"),
+        NodeKind::Canvas => Some("CanvasLayout"),
+        NodeKind::Text => Some("TextLayout"),
+        NodeKind::CoreText => Some("CoreText"),
+        NodeKind::Image => Some("ImageLayout"),
+        NodeKind::Custom => Some("Custom"),
+        NodeKind::TextInput => Some("TextInputLayout"),
+        NodeKind::Content | NodeKind::CanvasContent => None,
+    }
+}
+
+fn collect_tree_entries(
+    doc: &RcDocument,
+    boxes: &[LayoutBox],
+    idx: usize,
+    depth: usize,
+    parent_gone: bool,
+    parent_invisible: bool,
+    out: &mut Vec<TreeEntry>,
+) {
+    let node = &doc.nodes[idx];
+    let b = boxes[idx];
+    let is_gone = parent_gone || b.gone || b.collapsed;
+    let is_invis = !is_gone && (parent_invisible || !b.visible);
+    let vis_str = if is_gone {
+        "GONE"
+    } else if is_invis {
+        "INVISIBLE"
+    } else {
+        "VISIBLE"
+    };
+
+    let next_depth = match conformance_node_kind(node.kind) {
+        Some(kind_name) => {
+            out.push(TreeEntry {
+                id: node.component_id,
+                kind: kind_name,
+                x: if is_gone { 0.0 } else { b.rel_x },
+                y: if is_gone { 0.0 } else { b.rel_y },
+                width: if is_gone { 0.0 } else { b.width },
+                height: if is_gone { 0.0 } else { b.height },
+                depth,
+                is_gone,
+                visibility: vis_str,
+            });
+            depth + 1
+        }
+        None => depth,
+    };
+
+    let mut ci = 0usize;
+    while ci < node.children.len() {
+        collect_tree_entries(
+            doc,
+            boxes,
+            node.children[ci],
+            next_depth,
+            is_gone,
+            is_invis,
+            out,
+        );
+        ci += 1;
+    }
+}
+
+fn sort_tree_entries_by_id(entries: &mut [TreeEntry]) {
+    let n = entries.len();
+    let mut i = 1usize;
+    while i < n {
+        let mut j = i;
+        while j > 0 && entries[j - 1].id > entries[j].id {
+            let tmp = entries[j - 1].clone();
+            entries[j - 1] = entries[j].clone();
+            entries[j] = tmp;
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+fn resolve_target_id(doc: &RcDocument, target: &str) -> Option<i32> {
+    if let Some(id) = parse_i32_str(target) {
+        return Some(id);
+    }
+    let mut i = 0usize;
+    while i < doc.named_vars.len() {
+        if doc.named_vars[i].2.as_str() == target {
+            return Some(doc.named_vars[i].0);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn push_unique_id(ids: &mut Vec<i32>, id: i32) {
+    let mut i = 0usize;
+    while i < ids.len() {
+        if ids[i] == id {
+            return;
+        }
+        i += 1;
+    }
+    ids.push(id);
+}
+
+fn is_layout_component(kind: NodeKind) -> bool {
+    conformance_node_kind(kind).is_some() && kind != NodeKind::Root
+}
+
+fn has_distinct_component_ids(doc: &RcDocument) -> bool {
+    let mut ids: Vec<i32> = Vec::new();
+    let mut i = 0usize;
+    while i < doc.nodes.len() {
+        if conformance_node_kind(doc.nodes[i].kind).is_some() {
+            let id = doc.nodes[i].component_id;
+            let mut j = 0usize;
+            while j < ids.len() {
+                if ids[j] == id {
+                    return false;
+                }
+                j += 1;
+            }
+            ids.push(id);
+        }
+        i += 1;
+    }
+    true
+}
+
+fn count_components(doc: &RcDocument) -> usize {
+    let mut c = 0usize;
+    let mut i = 0usize;
+    while i < doc.nodes.len() {
+        if is_layout_component(doc.nodes[i].kind) {
+            c += 1;
+        }
+        i += 1;
+    }
+    c
+}
+
+fn has_component_below(doc: &RcDocument, idx: usize) -> bool {
+    let node = &doc.nodes[idx];
+    let mut i = 0usize;
+    while i < node.children.len() {
+        let cid = node.children[i];
+        if is_layout_component(doc.nodes[cid].kind) || has_component_below(doc, cid) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn append_anim_spec_fields(out: &mut String, spec: &RcAnimSpecRecord, st: &EvalState) {
+    out.push_str("\"animationId\":");
+    out.push_str(format!("{}", spec.animation_id).as_str());
+    out.push_str(",\"animationEnabled\":");
+    out.push_str(if spec.animation_id != 0 { "true" } else { "false" });
+    out.push_str(",\"motionDuration\":");
+    push_json_f32(out, st.resolve_word(spec.motion_duration));
+    out.push_str(",\"motionEasingType\":");
+    out.push_str(format!("{}", spec.motion_easing_type).as_str());
+    out.push_str(",\"visibilityDuration\":");
+    push_json_f32(out, st.resolve_word(spec.visibility_duration));
+    out.push_str(",\"visibilityEasingType\":");
+    out.push_str(format!("{}", spec.visibility_easing_type).as_str());
+    out.push_str(",\"enterAnimation\":");
+    out.push_str(format!("{}", spec.enter_animation).as_str());
+    out.push_str(",\"exitAnimation\":");
+    out.push_str(format!("{}", spec.exit_animation).as_str());
+}
+
+fn collect_component_bindings(
+    doc: &RcDocument,
+    st: &EvalState,
+    idx: usize,
+    count: &mut usize,
+    out: &mut String,
+) {
+    let node = &doc.nodes[idx];
+    if is_layout_component(node.kind) && !has_component_below(doc, idx) {
+        if *count > 0 {
+            out.push(',');
+        }
+        let kind_name = conformance_node_kind(node.kind).unwrap_or("Component");
+        out.push_str("{\"componentIndex\":");
+        out.push_str(format!("{}", *count).as_str());
+        *count += 1;
+        out.push_str(",\"componentType\":");
+        push_json_escaped(out, kind_name);
+        match node.anim_spec {
+            None => {
+                out.push_str(
+                    ",\"usesDefaultSpec\":true,\"animationId\":-1,\"animationEnabled\":true,\"motionDuration\":300,\"motionEasingType\":1,\"visibilityDuration\":300,\"visibilityEasingType\":1,\"enterAnimation\":0,\"exitAnimation\":1",
+                );
+            }
+            Some(spec) => {
+                out.push_str(",\"usesDefaultSpec\":false,");
+                append_anim_spec_fields(out, &spec, st);
+                out.push_str(",\"componentAnimationId\":");
+                out.push_str(format!("{}", spec.animation_id).as_str());
+            }
+        }
+        out.push('}');
+    }
+    let mut ci = 0usize;
+    while ci < node.children.len() {
+        collect_component_bindings(doc, st, node.children[ci], count, out);
+        ci += 1;
+    }
+}
+
+fn append_presence_map(out: &mut String, ids: &[i32]) {
+    let mut uniq: Vec<i32> = Vec::new();
+    let mut i = 0usize;
+    while i < ids.len() {
+        push_unique_id(&mut uniq, ids[i]);
+        i += 1;
+    }
+    out.push('{');
+    let mut k = 0usize;
+    while k < uniq.len() {
+        if k > 0 {
+            out.push(',');
+        }
+        push_json_escaped(out, format!("{}", uniq[k]).as_str());
+        out.push_str(":{\"present\":true}");
+        k += 1;
+    }
+    out.push('}');
+}
+
+fn append_records_json(out: &mut String, doc: &RcDocument, st: &EvalState) {
+    out.push_str("{\"ops_count\":");
+    out.push_str(format!("{}", doc.top_level_op_count).as_str());
+    out.push_str(",\"component_count\":");
+    out.push_str(format!("{}", count_components(doc)).as_str());
+    out.push_str(",\"distinct_ids\":");
+    out.push_str(if has_distinct_component_ids(doc) { "true" } else { "false" });
+
+    out.push_str(",\"ops_present\":[");
+    let mut i = 0usize;
+    while i < doc.distinct_opcodes.len() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_escaped(out, conformance_op_name(doc.distinct_opcodes[i]));
+        i += 1;
+    }
+    out.push_str("],\"ops_counts\":{");
+    let mut j = 0usize;
+    while j < doc.opcode_counts.len() {
+        if j > 0 {
+            out.push(',');
+        }
+        push_json_escaped(out, conformance_op_name(doc.opcode_counts[j].0));
+        out.push(':');
+        out.push_str(format!("{}", doc.opcode_counts[j].1).as_str());
+        j += 1;
+    }
+    out.push('}');
+
+    out.push_str(",\"draw_log_commands\":[");
+    let mut di = 0usize;
+    while di < doc.draw_log_commands.len() {
+        if di > 0 {
+            out.push(',');
+        }
+        push_json_escaped(out, doc.draw_log_commands[di]);
+        di += 1;
+    }
+    out.push(']');
+
+    out.push_str(",\"paths\":");
+    append_presence_map(out, doc.path_ids.as_slice());
+
+    out.push_str(",\"tweens\":");
+    append_presence_map(out, doc.path_tween_ids.as_slice());
+
+    out.push_str(",\"impulses\":[");
+    let mut ii = 0usize;
+    while ii < doc.impulses.len() {
+        if ii > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"duration\":");
+        push_json_f32(out, f32::from_bits(doc.impulses[ii].0.bits));
+        out.push_str(",\"startAt\":");
+        push_json_f32(out, f32::from_bits(doc.impulses[ii].1.bits));
+        out.push('}');
+        ii += 1;
+    }
+    out.push(']');
+
+    out.push_str(",\"uniforms\":{");
+    let mut ui = 0usize;
+    while ui < doc.shader_uniforms.len() {
+        if ui > 0 {
+            out.push(',');
+        }
+        push_json_escaped(out, format!("{}", doc.shader_uniforms[ui].0).as_str());
+        out.push_str(":{");
+        let names = &doc.shader_uniforms[ui].1;
+        let mut ni = 0usize;
+        while ni < names.len() {
+            if ni > 0 {
+                out.push(',');
+            }
+            push_json_escaped(out, names[ni].as_str());
+            out.push_str(":true");
+            ni += 1;
+        }
+        out.push('}');
+        ui += 1;
+    }
+    out.push('}');
+
+    out.push_str(",\"semantics\":[");
+    let mut si = 0usize;
+    while si < doc.semantics.len() {
+        if si > 0 {
+            out.push(',');
+        }
+        let s = doc.semantics[si];
+        out.push_str("{\"contentDescriptionId\":");
+        out.push_str(format!("{}", s.content_description_id).as_str());
+        out.push_str(",\"role\":");
+        out.push_str(format!("{}", s.role).as_str());
+        out.push_str(",\"textId\":");
+        out.push_str(format!("{}", s.text_id).as_str());
+        out.push_str(",\"stateDescriptionId\":");
+        out.push_str(format!("{}", s.state_description_id).as_str());
+        out.push_str(",\"mode\":");
+        out.push_str(format!("{}", s.mode).as_str());
+        out.push_str(",\"enabled\":");
+        out.push_str(if s.enabled { "true" } else { "false" });
+        out.push_str(",\"clickable\":");
+        out.push_str(if s.clickable { "true" } else { "false" });
+        out.push('}');
+        si += 1;
+    }
+    out.push(']');
+
+    out.push_str(",\"animation_specs\":[");
+    let mut ai = 0usize;
+    while ai < doc.animation_specs.len() {
+        if ai > 0 {
+            out.push(',');
+        }
+        out.push('{');
+        append_anim_spec_fields(out, &doc.animation_specs[ai], st);
+        out.push('}');
+        ai += 1;
+    }
+    out.push(']');
+
+    out.push_str(",\"component_bindings\":[");
+    let mut bind_count = 0usize;
+    let mut ri = 0usize;
+    while ri < doc.root_nodes.len() {
+        collect_component_bindings(doc, st, doc.root_nodes[ri], &mut bind_count, out);
+        ri += 1;
+    }
+    out.push(']');
+
+    let mut branches_observable = true;
+    let mut ci = 0usize;
+    while ci < doc.conditionals.len() {
+        if doc.conditionals[ci].ctype < 0 || doc.conditionals[ci].ctype > 5 {
+            branches_observable = false;
+            break;
+        }
+        ci += 1;
+    }
+    if branches_observable {
+        out.push_str(",\"branches\":[");
+        let mut bcount = 0usize;
+        append_branch_list(doc, st, doc.root_conditionals.as_slice(), "", true, &mut bcount, out);
+        out.push(']');
+    }
+    out.push('}');
+}
+
+fn branch_type_name(ctype: i32) -> &'static str {
+    match ctype {
+        0 => "eq",
+        1 => "neq",
+        2 => "lt",
+        3 => "lte",
+        4 => "gt",
+        5 => "gte",
+        _ => "changed",
+    }
+}
+
+fn append_branch_list(
+    doc: &RcDocument,
+    st: &EvalState,
+    indices: &[usize],
+    prefix: &str,
+    parent_ran: bool,
+    emitted: &mut usize,
+    out: &mut String,
+) {
+    let mut i = 0usize;
+    while i < indices.len() {
+        let bidx = indices[i];
+        let br = &doc.conditionals[bidx];
+        let path = if prefix.is_empty() {
+            format!("{}", i)
+        } else {
+            format!("{}.{}", prefix, i)
+        };
+        let a = st.resolve_word(br.left);
+        let b = st.resolve_word(br.right);
+        let holds = match br.ctype {
+            0 => a == b,
+            1 => a != b,
+            2 => a < b,
+            3 => a <= b,
+            4 => a > b,
+            5 => a >= b,
+            _ => false,
+        };
+        let ran = parent_ran && holds;
+        if *emitted > 0 {
+            out.push(',');
+        }
+        *emitted += 1;
+        out.push_str("{\"path\":");
+        push_json_escaped(out, path.as_str());
+        out.push_str(",\"type\":");
+        push_json_escaped(out, branch_type_name(br.ctype));
+        out.push_str(",\"a\":");
+        push_json_f32(out, a);
+        out.push_str(",\"b\":");
+        push_json_f32(out, b);
+        out.push_str(",\"executed\":");
+        out.push_str(if ran { "true" } else { "false" });
+        out.push_str(",\"executedChildOps\":");
+        out.push_str(format!("{}", if ran { br.child_ops } else { 0 }).as_str());
+        out.push('}');
+        append_branch_list(
+            doc,
+            st,
+            br.children.as_slice(),
+            path.as_str(),
+            ran,
+            emitted,
+            out,
+        );
+        i += 1;
+    }
+}
+
+fn append_f32_array(out: &mut String, vals: &[f32]) {
+    out.push('[');
+    let mut i = 0usize;
+    while i < vals.len() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_f32(out, vals[i]);
+        i += 1;
+    }
+    out.push(']');
+}
+
+fn append_values_json(out: &mut String, doc: &RcDocument, st: &EvalState, job: &JobSpec) {
+    out.push('{');
+    let mut first_bucket = true;
+
+    if !job.float_targets.is_empty() {
+        first_bucket = false;
+        out.push_str("\"floats\":{");
+        let mut first = true;
+        let mut i = 0usize;
+        while i < job.float_targets.len() {
+            let t = job.float_targets[i].as_str();
+            if let Some(id) = resolve_target_id(doc, t) {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                push_json_escaped(out, t);
+                out.push(':');
+                match st.try_get_float(id) {
+                    Some(v) => push_json_f32(out, v),
+                    None => out.push_str("null"),
+                }
+            }
+            i += 1;
+        }
+        out.push('}');
+    }
+
+    if !job.int_targets.is_empty() {
+        if !first_bucket {
+            out.push(',');
+        }
+        first_bucket = false;
+        out.push_str("\"integers\":{");
+        let mut first = true;
+        let mut i = 0usize;
+        while i < job.int_targets.len() {
+            let t = job.int_targets[i].as_str();
+            if let Some(id) = resolve_target_id(doc, t) {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                push_json_escaped(out, t);
+                out.push(':');
+                match st.try_get_int(id) {
+                    Some(v) => out.push_str(format!("{}", v).as_str()),
+                    None => out.push('0'),
+                }
+            }
+            i += 1;
+        }
+        out.push('}');
+    }
+
+    if !job.text_targets.is_empty() {
+        if !first_bucket {
+            out.push(',');
+        }
+        first_bucket = false;
+        out.push_str("\"texts\":{");
+        let mut first = true;
+        let mut i = 0usize;
+        while i < job.text_targets.len() {
+            let t = job.text_targets[i].as_str();
+            if let Some(id) = resolve_target_id(doc, t) {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                push_json_escaped(out, t);
+                out.push(':');
+                match st.try_get_text(id) {
+                    Some(v) => push_json_escaped(out, v.as_str()),
+                    None => out.push_str("null"),
+                }
+            }
+            i += 1;
+        }
+        out.push('}');
+    }
+
+    if !job.color_targets.is_empty() {
+        if !first_bucket {
+            out.push(',');
+        }
+        first_bucket = false;
+        out.push_str("\"colors\":{");
+        let mut first = true;
+        let mut i = 0usize;
+        while i < job.color_targets.len() {
+            let t = job.color_targets[i].as_str();
+            if let Some(id) = resolve_target_id(doc, t) {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                push_json_escaped(out, t);
+                out.push(':');
+                match st.try_get_color(id) {
+                    Some(argb) => out.push_str(format!("{}", argb).as_str()),
+                    None => match st.try_get_int(id) {
+                        Some(iv) => out.push_str(format!("{}", iv as u32).as_str()),
+                        None => out.push('0'),
+                    },
+                }
+            }
+            i += 1;
+        }
+        out.push('}');
+    }
+
+    if !job.float_array_targets.is_empty() {
+        if !first_bucket {
+            out.push(',');
+        }
+        first_bucket = false;
+        out.push_str("\"float_arrays\":{");
+        let mut first = true;
+        let mut i = 0usize;
+        while i < job.float_array_targets.len() {
+            let t = job.float_array_targets[i].as_str();
+            if let Some(id) = resolve_target_id(doc, t) {
+                if let Some(arr) = st.try_get_float_array(id) {
+                    if !first {
+                        out.push(',');
+                    }
+                    first = false;
+                    push_json_escaped(out, t);
+                    out.push(':');
+                    append_f32_array(out, arr.as_slice());
+                }
+            }
+            i += 1;
+        }
+        out.push('}');
+    }
+
+    if !job.float_array_data_targets.is_empty() {
+        if !first_bucket {
+            out.push(',');
+        }
+        first_bucket = false;
+        out.push_str("\"float_arrays_data\":{");
+        let mut first = true;
+        let mut i = 0usize;
+        while i < job.float_array_data_targets.len() {
+            let t = job.float_array_data_targets[i].as_str();
+            if let Some(id) = resolve_target_id(doc, t) {
+                let mut found_static = false;
+                let mut fi = 0usize;
+                while fi < doc.float_lists.len() {
+                    if doc.float_lists[fi].0 == id {
+                        if !first {
+                            out.push(',');
+                        }
+                        first = false;
+                        push_json_escaped(out, t);
+                        out.push_str(":[");
+                        let ws = &doc.float_lists[fi].1;
+                        let mut wi = 0usize;
+                        while wi < ws.len() {
+                            if wi > 0 {
+                                out.push(',');
+                            }
+                            push_json_f32(out, f32::from_bits(ws[wi].bits));
+                            wi += 1;
+                        }
+                        out.push(']');
+                        found_static = true;
+                        break;
+                    }
+                    fi += 1;
+                }
+                if !found_static {
+                    let mut is_dyn = false;
+                    let mut di = 0usize;
+                    while di < doc.dynamic_float_list_ids.len() {
+                        if doc.dynamic_float_list_ids[di] == id {
+                            is_dyn = true;
+                            break;
+                        }
+                        di += 1;
+                    }
+                    if is_dyn {
+                        if let Some(arr) = st.try_get_float_array(id) {
+                            if !first {
+                                out.push(',');
+                            }
+                            first = false;
+                            push_json_escaped(out, t);
+                            out.push(':');
+                            append_f32_array(out, arr.as_slice());
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        out.push('}');
+    }
+
+    if !job.matrix_targets.is_empty() {
+        if !first_bucket {
+            out.push(',');
+        }
+        out.push_str("\"matrices\":{");
+        let mut first = true;
+        let mut i = 0usize;
+        while i < job.matrix_targets.len() {
+            let t = job.matrix_targets[i].as_str();
+            if let Some(id) = resolve_target_id(doc, t) {
+                let mut mi = 0usize;
+                while mi < doc.matrix_constants.len() {
+                    if doc.matrix_constants[mi].id == id {
+                        if !first {
+                            out.push(',');
+                        }
+                        first = false;
+                        push_json_escaped(out, t);
+                        out.push_str(":[");
+                        let ws = &doc.matrix_constants[mi].values;
+                        let mut wi = 0usize;
+                        while wi < ws.len() {
+                            if wi > 0 {
+                                out.push(',');
+                            }
+                            push_json_f32(out, f32::from_bits(ws[wi].bits));
+                            wi += 1;
+                        }
+                        out.push(']');
+                        break;
+                    }
+                    mi += 1;
+                }
+            }
+            i += 1;
+        }
+        out.push('}');
+    }
+
+    out.push('}');
+}
+
+fn append_tree_json(out: &mut String, doc: &RcDocument, boxes: &[LayoutBox]) {
+    let mut entries: Vec<TreeEntry> = Vec::new();
+    let mut r = 0usize;
+    while r < doc.root_nodes.len() {
+        collect_tree_entries(doc, boxes, doc.root_nodes[r], 0, false, false, &mut entries);
+        r += 1;
+    }
+    sort_tree_entries_by_id(entries.as_mut_slice());
+
+    out.push('[');
+    let mut i = 0usize;
+    while i < entries.len() {
+        if i > 0 {
+            out.push(',');
+        }
+        let e = &entries[i];
+        out.push_str("{\"id\":");
+        out.push_str(format!("{}", e.id).as_str());
+        out.push_str(",\"kind\":");
+        push_json_escaped(out, e.kind);
+        out.push_str(",\"x\":");
+        push_json_f32(out, e.x);
+        out.push_str(",\"y\":");
+        push_json_f32(out, e.y);
+        out.push_str(",\"width\":");
+        push_json_f32(out, e.width);
+        out.push_str(",\"height\":");
+        push_json_f32(out, e.height);
+        out.push_str(",\"depth\":");
+        out.push_str(format!("{}", e.depth).as_str());
+        out.push_str(",\"isGone\":");
+        out.push_str(if e.is_gone { "true" } else { "false" });
+        out.push_str(",\"visibility\":");
+        push_json_escaped(out, e.visibility);
+        out.push('}');
+        i += 1;
+    }
+    out.push(']');
+}
+
+fn execute_job(job: &JobSpec) -> String {
+    let bytes = match fs::read(job.doc_path.as_str()) {
+        Ok(b) => b,
+        Err(_) => {
+            let mut err = String::from("{\"error\":");
+            push_json_escaped(&mut err, format!("failed to read {}", job.doc_path).as_str());
+            err.push_str(",\"frames\":[]}");
+            return err;
+        }
+    };
+
+    let doc = match decode_document(bytes.as_slice()) {
+        Ok(d) => d,
+        Err(e) => {
+            let msg = format!(
+                "decode error at offset {} (opcode {} {}): {}",
+                e.offset,
+                e.opcode,
+                opcode::name(e.opcode),
+                e.message
+            );
+            let mut err = String::from("{\"error\":");
+            push_json_escaped(&mut err, msg.as_str());
+            err.push_str(",\"frames\":[]}");
+            return err;
+        }
+    };
+
+    let init_w = if !job.frames.is_empty() && job.frames[0].width > 0 {
+        job.frames[0].width
+    } else if doc.header.width > 0 {
+        doc.header.width
+    } else {
+        400
+    };
+    let init_h = if !job.frames.is_empty() && job.frames[0].height > 0 {
+        job.frames[0].height
+    } else if doc.header.height > 0 {
+        doc.header.height
+    } else {
+        400
+    };
+
+    let mut cfg = EvalConfig {
+        width: init_w,
+        height: init_h,
+        density: if job.density > 0.0 { job.density } else { doc.header.density },
+        time_sec: 0.0,
+        dark_theme: false,
+        overrides: Vec::new(),
+    };
+    let mut st = EvalState::new(&doc, &cfg);
+    st.ahem_metrics = job.ahem_metrics;
+    let mut prev_time = 0.0f32;
+    let mut last_boxes = compute_layout(&doc, &mut st, init_w as u32, init_h as u32);
+    let mut host_actions: Vec<String> = Vec::new();
+
+    let mut out = String::from("{\"frames\":[");
+    let mut fi = 0usize;
+    while fi < job.frames.len() {
+        let f = &job.frames[fi];
+        let w = if f.width > 0 && f.width <= 16384 { f.width } else { 400 };
+        let h = if f.height > 0 && f.height <= 16384 { f.height } else { 400 };
+
+        if f.reset_doc {
+            cfg.width = w;
+            cfg.height = h;
+            cfg.time_sec = f.time;
+            if f.has_theme {
+                cfg.dark_theme = f.theme == 2 || f.theme == -2;
+            }
+            st = EvalState::new(&doc, &cfg);
+            st.ahem_metrics = job.ahem_metrics;
+            prev_time = f.time;
+            host_actions.clear();
+            last_boxes = compute_layout(&doc, &mut st, w as u32, h as u32);
+        }
+
+        st.set_viewport(w, h);
+        if f.has_theme {
+            // AndroidX Theme constants: -1=UNSPECIFIED, 1=LIGHT, 2=DARK (also handle -2)
+            st.dark_theme = f.theme == 2 || f.theme == -2;
+        }
+        let dt = if f.time >= prev_time { f.time - prev_time } else { 0.016 };
+        prev_time = f.time;
+        st.set_time(f.time, if dt > 0.0 { dt } else { 0.016 });
+        if f.has_wall_clock {
+            st.set_wall_clock_millis(f.wall_clock_ms);
+        }
+
+        let mut frame_handled: Option<bool> = None;
+        let mut si = 0usize;
+        while si < f.steps.len() {
+            let s = &f.steps[si];
+            let sk = s.kind.as_str();
+            if sk == "click" {
+                let hit = hit_test_and_dispatch(
+                    &doc,
+                    &mut st,
+                    last_boxes.as_slice(),
+                    s.x,
+                    s.y,
+                    0,
+                    &mut host_actions,
+                );
+                frame_handled = Some(hit);
+            } else if sk == "longPress" {
+                let hit = hit_test_and_dispatch(
+                    &doc,
+                    &mut st,
+                    last_boxes.as_slice(),
+                    s.x,
+                    s.y,
+                    1,
+                    &mut host_actions,
+                );
+                frame_handled = Some(hit);
+            } else if sk == "doubleClick" {
+                let hit = hit_test_and_dispatch(
+                    &doc,
+                    &mut st,
+                    last_boxes.as_slice(),
+                    s.x,
+                    s.y,
+                    2,
+                    &mut host_actions,
+                );
+                frame_handled = Some(hit);
+            } else if sk == "touch_down" {
+                st.set_float(13, s.x);
+                st.set_float(14, s.y);
+                let _ = hit_test_and_dispatch(
+                    &doc,
+                    &mut st,
+                    last_boxes.as_slice(),
+                    s.x,
+                    s.y,
+                    3,
+                    &mut host_actions,
+                );
+            } else if sk == "touch_drag" {
+                st.set_float(13, s.x);
+                st.set_float(14, s.y);
+            } else if sk == "touch_up" {
+                st.set_float(13, s.x);
+                st.set_float(14, s.y);
+                let _ = hit_test_and_dispatch(
+                    &doc,
+                    &mut st,
+                    last_boxes.as_slice(),
+                    s.x,
+                    s.y,
+                    4,
+                    &mut host_actions,
+                );
+            }
+            si += 1;
+        }
+
+        let passes = if f.repaint && f.paint_frames > 1 {
+            f.paint_frames
+        } else if f.repaint {
+            1
+        } else {
+            0
+        };
+        if passes > 0 {
+            let mut p = 0i32;
+            while p < passes {
+                st.evaluate(&doc);
+                last_boxes = compute_layout(&doc, &mut st, w as u32, h as u32);
+                p += 1;
+            }
+        } else {
+            st.evaluate(&doc);
+            last_boxes = compute_layout(&doc, &mut st, w as u32, h as u32);
+        }
+
+        if f.capture_raster && !job.out_dir.is_empty() {
+            let png = render_document_to_png(
+                &doc,
+                &st,
+                last_boxes.as_slice(),
+                w as usize,
+                h as usize,
+                0x0000_0000,
+            );
+            let png_path = format!("{}/{}.png", job.out_dir, f.id);
+            let _ = fs::write(png_path.as_str(), png.as_slice());
+        }
+
+        if fi > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"id\":");
+        push_json_escaped(&mut out, f.id.as_str());
+        if let Some(hval) = frame_handled {
+            out.push_str(",\"handled\":");
+            out.push_str(if hval { "true" } else { "false" });
+        }
+        out.push_str(",\"host_actions\":[");
+        let mut hi = 0usize;
+        while hi < host_actions.len() {
+            if hi > 0 {
+                out.push(',');
+            }
+            out.push_str(host_actions[hi].as_str());
+            hi += 1;
+        }
+        out.push_str("],\"tree\":");
+        append_tree_json(&mut out, &doc, last_boxes.as_slice());
+        out.push_str(",\"values\":");
+        append_values_json(&mut out, &doc, &st, job);
+        out.push_str(",\"records\":");
+        append_records_json(&mut out, &doc, &st);
+        out.push('}');
+
+        fi += 1;
+    }
+
+    out.push_str("]}");
+    out
+}
+
+#[derive(Clone, Copy, Drop)]
+struct ClickCandidate {
+    node_idx: usize,
+    mod_idx: usize,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+fn sort_indices_by_z(indices: &mut [usize], boxes: &[LayoutBox]) {
+    let n = indices.len();
+    let mut i = 1usize;
+    while i < n {
+        let key = indices[i];
+        let kz = boxes[key].z_index;
+        let mut j = i;
+        while j > 0 && boxes[indices[j - 1]].z_index > kz {
+            indices[j] = indices[j - 1];
+            j -= 1;
+        }
+        indices[j] = key;
+        i += 1;
+    }
+}
+
+fn collect_click_candidates(
+    doc: &RcDocument,
+    st: &EvalState,
+    boxes: &[LayoutBox],
+    idx: usize,
+    parent_hidden: bool,
+    target_click_type: i32,
+    out: &mut Vec<ClickCandidate>,
+) {
+    let b = boxes[idx];
+    if parent_hidden || b.gone || b.collapsed || !b.visible {
+        return;
+    }
+    let dp_s = if doc.header.density_behavior == density_behavior::DP {
+        st.density
+    } else {
+        1.0f32
+    };
+    let node = &doc.nodes[idx];
+    let origin_x = b.x - b.offset_x;
+    let origin_y = b.y - b.offset_y;
+    let mut off_x = 0.0f32;
+    let mut off_y = 0.0f32;
+    let mut pad_l = 0.0f32;
+    let mut pad_t = 0.0f32;
+    let mut pad_r = 0.0f32;
+    let mut pad_b = 0.0f32;
+
+    let mut mi = 0usize;
+    while mi < node.modifiers.len() {
+        match &node.modifiers[mi] {
+            RcModifier::Offset { x, y } => {
+                off_x += st.resolve_word(*x) * dp_s;
+                off_y += st.resolve_word(*y) * dp_s;
+            }
+            RcModifier::Padding { left, top, right, bottom } => {
+                pad_l += st.resolve_word(*left) * dp_s;
+                pad_t += st.resolve_word(*top) * dp_s;
+                pad_r += st.resolve_word(*right) * dp_s;
+                pad_b += st.resolve_word(*bottom) * dp_s;
+            }
+            RcModifier::Click { click_type, actions: _ } => {
+                if *click_type == target_click_type {
+                    let left = origin_x + off_x + pad_l;
+                    let top = origin_y + off_y + pad_t;
+                    let right = origin_x + off_x + b.width - pad_r;
+                    let bottom = origin_y + off_y + b.height - pad_b;
+                    out.push(ClickCandidate {
+                        node_idx: idx,
+                        mod_idx: mi,
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    });
+                }
+            }
+            _ => {}
+        }
+        mi += 1;
+    }
+
+    let mut kids: Vec<usize> = Vec::new();
+    let mut ci = 0usize;
+    while ci < node.children.len() {
+        kids.push(node.children[ci]);
+        ci += 1;
+    }
+    sort_indices_by_z(kids.as_mut_slice(), boxes);
+    let mut ki = 0usize;
+    while ki < kids.len() {
+        collect_click_candidates(doc, st, boxes, kids[ki], false, target_click_type, out);
+        ki += 1;
+    }
+}
+
+fn execute_action(
+    doc: &RcDocument,
+    st: &mut EvalState,
+    action: RcAction,
+    host_actions: &mut Vec<String>,
+) {
+    match action {
+        RcAction::ValueIntChange { target_id, value } => {
+            st.set_int(target_id, value);
+        }
+        RcAction::ValueStringChange { target_id, value_id } => {
+            if let Some(s) = st.try_get_text(value_id) {
+                let cloned = s.clone();
+                st.set_text(target_id, cloned);
+            }
+        }
+        RcAction::ValueIntExprChange { target_id, expr_id } => {
+            if let Some(v) = st.eval_int_expr_by_id(doc, expr_id) {
+                st.set_int(target_id, v);
+            }
+        }
+        RcAction::ValueFloatChange { target_id, value } => {
+            let v = st.resolve_word(value);
+            st.set_float(target_id, v);
+        }
+        RcAction::ValueFloatExprChange { target_id, expr_id } => {
+            if let Some(v) = st.eval_float_expr_by_id(doc, expr_id) {
+                st.set_float(target_id, v);
+            }
+        }
+        RcAction::HostAction { action_id } => {
+            let mut item = String::from("{\"name\":");
+            push_json_escaped(&mut item, format!("{}", action_id).as_str());
+            item.push_str(",\"value\":null}");
+            host_actions.push(item);
+        }
+        RcAction::HostMetadataAction { action_id, metadata_id } => {
+            let meta = st.get_text(metadata_id);
+            let mut item = String::from("{\"name\":");
+            push_json_escaped(&mut item, format!("{}", action_id).as_str());
+            item.push_str(",\"value\":");
+            push_json_escaped(&mut item, meta.as_str());
+            item.push('}');
+            host_actions.push(item);
+        }
+        RcAction::HostNamedAction { text_id, value_id, value_type } => {
+            let name = st.get_text(text_id);
+            let mut item = String::from("{\"name\":");
+            push_json_escaped(&mut item, name.as_str());
+            item.push_str(",\"value\":");
+            if value_type == 0 {
+                push_json_f32(&mut item, st.get_float(value_id));
+            } else if value_type == 1 {
+                item.push_str(format!("{}", st.get_int(value_id)).as_str());
+            } else if value_type == 2 {
+                let s = st.get_text(value_id);
+                push_json_escaped(&mut item, s.as_str());
+            } else if value_type == 3 {
+                match st.try_get_float_array(value_id) {
+                    Some(arr) => append_f32_array(&mut item, arr.as_slice()),
+                    None => item.push_str("null"),
+                }
+            } else {
+                item.push_str("null");
+            }
+            item.push('}');
+            host_actions.push(item);
+        }
+    }
+}
+
+fn hit_test_and_dispatch(
+    doc: &RcDocument,
+    st: &mut EvalState,
+    boxes: &[LayoutBox],
+    x: f32,
+    y: f32,
+    target_click_type: i32,
+    host_actions: &mut Vec<String>,
+) -> bool {
+    let mut roots: Vec<usize> = Vec::new();
+    let mut r = 0usize;
+    while r < doc.root_nodes.len() {
+        roots.push(doc.root_nodes[r]);
+        r += 1;
+    }
+    sort_indices_by_z(roots.as_mut_slice(), boxes);
+
+    let mut cands: Vec<ClickCandidate> = Vec::new();
+    let mut ri = 0usize;
+    while ri < roots.len() {
+        collect_click_candidates(doc, st, boxes, roots[ri], false, target_click_type, &mut cands);
+        ri += 1;
+    }
+
+    let mut k = cands.len();
+    while k > 0 {
+        k -= 1;
+        let c = cands[k];
+        if c.right > c.left
+            && c.bottom > c.top
+            && x >= c.left
+            && x <= c.right
+            && y >= c.top
+            && y <= c.bottom
+        {
+            let win_node = c.node_idx;
+            let mut j = 0usize;
+            while j < cands.len() {
+                let cj = cands[j];
+                if cj.node_idx == win_node
+                    && cj.right > cj.left
+                    && cj.bottom > cj.top
+                    && x >= cj.left
+                    && x <= cj.right
+                    && y >= cj.top
+                    && y <= cj.bottom
+                {
+                    if let RcModifier::Click { click_type: _, actions } =
+                        &doc.nodes[win_node].modifiers[cj.mod_idx]
+                    {
+                        let mut ai = 0usize;
+                        while ai < actions.len() {
+                            execute_action(doc, st, actions[ai], host_actions);
+                            ai += 1;
+                        }
+                    }
+                }
+                j += 1;
+            }
+            return true;
+        }
+    }
+
+    if target_click_type == 0 {
+        let mut ca_idx = doc.click_areas.len();
+        while ca_idx > 0 {
+            ca_idx -= 1;
+            let ca = doc.click_areas[ca_idx];
+            let l = st.resolve_word(ca.left);
+            let t = st.resolve_word(ca.top);
+            let r = st.resolve_word(ca.right);
+            let b = st.resolve_word(ca.bottom);
+            if r > l && b > t && x >= l && x <= r && y >= t && y <= b {
+                execute_action(
+                    doc,
+                    st,
+                    RcAction::HostMetadataAction { action_id: ca.id, metadata_id: ca.metadata_id },
+                    host_actions,
+                );
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+pub fn run_conformance_daemon() -> i32 {
+    let stdin = io::stdin();
+    let mut job = JobSpec::empty();
+    let mut pending_steps: Vec<StepSpec> = Vec::new();
+    let mut line = String::new();
+
+    loop {
+        line.clear();
+        let n = match stdin.read_line(&mut line) {
+            Ok(v) => v,
+            Err(_) => break,
+        };
+        if n == 0 {
+            break;
+        }
+        let trimmed = trim_eol(line.as_str());
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parts = split_tabs(trimmed.as_str());
+        let cmd = parts[0].as_str();
+        if cmd == "DOC" && parts.len() >= 2 {
+            job.doc_path = parts[1].clone();
+        } else if cmd == "OUT" && parts.len() >= 2 {
+            job.out_dir = parts[1].clone();
+        } else if cmd == "TEXT_METRICS" && parts.len() >= 2 {
+            job.ahem_metrics = parts[1].as_str() == "ahem";
+        } else if cmd == "DENSITY" && parts.len() >= 2 {
+            if let Some(d) = parse_f32_str(parts[1].as_str()) {
+                job.density = d;
+            }
+        } else if cmd == "ANIM_ENABLED" && parts.len() >= 2 {
+            job.anim_enabled = parts[1].as_str() != "0";
+        } else if cmd == "TARGET" && parts.len() >= 3 {
+            let bucket = parts[1].as_str();
+            let target = parts[2].clone();
+            if bucket == "floats" {
+                job.float_targets.push(target);
+            } else if bucket == "integers" {
+                job.int_targets.push(target);
+            } else if bucket == "texts" {
+                job.text_targets.push(target);
+            } else if bucket == "colors" {
+                job.color_targets.push(target);
+            } else if bucket == "float_arrays" {
+                job.float_array_targets.push(target);
+            } else if bucket == "float_arrays_data" {
+                job.float_array_data_targets.push(target);
+            } else if bucket == "matrices" {
+                job.matrix_targets.push(target);
+            }
+        } else if cmd == "STEP" && parts.len() >= 7 {
+            let s = StepSpec {
+                kind: parts[1].clone(),
+                x: parse_f32_str(parts[2].as_str()).unwrap_or(0.0),
+                y: parse_f32_str(parts[3].as_str()).unwrap_or(0.0),
+                dx: parse_f32_str(parts[4].as_str()).unwrap_or(0.0),
+                dy: parse_f32_str(parts[5].as_str()).unwrap_or(0.0),
+                at: parse_f32_str(parts[6].as_str()).unwrap_or(0.0),
+            };
+            pending_steps.push(s);
+        } else if cmd == "FRAME" && parts.len() >= 12 {
+            let wall_raw = parts[5].as_str();
+            let (has_wall_clock, wall_clock_ms) = if wall_raw == "none" {
+                (false, 0i64)
+            } else {
+                match parse_i64_str(wall_raw) {
+                    Some(ms) => (true, ms),
+                    None => (false, 0i64),
+                }
+            };
+            let theme_raw = parts[6].as_str();
+            let (has_theme, theme) = if theme_raw == "none" {
+                (false, -1i32)
+            } else {
+                match parse_i32_str(theme_raw) {
+                    Some(tv) => (true, tv),
+                    None => (false, -1i32),
+                }
+            };
+            let anim_raw = parts[11].as_str();
+            let (has_anim_override, anim_enabled) = if anim_raw == "none" {
+                (false, job.anim_enabled)
+            } else {
+                (true, anim_raw != "0")
+            };
+            let frame = FrameSpec {
+                id: parts[1].clone(),
+                width: parse_i32_str(parts[2].as_str()).unwrap_or(400),
+                height: parse_i32_str(parts[3].as_str()).unwrap_or(400),
+                time: parse_f32_str(parts[4].as_str()).unwrap_or(0.0),
+                has_wall_clock,
+                wall_clock_ms,
+                has_theme,
+                theme,
+                reset_doc: parts[7].as_str() == "1",
+                capture_raster: parts[8].as_str() == "1",
+                repaint: parts[9].as_str() != "0",
+                paint_frames: parse_i32_str(parts[10].as_str()).unwrap_or(1),
+                has_anim_override,
+                anim_enabled,
+                steps: pending_steps,
+            };
+            pending_steps = Vec::new();
+            job.frames.push(frame);
+        } else if cmd == "END_JOB" {
+            let resp = execute_job(&job);
+            println!("{}", resp);
+            let _ = io::stdout().flush();
+            job = JobSpec::empty();
+            pending_steps = Vec::new();
+        }
+    }
+    0
+}

@@ -5,10 +5,12 @@
 //! opened container is statically guaranteed to be closed on every control-flow path.
 
 use crate::model::{
-    NodeKind, RcBitmap, RcCanvasOp, RcColorAttr, RcColorExpr, RcColorTheme, RcComponentValue,
-    RcDocument, RcFloatExpr, RcHeader, RcIntExpr, RcModifier, RcNode, RcPathData, RcTextOp,
-    RcTextStyleDef,
+    NodeKind, RcAction, RcAnimSpecRecord, RcBitmap, RcCanvasOp, RcClickArea, RcColorAttr,
+    RcColorExpr, RcColorTheme, RcComponentValue, RcConditionalBranch, RcDataOp, RcDocument,
+    RcFloatExpr, RcHeader, RcIdMap, RcIdMapEntry, RcIntExpr, RcMatrixConstant, RcModifier, RcNode,
+    RcPathData, RcSemanticsRecord, RcTextOp, RcTextStyleDef, RcTimeAttr,
 };
+use rc_wire::constants::{LIBRARY_API_LEVEL, PROFILE_BITS};
 use rc_wire::opcode;
 use rc_wire::{ContainerGuard, ContainerStack, FloatWord, WireCursor};
 use std::string::String;
@@ -180,6 +182,10 @@ fn decode_header(cur: &mut WireCursor<'_>, op: u8) -> Result<RcHeader, DecodeErr
                     header.height = v;
                 } else if key == rc_wire::constants::header_key::PROFILES {
                     header.profile = v;
+                } else if key == rc_wire::constants::header_key::DENSITY_BEHAVIOR {
+                    header.density_behavior = v;
+                } else if key == rc_wire::constants::header_key::MEASURE_VERSION {
+                    header.measure_version = v;
                 }
             }
             1 => {
@@ -462,7 +468,59 @@ fn decode_container(
 ) -> Result<(), DecodeError> {
     let res = decode_loop(cur, stack, doc, parent, is_discard, true);
     let _ = stack.close(guard);
+    match res {
+        Ok(_) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn decode_container_counted(
+    cur: &mut WireCursor<'_>,
+    stack: &mut ContainerStack,
+    guard: ContainerGuard,
+    doc: &mut RcDocument,
+    parent: Option<usize>,
+    is_discard: bool,
+) -> Result<usize, DecodeError> {
+    let res = decode_loop(cur, stack, doc, parent, is_discard, true);
+    let _ = stack.close(guard);
     res
+}
+
+fn draw_log_command_name(op: u8) -> Option<&'static str> {
+    match op {
+        opcode::PAINT_VALUES => Some("paint"),
+        opcode::MATRIX_SAVE => Some("save"),
+        opcode::MATRIX_RESTORE => Some("restore"),
+        opcode::MATRIX_TRANSLATE => Some("translate"),
+        opcode::MATRIX_SCALE => Some("scale"),
+        opcode::MATRIX_ROTATE => Some("rotate"),
+        opcode::MATRIX_SKEW => Some("skew"),
+        opcode::DRAW_RECT => Some("drawRect"),
+        opcode::DRAW_ROUND_RECT => Some("drawRoundRect"),
+        opcode::DRAW_CIRCLE => Some("drawCircle"),
+        opcode::DRAW_OVAL => Some("drawOval"),
+        opcode::DRAW_LINE => Some("drawLine"),
+        opcode::DRAW_ARC => Some("drawArc"),
+        opcode::DRAW_SECTOR => Some("drawSector"),
+        opcode::DRAW_PATH => Some("drawPath"),
+        opcode::DRAW_TWEEN_PATH => Some("drawTweenPath"),
+        opcode::DRAW_TEXT_RUN => Some("drawTextRun"),
+        opcode::DRAW_TEXT_ANCHOR => Some("drawTextAnchored"),
+        opcode::DRAW_TEXT_ON_PATH => Some("drawTextOnPath"),
+        opcode::DRAW_TEXT_ON_CIRCLE => Some("drawTextOnCircle"),
+        opcode::DRAW_BITMAP => Some("drawBitmap"),
+        opcode::DRAW_BITMAP_INT => Some("drawBitmapInt"),
+        opcode::DRAW_BITMAP_SCALED => Some("drawBitmapScaled"),
+        opcode::DRAW_BITMAP_FONT_TEXT_RUN => Some("drawBitmapFontTextRun"),
+        opcode::DRAW_BITMAP_FONT_TEXT_RUN_ON_PATH => Some("drawBitmapFontTextRunOnPath"),
+        opcode::DRAW_BITMAP_TEXT_ANCHORED => Some("drawBitmapTextAnchored"),
+        opcode::DRAW_TO_BITMAP => Some("drawToBitmap"),
+        opcode::DRAW_CONTENT => Some("drawContent"),
+        opcode::CLIP_RECT => Some("clipRect"),
+        opcode::CLIP_PATH => Some("clipPath"),
+        _ => None,
+    }
 }
 
 fn decode_loop(
@@ -472,8 +530,9 @@ fn decode_loop(
     parent: Option<usize>,
     is_discard: bool,
     stop_on_container_end: bool,
-) -> Result<(), DecodeError> {
+) -> Result<usize, DecodeError> {
     let mut active_theme: i32 = -1;
+    let mut direct_ops: usize = 0;
     while !cur.is_at_end() {
         let op_offset = cur.offset();
         let op = match cur.read_u8() {
@@ -483,14 +542,21 @@ fn decode_loop(
 
         if op == opcode::CONTAINER_END {
             if stop_on_container_end {
-                return Ok(());
+                return Ok(direct_ops);
             }
             // Extra trailing ContainerEnd (e.g. after AndroidX MacroDefine): skip gracefully
-            doc.record_opcode(op);
             continue;
         }
 
-        doc.record_opcode(op);
+        if op != opcode::SKIP {
+            direct_ops += 1;
+            doc.record_opcode(op);
+            if !is_discard {
+                if let Some(cmd_name) = draw_log_command_name(op) {
+                    doc.draw_log_commands.push(cmd_name);
+                }
+            }
+        }
 
         match op {
             opcode::HEADER => {
@@ -516,10 +582,13 @@ fn decode_loop(
                 if skip_len < 0 {
                     return Err(DecodeError::at(op_offset, op, String::from("negative skipLength")));
                 }
-                // API level 8 (0x0800_0000), profile 0: skip if required version > 8
                 let should_skip = match cond_type {
-                    1 => cond_val > 8, // API_LEVEL_GT
-                    2 => cond_val < 8, // API_LEVEL_LT
+                    1 => LIBRARY_API_LEVEL < cond_val,  // IF_API_LESS_THAN
+                    2 => LIBRARY_API_LEVEL > cond_val,  // IF_API_GREATER_THAN
+                    3 => LIBRARY_API_LEVEL == cond_val, // IF_API_EQUAL_TO
+                    4 => LIBRARY_API_LEVEL != cond_val, // IF_API_NOT_EQUAL_TO
+                    5 => (PROFILE_BITS & cond_val) != 0, // IF_PROFILE_INCLUDES
+                    6 => (PROFILE_BITS & cond_val) == 0, // IF_PROFILE_EXCLUDES
                     _ => false,
                 };
                 if should_skip {
@@ -538,17 +607,34 @@ fn decode_loop(
                 let _w = read_fw(cur, op)?;
             }
             opcode::ANIMATION_SPEC => {
-                let _anim_id = read_i32(cur, op)?;
-                let _mdur = read_fw(cur, op)?;
-                let _mease = read_i32(cur, op)?;
-                let _vdur = read_fw(cur, op)?;
-                let _vease = read_i32(cur, op)?;
+                let anim_id = read_i32(cur, op)?;
+                let mdur = read_fw(cur, op)?;
+                let mease = read_i32(cur, op)?;
+                let vdur = read_fw(cur, op)?;
+                let vease = read_i32(cur, op)?;
                 let enter = read_i32(cur, op)?;
                 let exit = read_i32(cur, op)?;
-                // Custom enter/exit animations (tag == 5) carry two extra function IDs
-                if enter == 5 || exit == 5 {
+                // Custom enter/exit animations ((tag & 0xFF) == 8) carry two extra function IDs
+                if (enter & 0xFF) == 8 || (exit & 0xFF) == 8 {
                     let _ef = read_i32(cur, op)?;
                     let _xf = read_i32(cur, op)?;
+                }
+                if !is_discard {
+                    let enter_raw = enter & 0xFF;
+                    let exit_raw = exit & 0xFF;
+                    let rec = RcAnimSpecRecord {
+                        animation_id: anim_id,
+                        motion_duration: mdur,
+                        motion_easing_type: mease,
+                        visibility_duration: vdur,
+                        visibility_easing_type: vease,
+                        enter_animation: if enter_raw >= 0 && enter_raw <= 8 { enter_raw } else { 0 },
+                        exit_animation: if exit_raw >= 0 && exit_raw <= 8 { exit_raw } else { 0 },
+                    };
+                    doc.animation_specs.push(rec);
+                    if let Some(pidx) = parent {
+                        doc.nodes[pidx].anim_spec = Some(rec);
+                    }
                 }
             }
             opcode::COMPONENT_VALUE => {
@@ -789,12 +875,30 @@ fn decode_loop(
                 }
             }
             opcode::ATTRIBUTE_TEXT => {
-                let _out_id = read_i32(cur, op)?;
-                let _text_id = read_i32(cur, op)?;
-                let _t = read_u16(cur, op)?;
+                let out_id = read_i32(cur, op)?;
+                let text_id = read_i32(cur, op)?;
+                let attr_type = read_u16(cur, op)? as i16 as i32;
                 let _r = read_u16(cur, op)?;
+                if !is_discard {
+                    doc.text_ops.push(RcTextOp::Attribute { out_id, text_id, attr_type });
+                }
             }
-            opcode::ATTRIBUTE_TIME | opcode::ATTRIBUTE_IMAGE => {
+            opcode::ATTRIBUTE_TIME => {
+                let out_id = read_i32(cur, op)?;
+                let time_id = read_i32(cur, op)?;
+                let attr_type = read_u16(cur, op)? as i16 as i32;
+                let cnt = read_u16(cur, op)? as usize;
+                let mut args: Vec<i32> = Vec::new();
+                let mut k = 0usize;
+                while k < cnt {
+                    args.push(read_i32(cur, op)?);
+                    k += 1;
+                }
+                if !is_discard {
+                    doc.time_attrs.push(RcTimeAttr { out_id, time_id, attr_type, args });
+                }
+            }
+            opcode::ATTRIBUTE_IMAGE => {
                 let _out_id = read_i32(cur, op)?;
                 let _id = read_i32(cur, op)?;
                 let _t = read_u16(cur, op)?;
@@ -834,47 +938,50 @@ fn decode_loop(
             opcode::DYNAMIC_FLOAT_LIST => {
                 let id = read_i32(cur, op)?;
                 let len_w = read_fw(cur, op)?;
-                let n = if len_w.is_nan_encoded() {
-                    0usize
-                } else {
-                    let v = f32::from_bits(len_w.bits);
-                    if v.is_finite() && v > 0.0 && v <= 4096.0 { v as usize } else { 0usize }
-                };
                 if !is_discard {
-                    let mut vals: Vec<FloatWord> = Vec::new();
-                    let mut k = 0usize;
-                    while k < n {
-                        vals.push(FloatWord::literal(0.0));
-                        k += 1;
-                    }
-                    doc.float_lists.push((id, vals));
+                    doc.dynamic_float_list_ids.push(id);
+                    doc.data_ops.push(RcDataOp::DynamicFloatList { id, length: len_w });
                 }
             }
             opcode::UPDATE_DYNAMIC_FLOAT_LIST => {
-                let _lid = read_i32(cur, op)?;
-                let _idx = read_fw(cur, op)?;
-                let _val = read_fw(cur, op)?;
+                let list_id = read_i32(cur, op)?;
+                let index = read_fw(cur, op)?;
+                let value = read_fw(cur, op)?;
+                if !is_discard {
+                    doc.data_ops.push(RcDataOp::UpdateDynamicFloatList { list_id, index, value });
+                }
             }
             opcode::ID_MAP => {
-                let _id = read_i32(cur, op)?;
+                let id = read_i32(cur, op)?;
                 let cnt = read_count(cur, op, 4096)?;
+                let mut entries: Vec<RcIdMapEntry> = Vec::new();
                 let mut k = 0usize;
                 while k < cnt {
-                    let _name = read_utf8_string(cur, op)?;
-                    let _etype = read_u8(cur, op)?;
-                    let _eid = read_i32(cur, op)?;
+                    let name = read_utf8_string(cur, op)?;
+                    let etype = read_u8(cur, op)?;
+                    let eid = read_i32(cur, op)?;
+                    entries.push(RcIdMapEntry { name, etype, id: eid });
                     k += 1;
+                }
+                if !is_discard {
+                    doc.id_maps.push(RcIdMap { id, entries });
                 }
             }
             opcode::DATA_MAP_LOOKUP => {
-                let _out = read_i32(cur, op)?;
-                let _map = read_i32(cur, op)?;
-                let _key = read_i32(cur, op)?;
+                let out_id = read_i32(cur, op)?;
+                let map_id = read_i32(cur, op)?;
+                let key_text_id = read_i32(cur, op)?;
+                if !is_discard {
+                    doc.data_ops.push(RcDataOp::DataMapLookup { out_id, map_id, key_text_id });
+                }
             }
             opcode::ID_LOOKUP => {
-                let _out = read_i32(cur, op)?;
-                let _list = read_i32(cur, op)?;
-                let _idx = read_fw(cur, op)?;
+                let out_id = read_i32(cur, op)?;
+                let list_id = read_i32(cur, op)?;
+                let index = read_fw(cur, op)?;
+                if !is_discard {
+                    doc.data_ops.push(RcDataOp::IdLookup { out_id, list_id, index });
+                }
             }
             opcode::DATA_PATH => {
                 let id_and_winding = read_i32(cur, op)?;
@@ -887,6 +994,7 @@ fn decode_loop(
                     k += 1;
                 }
                 if !is_discard {
+                    doc.path_ids.push(id);
                     doc.paths.push(RcPathData { id, words });
                 }
             }
@@ -895,6 +1003,7 @@ fn decode_loop(
                 let sx = read_fw(cur, op)?;
                 let sy = read_fw(cur, op)?;
                 if !is_discard {
+                    doc.path_ids.push(id);
                     let mut words = Vec::new();
                     words.push(FloatWord { bits: 0x7FC0_000A }); // MOVE (10)
                     words.push(sx);
@@ -912,6 +1021,7 @@ fn decode_loop(
                     k += 1;
                 }
                 if !is_discard {
+                    doc.path_ids.push(id);
                     let mut pi = 0usize;
                     while pi < doc.paths.len() {
                         if doc.paths[pi].id == id {
@@ -927,10 +1037,13 @@ fn decode_loop(
                 }
             }
             opcode::PATH_TWEEN => {
-                let _out = read_i32(cur, op)?;
+                let out_id = read_i32(cur, op)?;
                 let _p1 = read_i32(cur, op)?;
                 let _p2 = read_i32(cur, op)?;
                 let _tw = read_fw(cur, op)?;
+                if !is_discard {
+                    doc.path_tween_ids.push(out_id);
+                }
             }
             opcode::PATH_COMBINE => {
                 let _out = read_i32(cur, op)?;
@@ -982,15 +1095,17 @@ fn decode_loop(
                 let _data = read_byte_vec(cur, op)?;
             }
             opcode::DATA_SHADER => {
-                let _sid = read_i32(cur, op)?;
+                let sid = read_i32(cur, op)?;
                 let _tid = read_i32(cur, op)?;
                 let sizes = read_i32(cur, op)? as u32;
                 let fcnt = (sizes & 0xFF) as usize;
                 let icnt = ((sizes >> 8) & 0xFF) as usize;
                 let bcnt = ((sizes >> 16) & 0xFF) as usize;
+                let mut unames: Vec<String> = Vec::new();
                 let mut k = 0usize;
                 while k < fcnt {
-                    let _n = read_utf8_string(cur, op)?;
+                    let n = read_utf8_string(cur, op)?;
+                    unames.push(n);
                     let c = read_count(cur, op, 64)?;
                     let mut j = 0usize;
                     while j < c {
@@ -1001,7 +1116,8 @@ fn decode_loop(
                 }
                 let mut k2 = 0usize;
                 while k2 < icnt {
-                    let _n = read_utf8_string(cur, op)?;
+                    let n = read_utf8_string(cur, op)?;
+                    unames.push(n);
                     let c = read_count(cur, op, 64)?;
                     let mut j = 0usize;
                     while j < c {
@@ -1012,9 +1128,13 @@ fn decode_loop(
                 }
                 let mut k3 = 0usize;
                 while k3 < bcnt {
-                    let _n = read_utf8_string(cur, op)?;
+                    let n = read_utf8_string(cur, op)?;
+                    unames.push(n);
                     let _bid = read_i32(cur, op)?;
                     k3 += 1;
+                }
+                if !is_discard {
+                    doc.shader_uniforms.push((sid, unames));
                 }
             }
             opcode::TEXT_STYLE => {
@@ -1106,8 +1226,8 @@ fn decode_loop(
                 let h_pos = read_i32(cur, op)?;
                 let v_pos = read_i32(cur, op)?;
                 let spaced = read_fw(cur, op)?;
-                let _max_row = read_i32(cur, op)?;
-                let _max_lines = read_i32(cur, op)?;
+                let max_row = read_i32(cur, op)?;
+                let max_lines = read_i32(cur, op)?;
                 let guard = open_guard(stack, op, op_offset)?;
                 let child_idx = if is_discard {
                     parent
@@ -1116,6 +1236,8 @@ fn decode_loop(
                     node.h_pos = h_pos;
                     node.v_pos = v_pos;
                     node.spaced_by = spaced;
+                    node.max_items_in_row = max_row;
+                    node.max_lines = max_lines;
                     node.theme_filter = active_theme;
                     Some(add_child_node(doc, parent, node))
                 };
@@ -1312,11 +1434,81 @@ fn decode_loop(
                 decode_container(cur, stack, guard, doc, parent, is_discard)?;
             }
             opcode::CONDITIONAL_OPERATIONS => {
-                let _ctype = read_u8(cur, op)?;
-                let _l = read_fw(cur, op)?;
-                let _r = read_fw(cur, op)?;
+                let ctype = read_u8(cur, op)? as i32;
+                let l = read_fw(cur, op)?;
+                let r = read_fw(cur, op)?;
                 let guard = open_guard(stack, op, op_offset)?;
-                decode_container(cur, stack, guard, doc, parent, is_discard)?;
+                if !is_discard {
+                    let bidx = doc.conditionals.len();
+                    doc.conditionals.push(RcConditionalBranch {
+                        ctype,
+                        left: l,
+                        right: r,
+                        child_ops: 0,
+                        children: Vec::new(),
+                    });
+                    if doc.cond_stack.is_empty() {
+                        doc.root_conditionals.push(bidx);
+                    } else {
+                        let pidx = doc.cond_stack[doc.cond_stack.len() - 1];
+                        doc.conditionals[pidx].children.push(bidx);
+                    }
+                    doc.cond_stack.push(bidx);
+                    let ops_before = match parent {
+                        Some(pidx) => doc.nodes[pidx].canvas_ops.len(),
+                        None => doc.root_draw_ops.len(),
+                    };
+                    let direct = decode_container_counted(cur, stack, guard, doc, parent, is_discard)?;
+                    let _ = doc.cond_stack.pop();
+                    doc.conditionals[bidx].child_ops = direct;
+                    let ops_after = match parent {
+                        Some(pidx) => doc.nodes[pidx].canvas_ops.len(),
+                        None => doc.root_draw_ops.len(),
+                    };
+                    if ops_after > ops_before {
+                        let mut branch_ops: Vec<RcCanvasOp> = Vec::new();
+                        match parent {
+                            Some(pidx) => {
+                                let mut k = ops_before;
+                                while k < ops_after {
+                                    branch_ops.push(doc.nodes[pidx].canvas_ops[k].clone());
+                                    k += 1;
+                                }
+                                let mut rem = ops_after - ops_before;
+                                while rem > 0 {
+                                    let _ = doc.nodes[pidx].canvas_ops.pop();
+                                    rem -= 1;
+                                }
+                                doc.nodes[pidx].canvas_ops.push(RcCanvasOp::Conditional {
+                                    ctype,
+                                    left: l,
+                                    right: r,
+                                    ops: branch_ops,
+                                });
+                            }
+                            None => {
+                                let mut k = ops_before;
+                                while k < ops_after {
+                                    branch_ops.push(doc.root_draw_ops[k].clone());
+                                    k += 1;
+                                }
+                                let mut rem = ops_after - ops_before;
+                                while rem > 0 {
+                                    let _ = doc.root_draw_ops.pop();
+                                    rem -= 1;
+                                }
+                                doc.root_draw_ops.push(RcCanvasOp::Conditional {
+                                    ctype,
+                                    left: l,
+                                    right: r,
+                                    ops: branch_ops,
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    decode_container(cur, stack, guard, doc, parent, is_discard)?;
+                }
             }
             opcode::LOOP_START => {
                 let _idx = read_i32(cur, op)?;
@@ -1354,8 +1546,11 @@ fn decode_loop(
                 }
             }
             opcode::IMPULSE_START => {
-                let _d = read_fw(cur, op)?;
-                let _s = read_fw(cur, op)?;
+                let d = read_fw(cur, op)?;
+                let s = read_fw(cur, op)?;
+                if !is_discard {
+                    doc.impulses.push((d, s));
+                }
                 let guard = open_guard(stack, op, op_offset)?;
                 decode_container(cur, stack, guard, doc, parent, true)?;
             }
@@ -1607,16 +1802,51 @@ fn decode_loop(
             opcode::MODIFIER_RIPPLE => {}
             opcode::MODIFIER_CLICK
             | opcode::MODIFIER_TOUCH_DOWN
-            | opcode::MODIFIER_TOUCH_UP
-            | opcode::MODIFIER_TOUCH_CANCEL
-            | opcode::RUN_ACTION => {
+            | opcode::MODIFIER_TOUCH_UP => {
+                let ctype = if op == opcode::MODIFIER_CLICK {
+                    0i32
+                } else if op == opcode::MODIFIER_TOUCH_DOWN {
+                    3i32
+                } else {
+                    4i32
+                };
+                let guard = open_guard(stack, op, op_offset)?;
+                if !is_discard {
+                    let prev_col = doc.collecting_actions;
+                    let saved = doc.action_buf.clone();
+                    doc.action_buf.clear();
+                    doc.collecting_actions = true;
+                    let res = decode_container(cur, stack, guard, doc, parent, false);
+                    let actions = doc.action_buf.clone();
+                    doc.action_buf = saved;
+                    doc.collecting_actions = prev_col;
+                    res?;
+                    push_modifier(doc, parent, RcModifier::Click { click_type: ctype, actions });
+                } else {
+                    decode_container(cur, stack, guard, doc, parent, true)?;
+                }
+            }
+            opcode::MODIFIER_TOUCH_CANCEL | opcode::RUN_ACTION => {
                 let guard = open_guard(stack, op, op_offset)?;
                 decode_container(cur, stack, guard, doc, parent, true)?;
             }
             opcode::MODIFIER_MULTI_CLICK => {
-                let _ctype = read_i32(cur, op)?;
+                let ctype = read_i32(cur, op)?;
                 let guard = open_guard(stack, op, op_offset)?;
-                decode_container(cur, stack, guard, doc, parent, true)?;
+                if !is_discard {
+                    let prev_col = doc.collecting_actions;
+                    let saved = doc.action_buf.clone();
+                    doc.action_buf.clear();
+                    doc.collecting_actions = true;
+                    let res = decode_container(cur, stack, guard, doc, parent, false);
+                    let actions = doc.action_buf.clone();
+                    doc.action_buf = saved;
+                    doc.collecting_actions = prev_col;
+                    res?;
+                    push_modifier(doc, parent, RcModifier::Click { click_type: ctype, actions });
+                } else {
+                    decode_container(cur, stack, guard, doc, parent, true)?;
+                }
             }
             opcode::MODIFIER_PROPERTY_BUNDLE => {
                 let _ver = read_i32(cur, op)?;
@@ -1638,47 +1868,110 @@ fn decode_loop(
                 let _def = read_i32(cur, op)?;
             }
             opcode::ACCESSIBILITY_SEMANTICS => {
-                let _cd = read_i32(cur, op)?;
-                let _role = read_u8(cur, op)?;
-                let _tid = read_i32(cur, op)?;
-                let _sd = read_i32(cur, op)?;
-                let _mode = read_u8(cur, op)?;
-                let _en = read_bool(cur, op)?;
-                let _cl = read_bool(cur, op)?;
+                let cd = read_i32(cur, op)?;
+                let role = read_u8(cur, op)? as i8 as i32;
+                let tid = read_i32(cur, op)?;
+                let sd = read_i32(cur, op)?;
+                let mode = read_u8(cur, op)? as i8 as i32;
+                let en = read_bool(cur, op)?;
+                let cl = read_bool(cur, op)?;
+                if !is_discard {
+                    doc.semantics.push(RcSemanticsRecord {
+                        content_description_id: cd,
+                        role,
+                        text_id: tid,
+                        state_description_id: sd,
+                        mode,
+                        enabled: en,
+                        clickable: cl,
+                    });
+                }
             }
             opcode::CLICK_AREA => {
-                let _id = read_i32(cur, op)?;
-                let _cd = read_i32(cur, op)?;
-                let _l = read_fw(cur, op)?;
-                let _t = read_fw(cur, op)?;
-                let _r = read_fw(cur, op)?;
-                let _b = read_fw(cur, op)?;
-                let _m = read_i32(cur, op)?;
+                let id = read_i32(cur, op)?;
+                let cd = read_i32(cur, op)?;
+                let l = read_fw(cur, op)?;
+                let t = read_fw(cur, op)?;
+                let r = read_fw(cur, op)?;
+                let b = read_fw(cur, op)?;
+                let m = read_i32(cur, op)?;
+                if !is_discard {
+                    doc.click_areas.push(RcClickArea {
+                        id,
+                        content_description_id: cd,
+                        left: l,
+                        top: t,
+                        right: r,
+                        bottom: b,
+                        metadata_id: m,
+                    });
+                }
             }
             opcode::HOST_ACTION => {
-                let _id = read_i32(cur, op)?;
+                let id = read_i32(cur, op)?;
+                if doc.collecting_actions {
+                    doc.action_buf.push(RcAction::HostAction { action_id: id });
+                }
             }
             opcode::HOST_NAMED_ACTION => {
-                let _tid = read_i32(cur, op)?;
-                let _vid = read_i32(cur, op)?;
-                let _t = read_i32(cur, op)?;
+                let tid = read_i32(cur, op)?;
+                let t = read_i32(cur, op)?;
+                let vid = read_i32(cur, op)?;
+                if doc.collecting_actions {
+                    doc.action_buf.push(RcAction::HostNamedAction {
+                        text_id: tid,
+                        value_id: vid,
+                        value_type: t,
+                    });
+                }
             }
             opcode::HOST_METADATA_ACTION => {
-                let _aid = read_i32(cur, op)?;
-                let _mid = read_i32(cur, op)?;
+                let aid = read_i32(cur, op)?;
+                let mid = read_i32(cur, op)?;
+                if doc.collecting_actions {
+                    doc.action_buf.push(RcAction::HostMetadataAction {
+                        action_id: aid,
+                        metadata_id: mid,
+                    });
+                }
             }
-            opcode::VALUE_INTEGER_CHANGE_ACTION
-            | opcode::VALUE_STRING_CHANGE_ACTION => {
-                let _t = read_i32(cur, op)?;
-                let _v = read_i32(cur, op)?;
+            opcode::VALUE_INTEGER_CHANGE_ACTION => {
+                let t = read_i32(cur, op)?;
+                let v = read_i32(cur, op)?;
+                if doc.collecting_actions {
+                    doc.action_buf.push(RcAction::ValueIntChange { target_id: t, value: v });
+                }
+            }
+            opcode::VALUE_STRING_CHANGE_ACTION => {
+                let t = read_i32(cur, op)?;
+                let v = read_i32(cur, op)?;
+                if doc.collecting_actions {
+                    doc.action_buf.push(RcAction::ValueStringChange { target_id: t, value_id: v });
+                }
             }
             opcode::VALUE_INTEGER_EXPRESSION_CHANGE_ACTION => {
-                let _t = read_i64(cur, op)?;
-                let _v = read_i64(cur, op)?;
+                let t = read_i64(cur, op)?;
+                let v = read_i64(cur, op)?;
+                if doc.collecting_actions {
+                    doc.action_buf.push(RcAction::ValueIntExprChange {
+                        target_id: t as i32,
+                        expr_id: v as i32,
+                    });
+                }
             }
-            opcode::VALUE_FLOAT_CHANGE_ACTION | opcode::VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => {
-                let _t = read_i32(cur, op)?;
-                let _v = read_fw(cur, op)?;
+            opcode::VALUE_FLOAT_CHANGE_ACTION => {
+                let t = read_i32(cur, op)?;
+                let v = read_fw(cur, op)?;
+                if doc.collecting_actions {
+                    doc.action_buf.push(RcAction::ValueFloatChange { target_id: t, value: v });
+                }
+            }
+            opcode::VALUE_FLOAT_EXPRESSION_CHANGE_ACTION => {
+                let t = read_i32(cur, op)?;
+                let eid = read_i32(cur, op)?;
+                if doc.collecting_actions {
+                    doc.action_buf.push(RcAction::ValueFloatExprChange { target_id: t, expr_id: eid });
+                }
             }
             opcode::HAPTIC_FEEDBACK => {
                 let _t = read_i32(cur, op)?;
@@ -1963,13 +2256,17 @@ fn decode_loop(
                 let _flags = read_i32(cur, op)?;
             }
             opcode::MATRIX_CONSTANT => {
-                let _id = read_i32(cur, op)?;
+                let id = read_i32(cur, op)?;
                 let _t = read_i32(cur, op)?;
                 let cnt = read_count(cur, op, 32)?;
+                let mut values: Vec<FloatWord> = Vec::new();
                 let mut k = 0usize;
                 while k < cnt {
-                    let _ = read_fw(cur, op)?;
+                    values.push(read_fw(cur, op)?);
                     k += 1;
+                }
+                if !is_discard {
+                    doc.matrix_constants.push(RcMatrixConstant { id, values });
                 }
             }
             opcode::MATRIX_EXPRESSION => {
@@ -2042,7 +2339,7 @@ fn decode_loop(
             }
         }
     }
-    Ok(())
+    Ok(direct_ops)
 }
 
 /// Decodes a complete Remote Compose `.rc` byte buffer into an [`RcDocument`].
@@ -2050,6 +2347,7 @@ pub fn decode_document(bytes: &[u8]) -> Result<RcDocument, DecodeError> {
     let mut cur = WireCursor::new(bytes);
     let mut stack = ContainerStack::new();
     let mut doc = RcDocument::new();
-    decode_loop(&mut cur, &mut stack, &mut doc, None, false, false)?;
+    let top_ops = decode_loop(&mut cur, &mut stack, &mut doc, None, false, false)?;
+    doc.top_level_op_count = top_ops;
     Ok(doc)
 }
