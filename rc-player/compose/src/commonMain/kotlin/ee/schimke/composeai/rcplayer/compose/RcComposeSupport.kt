@@ -1785,7 +1785,7 @@ private val SUPPORTED_HEIGHT_TYPES =
 
 private const val PAINT_TEXT_SIZE = 1
 private const val PAINT_COLOR = 4
-private const val PAINT_STROKE_WIDTH = 5
+internal const val PAINT_STROKE_WIDTH = 5
 internal const val PAINT_STROKE_MITER = 6
 private const val PAINT_STROKE_CAP = 7
 private const val PAINT_STYLE = 8

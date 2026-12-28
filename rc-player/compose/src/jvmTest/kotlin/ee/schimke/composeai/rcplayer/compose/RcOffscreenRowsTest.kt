@@ -166,6 +166,17 @@ val RcOffscreenRowsTest by testSuite {
     }
   }
 
+  for ((name, moved) in movedRows) {
+    test("a row that animates past the window is drawn all the way, $name") {
+      compare(
+        { list(scrolls = true, order = if (it < 0) (0 until ROWS).toList() else moved) },
+        flatten = false,
+      ) {
+        repeat(4) { step { repeat(12) { see() } } }
+      }
+    }
+  }
+
   for (flatten in listOf(false, true)) {
     test("a canvas's content that draws into the window is drawn, flattened $flatten") {
       val content =
@@ -229,6 +240,13 @@ private fun word(value: Float) = RcFloatWord.literal(value)
 private fun bar(width: RcFloatWord): RcOperation =
   RcDraw4(RcOpcodes.DRAW_RECT, word(0f), word(0f), width, word(10f))
 
+/** Orders of the rows in which one has gone far from where it was. */
+private val movedRows =
+  mapOf(
+    "out of the window" to (0 until ROWS).toMutableList().apply { add(45, removeAt(1)) },
+    "into the window" to (0 until ROWS).toMutableList().apply { add(1, removeAt(45)) },
+  )
+
 /** What row 50 draws near the top of the list, 2,000 px above its own box. */
 private val farDrawings =
   mapOf(
@@ -254,6 +272,7 @@ private fun list(
   canvas: Boolean = false,
   drawings: Map<Int, List<RcOperation>> = emptyMap(),
   contents: Map<Int, List<RcOperation>> = emptyMap(),
+  order: List<Int> = (0 until ROWS).toList(),
   changed: Int = -1,
   extra: Map<Int, List<RcOperation>> = emptyMap(),
 ): RcDocument =
@@ -275,7 +294,7 @@ private fun list(
         add(end)
       }
       add(RcLayoutContent(4))
-      for (row in 0 until ROWS) {
+      for (row in order) {
         val id = 100 + row * 10
         add(RcBoxLayout(id, -1, 1, 4))
         addAll(extra[row].orEmpty())
@@ -332,6 +351,9 @@ private class RowsPlayer(
 ) {
   val live = RcLiveDocument(RcDocumentCodec.encode(document))
   private var time = 0L
+
+  /** Where a step puts the frames it draws of its own ([see]). */
+  var seen: MutableList<IntArray>? = null
   private val scene =
     ImageComposeScene(WIDTH, HEIGHT, Density(1f)) {
       CompositionLocalProvider(
@@ -361,6 +383,11 @@ private class RowsPlayer(
     send(PointerEventType.Move, to)
     send(PointerEventType.Move, to)
     send(PointerEventType.Release, to)
+  }
+
+  /** Draws a frame within a step, to be compared like the others. */
+  fun see() {
+    seen?.add(frame())
   }
 
   fun frame(): IntArray {
@@ -446,6 +473,7 @@ private fun compare(
         steps.forEachIndexed { index, step ->
           player.live.applyChangeset(if (index % 2 == 0) change else back)
           repeat(2) { add(player.frame()) }
+          player.seen = this
           step(player)
           // The frame the step lands on, and those of what it set moving.
           repeat(3) { add(player.frame()) }

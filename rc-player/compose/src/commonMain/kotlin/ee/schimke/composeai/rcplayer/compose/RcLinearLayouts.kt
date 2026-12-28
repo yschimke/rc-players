@@ -129,8 +129,8 @@ internal fun RcCompositionalLinearLayout(
         key(rcStableKey(child.componentId)) {
           RenderLayoutNode(
             child,
-            modifier =
-              Modifier.rcLinearChild(child.componentId).rcSkippedOutside(window, child, state),
+            modifier = Modifier.rcLinearChild(child.componentId),
+            drawnModifier = Modifier.rcSkippedOutside(window, child, state),
             state = state,
             textMeasurer = textMeasurer,
             images = images,

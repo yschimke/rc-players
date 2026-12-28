@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.node.DrawModifierNode
@@ -209,7 +210,10 @@ private class RcVisibleWindowNode(var window: RcVisibleWindow) :
   }
 }
 
-/** Skips drawing this child of [window]'s container while it is outside it. */
+/**
+ * Skips drawing this child of [window]'s container while it is outside it. Inside the animation
+ * that moves the child, so that one on its way out of the window is drawn until it has left.
+ */
 @Composable
 internal fun Modifier.rcSkippedOutside(
   window: RcVisibleWindow?,
@@ -364,9 +368,11 @@ private fun textReach(overflow: Int): Float =
 private fun RcLayoutNode.modifierReach(): Float =
   with(modifiers) {
     when {
-      // A layer or an offset moves what it draws; a marquee and a layout computation run on; a
+      // A layer or an offset moves what it draws, and so does a visibility transition; a marquee
+      // and a layout computation run on; a
       // required size can be larger than the box around it.
       graphicsLayer != null ||
+        visibility != null ||
         marquee != null ||
         layoutComputes.isNotEmpty() ||
         placementModifiers.any { it !is RcZIndexModifier } ||
@@ -399,12 +405,18 @@ private fun RcLayoutNode.decorationReach(operations: List<RcLinkedNode>?): Float
 private fun RcLayoutNode.canvasReach(operations: List<RcLinkedNode>?): Float {
   var farthest = 0f
   var stroke = 0f
+  // How many strokes a sharp corner may reach: a sector's centre, with Compose's limit of 4 if the
+  // canvas sets none.
+  var miter = Stroke.DefaultMiter
   for (child in operations.orEmpty()) {
     val operation = (child as? RcLinkedNode.Operation)?.operation ?: return DRAWS_ANYWHERE
     if (operation in modifiers.ordered) continue
     when (operation) {
       is RcNoArg -> Unit
-      is RcPaintData -> stroke = maxOf(stroke, operation.widestStroke())
+      is RcPaintData -> {
+        stroke = maxOf(stroke, operation.largest(PAINT_STROKE_WIDTH))
+        miter = maxOf(miter, operation.largest(PAINT_STROKE_MITER))
+      }
       is RcDraw3 ->
         if (operation.opcode != RcOpcodes.DRAW_CIRCLE) return DRAWS_ANYWHERE
         else
@@ -445,7 +457,7 @@ private fun RcLayoutNode.canvasReach(operations: List<RcLinkedNode>?): Float {
       else -> return DRAWS_ANYWHERE
     }
   }
-  return maxOf(DRAWS_AT_EDGE, farthest + stroke)
+  return maxOf(DRAWS_AT_EDGE, farthest + stroke * miter)
 }
 
 private fun RcFloatWord.isLiteral(): Boolean = value.isFinite()
@@ -457,18 +469,15 @@ private fun farthest(a: RcFloatWord, b: RcFloatWord, c: RcFloatWord, d: RcFloatW
   maxOf(maxOf(a.distance(), b.distance()), maxOf(c.distance(), d.distance()))
 
 /**
- * The widest stroke these paint commands set. A word that only looks like the command makes the
- * reach too large, never too small.
+ * The largest number these paint commands set with [command]. A word that only looks like the
+ * command makes the reach too large, never too small.
  */
-private fun RcPaintData.widestStroke(): Float {
-  var widest = 0f
+private fun RcPaintData.largest(command: Int): Float {
+  var largest = 0f
   for (index in 0 until words.lastIndex) {
-    if (words[index] and 0xffff == PAINT_STROKE_WIDTH) {
-      widest = maxOf(widest, RcFloatWord(words[index + 1]).distance())
+    if (words[index] and 0xffff == command) {
+      largest = maxOf(largest, RcFloatWord(words[index + 1]).distance())
     }
   }
-  return widest
+  return largest
 }
-
-/** `PaintBundle.STROKE_WIDTH`. */
-private const val PAINT_STROKE_WIDTH = 5

@@ -100,6 +100,11 @@ import ee.schimke.composeai.rcplayer.trace.rcTrace
 internal fun RenderLayoutNode(
   node: RcLayoutNode,
   modifier: Modifier = Modifier,
+  /**
+   * Applied where the component is drawn, inside the animation that moves it there, while
+   * [modifier] is where its parent puts it.
+   */
+  drawnModifier: Modifier = Modifier,
   forceGone: Boolean = false,
   ignoreOwnVisibility: Boolean = false,
   state: RcPlayerState,
@@ -132,6 +137,7 @@ internal fun RenderLayoutNode(
     RenderLayoutNodeContent(
       node,
       modifier,
+      drawnModifier,
       forceGone,
       ignoreOwnVisibility,
       state,
@@ -249,6 +255,11 @@ internal fun rcLayerBlurs(radiusX: Float, radiusY: Float): Boolean = radiusX > 0
 internal fun RenderLayoutNodeContent(
   node: RcLayoutNode,
   modifier: Modifier = Modifier,
+  /**
+   * Applied where the component is drawn, inside the animation that moves it there, while
+   * [modifier] is where its parent puts it.
+   */
+  drawnModifier: Modifier = Modifier,
   forceGone: Boolean = false,
   /**
    * Ignore the node's own visibility modifier, for the branch of a layout that owns its children's
@@ -330,7 +341,7 @@ internal fun RenderLayoutNodeContent(
         node.componentId,
       )
   val outerModifier = if (branchEnterExit != null) modifier.then(branchEnterExit) else modifier
-  val boundsModifier =
+  val movedModifier =
     if (sharedElementModifier != null && !versionSettled) {
       outerModifier.then(sharedElementModifier)
     } else {
@@ -347,6 +358,7 @@ internal fun RenderLayoutNodeContent(
         if (layoutAnimations) kept.animateRcBounds(lookaheadScope, spec) else kept
       }
     }
+  val boundsModifier = movedModifier.then(drawnModifier)
   val geometryIds = node.geometryComponentIds()
   val inspecting = LocalRcInspection.current
   // Under inspection, whether an enclosing component is INVISIBLE: see [LocalRcInvisibleAncestor].
@@ -824,11 +836,10 @@ internal fun RenderLayoutNodeContent(
                   RenderLayoutNode(
                     child,
                     modifier =
-                      rowWeightModifier(child, state)
-                        .let { weight ->
-                          alignedRow?.let { weight.then(rcRowAnchorModifier(it, index)) } ?: weight
-                        }
-                        .rcSkippedOutside(window, child, state),
+                      rowWeightModifier(child, state).let { weight ->
+                        alignedRow?.let { weight.then(rcRowAnchorModifier(it, index)) } ?: weight
+                      },
+                    drawnModifier = Modifier.rcSkippedOutside(window, child, state),
                     state = state,
                     textMeasurer = textMeasurer,
                     images = images,
@@ -892,8 +903,8 @@ internal fun RenderLayoutNodeContent(
                 key(rcStableKey(child.componentId)) {
                   RenderLayoutNode(
                     child,
-                    modifier =
-                      columnWeightModifier(child, state).rcSkippedOutside(window, child, state),
+                    modifier = columnWeightModifier(child, state),
+                    drawnModifier = Modifier.rcSkippedOutside(window, child, state),
                     state = state,
                     textMeasurer = textMeasurer,
                     images = images,
