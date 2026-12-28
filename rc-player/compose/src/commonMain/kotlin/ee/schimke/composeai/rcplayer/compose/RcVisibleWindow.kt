@@ -18,22 +18,21 @@ import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.IntSize
 import ee.schimke.composeai.rcplayer.protocol.RcBorderModifier
+import ee.schimke.composeai.rcplayer.protocol.RcDimensionConstraintsModifier
 import ee.schimke.composeai.rcplayer.protocol.RcDraw3
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcDraw6
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
-import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmapInt
-import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmapScaled
-import ee.schimke.composeai.rcplayer.protocol.RcDrawText
-import ee.schimke.composeai.rcplayer.protocol.RcDrawTextAnchored
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
-import ee.schimke.composeai.rcplayer.protocol.RcTransform2
 import ee.schimke.composeai.rcplayer.protocol.RcZIndexModifier
 import ee.schimke.composeai.rcplayer.runtime.RcLayoutNode
 import ee.schimke.composeai.rcplayer.runtime.RcLinkedNode
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -142,12 +141,16 @@ private fun LayoutCoordinates.seenArea(): Rect? {
   return Rect(left, top, right, bottom)
 }
 
-/** Whether a child of [size] at [topLeft] is outside [this]. One that only touches it is not. */
-internal fun Rect.leavesOut(topLeft: Offset, size: IntSize): Boolean =
-  topLeft.x > right ||
-    topLeft.y > bottom ||
-    topLeft.x + size.width < left ||
-    topLeft.y + size.height < top
+/**
+ * Whether a child of [size] at [topLeft], which draws up to [reach] px outside its box (see
+ * [drawReach]), is outside [this]. One that only touches it is not.
+ */
+internal fun Rect.leavesOut(topLeft: Offset, size: IntSize, reach: Float): Boolean =
+  (reach == DRAWS_INSIDE && (size.width == 0 || size.height == 0)) ||
+    topLeft.x - reach > right ||
+    topLeft.y - reach > bottom ||
+    topLeft.x + size.width + reach < left ||
+    topLeft.y + size.height + reach < top
 
 /**
  * What a player's [RcVisibleWindow]s call when they show something; null when the player draws
@@ -215,7 +218,7 @@ internal fun Modifier.rcSkippedOutside(
 ): Modifier {
   if (window == null) return this
   val reach = remember(child) { child.drawReach() }
-  if (reach == RcDrawReach.Anywhere) return this
+  if (reach == DRAWS_ANYWHERE) return this
   return then(RcSkippedChildElement(window, child, state, reach))
 }
 
@@ -223,7 +226,7 @@ private data class RcSkippedChildElement(
   val window: RcVisibleWindow,
   val child: RcLayoutNode,
   val state: RcPlayerState,
-  val reach: RcDrawReach,
+  val reach: Float,
 ) : ModifierNodeElement<RcSkippedChildNode>() {
   override fun create() = RcSkippedChildNode(window, state, reach)
 
@@ -246,7 +249,7 @@ private data class RcSkippedChildElement(
 internal class RcSkippedChildNode(
   private var window: RcVisibleWindow,
   private var state: RcPlayerState,
-  private var reach: RcDrawReach,
+  private var reach: Float,
 ) : Modifier.Node(), DrawModifierNode, LayoutAwareModifierNode {
   /**
    * Whether it has drawn since it last changed. It draws once wherever it is: that tells the player
@@ -255,7 +258,7 @@ internal class RcSkippedChildNode(
   private var drawn = false
   private var skipped = false
 
-  fun follow(window: RcVisibleWindow, state: RcPlayerState, reach: RcDrawReach) {
+  fun follow(window: RcVisibleWindow, state: RcPlayerState, reach: Float) {
     if (window !== this.window) {
       this.window.remove(this)
       window.add(this)
@@ -288,9 +291,7 @@ internal class RcSkippedChildNode(
     val area = window.area ?: return false
     val own = requireLayoutCoordinates()
     if (!own.isAttached) return false
-    val size = own.size
-    if (reach == RcDrawReach.Inside && (size.width == 0 || size.height == 0)) return true
-    return area.leavesOut(container.localPositionOf(own, Offset.Zero), size)
+    return area.leavesOut(container.localPositionOf(own, Offset.Zero), own.size, reach)
   }
 
   override fun ContentDrawScope.draw() {
@@ -309,47 +310,41 @@ internal class RcSkippedChildNode(
   }
 }
 
-/** Where a component draws, as far as its modifiers and what it holds can tell. */
-internal enum class RcDrawReach {
-  /** Inside its bounds: nothing at all when they are empty, as a row past a full column's are. */
-  Inside,
-  /** In and around its bounds: a border's stroke, text that overflows, a canvas. */
-  Around,
-  /** Not told by its bounds, or drawing it does more than draw. */
-  Anywhere,
-}
+/** Inside its bounds: nothing at all when they are empty, as a row past a full column's are. */
+internal const val DRAWS_INSIDE = 0f
 
-internal fun RcLayoutNode.drawReach(): RcDrawReach {
+/** At the edge of its bounds, like a border's stroke: something even when they are empty. */
+private const val DRAWS_AT_EDGE = 1f
+
+/** Not told by its bounds, or drawing it does more than draw. */
+internal const val DRAWS_ANYWHERE = Float.POSITIVE_INFINITY
+
+/**
+ * How many px outside its bounds a component draws at most, as far as its modifiers and what it
+ * holds can tell: from [DRAWS_INSIDE] to [DRAWS_ANYWHERE].
+ */
+internal fun RcLayoutNode.drawReach(): Float {
   val own =
     when (this) {
       is RcLayoutNode.Box -> decorationReach(canvasOperations)
       is RcLayoutNode.Row -> decorationReach(canvasOperations)
       is RcLayoutNode.Column -> decorationReach(canvasOperations)
-      is RcLayoutNode.Flow -> maxOf(RcDrawReach.Around, decorationReach(canvasOperations))
-      is RcLayoutNode.Content -> RcDrawReach.Inside
+      is RcLayoutNode.Content -> DRAWS_INSIDE
       is RcLayoutNode.CoreText ->
-        if (
-          resolvedStyle.intProperty(CORE_TEXT_OVERFLOW, RcTextLayout.OVERFLOW_CLIP) !=
-            RcTextLayout.OVERFLOW_VISIBLE
-        )
-          RcDrawReach.Inside
-        else RcDrawReach.Around
-      is RcLayoutNode.Text,
-      is RcLayoutNode.Image -> RcDrawReach.Around
+        textReach(resolvedStyle.intProperty(CORE_TEXT_OVERFLOW, RcTextLayout.OVERFLOW_CLIP))
+      is RcLayoutNode.Text -> textReach(operation.overflow)
+      is RcLayoutNode.Image -> DRAWS_AT_EDGE
       is RcLayoutNode.Canvas ->
-        maxOf(
-          canvasReach(canvasOperations),
-          canvasReach(content?.operations),
-          RcDrawReach.Around,
-        )
+        maxOf(canvasReach(canvasOperations), canvasReach(content?.operations))
       is RcLayoutNode.CanvasContent -> canvasReach(operations)
-      // A state layout and the layouts that pick between children animate the change; a custom or
-      // embedded component is a player, or a host's code, of its own.
-      else -> RcDrawReach.Anywhere
+      // A flow's lines can run past it; a state layout and the layouts that pick between children
+      // animate the change; a custom or embedded component is a player, or a host's code, of its
+      // own.
+      else -> DRAWS_ANYWHERE
     }
   var reach = maxOf(own, modifierReach())
   for (child in layoutChildren()) {
-    if (reach == RcDrawReach.Anywhere) return reach
+    if (reach == DRAWS_ANYWHERE) return reach
     reach = maxOf(reach, child.drawReach())
   }
   return reach
@@ -358,46 +353,111 @@ internal fun RcLayoutNode.drawReach(): RcDrawReach {
 /** `CoreText`'s overflow style property. */
 private const val CORE_TEXT_OVERFLOW = 10
 
-private fun RcLayoutNode.modifierReach(): RcDrawReach =
+/** Text that may show past its box has as many lines there as it needs. */
+private fun textReach(overflow: Int): Float =
+  if (overflow == RcTextLayout.OVERFLOW_VISIBLE) DRAWS_ANYWHERE else DRAWS_AT_EDGE
+
+private fun RcLayoutNode.modifierReach(): Float =
   with(modifiers) {
     when {
-      // A layer or an offset moves what it draws; a marquee and a layout computation run on.
+      // A layer or an offset moves what it draws; a marquee and a layout computation run on; a
+      // required size can be larger than the box around it.
       graphicsLayer != null ||
         marquee != null ||
         layoutComputes.isNotEmpty() ||
-        placementModifiers.any { it !is RcZIndexModifier } -> RcDrawReach.Anywhere
-      dimensionConstraints.isNotEmpty() || ordered.any { it is RcBorderModifier } ->
-        RcDrawReach.Around
-      else -> RcDrawReach.Inside
+        placementModifiers.any { it !is RcZIndexModifier } ||
+        dimensionConstraints.any {
+          it is RcDimensionConstraintsModifier &&
+            (it.type == RcDimensionConstraintsModifier.REQUIRED_HORIZONTAL ||
+              it.type == RcDimensionConstraintsModifier.REQUIRED_VERTICAL)
+        } -> DRAWS_ANYWHERE
+      ordered.any { it is RcBorderModifier } -> DRAWS_AT_EDGE
+      else -> DRAWS_INSIDE
     }
   }
 
 /** A canvas stream that only repeats the component's modifiers draws nothing of its own. */
-private fun RcLayoutNode.decorationReach(operations: List<RcLinkedNode>?): RcDrawReach =
-  if (drawsCanvasOperations(operations)) canvasReach(operations) else RcDrawReach.Inside
+private fun RcLayoutNode.decorationReach(operations: List<RcLinkedNode>?): Float =
+  if (drawsCanvasOperations(operations)) canvasReach(operations) else DRAWS_INSIDE
 
 /**
- * [RcDrawReach.Around] for a canvas that only draws. One that evaluates (an expression, a loop, a
+ * How far a canvas draws from its box, which doesn't clip it: known only when every coordinate is a
+ * number in the document and nothing moves them. One that evaluates (an expression, a loop, a
  * sound, a wake) does so as it is drawn, and other components may read what it wrote.
  */
-private fun RcLayoutNode.canvasReach(operations: List<RcLinkedNode>?): RcDrawReach =
-  if (
-    operations.orEmpty().all { child ->
-      when (val operation = (child as? RcLinkedNode.Operation)?.operation) {
-        is RcNoArg,
-        is RcPaintData,
-        is RcDraw3,
-        is RcDraw4,
-        is RcDraw6,
-        is RcTransform2,
-        is RcDrawText,
-        is RcDrawTextAnchored,
-        is RcDrawBitmap,
-        is RcDrawBitmapInt,
-        is RcDrawBitmapScaled -> true
-        else -> operation != null && operation in modifiers.ordered
-      }
+private fun RcLayoutNode.canvasReach(operations: List<RcLinkedNode>?): Float {
+  var farthest = 0f
+  var stroke = 0f
+  for (child in operations.orEmpty()) {
+    val operation = (child as? RcLinkedNode.Operation)?.operation ?: return DRAWS_ANYWHERE
+    if (operation in modifiers.ordered) continue
+    when (operation) {
+      is RcNoArg -> Unit
+      is RcPaintData -> stroke = maxOf(stroke, operation.widestStroke())
+      is RcDraw3 ->
+        if (operation.opcode != RcOpcodes.DRAW_CIRCLE) return DRAWS_ANYWHERE
+        else
+          farthest =
+            maxOf(
+              farthest,
+              maxOf(operation.first.distance(), operation.second.distance()) +
+                operation.third.distance(),
+            )
+      is RcDraw4 ->
+        when (operation.opcode) {
+          RcOpcodes.DRAW_RECT,
+          RcOpcodes.DRAW_OVAL,
+          RcOpcodes.DRAW_LINE,
+          RcOpcodes.CLIP_RECT ->
+            farthest =
+              maxOf(
+                farthest,
+                farthest(operation.first, operation.second, operation.third, operation.fourth),
+              )
+          else -> return DRAWS_ANYWHERE
+        }
+      is RcDraw6 ->
+        farthest =
+          maxOf(
+            farthest,
+            farthest(operation.first, operation.second, operation.third, operation.fourth),
+            // Radii or angles: they don't reach further, but an expression is evaluated.
+            if (operation.fifth.isLiteral() && operation.sixth.isLiteral()) 0f else DRAWS_ANYWHERE,
+          )
+      is RcDrawBitmap ->
+        farthest =
+          maxOf(
+            farthest,
+            farthest(operation.left, operation.top, operation.right, operation.bottom),
+          )
+      // A transform, text (as long as it is), and all that evaluates.
+      else -> return DRAWS_ANYWHERE
     }
-  )
-    RcDrawReach.Around
-  else RcDrawReach.Anywhere
+  }
+  return maxOf(DRAWS_AT_EDGE, farthest + stroke)
+}
+
+private fun RcFloatWord.isLiteral(): Boolean = value.isFinite()
+
+/** How far this coordinate is from 0, when it is a number. */
+private fun RcFloatWord.distance(): Float = if (isLiteral()) abs(value) else DRAWS_ANYWHERE
+
+private fun farthest(a: RcFloatWord, b: RcFloatWord, c: RcFloatWord, d: RcFloatWord): Float =
+  maxOf(maxOf(a.distance(), b.distance()), maxOf(c.distance(), d.distance()))
+
+/**
+ * The widest stroke these paint commands set. A word that only looks like the command makes the
+ * reach too large, never too small.
+ */
+private fun RcPaintData.widestStroke(): Float {
+  var widest = 0f
+  for (index in 0 until words.lastIndex) {
+    if (words[index] and 0xffff == PAINT_STROKE_WIDTH) {
+      widest = maxOf(widest, RcFloatWord(words[index + 1]).distance())
+    }
+  }
+  return widest
+}
+
+/** `PaintBundle.STROKE_WIDTH`. */
+private const val PAINT_STROKE_WIDTH = 5

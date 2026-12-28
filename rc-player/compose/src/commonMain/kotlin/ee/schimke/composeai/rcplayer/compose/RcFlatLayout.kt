@@ -242,7 +242,7 @@ private sealed class RcFlat {
   abstract val node: RcLayoutNode
 
   /** Asked only of a long list's children, and kept across the measures of one composition. */
-  val drawReach: RcDrawReach by lazy(LazyThreadSafetyMode.NONE) { node.drawReach() }
+  val drawReach: Float by lazy(LazyThreadSafetyMode.NONE) { node.drawReach() }
 
   /** A plain box, row or column: its own modifiers and arrangement are laid out here. */
   class Group(override val node: RcLayoutNode, val children: List<RcFlat>) : RcFlat()
@@ -329,11 +329,9 @@ private class RcFlatSpan(
   val end: Int,
   val topLeft: Offset,
   val size: IntSize,
-  val reach: RcDrawReach,
+  val reach: Float,
 ) {
-  fun isOutside(area: Rect): Boolean =
-    (reach == RcDrawReach.Inside && (size.width == 0 || size.height == 0)) ||
-      area.leavesOut(topLeft, size)
+  fun isOutside(area: Rect): Boolean = area.leavesOut(topLeft, size, reach)
 }
 
 /** A flat layout's draws, and which of them can be skipped together. */

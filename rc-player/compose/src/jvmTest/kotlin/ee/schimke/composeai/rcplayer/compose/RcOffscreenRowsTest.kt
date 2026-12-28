@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -30,6 +31,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcCoreText
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcDraw3
 import ee.schimke.composeai.rcplayer.protocol.RcDraw4
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
@@ -45,6 +47,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcScrollModifier
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyleProperty
+import ee.schimke.composeai.rcplayer.protocol.RcTransform2
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.trace.RcFrameStats
@@ -128,15 +131,15 @@ val RcOffscreenRowsTest by testSuite {
   test("a change draws only the rows near the window") {
     val everything = rowsDrawnByAChange(drawsAll = true)
     assertTrue(everything >= ROWS, "$everything rows drawn")
-    // The 5 rows of the window and the 256 px of room below it: 12 rows.
-    assertEquals(everything / ROWS * 12, rowsDrawnByAChange(drawsAll = false))
+    // The 5 rows of the window, the 256 px of room below it and the 30 px a bar reaches: 13 rows.
+    assertEquals(everything / ROWS * 13, rowsDrawnByAChange(drawsAll = false))
   }
 
   test("a document that shows the time draws all of its rows") {
     // They would stop its ticks while they are away, and come back showing an old time.
     val clock = RcFloatWord(0x7fc00000 or RcSystemVariables.TIME_IN_SEC)
     assertEquals(RcSystemVariables.TIME_IN_SEC, clock.referencedId, "not a clock reference")
-    val drawn = rowsDrawnByAChange(drawsAll = false, canvasWidth = clock)
+    val drawn = rowsDrawnByAChange(drawsAll = false, firstBar = clock)
     assertEquals(0, drawn % ROWS, "$drawn rows drawn")
   }
 
@@ -147,12 +150,27 @@ val RcOffscreenRowsTest by testSuite {
     }
   }
 
+  for (flatten in listOf(false, true)) for ((name, drawing) in farDrawings) {
+    test("a row far down that draws into the window is drawn, $name, flattened $flatten") {
+      compare(
+        { list(scrolls = true, canvas = true, drawings = mapOf(50 to drawing), changed = it) },
+        flatten,
+      ) {
+        step {}
+        step { scroll(0f, 3f) }
+        step { scroll(0f, -3f) }
+      }
+    }
+  }
+
   test("a child that touches the window is in it") {
     val window = Rect(0f, 0f, 100f, 100f)
-    assertFalse(window.leavesOut(Offset(0f, 100f), IntSize(10, 10)))
-    assertFalse(window.leavesOut(Offset(0f, -10f), IntSize(10, 10)))
-    assertTrue(window.leavesOut(Offset(0f, 101f), IntSize(10, 10)))
-    assertTrue(window.leavesOut(Offset(-11f, 0f), IntSize(10, 10)))
+    assertFalse(window.leavesOut(Offset(0f, 100f), IntSize(10, 10), reach = 0f))
+    assertFalse(window.leavesOut(Offset(0f, -10f), IntSize(10, 10), reach = 0f))
+    assertTrue(window.leavesOut(Offset(0f, 101f), IntSize(10, 10), reach = 0f))
+    assertTrue(window.leavesOut(Offset(-11f, 0f), IntSize(10, 10), reach = 0f))
+    assertFalse(window.leavesOut(Offset(0f, 120f), IntSize(10, 10), reach = 20f))
+    assertFalse(window.leavesOut(Offset(-30f, 0f), IntSize(10, 10), reach = 20f))
   }
 }
 
@@ -165,13 +183,33 @@ private val end = RcNoArg(RcOpcodes.CONTAINER_END)
 
 private fun word(value: Float) = RcFloatWord.literal(value)
 
+private fun bar(width: RcFloatWord): RcOperation =
+  RcDraw4(RcOpcodes.DRAW_RECT, word(0f), word(0f), width, word(10f))
+
+/** What row 50 draws near the top of the list, 2,000 px above its own box. */
+private val farDrawings =
+  mapOf(
+    "its coordinates" to
+      listOf<RcOperation>(
+        RcDraw4(RcOpcodes.DRAW_RECT, word(40f), word(-1990f), word(90f), word(-1900f)),
+      ),
+    "a circle's radius" to listOf(RcDraw3(RcOpcodes.DRAW_CIRCLE, word(50f), word(0f), word(1950f))),
+    "a transform" to
+      listOf(
+        RcNoArg(RcOpcodes.MATRIX_SAVE),
+        RcTransform2(RcOpcodes.MATRIX_TRANSLATE, word(0f), word(-1990f)),
+        RcDraw4(RcOpcodes.DRAW_RECT, word(40f), word(0f), word(90f), word(90f)),
+        RcNoArg(RcOpcodes.MATRIX_RESTORE),
+      ),
+  )
+
 /** [ROWS] rows of [ROW] px, no two alike: a colour each, and a number. */
 private fun list(
   scrolls: Boolean,
   horizontal: Boolean = false,
   fillsHeight: Boolean = false,
   canvas: Boolean = false,
-  canvasWidth: RcFloatWord = word(30f),
+  drawings: Map<Int, List<RcOperation>> = emptyMap(),
   changed: Int = -1,
   extra: Map<Int, List<RcOperation>> = emptyMap(),
 ): RcDocument =
@@ -214,7 +252,7 @@ private fun list(
         )
         if (canvas) {
           add(RcNoArg(RcOpcodes.CANVAS_OPERATIONS))
-          add(RcDraw4(RcOpcodes.DRAW_RECT, word(0f), word(0f), canvasWidth, word(10f)))
+          addAll(drawings[row] ?: listOf(bar(word(30f))))
           add(end)
         }
         add(RcLayoutContent(id + 1))
@@ -261,12 +299,23 @@ private class RowsPlayer(
       }
     }
 
+  /**
+   * Drags the content by [x] and [y] lots of 12 px, towards its end when positive, and lets go once
+   * it is still. All on the scene's clock: a mouse wheel's scroll goes by the real one, so that a
+   * slow machine would scroll differently.
+   */
   fun scroll(x: Float, y: Float) {
-    scene.sendPointerEvent(
-      PointerEventType.Scroll,
-      Offset(50f, 50f),
-      scrollDelta = Offset(x, y),
-    )
+    val from = Offset(50f, 50f)
+    val to = from - Offset(x, y) * 12f
+    fun send(type: PointerEventType, at: Offset) {
+      time += 100_000_000L
+      scene.sendPointerEvent(type, at, timeMillis = time / 1_000_000, type = PointerType.Touch)
+    }
+    send(PointerEventType.Press, from)
+    send(PointerEventType.Move, (from + to) / 2f)
+    send(PointerEventType.Move, to)
+    send(PointerEventType.Move, to)
+    send(PointerEventType.Release, to)
   }
 
   fun frame(): IntArray {
@@ -283,9 +332,14 @@ private class RowsPlayer(
 }
 
 /** How many rows' canvases are drawn, over a few frames, once one row near the top changes. */
-private fun rowsDrawnByAChange(drawsAll: Boolean, canvasWidth: RcFloatWord = word(30f)): Int {
+private fun rowsDrawnByAChange(drawsAll: Boolean, firstBar: RcFloatWord = word(30f)): Int {
   fun document(changed: Int) =
-    list(scrolls = true, canvas = true, canvasWidth = canvasWidth, changed = changed)
+    list(
+      scrolls = true,
+      canvas = true,
+      drawings = mapOf(0 to listOf(bar(firstBar))),
+      changed = changed,
+    )
   val before = RcWireIndex.of(RcDocumentCodec.encode(document(changed = -1)))
   val after = RcWireIndex.of(RcDocumentCodec.encode(document(changed = 1)))
   val change = RcChangeset.derive(before, after, remap = false)
@@ -360,7 +414,7 @@ private fun compare(
   val skipping = play(drawsAll = false)
   if (steps.size > 1) {
     // More than the two looks the changing row alone gives it.
-    assertTrue(all.distinctBy { it.contentHashCode() }.size > 4, "nothing moved")
+    assertTrue(all.distinctBy { it.contentHashCode() }.size > 2, "nothing moved")
   }
   all.forEachIndexed { index, frame ->
     assertContentEquals(frame, skipping[index], "frame $index of ${all.size}")
