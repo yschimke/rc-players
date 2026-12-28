@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -99,6 +101,31 @@ val SamplesTest by testSuite {
       shows("Front door", "Live", "Pause")
     }
   }
+
+  test("MediaControls pauses, skips and drags through the video") {
+    sample("MediaControls", { MediaControls() }) {
+      shows("Remote Compose in a minute", "Previous", "Back", "Pause", "Forward")
+      tap("Pause")
+      shows("Play")
+      tap("Forward")
+      tap("Forward")
+      waitForIdle()
+      val bar = playedTo()
+      assertTrue(bar in 220..300, "20 seconds or a little more of 60 is played, not to $bar")
+      // The card fills the window's width.
+      onRoot().performTouchInput {
+        down(Offset(180f, BAR_Y))
+        moveTo(Offset(400f, BAR_Y))
+      }
+      waitForIdle()
+      assertEquals(400f, playedTo().toFloat(), 4f)
+      onRoot().performTouchInput { moveTo(Offset(540f, BAR_Y)) }
+      waitForIdle()
+      onRoot().performTouchInput { up() }
+      waitForIdle()
+      assertEquals(540f, playedTo().toFloat(), 4f)
+    }
+  }
 }
 
 private fun sample(
@@ -133,3 +160,11 @@ private fun SkikoComposeUiTest.texts(): List<String> =
   onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
     .fetchSemanticsNodes()
     .map { node -> node.config[SemanticsProperties.Text].joinToString("") }
+
+private const val BAR_Y = 210f
+
+/** Where the red of the sample's bar ends. */
+private fun SkikoComposeUiTest.playedTo(): Int {
+  val pixels = captureToImage().toPixelMap()
+  return (0 until pixels.width).count { pixels[it, BAR_Y.toInt()] == Color(0xFFE53935) }
+}

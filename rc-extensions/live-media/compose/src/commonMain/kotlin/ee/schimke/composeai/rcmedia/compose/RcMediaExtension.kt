@@ -13,9 +13,13 @@ import ee.schimke.composeai.rcmedia.ExperimentalRcLiveMedia
 import ee.schimke.composeai.rcmedia.RcDrawMedia
 import ee.schimke.composeai.rcmedia.RcLiveMedia
 import ee.schimke.composeai.rcmedia.RcMediaAge
+import ee.schimke.composeai.rcmedia.RcMediaCommandAction
+import ee.schimke.composeai.rcmedia.RcMediaCommandEnabled
+import ee.schimke.composeai.rcmedia.RcMediaProperty
 import ee.schimke.composeai.rcmedia.RcMediaScale
 import ee.schimke.composeai.rcmedia.RcMediaSource
 import ee.schimke.composeai.rcmedia.RcMediaStatus
+import ee.schimke.composeai.rcmedia.RcMediaValue
 import ee.schimke.composeai.rcplayer.compose.RcExtensionDrawScope
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
@@ -81,7 +85,45 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
         val name = source?.name(values.state)
         values.setInteger(operation.ageId, name?.let(players::ageSeconds) ?: -1)
       }
+      is RcMediaCommandEnabled -> {
+        val name = playing(operation.mediaId, values.state)
+        val enabled = name?.let(players::playback)?.isEnabled(operation.command) == true
+        values.setInteger(operation.enabledId, if (enabled) 1 else 0)
+      }
+      is RcMediaValue -> evaluate(operation, playing(operation.mediaId, values.state), values)
     }
+  }
+
+  /** The source of [mediaId], unless this document has it stopped. */
+  private fun playing(mediaId: Int, state: RcPlayerState): String? =
+    sources[mediaId]?.takeIf { it.plays(state) }?.name(state)
+
+  private fun evaluate(operation: RcMediaValue, source: String?, values: RcExtensionValues) {
+    val playback = source?.let(players::playback) ?: RcMediaPlayback.None
+    val id = operation.valueId
+    fun set(value: Boolean) = values.setInteger(id, if (value) 1 else 0)
+    when (operation.property) {
+      RcMediaProperty.PlaybackState -> values.setInteger(id, playback.playbackState.wireValue)
+      RcMediaProperty.ShowPause -> set(!playback.showPlay)
+      RcMediaProperty.Position -> values.setFloat(id, source?.let(players::positionSeconds) ?: 0f)
+      RcMediaProperty.Duration -> values.setFloat(id, playback.duration?.seconds() ?: -1f)
+      RcMediaProperty.BufferedPosition -> values.setFloat(id, playback.bufferedPosition.seconds())
+      RcMediaProperty.SeekBackIncrement -> values.setFloat(id, playback.seekBackIncrement.seconds())
+      RcMediaProperty.SeekForwardIncrement ->
+        values.setFloat(id, playback.seekForwardIncrement.seconds())
+      RcMediaProperty.Speed -> values.setFloat(id, playback.speed)
+      RcMediaProperty.Volume -> values.setFloat(id, playback.volume)
+      RcMediaProperty.ShuffleModeEnabled -> set(playback.shuffleModeEnabled)
+      RcMediaProperty.RepeatMode -> values.setInteger(id, playback.repeatMode.wireValue)
+      RcMediaProperty.Title -> values.setText(id, playback.title)
+      RcMediaProperty.Artist -> values.setText(id, playback.artist)
+    }
+  }
+
+  override fun perform(operation: RcExtensionOperation, values: RcExtensionValues) {
+    if (operation !is RcMediaCommandAction) return
+    val source = playing(operation.mediaId, values.state) ?: return
+    players.perform(source, operation.command, operation.value?.let(values.state::resolve))
   }
 
   // It starts to play here, once it is drawn, and not as it is evaluated: that is in composition,
@@ -129,7 +171,7 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
  * This picture, which stays as it is: the provider may put its next one in the same bitmap. One on
  * the GPU can't be changed, nor drawn into another.
  */
-private fun ImageBitmap.kept(): ImageBitmap {
+internal fun ImageBitmap.kept(): ImageBitmap {
   if (config == ImageBitmapConfig.Gpu) return this
   val copy = ImageBitmap(width, height, hasAlpha = hasAlpha, colorSpace = colorSpace)
   Canvas(copy).drawImage(this, Offset.Zero, Paint())

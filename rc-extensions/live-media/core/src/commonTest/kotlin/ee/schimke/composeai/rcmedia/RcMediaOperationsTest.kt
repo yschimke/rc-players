@@ -3,6 +3,7 @@ package ee.schimke.composeai.rcmedia
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
@@ -14,7 +15,17 @@ val RcMediaOperationsTest by testSuite {
   val source = RcMediaSource(mediaId = 50, sourceId = 51, playId = 52)
   val draws = RcMediaScale.entries.map { RcDrawMedia(50, it) }
 
-  for (operation in listOf(source, RcMediaAge(53, 50)) + draws) {
+  val controls =
+    listOf(
+      RcMediaCommandEnabled(54, 50, RcMediaCommand.SeekBack),
+      RcMediaCommandAction(50, RcMediaCommand.PlayPause),
+      RcMediaCommandAction(50, RcMediaCommand.SeekInCurrentMediaItem, RcFloatWord(90f.toRawBits())),
+      RcMediaValue(55, 50, RcMediaProperty.Position),
+      // One of a later version's: the document still opens.
+      RcMediaCommandEnabled(56, 50, RcMediaCommand(999)),
+    )
+
+  for (operation in listOf(source, RcMediaAge(53, 50)) + draws + controls) {
     test("$operation is read back as it was written") {
       val document = RcDocument(header, listOf(operation))
       val read = RcDocumentCodec.decode(RcDocumentCodec.encode(document), wire)

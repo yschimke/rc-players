@@ -42,12 +42,18 @@ import ee.schimke.composeai.rccreation.compose.modifier.fillMaxSize
 import ee.schimke.composeai.rccreation.compose.modifier.fillMaxWidth
 import ee.schimke.composeai.rccreation.compose.modifier.height
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteBoolean
+import ee.schimke.composeai.rccreation.compose.state.RemoteString
 import ee.schimke.composeai.rccreation.compose.state.rc
 import ee.schimke.composeai.rccreation.compose.state.rdp
+import ee.schimke.composeai.rccreation.compose.state.rf
 import ee.schimke.composeai.rccreation.compose.state.rs
+import ee.schimke.composeai.rcmedia.RcMediaCommand
+import ee.schimke.composeai.rcmedia.RcMediaPlaybackState
 import ee.schimke.composeai.rcmedia.RcMediaSource
+import ee.schimke.composeai.rcmedia.creation.RemoteMediaButton
 import ee.schimke.composeai.rcmedia.creation.RemoteMediaPicture
 import ee.schimke.composeai.rcmedia.creation.rememberRemoteMedia
+import ee.schimke.composeai.rcmedia.creation.rememberRemoteMediaControls
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
@@ -57,6 +63,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.runtime.RcExtensionValues
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 
@@ -150,6 +158,42 @@ val RcMediaPlayerTest by testSuite {
     }
   }
 
+  test("a document's buttons know what the player takes, and give it no more") {
+    val performed = mutableListOf<Pair<RcMediaCommand, Float>>()
+    lateinit var output: RcMediaOutput
+    val playback =
+      RcMediaPlayback(
+        RcMediaPlaybackState.Ready,
+        playWhenReady = true,
+        setOf(RcMediaCommand.PlayPause, RcMediaCommand.SeekInCurrentMediaItem),
+        duration = 60.seconds,
+        title = "A talk",
+      )
+    fun update(playback: RcMediaPlayback) =
+      output.update(playback) { command, value -> performed += command to value }
+    val players = RcMediaProvider { _, to ->
+      output = to
+      update(playback)
+      awaitCancellation()
+    }
+    controls(players) {
+      onNodeWithText("A talk of 60").assertExists()
+      for (button in listOf("pause on", "next off", "half on")) tap(button)
+      assertEquals(
+        listOf(RcMediaCommand.PlayPause to 0f, RcMediaCommand.SeekInCurrentMediaItem to 30f),
+        performed,
+      )
+      update(playback.copy(playWhenReady = false, availableCommands = emptySet()))
+      waitForIdle()
+      tap("play off")
+      assertEquals(2, performed.size)
+    }
+  }
+
+  test("without the extension the buttons are off") {
+    controls(null) { tap("play off") }
+  }
+
   test("a new picture is drawn without composing the document again") {
     val counted = CountedExtension()
     played(extension = counted::over) { camera ->
@@ -191,12 +235,12 @@ private class TestCamera : RcMediaProvider {
   var plays = 0
   var playing = 0
 
-  override suspend fun play(source: String, onPicture: (ImageBitmap) -> Unit) {
+  override suspend fun play(source: String, output: RcMediaOutput) {
     if (source != "camera.door") throw RcMediaUnavailableException("No $source")
     plays++
     playing++
     try {
-      for (picture in pictures) onPicture(picture)
+      for (picture in pictures) output.show(picture)
     } finally {
       playing--
     }
@@ -257,6 +301,58 @@ private fun played(
     waitForIdle()
     check(camera)
   }
+
+/** Plays a document that draws its own controls, with [provider]'s player if there is one. */
+private fun controls(provider: RcMediaProvider?, check: SkikoComposeUiTest.() -> Unit) =
+  runSkikoComposeUiTest(Size(200f, 200f), Density(1f)) {
+    val document = runBlocking {
+      captureCommonRemoteDocument(
+        RemoteCreationDisplayInfo(200, 200, 160),
+        profile = RcPlatformProfiles.ANDROIDX.withVendorExtensions(),
+      ) {
+        val talk = rememberRemoteMedia("talk".rs)
+        val player = rememberRemoteMediaControls(talk)
+        RemoteColumn(RemoteModifier.fillMaxSize()) {
+          RemoteText(
+            player.title + " of ".rs + player.durationSeconds.toRemoteInt().toRemoteString(),
+          )
+          ControlText(player.playPause, player.showPlay.select("play".rs, "pause".rs))
+          ControlText(player.next, "next".rs)
+          val half =
+            RemoteMediaButton(
+              remember { player.isEnabled(RcMediaCommand.SeekInCurrentMediaItem) },
+              player.seekTo(player.durationSeconds / 2f.rf),
+            )
+          ControlText(half, "half".rs)
+          RemoteMediaPicture(talk, RemoteModifier.fillMaxWidth().height(40.rdp))
+        }
+      }
+    }
+    setContent {
+      val scope = rememberCoroutineScope()
+      val extensions = remember {
+        if (provider == null) RcPlayerExtensions.None
+        else RcPlayerExtensions(RcMediaExtension(RcMediaPlayers(scope, provider = provider)))
+      }
+      RcComposePlayer(document, extensions, Modifier.size(200.dp))
+    }
+    waitForIdle()
+    check()
+  }
+
+@Composable
+@RemoteComposable
+private fun ControlText(button: RemoteMediaButton, name: RemoteString) {
+  RemoteText(
+    name + button.isEnabled.select(" on".rs, " off".rs),
+    RemoteModifier.clickable(button.onClick),
+  )
+}
+
+private fun SkikoComposeUiTest.tap(text: String) {
+  onNodeWithText(text).performTouchInput { click() }
+  waitForIdle()
+}
 
 private fun TestCamera.show(color: Color) {
   pictures.trySend(picture(color))
