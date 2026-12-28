@@ -180,6 +180,20 @@ val RcDataUpdateTest by testSuite {
     }
   }
 
+  for ((name, attribute) in listOf("that is there" to "id", "that is new" to "note")) {
+    test("xml: an attribute $name is replaced by another's own bytes") {
+      val case = formats.first { it.format == RcXml }
+      val from = RcXml.parse("""<row id="a &amp; &quot;b&quot; é"/>""".encodeToByteArray())
+      val bytes = checkNotNull(from.get(rcDataPath(".@id"))).encode()
+      val path = case.at("a") + RcDataStep.Attribute(attribute)
+      val after =
+        case.value("a" to 1, "b" to 2).with(listOf(RcDataChange.Put(path, bytes)), case.format)
+      val row = case.list + RcDataStep.Index(0) + RcDataStep.Attribute(attribute)
+      val read = RcXml.parse(after.encode()).read(row, RcDataType.Text)
+      assertEquals(RcDataScalar.Text("a & \"b\" é"), read)
+    }
+  }
+
   test("xml: elements of another name are refused") {
     val case = formats.first { it.format == RcXml }
     val bytes = "<row/><other/>".encodeToByteArray()
