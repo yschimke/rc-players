@@ -54,10 +54,13 @@ simulated one.
 host's action, and undoes the changes if the host refuses it or fails:
 
 ```kotlin
+val RemoteData<Talk>.votes by Talk::votes
+val RemoteData<Talk>.voted by Talk::voted
+
 RemoteModifier.clickable(
   optimisticUpdate("vote", talk) {
-    set(talk[Talk::votes], talk[Talk::votes].value + 1.ri)
-    set(talk[Talk::voted], true.rb)
+    talk.votes set talk.votes.value + 1.ri
+    talk.voted set true.rb
   }
 )
 ```

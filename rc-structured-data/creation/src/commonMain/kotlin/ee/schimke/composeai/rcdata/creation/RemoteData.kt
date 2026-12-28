@@ -34,6 +34,7 @@ import ee.schimke.composeai.rcdata.rcDataPath
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import kotlin.jvm.JvmName
 import kotlin.reflect.KClass
+import kotlin.reflect.KProperty
 import kotlin.reflect.KProperty1
 
 /**
@@ -193,6 +194,16 @@ public fun <T : Any> rememberDataSource(
 public operator fun <T : Any, R : Any> RemoteData<T>.get(
   property: KProperty1<T, R?>,
 ): RemoteData<R> = part(listOf(names.step(property)))
+
+/**
+ * The part this property is, under a name of its own: `val RemoteData<Talk>.votes by Talk::votes`
+ * makes `talk.votes` the same as `talk[Talk::votes]`.
+ */
+@ExperimentalRcStructuredData
+public operator fun <T : Any, R : Any> KProperty1<T, R?>.getValue(
+  data: RemoteData<T>,
+  property: KProperty<*>,
+): RemoteData<R> = data[this]
 
 /** The element at [index]. */
 @ExperimentalRcStructuredData

@@ -16,8 +16,9 @@ import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcdata.RcJson
 import ee.schimke.composeai.rcdata.compose.RcDataExtension
 import ee.schimke.composeai.rcdata.compose.RcDataSources
+import ee.schimke.composeai.rcdata.creation.RemoteData
 import ee.schimke.composeai.rcdata.creation.RemoteForEach
-import ee.schimke.composeai.rcdata.creation.get
+import ee.schimke.composeai.rcdata.creation.getValue
 import ee.schimke.composeai.rcdata.creation.rememberDataSource
 import ee.schimke.composeai.rcdata.creation.value
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
@@ -145,19 +146,22 @@ private fun ComposeUiTest.tap(row: Int) {
   onAllNodes(hasClickAction())[row].performTouchInput { click() }
 }
 
+private val RemoteData<Sessions>.rows by Sessions::rows
+private val RemoteData<Session>.title by Session::title
+private val RemoteData<Session>.votes by Session::votes
+
 @Composable
 private fun Talks() {
   val sessions = rememberDataSource<Sessions>(SESSIONS, RcJson)
   RemoteColumn {
-    RemoteForEach(sessions[Sessions::rows], key = Session::id) { talk ->
-      val votes = talk[Session::votes]
-      RemoteText(talk[Session::title].value)
+    RemoteForEach(sessions.rows, key = Session::id) { talk ->
+      RemoteText(talk.title.value)
       RemoteText(
-        votes.value.toRemoteString(),
+        talk.votes.value.toRemoteString(),
         RemoteModifier.clickable(
           optimisticUpdate(VOTE, talk) {
-            set(votes, votes.value + 1.ri)
-            set(talk[Session::title], "Saving".rs)
+            talk.votes set talk.votes.value + 1.ri
+            talk.title set "Saving".rs
           },
         ),
       )

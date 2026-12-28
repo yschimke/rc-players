@@ -25,10 +25,13 @@ import kotlinx.coroutines.flow.flowOf
  * host refuses the action (`RcMutationRefused`), or fails, all of it is undone.
  *
  * ```
+ * val RemoteData<Talk>.votes by Talk::votes
+ * val RemoteData<Talk>.voted by Talk::voted
+ *
  * RemoteModifier.clickable(
  *   optimisticUpdate("vote", talk) {
- *     set(talk[Talk::votes], talk[Talk::votes].value + 1.ri)
- *     set(talk[Talk::voted], true.rb)
+ *     talk.votes set talk.votes.value + 1.ri
+ *     talk.voted set true.rb
  *   },
  * )
  * ```
@@ -58,28 +61,28 @@ public class OptimisticChanges internal constructor() {
   internal val made = ArrayList<Change>()
 
   @JvmName("setText")
-  public fun set(data: RemoteData<String>, value: RemoteString) {
-    made += Change(data, RcDataType.Text, value)
+  public infix fun RemoteData<String>.set(value: RemoteString) {
+    made += Change(this, RcDataType.Text, value)
   }
 
   @JvmName("setInt")
-  public fun set(data: RemoteData<Int>, value: RemoteInt) {
-    made += Change(data, RcDataType.Integer, value)
+  public infix fun RemoteData<Int>.set(value: RemoteInt) {
+    made += Change(this, RcDataType.Integer, value)
   }
 
   @JvmName("setBoolean")
-  public fun set(data: RemoteData<Boolean>, value: RemoteBoolean) {
-    made += Change(data, RcDataType.Boolean, value)
+  public infix fun RemoteData<Boolean>.set(value: RemoteBoolean) {
+    made += Change(this, RcDataType.Boolean, value)
   }
 
   @JvmName("setFloat")
-  public fun set(data: RemoteData<Float>, value: RemoteFloat) {
-    made += Change(data, RcDataType.Float, value)
+  public infix fun RemoteData<Float>.set(value: RemoteFloat) {
+    made += Change(this, RcDataType.Float, value)
   }
 
   @JvmName("setDouble")
-  public fun set(data: RemoteData<Double>, value: RemoteFloat) {
-    made += Change(data, RcDataType.Float, value)
+  public infix fun RemoteData<Double>.set(value: RemoteFloat) {
+    made += Change(this, RcDataType.Float, value)
   }
 }
 
