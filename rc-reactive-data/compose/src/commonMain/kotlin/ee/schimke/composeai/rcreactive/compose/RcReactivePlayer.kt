@@ -85,7 +85,7 @@ public class RcReactivePlayer(
     val shown =
       when (event) {
         is RcDataEvent.Write -> listOf(RcDataChange.Set(event.path, event.value))
-        is RcDataEvent.Action -> expect(event)
+        is RcDataEvent.Action -> expect(event).map { it.keyed(event.source) }
       }
     mutate(event, shown)
   }
@@ -99,6 +99,8 @@ public class RcReactivePlayer(
     shown: List<RcDataChange>,
     unwind: (reason: String) -> Unit = {},
   ) {
+    // Before anything is shown, as that may move the row this is about.
+    val message = event.toMessage().keyed()
     // By its key what is held stays with its row, though the whole list comes anew.
     val holds = shown.mapNotNull {
       sources.hold(event.source, it, by = keyed(event.source, it.path))
@@ -110,7 +112,7 @@ public class RcReactivePlayer(
       return
     }
     val number = ++made
-    pending[number] = Pending(event.toMessage().keyed(), holds, unwind)
+    pending[number] = Pending(message, holds, unwind)
     status = status.copy(pending = pending.size)
     ask(number)
   }
@@ -121,6 +123,16 @@ public class RcReactivePlayer(
       is RcDataMessage.Action -> copy(path = keyed(source, path))
       is RcDataMessage.Write -> copy(path = keyed(source, path))
       is RcDataMessage.Held -> this
+    }
+
+  /** This about rows by their keys: a change made before it may move them. */
+  private fun RcDataChange.keyed(source: String): RcDataChange = at(keyed(source, path))
+
+  private fun RcDataChange.at(path: List<RcDataStep>): RcDataChange =
+    when (this) {
+      is RcDataChange.Set -> copy(path = path)
+      is RcDataChange.Put -> RcDataChange.Put(path, bytes)
+      else -> this
     }
 
   private fun keyed(source: String, path: List<RcDataStep>): List<RcDataStep> {
@@ -178,7 +190,10 @@ public class RcReactivePlayer(
       if (operation !is RcOptimisticUpdate) return
       val part = parts[operation.refId] ?: return
       // All are read before the first is shown, as one may be worked out from another.
-      val shown = operation.changes.mapNotNull { change(operation, part, it, values) }
+      val shown =
+        operation.changes.mapNotNull {
+          change(operation, part, it, values)?.keyed(part.source)
+        }
       // The host may answer when the rows have moved, or this document has given way to another.
       val unwind =
         operation.unwind.mapNotNull { unwound ->

@@ -45,7 +45,7 @@ private class Poll(val votes: Int, val mine: Boolean)
 
 private class Option(val id: String, val label: String, val count: Int)
 
-private val RemoteData<Agenda>.talks by Agenda::talks
+private var RemoteData<Agenda>.talks by Agenda::talks
 private var RemoteData<Talk>.poll by Talk::poll
 private val RemoteData<Talk>.options by Talk::options
 private var RemoteData<Poll>.votes by Poll::votes
@@ -137,11 +137,34 @@ val WholeObjectTest by testSuite {
   }
 
   test("an object can be one the document brings itself") {
-    polls(refuses = true, { talk, _ -> talk.poll = this }) { polls ->
+    polls(refuses = true, { talk, _ -> talk.poll = full }) { polls ->
       tap(3)
       shows("2 votes", "Yes 1", "No 1", "100 with yours", "Yes 0", "No 0")
       polls.answer.complete(Unit)
       shows("2 votes", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
+    }
+  }
+}
+
+/** The action and what it assigns are about the row that was there, wherever that is put. */
+@OptIn(ExperimentalTestApi::class)
+val MovedRowTest by testSuite {
+  for (refuses in listOf(false, true)) {
+    val outcome = if (refuses) "refused" else "made"
+
+    test("an update that turns the list around is about the row it had, and is $outcome") {
+      val join: Join = { _, first ->
+        agenda.talks = turned.talks
+        first.votes = 5.ri
+      }
+      polls(refuses, join, about = { agenda.talks[0].poll }) { polls ->
+        tap(0)
+        shows("0 votes", "5 votes")
+        polls.answer.complete(Unit)
+        if (refuses) shows("2 votes", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
+        else shows("9 with yours", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
+        assertEquals(listOf("join .talks[id=a].poll"), polls.asked)
+      }
     }
   }
 }
@@ -151,24 +174,46 @@ private fun join(talk: RemoteData<Talk>) {
   talk.poll.mine = true.rb
 }
 
-/** What joining a talk's poll shows, given the first talk's and one that is the document's own. */
-private typealias Join = RemoteData<Poll>.(talk: RemoteData<Talk>, first: RemoteData<Poll>) -> Unit
+/** The host's agenda, and what the document brings itself: a poll, and an agenda turned around. */
+private class Sources(
+  val agenda: RemoteData<Agenda>,
+  val full: RemoteData<Poll>,
+  val turned: RemoteData<Agenda>,
+)
+
+/** What joining a talk's poll shows, given the first talk's. */
+private typealias Join = Sources.(talk: RemoteData<Talk>, first: RemoteData<Poll>) -> Unit
+
+/** The poll that joining a talk's is about. */
+private typealias About = Sources.(talk: RemoteData<Talk>) -> RemoteData<Poll>
 
 @Composable
-private fun PollList(join: Join) {
+private fun PollList(join: Join, about: About) {
   val full =
     rememberDataSource<Poll>(
       "full",
       RcJson,
       initial = """{"votes":100,"mine":true}""".encodeToByteArray(),
     )
+  val turned =
+    rememberDataSource<Agenda>(
+      "turned",
+      RcJson,
+      initial =
+        """{"talks":[{"id":"b","poll":{"votes":0,"mine":false},"options":[]},
+          {"id":"a","poll":{"votes":2,"mine":false},"options":[]}]}"""
+          .encodeToByteArray(),
+    )
   val agenda = rememberDataSource<Agenda>("agenda", RcJson)
+  val sources = Sources(agenda, full, turned)
   RemoteColumn {
     RemoteForEach(agenda.talks, key = Talk::id) { talk ->
       RemoteText(
         talk.poll.votes.toRemoteString() + talk.poll.mine.select(" with yours".rs, " votes".rs),
         RemoteModifier.clickable(
-          optimisticUpdate("join", talk.poll) { full.join(talk, agenda.talks[0].poll) },
+          optimisticUpdate("join", sources.about(talk)) {
+            sources.join(talk, agenda.talks[0].poll)
+          },
         ),
       )
       RemoteForEach(talk.options, key = Option::id) { option ->
@@ -190,7 +235,7 @@ private fun PollList(join: Join) {
 /**
  * Two polls, whose outcome of a vote is a count of 9, so that it isn't what was shown meanwhile.
  */
-private class Polls(scope: CoroutineScope, refuses: Boolean, join: Join) {
+private class Polls(scope: CoroutineScope, refuses: Boolean, join: Join, about: About) {
   val asked = ArrayList<String>()
   val answer = CompletableDeferred<Unit>()
 
@@ -229,18 +274,19 @@ private class Polls(scope: CoroutineScope, refuses: Boolean, join: Join) {
       },
     )
 
-  val host = scope.sessionHost(feeds) { PollList(join) }
+  val host = scope.sessionHost(feeds) { PollList(join, about) }
 }
 
 @OptIn(ExperimentalTestApi::class)
 private fun polls(
   refuses: Boolean,
   join: Join = { talk, _ -> join(talk) },
+  about: About = { talk -> talk.poll },
   block: ComposeUiTest.(Polls) -> Unit,
 ) {
   val scope = CoroutineScope(Dispatchers.Default)
   try {
-    val polls = Polls(scope, refuses, join)
+    val polls = Polls(scope, refuses, join, about)
     play(Player(polls.host, live = RcReactivePlayer())) {
       shows("2 votes", "Yes 1", "No 1", "0 votes", "Yes 0", "No 0")
       block(polls)
