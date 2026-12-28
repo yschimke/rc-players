@@ -104,6 +104,9 @@ private class TimeSeriesSession(
 
   private val declarations = HashMap<Int, RcExtensionOperation>()
   private val readings = HashMap<Int, Made<List<Any>, RcTimeReadings>>()
+
+  /** The buckets whose source is being worked out. */
+  private val resolving = HashSet<Int>()
   private val frames = HashMap<Int, Made<FrameInputs, RcTimeFrame>>()
 
   init {
@@ -139,7 +142,7 @@ private class TimeSeriesSession(
         }
       }
       is RcTimeBuckets -> {
-        val source = if (declaration.seriesId == id) None else readings(declaration.seriesId)
+        val source = source(declaration)
         val offset = offsetMillis(source.end ?: 0)
         made(id, listOf(declaration, Same(source), offset)) {
           source.bucketed(declaration.bucketMillis, declaration.aggregate, offset)
@@ -147,6 +150,16 @@ private class TimeSeriesSession(
       }
       else -> None
     }
+
+  /** What [buckets] are of; nothing where a document's buckets are of each other. */
+  private fun source(buckets: RcTimeBuckets): RcTimeReadings {
+    if (resolving.size == MAX_NESTED || !resolving.add(buckets.id)) return None
+    try {
+      return readings(buckets.seriesId)
+    } finally {
+      resolving.remove(buckets.id)
+    }
+  }
 
   private inline fun made(id: Int, from: List<Any>, make: () -> RcTimeReadings): RcTimeReadings {
     val last = readings[id]
@@ -273,6 +286,9 @@ private class TimeSeriesSession(
 
   private companion object {
     val None = RcTimeReadings(RcTimePoints.Empty)
+
+    /** How many buckets may be of each other, such as days of hours. */
+    const val MAX_NESTED = 16
 
     /** With an id in its low bits, a word that names a value. */
     const val QUIET_NAN = 0x7fc00000

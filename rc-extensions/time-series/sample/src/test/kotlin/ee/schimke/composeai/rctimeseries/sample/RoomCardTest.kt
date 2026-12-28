@@ -26,9 +26,20 @@ import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rcplayer.compose.LocalRcTimeSource
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.runtime.RcTimeSnapshot
 import ee.schimke.composeai.rcplayer.runtime.RcTimeSource
+import ee.schimke.composeai.rctimeseries.RcDrawTimeSeries
+import ee.schimke.composeai.rctimeseries.RcTimeAggregate
+import ee.schimke.composeai.rctimeseries.RcTimeBuckets
+import ee.schimke.composeai.rctimeseries.RcTimeDrawing
+import ee.schimke.composeai.rctimeseries.RcTimeEnd
 import ee.schimke.composeai.rctimeseries.RcTimePoints
+import ee.schimke.composeai.rctimeseries.RcTimeScale
 import ee.schimke.composeai.rctimeseries.compose.RcTimeSeriesPlayerExtension
 import ee.schimke.composeai.rctimeseries.compose.RcTimeSeriesStore
 import java.io.File
@@ -137,6 +148,30 @@ val RoomCardTest by testSuite {
       store.clear("s")
       waitForIdle()
       assertEquals(listOf("2.0", "1970-01-01 00:01"), texts())
+    }
+  }
+
+  test("buckets that are of each other have nothing in them") {
+    val bytes =
+      RcDocumentCodec.encode(
+        RcDocument(
+          RcHeader(RcVersion(1, 1, 0)),
+          listOf(
+            RcTimeBuckets(50, 51, HOUR, RcTimeAggregate.Sum),
+            RcTimeBuckets(51, 50, HOUR, RcTimeAggregate.Sum),
+            RcTimeScale(52, listOf(50), 0, RcTimeEnd.Latest, null, null, true),
+            RcDrawTimeSeries(52, 50, RcTimeDrawing.Bars, RcFloatWord.literal(0f)),
+          ),
+        ),
+      )
+    runSkikoComposeUiTest(Size(100f, 100f)) {
+      setContent {
+        val extensions = remember {
+          RcPlayerExtensions(RcTimeSeriesPlayerExtension(RcTimeSeriesStore()))
+        }
+        RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
+      }
+      waitForIdle()
     }
   }
 

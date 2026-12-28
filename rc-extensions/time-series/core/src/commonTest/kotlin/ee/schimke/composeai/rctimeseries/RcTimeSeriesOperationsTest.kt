@@ -29,15 +29,7 @@ val RcTimeSeriesOperationsTest by testSuite {
   }
 
   test("a minute's reading takes seven bytes") {
-    fun bytes(count: Int) =
-      RcWireWriter()
-        .also { output ->
-          val times = LongArray(count) { 1_700_000_000_000 + it * 60_000L }
-          RcTimePoints.encode(output, RcTimePoints.of(times, FloatArray(count)))
-        }
-        .toByteArray()
-        .size
-    assertEquals(7 * 100, bytes(101) - bytes(1))
+    assertEquals(7 * 100, bytesOfMinutes(101) - bytesOfMinutes(1))
   }
 
   test("a time that is out of range is refused") {
@@ -75,6 +67,13 @@ val RcTimeSeriesOperationsTest by testSuite {
       assertNull(RcTimeSeriesMessage.decode(message.encode().dropLast(1).toByteArray()))
     }
   }
+}
+
+private fun bytesOfMinutes(count: Int): Int {
+  val output = RcWireWriter()
+  val times = LongArray(count) { 1_700_000_000_000 + it * 60_000L }
+  RcTimePoints.encode(output, RcTimePoints.of(times, FloatArray(count)))
+  return output.toByteArray().size
 }
 
 private fun RcTimeSeriesOperation.copied(): RcTimeSeriesOperation {
