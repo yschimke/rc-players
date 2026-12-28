@@ -24,6 +24,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -186,15 +187,19 @@ public class RcPartVisibility(
       returning = null
       val from = since ?: timeSource.markNow().also { since = it }
       if (seen || ripening != null) return
-      ripening = scope.launch {
-        delay(terms.after - from.elapsedNow())
-        // The text that says which one it is can have changed with nothing laid out again.
-        places.values.toList().forEach { it() }
-        if (since == null) return@launch
-        ripening = null
-        seen = true
-        tell(RcPartEvent.Seen(terms.part))
-      }
+      // Started once it is known, as it can run at once, and looking again comes back here.
+      val job =
+        scope.launch(start = CoroutineStart.LAZY) {
+          delay(terms.after - from.elapsedNow())
+          // The text that says which one it is can have changed with nothing laid out again.
+          places.values.toList().forEach { it() }
+          if (since == null) return@launch
+          ripening = null
+          seen = true
+          tell(RcPartEvent.Seen(terms.part))
+        }
+      ripening = job
+      job.start()
     }
 
     fun end(shown: Duration? = since?.elapsedNow()) {

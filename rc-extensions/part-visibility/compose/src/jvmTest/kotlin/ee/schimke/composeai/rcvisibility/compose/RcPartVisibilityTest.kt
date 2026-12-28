@@ -53,8 +53,12 @@ import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcvisibility.creation.reportVisibility
 import kotlin.test.assertEquals
 import kotlin.time.AbstractLongTimeSource
+import kotlin.time.Duration
 import kotlin.time.DurationUnit
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 
 /** A window of 100 by 100, with a document of rows of 40, each a part of its own. */
@@ -235,6 +239,29 @@ val RcPartVisibilityTest by testSuite {
       after(1_100)
       told("+0")
     }
+  }
+
+  test("a part that is seen at once is seen once, whatever scope it is told in") {
+    val document = captured {
+      RemoteBox(
+        RemoteModifier.remoteFillMaxSize().reportVisibility("row", "0".rs, after = Duration.ZERO),
+      )
+    }
+    val seen = mutableListOf<String?>()
+    // Runs what is launched before launch() returns, as Dispatchers.Main.immediate can.
+    val scope = CoroutineScope(Dispatchers.Unconfined)
+    val visibility = RcPartVisibility(scope, setOf("row")) { seen += it.part.value }
+    playing({
+      RcComposePlayer(
+        document,
+        remember { RcPlayerExtensions(visibility) },
+        Modifier.size(100.dp),
+      )
+    }) {
+      after(1_000)
+      assertEquals(listOf<String?>("0"), seen)
+    }
+    scope.cancel()
   }
 
   test("a player without the extension plays the document") {
