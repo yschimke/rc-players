@@ -2,7 +2,7 @@
   "vendorId": "0x5953",
   "namespace": "ee.schimke.composeai.rcreactive",
   "prefix": "ReactiveData",
-  "version": 2,
+  "version": 1,
   "structs": {
     "OptimisticChange": {
       "fields": [
