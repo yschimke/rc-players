@@ -122,8 +122,11 @@ private class RcMediaSession(private val players: RcMediaPlayers) : RcExtensionS
 
   override fun perform(operation: RcExtensionOperation, values: RcExtensionValues) {
     if (operation !is RcMediaCommandAction) return
-    val source = playing(operation.mediaId, values.state) ?: return
-    players.perform(source, operation.command, operation.value?.let(values.state::resolve))
+    val state = values.state
+    val media = sources[operation.mediaId]?.takeIf { it.plays(state) } ?: return
+    // An action runs between frames, when a computed text may not have been worked out again.
+    val source = state.currentText(media.sourceId) ?: return
+    players.perform(source, operation.command, operation.value?.let(state::resolve))
   }
 
   // It starts to play here, once it is drawn, and not as it is evaluated: that is in composition,

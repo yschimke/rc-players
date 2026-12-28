@@ -42,6 +42,7 @@ import ee.schimke.composeai.rccreation.compose.modifier.fillMaxSize
 import ee.schimke.composeai.rccreation.compose.modifier.fillMaxWidth
 import ee.schimke.composeai.rccreation.compose.modifier.height
 import ee.schimke.composeai.rccreation.compose.state.MutableRemoteBoolean
+import ee.schimke.composeai.rccreation.compose.state.MutableRemoteInt
 import ee.schimke.composeai.rccreation.compose.state.RemoteString
 import ee.schimke.composeai.rccreation.compose.state.rc
 import ee.schimke.composeai.rccreation.compose.state.rdp
@@ -170,6 +171,17 @@ val RcMediaPlayerTest by testSuite {
         tap(button)
         assertEquals(performed, talk.performed)
       }
+    }
+  }
+
+  test("a tap works the player of a source whose name the document computes") {
+    val talk = TestTalk()
+    controls(talk, name = { MutableRemoteInt(7).toRemoteString() + " talk".rs }) {
+      // The document is composed again, which works its texts out again.
+      talk.update(talk.first.copy(title = "Another"))
+      waitForIdle()
+      tap("pause on")
+      assertEquals(listOf(RcMediaCommand.PlayPause to 0f), talk.performed)
     }
   }
 
@@ -323,16 +335,21 @@ private class TestTalk : RcMediaProvider {
 }
 
 /** Plays a document that draws its own controls, with [provider]'s player if there is one. */
-private fun controls(provider: RcMediaProvider?, check: SkikoComposeUiTest.() -> Unit) =
+private fun controls(
+  provider: RcMediaProvider?,
+  name: () -> RemoteString = { "talk".rs },
+  check: SkikoComposeUiTest.() -> Unit,
+) =
   runSkikoComposeUiTest(Size(200f, 200f), Density(1f)) {
     val document = runBlocking {
       captureCommonRemoteDocument(
         RemoteCreationDisplayInfo(200, 200, 160),
         profile = RcPlatformProfiles.ANDROIDX.withVendorExtensions(),
       ) {
-        val talk = rememberRemoteMedia("talk".rs)
+        val talk = rememberRemoteMedia(remember { name() })
         val player = rememberRemoteMediaControls(talk)
         RemoteColumn(RemoteModifier.fillMaxSize()) {
+          RemoteMediaPicture(talk, RemoteModifier.fillMaxWidth().height(40.rdp))
           RemoteText(
             player.title + " of ".rs + player.durationSeconds.toRemoteInt().toRemoteString(),
           )
@@ -344,7 +361,6 @@ private fun controls(provider: RcMediaProvider?, check: SkikoComposeUiTest.() ->
               player.seekTo(player.durationSeconds / 2f.rf),
             )
           ControlText(half, "half".rs)
-          RemoteMediaPicture(talk, RemoteModifier.fillMaxWidth().height(40.rdp))
         }
       }
     }
