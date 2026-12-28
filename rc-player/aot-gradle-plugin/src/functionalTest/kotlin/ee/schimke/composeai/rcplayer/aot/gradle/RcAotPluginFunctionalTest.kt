@@ -395,6 +395,9 @@ private fun settings(name: String, vararg repositories: File): String {
       }
 
       rootProject.name = "$name"
+      gradle.settingsEvaluated {
+        println("PROBE " + gradle.gradleUserHomeDir + " plugins=" + pluginManagement.repositories.map { it.name } + " deps=" + dependencyResolutionManagement.repositories.map { it.name })
+      }
       """
     .trimIndent()
 }
