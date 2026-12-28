@@ -240,6 +240,23 @@ public class RcDataSources(
     return hold
   }
 
+  /**
+   * Makes [change], which sets a scalar or puts a whole part, as a write of the document's own: it
+   * stays until an update changes the same part. False when [source] has no place for it.
+   */
+  public fun write(source: String, change: RcDataChange): Boolean {
+    require(change is RcDataChange.Set || change is RcDataChange.Put) { "$change can't be written" }
+    val current = held[source]
+    val write = LocalWrite(change)
+    val declaration = declared[source]
+    val next = (current?.node ?: declaration?.let(::data))?.withPart(change) ?: return false
+    if (current != null && current.bytes == null) {
+      held[source] =
+        current.with(current.writes.filter { it.hold != null || it.path != write.path } + write)
+    } else write(declaration ?: return false, write, next)
+    return true
+  }
+
   internal fun release(hold: RcDataHold) {
     val current = held[hold.source] ?: return
     val after = hold.after

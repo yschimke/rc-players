@@ -61,7 +61,11 @@ public class RcReactivePlayer(
   private val client: Long = Random.nextLong(),
   private val expect: (RcDataEvent.Action) -> List<RcDataChange.Set> = { emptyList() },
 ) {
-  private class Pending(val message: RcDataMessage, val holds: List<RcDataHold>)
+  private class Pending(
+    val message: RcDataMessage,
+    val holds: List<RcDataHold>,
+    val unwind: (reason: String) -> Unit,
+  )
 
   private val pending = LinkedHashMap<Long, Pending>()
   private var made = 0L
@@ -86,8 +90,15 @@ public class RcReactivePlayer(
     mutate(event, shown)
   }
 
-  /** Asks for what [event] says, and shows [shown] of its source until there is an answer. */
-  private fun mutate(event: RcDataEvent, shown: List<RcDataChange>) {
+  /**
+   * Asks for what [event] says, and shows [shown] of its source until there is an answer. When that
+   * is a refusal, [unwind] is told why, with [shown] undone.
+   */
+  private fun mutate(
+    event: RcDataEvent,
+    shown: List<RcDataChange>,
+    unwind: (reason: String) -> Unit = {},
+  ) {
     // By its key what is held stays with its row, though the whole list comes anew.
     val holds = shown.mapNotNull {
       sources.hold(event.source, it, by = keyed(event.source, it.path))
@@ -95,10 +106,11 @@ public class RcReactivePlayer(
     if (pending.size >= RcReactiveData.MAX_PENDING) {
       holds.forEach { it.release() }
       status = status.copy(refused = "Too many at once")
+      unwind("Too many at once")
       return
     }
     val number = ++made
-    pending[number] = Pending(event.toMessage().keyed(), holds)
+    pending[number] = Pending(event.toMessage().keyed(), holds, unwind)
     status = status.copy(pending = pending.size)
     ask(number)
   }
@@ -139,9 +151,24 @@ public class RcReactivePlayer(
         val answered = pending.remove(reply.number) ?: return
         val after = reply.revision.takeIf { reply.refused == null }
         answered.holds.forEach { it.release(after) }
+        reply.refused?.let(answered.unwind)
         status = status.copy(pending = pending.size, refused = reply.refused)
       }
     }
+  }
+
+  /** A [change] for when an action is refused, at [by]; for the reason itself, [isReason]. */
+  private class Unwind(
+    private val change: RcDataChange,
+    private val by: List<RcDataStep>,
+    private val isReason: Boolean,
+  ) {
+    fun told(reason: String): RcDataChange =
+      when {
+        isReason -> RcDataChange.Set(by, RcDataScalar.Text(reason))
+        change is RcDataChange.Put -> RcDataChange.Put(by, change.bytes)
+        else -> RcDataChange.Set(by, (change as RcDataChange.Set).value)
+      }
   }
 
   private inner class Session(document: RcDocument) : RcExtensionSession {
@@ -151,19 +178,35 @@ public class RcReactivePlayer(
       if (operation !is RcOptimisticUpdate) return
       val part = parts[operation.refId] ?: return
       // All are read before the first is shown, as one may be worked out from another.
-      val shown =
-        operation.changes.mapNotNull { change ->
-          val changed = parts[change.refId] ?: return@mapNotNull null
-          require(changed.source == part.source) {
-            "\"${operation.name}\" is about \"${part.source}\", and can't change \"${changed.source}\""
-          }
-          when (val type = change.type) {
-            null -> parts[change.valueId]?.let { put(it, changed) }
-            else -> RcDataChange.Set(changed.path, values.state.dataScalar(change.valueId, type))
-          }
+      val shown = operation.changes.mapNotNull { change(operation, part, it, values) }
+      // The host may answer when the rows have moved, or this document has given way to another.
+      val unwind =
+        operation.unwind.mapNotNull { unwound ->
+          val change = change(operation, part, unwound, values) ?: return@mapNotNull null
+          Unwind(change, keyed(part.source, change.path), isReason = unwound.valueId == null)
         }
       val held = part.node(sources.data(part.source))
-      mutate(RcDataEvent.Action(operation.name, part.source, part.path, held), shown)
+      mutate(RcDataEvent.Action(operation.name, part.source, part.path, held), shown) { reason ->
+        unwind.forEach { sources.write(part.source, it.told(reason)) }
+      }
+    }
+
+    /** What [change] comes to now; null when it has nothing to change, or to change it to. */
+    private fun change(
+      operation: RcOptimisticUpdate,
+      part: RcDataPart,
+      change: RcOptimisticUpdate.Change,
+      values: RcExtensionValues,
+    ): RcDataChange? {
+      val changed = parts[change.refId] ?: return null
+      require(changed.source == part.source) {
+        "\"${operation.name}\" is about \"${part.source}\", and can't change \"${changed.source}\""
+      }
+      val valueId = change.valueId ?: return RcDataChange.Set(changed.path, RcDataScalar.Text(""))
+      return when (val type = change.type) {
+        null -> parts[valueId]?.let { put(it, changed) }
+        else -> RcDataChange.Set(changed.path, values.state.dataScalar(valueId, type))
+      }
     }
 
     /** All that is in [from] at [to]; null when there is nothing in it, which changes nothing. */

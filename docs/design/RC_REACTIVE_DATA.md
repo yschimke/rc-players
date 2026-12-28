@@ -112,6 +112,31 @@ optimisticUpdate("copy", talk) {
   element of the same name. Where a place can't hold it, or the other part has nothing, that change is
   passed over and the host is still asked.
 
+An optional `unwind` says what a refusal or a failure leaves behind, once the changes are undone:
+
+```kotlin
+optimisticUpdate(
+  "vote",
+  talk,
+  unwind = {
+    talk.failed = true.rb
+    talk.problem = reason
+  },
+) {
+  talk.votes = talk.votes + 1.ri
+  talk.failed = false.rb
+  talk.problem = "".rs
+}
+```
+
+- `reason` is what the host refused with (`RcMutationRefused`), and blank for any other failure. It can
+  only be assigned as it is, so words around it go where the part is shown. Other values are worked
+  out when the action runs.
+- A conflict is a refusal: the player can't tell one, so the host does, and says so as its reason.
+- What it assigns stays with its row until the host changes the same part, or the next update that
+  assigns it, as here, is made. It is on this player only.
+- A field that only the player writes, such as `problem`, need not be in what the host sends.
+
 The app then needs no `expect`, and a design can change what shows meanwhile without a new app. The
 host gets the same mutation as from `hostAction("vote", talk)`, and is not told what was shown.
 
@@ -123,11 +148,11 @@ host gets the same mutation as from `hostAction("vote", talk)`, and is not told 
   those are: a change that it does not make itself is gone then.
 - A refusal undoes this update's changes only. Another that is still waiting goes on showing its own.
 
-It is one operation of `RcReactiveData`, `OptimisticUpdate(name, ref, changes)` with the local id 16
+It is one operation of `RcReactiveData`, `OptimisticUpdate(name, ref, changes, unwind)` with the local id 16
 of structured data's vendor
 ([`reactive-data.json`](../../rc-reactive-data/core/reactive-data.json)). Name the extension in the
 host's `RcStreamOptions` too. For a player without it, `RcReactiveFeeds` makes the operation a
-`DataHostAction`, or the plain host action that becomes: such a player shows the outcome only.
+`DataHostAction`, or the plain host action that becomes: such a player shows the outcome only, and never unwinds.
 
 ## On the wire
 
