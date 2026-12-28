@@ -52,6 +52,8 @@ val RcPatternsTest by testSuite {
       // The digits are the language's too, and so is the calendar.
       Written("ar-EG", "dd/MM", "٢٠/٠٤"),
       Written("fa", "y D", "۱۴۰۵ ۳۱"),
+      Written("zh-u-ca-chinese", "y", "43"),
+      Written("ko-u-ca-dangi", "yy", "43"),
       Written("en-u-nu-deva", "HH:mm", "१४:०५"),
     )
   for (case in patterns) {

@@ -17,14 +17,26 @@ public data class RcTimeFields(val skeleton: String) : RcTimeFormat {
     require(isValid(skeleton)) { "Not fields of a date or a time, largest first: '$skeleton'" }
   }
 
-  /** These fields and [other]'s: `Weekday + Time` is `Mon 14:05`. */
+  /**
+   * These fields and [other]'s: `Weekday + Time` is `Mon 14:05`. [other]'s way of a field both
+   * have.
+   */
   public operator fun plus(other: RcTimeFields): RcTimeFields {
-    val fields = (split(skeleton) + split(other.skeleton)).distinct()
-    return RcTimeFields(fields.sortedBy { ORDER.indexOf(it[0]) }.joinToString(""))
+    // A time has one zone, however it is written.
+    val fields =
+      (split(skeleton) + split(other.skeleton)).associateBy { if (it[0] in "Ov") 'z' else it[0] }
+    val written =
+      fields.entries
+        .sortedBy { ORDER.indexOf(it.key) }
+        .joinToString("") { (symbol, field) ->
+          // A minute before seconds can't be left out.
+          if (symbol == 'm' && 's' in fields) "m" else field
+        }
+    return RcTimeFields(written)
   }
 
   public companion object {
-    private const val ORDER = "GyMEdjmsSzOv"
+    private const val ORDER = "GyMEdjmsSz"
 
     /** The skeletons every platform's formatter can be asked for. */
     private val SKELETON =

@@ -237,7 +237,10 @@ private fun intlField(
       switch (symbol) {
         case 'G': return part('era', { era: width });
         case 'y': {
-          const year = number('year', { year: 'numeric' });
+          let year = number('year', { year: 'numeric' });
+          // China's and Korea's calendars count years in cycles of 60, and Intl tells the Gregorian.
+          const calendar = new Intl.DateTimeFormat(language).resolvedOptions().calendar;
+          if (calendar === 'chinese' || calendar === 'dangi') year = (year + 56) % 60 + 1;
           return length === 2 ? digits(year % 100, 2) : digits(year, length);
         }
         case 'M':

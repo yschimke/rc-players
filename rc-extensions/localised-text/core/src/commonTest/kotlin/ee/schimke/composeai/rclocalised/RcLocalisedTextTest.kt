@@ -101,6 +101,19 @@ val RcLocalisedTextTest by testSuite {
     )
   }
 
+  for ((expected, fields) in
+    listOf(
+      "yMMMMd" to RcTimeFields.Date + RcTimeFields.LongDate,
+      "yMMMd" to RcTimeFields.LongDate + RcTimeFields.Date,
+      "EEEE" to RcTimeFields.Weekday + RcTimeFields.LongWeekday,
+      "GyMMMd" to RcTimeFields("Gy") + RcTimeFields.Date,
+      "jmsv" to RcTimeFields("jmsz") + RcTimeFields("jm?v"),
+    )) {
+    test("fields that share some of theirs are $expected") {
+      assertEquals(expected, fields.skeleton)
+    }
+  }
+
   for (pattern in listOf("", "d de MMMM", "Y", "ddd", "HH 'h", "E e", "EEEEEE")) {
     test("'$pattern' is refused as a pattern of a time") {
       assertFailsWith<IllegalArgumentException> { RcTimePattern(pattern) }
