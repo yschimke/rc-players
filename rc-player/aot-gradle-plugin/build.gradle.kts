@@ -158,7 +158,6 @@ val functionalTestTask =
     // The test builds resolve Kotlin, Compose and the Gradle plugins they apply from the network
     // and run a Gradle build each; neither belongs in the up-to-date check.
     outputs.upToDateWhen { false }
-    testLogging.showStandardStreams = true
   }
 
 tasks.named("check") { dependsOn(functionalTestTask) }
