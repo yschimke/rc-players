@@ -161,4 +161,28 @@ val RcDataSourcesTest by testSuite {
     row.release(next.revision)
     assertEquals(rows(row("a", 7), row("b", 2)), sources.shown())
   }
+
+  for ((name, first) in listOf("before the data" to true, "after it" to false)) {
+    test("a field answered in a row that is still held shows its answer, $name") {
+      val feed = RcDataFeed("rows", RcJson, RcJson.parse("""{"rows":[{"id":"a","n":1,"m":1}]}"""))
+      val sources = RcDataSources()
+      sources.apply(feed.snapshot())
+      val n = rcDataPath(".rows[id=a].n")
+      val whole = """{"id":"a","n":2,"m":2}""".encodeToByteArray()
+      val row = sources.hold("rows", RcDataChange.Put(at("a"), whole))!!
+      val field = sources.hold("rows", n, RcDataScalar.Integer(3))!!
+      assertEquals("""{"rows":[{"id":"a","n":3,"m":2}]}""", sources.shown())
+      val nine = feed.changed(RcDataChange.Set(n, RcDataScalar.Integer(9)))
+      if (first) field.release(nine.revision)
+      sources.apply(nine.since(feed.revision)!!)
+      if (!first) field.release(nine.revision)
+      assertEquals("""{"rows":[{"id":"a","n":9,"m":2}]}""", sources.shown())
+      // What comes later is shown there too, until the row's own answer.
+      val ten = nine.changed(RcDataChange.Set(n, RcDataScalar.Integer(10)))
+      sources.apply(ten.since(nine.revision)!!)
+      assertEquals("""{"rows":[{"id":"a","n":10,"m":2}]}""", sources.shown())
+      row.release()
+      assertEquals("""{"rows":[{"id":"a","n":10,"m":1}]}""", sources.shown())
+    }
+  }
 }

@@ -36,6 +36,7 @@ import ee.schimke.composeai.rcdata.set
 import ee.schimke.composeai.rcdata.toMessage
 import ee.schimke.composeai.rcdata.with
 import ee.schimke.composeai.rcdata.withPart
+import ee.schimke.composeai.rcdata.withPartOf
 import ee.schimke.composeai.rcexpansion.RcExpansionRewriter
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcExtensionConnection
@@ -85,16 +86,30 @@ public class RcDataSources(
   )
 
   /** A [change] made here; [hold] keeps it there when an update changes the same part. */
-  private class LocalWrite(val change: RcDataChange, val hold: RcDataHold? = null) {
+  private class LocalWrite(
+    val change: RcDataChange,
+    val hold: RcDataHold? = null,
+    /** Steps from [path] to what is in a whole part, but was answered after it was written. */
+    val answered: Set<List<RcDataStep>> = emptySet(),
+  ) {
     val path: List<RcDataStep>
       get() = change.path
 
     fun at(path: List<RcDataStep>) =
       when (change) {
         is RcDataChange.Set -> LocalWrite(change.copy(path = path), hold)
-        is RcDataChange.Put -> LocalWrite(RcDataChange.Put(path, change.bytes), hold)
+        is RcDataChange.Put -> LocalWrite(RcDataChange.Put(path, change.bytes), hold, answered)
         else -> this
       }
+
+    /** This without what it has at each of [paths] that is in it. */
+    fun except(paths: Set<List<RcDataStep>>): LocalWrite {
+      val inside =
+        paths
+          .filter { it.size > path.size && it.take(path.size) == path }
+          .map { it.drop(path.size) }
+      return if (inside.isEmpty()) this else LocalWrite(change, hold, answered + inside)
+    }
   }
 
   private class Parsed(val format: String, val bytes: ByteArray, val node: RcDataNode?)
@@ -271,14 +286,15 @@ public class RcDataSources(
 
   /**
    * These without those whose hold [ended], and without what each of them was written over: that is
-   * older than what the value has now, whether its own answer is here or not.
+   * older than what the value has now, whether its own answer is here or not. One it was written
+   * inside of keeps the rest of what it wrote.
    */
   private fun List<LocalWrite>.without(ended: (RcDataHold?) -> Boolean): List<LocalWrite> {
     val gone = HashSet<List<RcDataStep>>()
     return asReversed()
-      .filter { write ->
+      .mapNotNull { write ->
         if (ended(write.hold)) gone += write.path
-        gone.none { it == write.path.take(it.size) }
+        if (gone.any { it == write.path.take(it.size) }) null else write.except(gone)
       }
       .asReversed()
   }
@@ -295,13 +311,22 @@ public class RcDataSources(
     former: Set<Long> = emptySet(),
   ) =
     Held(
-      writes.fold(given) { node, write -> node?.withPart(write.change) ?: node },
+      writes.fold(given) { node, write -> node?.let { over(it, write, given) } },
       writtenOver = writtenOver,
       revision = revision,
       given = given,
       writes = writes,
       former = former,
     )
+
+  /** [node] with [write] made over it, but for what was answered since, which is as in [given]. */
+  private fun over(node: RcDataNode, write: LocalWrite, given: RcDataNode?): RcDataNode {
+    val written = node.withPart(write.change) ?: return node
+    if (given == null) return written
+    return write.answered.fold(written) { all, steps ->
+      all.withPartOf(given, write.path + steps)
+    }
+  }
 
   /** The revision held of each source that updates made. */
   public val revisions: Map<String, RcDataRevision>

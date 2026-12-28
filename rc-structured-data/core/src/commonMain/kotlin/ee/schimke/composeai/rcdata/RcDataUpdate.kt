@@ -75,6 +75,13 @@ public fun RcDataNode.withPart(change: RcDataChange): RcDataNode? =
       }
   }
 
+/** This value with what [other] has at [path] there, or this one when [other] has nothing there. */
+@ExperimentalRcStructuredData
+public fun RcDataNode.withPartOf(other: RcDataNode, path: List<RcDataStep>): RcDataNode {
+  val part = other.get(path) ?: return this
+  return if (get(path) == null) this else at(path) { part } ?: this
+}
+
 private fun RcDataNode.with(change: RcDataChange, format: RcDataFormat?): RcDataNode? =
   when (change) {
     is RcDataChange.Set -> set(change.path, change.value)
