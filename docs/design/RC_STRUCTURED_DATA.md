@@ -109,8 +109,8 @@ value or none.
 
 ## The operations
 
-They are an extension of vendor `0x5243` in AndroidX's OEM format (`RcExtendedOpcode`): the byte
-`0xFF`, a 32-bit opcode, then the payload. The vendor id is provisional. The schema is
+They are an extension of vendor `0x5953` in AndroidX's OEM format (`RcExtendedOpcode`): the byte
+`0xFF`, a 32-bit opcode, then the payload. The vendor id ("YS") is provisional. The schema is
 [`structured-data.json`](../../rc-structured-data/core/structured-data.json), in the form AndroidX's
 `remote-generator` takes.
 

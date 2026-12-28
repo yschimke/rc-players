@@ -16,7 +16,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
  */
 @ExperimentalRcStructuredData
 public object RcStructuredData : RcWireExtension {
-  public const val VENDOR_ID: Int = 0x5243
+  public const val VENDOR_ID: Int = 0x5953
 
   override val id: String = "ee.schimke.composeai.rcdata"
 
