@@ -189,4 +189,4 @@ private class Number(
 )
 
 /** Languages put spaces of many widths between their words, which look alike here. */
-internal fun String.plainSpaces(): String = replace(Regex("[\\u00A0\\u2009\\u202F]"), " ")
+private fun String.plainSpaces(): String = replace(Regex("[\\u00A0\\u2009\\u202F]"), " ")

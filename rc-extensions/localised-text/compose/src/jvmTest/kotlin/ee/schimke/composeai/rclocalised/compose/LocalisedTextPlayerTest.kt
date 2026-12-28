@@ -352,3 +352,6 @@ private const val START = 1_776_693_900_000 // Monday 2026-04-20T14:05:00Z
 private const val MINUTE = 60_000L
 private const val HOUR = 60 * MINUTE
 private const val DAY = 24 * HOUR
+
+/** Languages put spaces of many widths between their words, which look alike here. */
+private fun String.plainSpaces(): String = replace(Regex("[\\u00A0\\u2009\\u202F]"), " ")

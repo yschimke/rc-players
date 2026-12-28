@@ -89,3 +89,6 @@ private class Case(
 
 private val HOUR_AND_FIVE =
   listOf(RcDurationPart(1, RcTimeUnit.Hour), RcDurationPart(5, RcTimeUnit.Minute))
+
+/** Languages put spaces of many widths between their words, which look alike here. */
+private fun String.plainSpaces(): String = replace(Regex("[\\u00A0\\u2009\\u202F]"), " ")
