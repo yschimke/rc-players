@@ -46,6 +46,14 @@ val RcPatternsTest by testSuite {
       Written("en", "HH:mm x xx xxx", "19:35 +0530 +0530 +05:30", zone = "Asia/Kolkata"),
       Written("en", "HH:mm x XXX", "10:05 -04 -04:00", zone = "America/New_York"),
       Written("en", "X XXX", "Z Z"),
+      // Paris in 1900, before zones were whole minutes.
+      Written(
+        "en",
+        "xxx xxxx XXXXX",
+        "+00:09 +000921 +00:09:21",
+        -2_208_988_800_000L,
+        "Europe/Paris",
+      ),
       Written("en", "z O OOOO", "EDT GMT-4 GMT-04:00", zone = "America/New_York"),
       Written("en", "zzzz", "Eastern Daylight Time", zone = "America/New_York"),
       Written("en", "v vvvv", "ET Eastern Time", zone = "America/New_York"),

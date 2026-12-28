@@ -303,7 +303,9 @@ private fun intlField(
           const colon = length === 3 || length === 5 ? ':' : '';
           const minutes = (ahead / 60) % 60;
           return (seconds < 0 ? '-' : '+') + two(ahead / 3600) +
-            (length === 1 && Math.floor(minutes) === 0 ? '' : colon + two(minutes));
+            (length === 1 && Math.floor(minutes) === 0 ? '' : colon + two(minutes)) +
+            // Which zones had until they were made whole, about a century ago.
+            (length < 4 || ahead % 60 === 0 ? '' : colon + two(ahead % 60));
         }
       }
     }""",
