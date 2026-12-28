@@ -89,6 +89,20 @@ val SamplesTest by testSuite {
     }
   }
 
+  test("LiveMedia plays the camera under the card's text, and stops at a tap") {
+    sample("LiveMedia", { LiveMedia() }) {
+      shows("Front door", "Connecting", "Pause")
+      shows("Front door", "Live", "Pause")
+      val sky = Color(0xFF90CAF9)
+      assertEquals(sky, captureToImage().toPixelMap()[700, 20])
+      tap("Pause")
+      shows("Front door", "Paused", "Play")
+      assertEquals(sky, captureToImage().toPixelMap()[700, 20])
+      tap("Play")
+      shows("Front door", "Live", "Pause")
+    }
+  }
+
   for ((language, expected) in localised) {
     test("LocalisedText is in $language, and counts down") {
       sample("LocalisedText-$language", { Ticking { LocalisedText() } }) {
