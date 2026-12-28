@@ -21,6 +21,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -262,6 +263,26 @@ val RcDocumentHostTest by testSuite {
     }
   }
 
+  test("a flattener is given the host's extensions, for other vendors' operations") {
+    runBlocking {
+      withTimeout(60_000) {
+        val extension = FlattenedExtension()
+        val known = RcWireExtensions(extension.wire, FlattenedExtension("com.example.other").wire)
+        val host =
+          CoroutineScope(coroutineContext).rcDocumentHost(
+            RemoteCreationDisplayInfo(400, 300, 160),
+            options = RcStreamOptions(extensions = known),
+            extensions = listOf(extension),
+          ) {
+            RemoteText("Hello".rs)
+          }
+        HostPlayer(host, this).awaitText("Hello")
+        assertEquals(setOf(known), extension.known.toSet())
+        host.close()
+      }
+    }
+  }
+
   test("an extension that a player stops reading is told and sent nothing more") {
     runBlocking {
       withTimeout(60_000) {
@@ -389,8 +410,12 @@ private class FlattenedExtension(private val name: String = "com.example.test") 
       override val codecs = emptyList<RcOperationCodec<out RcExtensionOperation>>()
     }
 
-  override fun createFlattener() =
-    object : RcStreamFlattener {
+  /** What its flatteners were told the host has. */
+  val known = java.util.concurrent.CopyOnWriteArraySet<RcWireExtensions>()
+
+  override fun createFlattener(extensions: RcWireExtensions): RcStreamFlattener {
+    known += extensions
+    return object : RcStreamFlattener {
       override val changes = this@FlattenedExtension.changes
 
       override fun flatten(document: RcDocument, moved: ((Int) -> Int)?): RcFlattenedDocument {
@@ -400,6 +425,7 @@ private class FlattenedExtension(private val name: String = "com.example.test") 
         return RcFlattenedDocument(document, emptyMap())
       }
     }
+  }
 
   override fun connect(player: Flow<ByteArray>?): Flow<ByteArray> = flow {
     talking.value++

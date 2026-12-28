@@ -27,6 +27,7 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.editstream.RcStreamValue
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -81,10 +82,12 @@ public class RcDataFeeds(
   public fun change(source: String, vararg changes: RcDataChange): RcDataUpdate =
     change(source, changes.toList())
 
-  override fun createFlattener(): RcStreamFlattener =
+  override fun createFlattener(extensions: RcWireExtensions): RcStreamFlattener =
     object : RcStreamFlattener {
-      private val initial = HashMap<RcDataSource, RcDataNode?>()
-      private val flattener = RcDataFlattener { source -> value(source) }
+      /** What the sources without a feed start with, as the newest document declares them. */
+      private var initial = HashMap<RcDataSource, RcDataNode?>()
+      private var lastInitial = initial
+      private val flattener = RcDataFlattener(extensions) { source -> value(source) }
 
       override val changes: Flow<*>
         get() = feeds
@@ -93,7 +96,10 @@ public class RcDataFeeds(
         document: RcDocument,
         moved: ((Int) -> Int)?,
       ): RcFlattenedDocument {
+        lastInitial = initial
+        initial = HashMap()
         val flat = flattener.flatten(document, moved)
+        lastInitial = initial
         return RcFlattenedDocument(flat, flattener.movedIds)
       }
 
@@ -102,14 +108,16 @@ public class RcDataFeeds(
         feeds.value[source.name]?.let {
           return it.value
         }
-        return initial.getOrPut(source) {
-          val format = Formats.firstOrNull { it.id == source.format }
-          try {
-            if (source.initial.isEmpty()) null else format?.parse(source.initial)
-          } catch (_: RcDataException) {
-            // As a player shows it.
-            null
-          }
+        return initial.getOrPut(source) { lastInitial[source] ?: parse(source) }
+      }
+
+      private fun parse(source: RcDataSource): RcDataNode? {
+        val format = Formats.firstOrNull { it.id == source.format }
+        return try {
+          if (source.initial.isEmpty()) null else format?.parse(source.initial)
+        } catch (_: RcDataException) {
+          // As a player shows it.
+          null
         }
       }
     }

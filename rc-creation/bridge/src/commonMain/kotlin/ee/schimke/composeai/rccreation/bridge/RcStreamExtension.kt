@@ -3,6 +3,7 @@ package ee.schimke.composeai.rccreation.bridge
 import ee.schimke.composeai.rcplayer.editstream.RcStreamEvent
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -21,9 +22,11 @@ public interface RcStreamExtension {
 
   /**
    * Makes one of these for each display the document is flattened for; null when the operations
-   * have no plain form, and then every player is sent them.
+   * have no plain form, and then every player is sent them. [extensions] are the host's
+   * ([ee.schimke.composeai.rcplayer.editstream.RcStreamOptions.extensions]), for a flattener that
+   * encodes the document: another vendor's operations may be in it too.
    */
-  public fun createFlattener(): RcStreamFlattener? = null
+  public fun createFlattener(extensions: RcWireExtensions): RcStreamFlattener? = null
 
   /**
    * What to send the extension's half in one player, given all it says in [player]. It is called
