@@ -139,6 +139,45 @@ private fun expanding(expand: (RcExpansionBody) -> Unit): List<RcOperation> =
     )
     .operations
 
+/** Shows [names], each also declaring a [Bare], and has [visited] hold the operations visited. */
+private fun RcDocumentExpander.showBare(
+  visited: MutableList<RcExtensionOperation>,
+  vararg names: String,
+): List<RcOperation> {
+  visited.clear()
+  val declaring =
+    object : RcExtensionExpansion {
+      override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) {
+        val item = (operation as Rows).itemId
+        for (name in names) {
+          body.repeat(declarations = listOf(RcTextData(item, name), Bare(item)), key = name[0])
+        }
+      }
+    }
+  val visiting =
+    object : RcExtensionExpansion {
+      override fun visit(operation: RcExtensionOperation) {
+        visited += operation
+      }
+
+      override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) = body.play()
+    }
+  return expand(mapOf(EXTENSION to declaring, BareExtension.id to visiting)).operations
+}
+
+/** Repeats the container once, with [declarations]. */
+private fun RcDocumentExpander.declaring(declarations: List<RcOperation>): List<RcOperation> =
+  expand(
+      mapOf(
+        EXTENSION to
+          object : RcExtensionExpansion {
+            override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) =
+              body.repeat(declarations = declarations)
+          },
+      ),
+    )
+    .operations
+
 val RcDocumentExpanderTest by testSuite {
   test("copies take the container's place, each with its own ids and what it declares") {
     val made = RcDocumentExpander(rows).show("a", "b")
@@ -159,31 +198,10 @@ val RcDocumentExpanderTest by testSuite {
 
   test("a copy that didn't change is the same operations, and what it declares is visited again") {
     val visited = ArrayList<RcExtensionOperation>()
-    fun RcDocumentExpander.showBare(vararg names: String): List<RcOperation> {
-      visited.clear()
-      val declaring =
-        object : RcExtensionExpansion {
-          override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) {
-            val item = (operation as Rows).itemId
-            for (name in names) {
-              body.repeat(declarations = listOf(RcTextData(item, name), Bare(item)), key = name[0])
-            }
-          }
-        }
-      val visiting =
-        object : RcExtensionExpansion {
-          override fun visit(operation: RcExtensionOperation) {
-            visited += operation
-          }
-
-          override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) = body.play()
-        }
-      return expand(mapOf(EXTENSION to declaring, BareExtension.id to visiting)).operations
-    }
     val expander = RcDocumentExpander(rows, extensions = RcWireExtensions(BareExtension))
-    val before = expander.showBare("a", "b")
+    val before = expander.showBare(visited, "a", "b")
     val first = visited.toList()
-    val after = expander.showBare("a", "b2")
+    val after = expander.showBare(visited, "a", "b2")
     assertEquals(first, visited)
     assertEquals(listOf("- a", "- b2"), after.merged())
     assertEquals(before.merges(), after.merges())
@@ -194,21 +212,9 @@ val RcDocumentExpanderTest by testSuite {
   test("a list of declarations that is changed and given again is read again") {
     val declarations = mutableListOf<RcOperation>(RcTextData(43, "a"))
     val expander = RcDocumentExpander(rows)
-    fun show() =
-      expander
-        .expand(
-          mapOf(
-            EXTENSION to
-              object : RcExtensionExpansion {
-                override fun expand(operation: RcExtensionOperation, body: RcExpansionBody) =
-                  body.repeat(declarations = declarations)
-              },
-          ),
-        )
-        .operations
-    assertEquals(listOf("- a"), show().merged())
+    assertEquals(listOf("- a"), expander.declaring(declarations).merged())
     declarations[0] = RcTextData(43, "b")
-    assertEquals(listOf("- b"), show().merged())
+    assertEquals(listOf("- b"), expander.declaring(declarations).merged())
   }
 
   test("ids of a copy that went are given out again, but not in the same pass") {

@@ -91,10 +91,8 @@ val RcDocumentIndexerTest by testSuite {
   test("an operation is written again when its codec is another") {
     val note = Note(7)
     val indexer = RcDocumentIndexer(RcWireExtensions(NoteExtension(Plain)))
-    fun index(vararg operations: RcOperation) =
-      indexer.index(RcDocument(header, operations.toList()))
-    val before = index(note)
-    assertSame(before, index(note))
+    val before = indexer.index(RcDocument(header, listOf(note)))
+    assertSame(before, indexer.index(RcDocument(header, listOf(note))))
     // Its codec is now the one an operation in the document brings.
     val other = RcDocumentIndexer()
     val plain = other.index(RcDocument(header, listOf(Carried(1, Plain), note)))
