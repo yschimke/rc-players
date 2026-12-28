@@ -40,9 +40,10 @@ import ee.schimke.composeai.rccreation.compose.state.MutableRemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.RemoteString
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.compose.ExperimentalRcPlayerApi
-import ee.schimke.composeai.rcplayer.compose.LocalRcPlayerExtensions
+import ee.schimke.composeai.rcplayer.compose.LocalRcEmbeddedDocuments
 import ee.schimke.composeai.rcplayer.compose.RcComposeExecutionLimits
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
+import ee.schimke.composeai.rcplayer.compose.RcEmbeddedDocuments
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcLiveDocument
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
@@ -50,6 +51,8 @@ import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.compose.RcStreamPlayer
 import ee.schimke.composeai.rcplayer.editstream.RcStreamOptions
 import ee.schimke.composeai.rcplayer.embedded.RcEmbeddedPlayer
+import ee.schimke.composeai.rcplayer.protocol.RcBinaryData
+import ee.schimke.composeai.rcplayer.protocol.RcDocLayout
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
@@ -58,8 +61,13 @@ import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
 import ee.schimke.composeai.rcplayer.protocol.RcIdRemapper
+import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
+import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
+import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
+import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.protocol.RcWireReader
@@ -107,6 +115,32 @@ val AcmePlayerTest by testSuite {
     }
   }
 
+  test("a document embedded in another plays with the extensions the player was given") {
+    val card = runBlocking { ratingCard(SPEAKERS) }
+    val end = RcNoArg(RcOpcodes.CONTAINER_END)
+    val outer =
+      RcDocument(
+        RcHeader(RcVersion(1, 1, 0), legacyWidth = 280, legacyHeight = 220),
+        listOf(
+          RcBinaryData(id = 50, type = RcBinaryData.TYPE_RC_DOC, flags = 0, data = card),
+          RcRootLayout(componentId = 1),
+          RcLayoutContent(componentId = 2),
+          RcDocLayout(componentId = 3, animationId = -1, urlId = 50),
+          end,
+          end,
+          end,
+        ),
+      )
+    playing({
+      CompositionLocalProvider(LocalRcEmbeddedDocuments provides RcEmbeddedDocuments()) {
+        RcComposePlayer(outer, ACME, Modifier.fillMaxSize())
+      }
+    }) {
+      assertEquals(1, count("AL"))
+      assertStar(filled = 0.25f)
+    }
+  }
+
   test("a streamed list gains a row, and keeps the rating the user gave") {
     var speakers by mutableStateOf(SPEAKERS)
     val scope = CoroutineScope(Dispatchers.Default)
@@ -120,7 +154,7 @@ val AcmePlayerTest by testSuite {
       }
     val downstream = host.connect(oneWay = true)
     playing({
-      RcStreamPlayer(downstream, {}, Modifier.fillMaxSize())
+      RcStreamPlayer(downstream, {}, ACME, Modifier.fillMaxSize())
     }) {
       waitUntil(timeoutMillis = 10_000) { count("GH") == 1 }
       tapStar()
@@ -138,6 +172,7 @@ val AcmePlayerTest by testSuite {
     playing({
       RcEmbeddedPlayer(
         DISPLAY,
+        ACME,
         Modifier.fillMaxSize(),
         onFailure = { failure = it },
         key = speakers,
@@ -219,13 +254,11 @@ val AcmePlayerTest by testSuite {
       }
       playing({
         val extensions = remember { RcPlayerExtensions(Rewriting { it.picked(shown.value) }) }
-        CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-          if (live) {
-            val document = remember { RcLiveDocument(bytes, AcmeExtension.wire) }
-            RcComposePlayer(document, Modifier.fillMaxSize())
-          } else {
-            RcComposePlayer(bytes, Modifier.fillMaxSize())
-          }
+        if (live) {
+          val document = remember { RcLiveDocument(bytes, AcmeExtension.wire) }
+          RcComposePlayer(document, extensions, Modifier.fillMaxSize())
+        } else {
+          RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
         }
       }) {
         tap("Taps 0")
@@ -261,9 +294,7 @@ val AcmePlayerTest by testSuite {
             },
           )
         }
-        CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-          RcComposePlayer(bytes, Modifier.fillMaxSize())
-        }
+        RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
       }) {
         tap("Taps 0")
         assertEquals(listOf("Taps 1", "AL", "GH"), texts())
@@ -305,9 +336,7 @@ val AcmePlayerTest by testSuite {
           },
         )
       }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(bytes, Modifier.fillMaxSize())
-      }
+      RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
     }) {
       tap("Taps 0")
       shown.value = listOf(1)
@@ -348,9 +377,7 @@ val AcmePlayerTest by testSuite {
           },
         )
       }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(bytes, Modifier.fillMaxSize())
-      }
+      RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
     }) {
       tap("a 0")
       tap("b 0")
@@ -383,9 +410,7 @@ val AcmePlayerTest by testSuite {
             },
           )
         }
-        CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-          RcComposePlayer(bytes, Modifier.fillMaxSize())
-        }
+        RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
       }) {
         tap("a 0")
         changed.value = true
@@ -431,9 +456,7 @@ val AcmePlayerTest by testSuite {
           },
         )
       }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(bytes, Modifier.fillMaxSize())
-      }
+      RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
     }) {
       swapped.value = true
       waitForIdle()
@@ -466,9 +489,7 @@ val AcmePlayerTest by testSuite {
           },
         )
       }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(document, Modifier.fillMaxSize())
-      }
+      RcComposePlayer(document, extensions, Modifier.fillMaxSize())
     }) {
       composed.value = 1
       waitForIdle()
@@ -489,9 +510,12 @@ val AcmePlayerTest by testSuite {
     }
     playing({
       val extensions = remember { RcPlayerExtensions(Rewriting { it.picked(listOf(1)) }) }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(bytes, RcComposeExecutionLimits(), Modifier.fillMaxSize())
-      }
+      RcComposePlayer(
+        bytes,
+        extensions,
+        Modifier.fillMaxSize(),
+        executionLimits = RcComposeExecutionLimits(),
+      )
     }) {
       assertEquals(listOf("GH"), texts())
     }
@@ -517,9 +541,7 @@ val AcmePlayerTest by testSuite {
           },
         )
       }
-      CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-        RcComposePlayer(bytes, Modifier.fillMaxSize())
-      }
+      RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
     }) {
       width.value = 200
       waitForIdle()
@@ -627,9 +649,7 @@ private fun Played(content: @Composable @RemoteComposable () -> Unit) {
   val bytes = remember {
     capture { RemoteColumn(RemoteModifier.remoteFillMaxSize()) { content() } }
   }
-  CompositionLocalProvider(LocalRcPlayerExtensions provides ACME) {
-    RcComposePlayer(bytes, Modifier.fillMaxSize())
-  }
+  RcComposePlayer(bytes, ACME, Modifier.fillMaxSize())
 }
 
 private fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArray = runBlocking {
@@ -639,16 +659,12 @@ private fun capture(content: @Composable @RemoteComposable () -> Unit): ByteArra
 @Composable
 private fun Card(extensions: RcPlayerExtensions = ACME) {
   val bytes = remember { runBlocking { ratingCard(SPEAKERS) } }
-  CompositionLocalProvider(LocalRcPlayerExtensions provides extensions) {
-    RcComposePlayer(bytes, Modifier.fillMaxSize())
-  }
+  RcComposePlayer(bytes, extensions, Modifier.fillMaxSize())
 }
 
 private fun playing(content: @Composable () -> Unit, block: SkikoComposeUiTest.() -> Unit) =
   runSkikoComposeUiTest(Size(280f, 220f), Density(1f)) {
-    setContent {
-      CompositionLocalProvider(LocalRcPlayerExtensions provides ACME, content = content)
-    }
+    setContent(content)
     waitForIdle()
     block()
   }
