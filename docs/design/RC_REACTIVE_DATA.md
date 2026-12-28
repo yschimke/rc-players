@@ -50,7 +50,7 @@ travel in the stream's extension messages, once both sides have said they have i
 | --- | --- | --- |
 | Up | `Hello(client)` | The same number for as long as the player keeps what it asked |
 | Up | `Mutate(number, waiting, message)` | `waiting` is the oldest it has no answer for: older answers can be forgotten |
-| Down | `Status(live)` | Whether the database is reached |
+| Down | `Status(live, lists)` | Whether the database is reached, and which lists have their rows by key: a player asks for a row by its key even where the document has it by its place, as another may be there when it is sent |
 | Down | `Answer(number, refused, revision)` | The revision that has the outcome, which may come after the answer |
 
 A player goes from what it showed to the outcome in one step: it lets go of its own value when the

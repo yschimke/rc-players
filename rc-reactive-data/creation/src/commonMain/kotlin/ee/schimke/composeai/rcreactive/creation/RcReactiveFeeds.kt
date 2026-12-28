@@ -11,6 +11,7 @@ import ee.schimke.composeai.rcdata.creation.RcDataFeeds
 import ee.schimke.composeai.rcdata.get
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcreactive.RcReactiveData
+import ee.schimke.composeai.rcreactive.RcReactiveList
 import ee.schimke.composeai.rcreactive.RcReactiveReply
 import ee.schimke.composeai.rcreactive.RcReactiveRequest
 import ee.schimke.composeai.rcreactive.RcRow
@@ -26,7 +27,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,14 +71,19 @@ public class RcReactiveFeeds(
 ) {
   public val data: RcDataFeeds = RcDataFeeds(feeds) { event -> make(event, null, null) }
 
+  /** The lists there are, told to players. */
+  private val lists = MutableStateFlow(emptyList<RcReactiveList>())
+
   public val extensions: List<RcStreamExtension> = listOf(data, Mutations())
 
   /**
    * The list at [list] of [source], whose elements have their keys at [by], for a query to say what
    * is in it. Nothing else may change it.
    */
-  public fun list(source: String, list: List<RcDataStep>, by: RcDataStep): RcLiveList =
-    RcLiveList(data, source, list, by)
+  public fun list(source: String, list: List<RcDataStep>, by: RcDataStep): RcLiveList {
+    lists.update { (it + RcReactiveList(source, list, by)).distinct() }
+    return RcLiveList(data, source, list, by)
+  }
 
   /** Starts [event]'s mutation before it returns, so the order they are asked in is kept. */
   private fun make(
@@ -117,7 +125,7 @@ public class RcReactiveFeeds(
     override fun connect(player: Flow<ByteArray>?): Flow<ByteArray> {
       if (player == null) return emptyFlow()
       return channelFlow {
-        launch { live.collect { send(RcReactiveReply.Status(it).encode()) } }
+        launch { combine(live, lists, RcReactiveReply::Status).collect { send(it.encode()) } }
         var client: Client? = null
         try {
           player.collect { payload ->

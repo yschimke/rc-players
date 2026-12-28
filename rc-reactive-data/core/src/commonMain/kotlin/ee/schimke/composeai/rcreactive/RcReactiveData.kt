@@ -2,6 +2,9 @@ package ee.schimke.composeai.rcreactive
 
 import ee.schimke.composeai.rcdata.RcDataMessage
 import ee.schimke.composeai.rcdata.RcDataRevision
+import ee.schimke.composeai.rcdata.RcDataStep
+import ee.schimke.composeai.rcdata.asText
+import ee.schimke.composeai.rcdata.rcDataPath
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
@@ -75,10 +78,21 @@ public sealed interface RcReactiveRequest {
   }
 }
 
+/** The list at [list] of [source], whose elements have their keys at [by]. */
+public data class RcReactiveList(
+  val source: String,
+  val list: List<RcDataStep>,
+  val by: RcDataStep,
+)
+
 /** What the creator says. */
 public sealed interface RcReactiveReply {
-  /** Whether what the creator shows is live: false while it has lost its database. */
-  public data class Status(val live: Boolean) : RcReactiveReply
+  /**
+   * Whether what the creator shows is live: false while it has lost its database. [lists] are those
+   * whose rows may move, so that the player asks for a row by its key, and never by its place.
+   */
+  public data class Status(val live: Boolean, val lists: List<RcReactiveList> = emptyList()) :
+    RcReactiveReply
 
   /**
    * The mutation [number] is over: refused for the reason [refused], or made. [revision] is one of
@@ -96,6 +110,12 @@ public sealed interface RcReactiveReply {
       is Status -> {
         out.writeU8(STATUS)
         out.writeBoolean(live)
+        out.writeInt(lists.size)
+        for (keyed in lists) {
+          out.writeUtf8(keyed.source)
+          out.writeUtf8(keyed.list.asText())
+          out.writeUtf8(listOf(keyed.by).asText())
+        }
       }
       is Answer -> {
         out.writeU8(ANSWER)
@@ -118,7 +138,18 @@ public sealed interface RcReactiveReply {
       val input = RcWireReader(bytes, RcWireLimits())
       val reply =
         when (val kind = input.readU8("reply")) {
-          STATUS -> Status(input.readBoolean("live"))
+          STATUS ->
+            Status(
+              input.readBoolean("live"),
+              List(input.readCount("lists", bytes.size)) {
+                RcReactiveList(
+                  input.readUtf8("source"),
+                  rcDataPath(input.readUtf8("list")),
+                  rcDataPath(input.readUtf8("by")).singleOrNull()
+                    ?: input.fail("by", "Not one step"),
+                )
+              },
+            )
           ANSWER ->
             Answer(
               input.readLong("number"),

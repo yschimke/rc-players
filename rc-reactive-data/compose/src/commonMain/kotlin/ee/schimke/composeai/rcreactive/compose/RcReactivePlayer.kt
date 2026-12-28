@@ -7,9 +7,13 @@ import androidx.compose.runtime.setValue
 import ee.schimke.composeai.rcdata.RcDataChange
 import ee.schimke.composeai.rcdata.RcDataEvent
 import ee.schimke.composeai.rcdata.RcDataMessage
+import ee.schimke.composeai.rcdata.RcDataScalar
+import ee.schimke.composeai.rcdata.RcDataStep
+import ee.schimke.composeai.rcdata.RcDataType
 import ee.schimke.composeai.rcdata.compose.RcDataExtension
 import ee.schimke.composeai.rcdata.compose.RcDataHold
 import ee.schimke.composeai.rcdata.compose.RcDataSources
+import ee.schimke.composeai.rcdata.get
 import ee.schimke.composeai.rcdata.toMessage
 import ee.schimke.composeai.rcplayer.compose.RcExtensionConnection
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
@@ -18,6 +22,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import ee.schimke.composeai.rcreactive.RcReactiveData
+import ee.schimke.composeai.rcreactive.RcReactiveList
 import ee.schimke.composeai.rcreactive.RcReactiveReply
 import ee.schimke.composeai.rcreactive.RcReactiveRequest
 import kotlin.random.Random
@@ -53,6 +58,9 @@ public class RcReactivePlayer(
 
   private val pending = LinkedHashMap<Long, Pending>()
   private var made = 0L
+
+  /** The lists the creator last said it has, for what is asked while it is not there too. */
+  private var lists = emptyList<RcReactiveList>()
   private var send: ((RcReactiveRequest) -> Unit)? = null
 
   /** Compose observes it. */
@@ -75,9 +83,30 @@ public class RcReactivePlayer(
       return
     }
     val number = ++made
-    pending[number] = Pending(event.toMessage(), holds)
+    pending[number] = Pending(event.toMessage().keyed(), holds)
     status = status.copy(pending = pending.size)
     ask(number)
+  }
+
+  /** This about rows by their keys: by the time it is sent another may be in the same place. */
+  private fun RcDataMessage.keyed(): RcDataMessage =
+    when (this) {
+      is RcDataMessage.Action -> copy(path = keyed(source, path))
+      is RcDataMessage.Write -> copy(path = keyed(source, path))
+      is RcDataMessage.Held -> this
+    }
+
+  private fun keyed(source: String, path: List<RcDataStep>): List<RcDataStep> {
+    val data = sources.data(source) ?: return path
+    return path.fold(emptyList()) { before, step ->
+      val by =
+        lists
+          .takeIf { step is RcDataStep.Index }
+          ?.firstOrNull { it.source == source && it.list == before }
+          ?.by
+      val key = by?.let { data.get(before + step + it)?.scalar(RcDataType.Text) }
+      before + if (key is RcDataScalar.Text) RcDataStep.Key(by, key.value) else step
+    }
   }
 
   private fun ask(number: Long) {
@@ -87,7 +116,10 @@ public class RcReactivePlayer(
 
   private fun take(reply: RcReactiveReply) {
     when (reply) {
-      is RcReactiveReply.Status -> status = status.copy(connected = reply.live)
+      is RcReactiveReply.Status -> {
+        lists = reply.lists
+        status = status.copy(connected = reply.live)
+      }
       is RcReactiveReply.Answer -> {
         val answered = pending.remove(reply.number) ?: return
         val after = reply.revision.takeIf { reply.refused == null }

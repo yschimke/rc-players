@@ -1,6 +1,7 @@
 package ee.schimke.composeai.rcreactive.sample
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,10 +41,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 
-/** The document of [feeds], with [title] over the list. */
+/** The document of [feeds], [content]: the list, with [title] over it. */
 internal fun CoroutineScope.sessionHost(
   feeds: RcReactiveFeeds,
   title: () -> String = { "" },
+  content: @Composable () -> Unit = { SessionList(title()) },
 ): RcDocumentHost =
   rcDocumentHost(
     RemoteCreationDisplayInfo(360, 260, 160),
@@ -53,7 +55,7 @@ internal fun CoroutineScope.sessionHost(
     applyNotifications = false,
     extensions = feeds.extensions,
   ) {
-    SessionList(title())
+    content()
   }
 
 /** One player, which can lose its connection and get another. */

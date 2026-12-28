@@ -1,9 +1,17 @@
 package ee.schimke.composeai.rcreactive.sample
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.performTouchInput
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
+import ee.schimke.composeai.rccreation.compose.layout.RemoteText
+import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
+import ee.schimke.composeai.rccreation.compose.modifier.clickable
 import ee.schimke.composeai.rcdata.RcDataChange
 import ee.schimke.composeai.rcdata.RcDataFeed
 import ee.schimke.composeai.rcdata.RcDataMessage
@@ -13,6 +21,10 @@ import ee.schimke.composeai.rcdata.RcDataUpdate
 import ee.schimke.composeai.rcdata.RcJson
 import ee.schimke.composeai.rcdata.RcStructuredData
 import ee.schimke.composeai.rcdata.compose.RcDataSources
+import ee.schimke.composeai.rcdata.creation.get
+import ee.schimke.composeai.rcdata.creation.hostAction
+import ee.schimke.composeai.rcdata.creation.rememberDataSource
+import ee.schimke.composeai.rcdata.creation.value
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.rcreactive.RcReactiveData
 import ee.schimke.composeai.rcreactive.RcReactiveReply
@@ -143,6 +155,26 @@ val ReactiveTest by testSuite {
         runOnIdle { player.connect() }
         shows("B", "6", "0", "A", "3", "0")
         assertEquals(2, db.made.size)
+      }
+    }
+  }
+
+  test("a vote for the first row, asked while there is no connection, is for the row it was") {
+    sessions(content = { FirstSession() }) { db ->
+      val player = Player(db.host)
+      play(player) {
+        shows("A", "2")
+        waitUntil(timeoutMillis = 10_000) { player.live.status.connected }
+        runOnIdle { player.disconnect() }
+        waitUntil(timeoutMillis = 10_000) { !player.live.status.connected }
+        onNode(hasClickAction()).performTouchInput { click() }
+        shows("A", "3")
+        db.edit { rows -> rows.map { if (it.title == "B") it.copy(votes = 9) else it } }
+        runOnIdle { player.connect() }
+        waitUntil(timeoutMillis = 10_000) { player.live.status.pending == 0 }
+        assertEquals(null, player.live.status.refused)
+        assertEquals(mapOf("A" to 3, "B" to 9), db.rows.associate { it.title to it.votes })
+        shows("B", "9")
       }
     }
   }
@@ -321,7 +353,11 @@ private fun RcStreamMessage.Downstream.answers() =
     RcReactiveReply.decode(payload) is RcReactiveReply.Answer
 
 /** Rows in memory, and the server that follows them. */
-internal class Database(scope: CoroutineScope, private val delays: Random?) {
+internal class Database(
+  scope: CoroutineScope,
+  private val delays: Random?,
+  content: @Composable () -> Unit,
+) {
   val live = MutableStateFlow(true)
   val made = Collections.synchronizedList(ArrayList<RcMutation>())
   @Volatile var refusals = 0
@@ -332,7 +368,7 @@ internal class Database(scope: CoroutineScope, private val delays: Random?) {
 
   private val feeds = RcReactiveFeeds(listOf(sessionFeed()), scope, live, ::mutate)
   private val list = feeds.list(SESSIONS, ROWS, ID)
-  val host = scope.sessionHost(feeds)
+  val host = scope.sessionHost(feeds, content = content)
 
   init {
     edit { it }
@@ -364,10 +400,27 @@ internal class Database(scope: CoroutineScope, private val delays: Random?) {
   }
 }
 
-private fun sessions(delays: Random? = null, block: (Database) -> Unit) {
+/** Whichever session is first, whose votes can be tapped. */
+@Composable
+private fun FirstSession() {
+  val first = rememberDataSource<Sessions>(SESSIONS, RcJson)[Sessions::rows][0]
+  RemoteColumn {
+    RemoteText(first[Session::title].value)
+    RemoteText(
+      first[Session::votes].value.toRemoteString(),
+      RemoteModifier.clickable(hostAction(VOTE, first)),
+    )
+  }
+}
+
+private fun sessions(
+  delays: Random? = null,
+  content: @Composable () -> Unit = { SessionList("") },
+  block: (Database) -> Unit,
+) {
   val scope = CoroutineScope(Dispatchers.Default)
   try {
-    block(Database(scope, delays))
+    block(Database(scope, delays, content))
   } finally {
     scope.cancel()
   }
