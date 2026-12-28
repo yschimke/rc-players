@@ -7,6 +7,7 @@ import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcdata.RcDataMessage
 import ee.schimke.composeai.rcdata.RcDataStep
 import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
+import ee.schimke.composeai.rcreactive.RcReactiveData
 import ee.schimke.composeai.rcreactive.RcReactiveReply
 import ee.schimke.composeai.rcreactive.RcReactiveRequest
 import ee.schimke.composeai.rcreactive.creation.RcReactiveFeeds
@@ -164,7 +165,8 @@ internal class RoomServer(scope: CoroutineScope, private val database: SessionDa
     val asked =
       flowOf(RcReactiveRequest.Hello(client), RcReactiveRequest.Mutate(number, number, vote))
     val answer =
-      feeds.extensions[1]
+      feeds.extensions
+        .first { it.wire == RcReactiveData }
         .connect(asked.map { it.encode() })
         .mapNotNull { RcReactiveReply.decode(it) as? RcReactiveReply.Answer }
         .first()
