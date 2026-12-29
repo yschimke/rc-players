@@ -266,7 +266,8 @@ include(":rc-part-visibility-compose")
 project(":rc-part-visibility-compose").projectDir = file("rc-extensions/part-visibility/compose")
 
 // Graphs of readings over time, as an AndroidX OEM extension: the operations, a recorder over the
-// creation library, a player, and a sample. Not published. See docs/design/RC_TIME_SERIES.md.
+// creation library, a player, and a sample. Published, except the sample. See
+// docs/design/RC_TIME_SERIES.md.
 include(":rc-time-series")
 
 project(":rc-time-series").projectDir = file("rc-extensions/time-series/core")
@@ -284,7 +285,7 @@ include(":rc-time-series-sample")
 project(":rc-time-series-sample").projectDir = file("rc-extensions/time-series/sample")
 
 // Cameras and videos in a document, as an AndroidX OEM extension: the operations, creation and the
-// player's half. An experiment: none of it is published. See docs/design/RC_LIVE_MEDIA.md.
+// player's half. An experiment, published. See docs/design/RC_LIVE_MEDIA.md.
 include(":rc-live-media")
 
 project(":rc-live-media").projectDir = file("rc-extensions/live-media/core")
