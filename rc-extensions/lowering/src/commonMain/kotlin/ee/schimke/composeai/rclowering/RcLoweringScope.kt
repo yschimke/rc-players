@@ -56,8 +56,7 @@ internal constructor(
   private val shared = HashMap<Any, Int>()
   private val notes = LinkedHashSet<RcLoweringNote>()
   private var name = ""
-  private var nextValue = LAST_VALUE_ID
-  private var nextText = LAST_TEXT_ID
+  private var nextId = ID_LIMIT - 1
   private var nextArray = LAST_ARRAY_ID
 
   /** Where in [document] the operation being lowered is. */
@@ -89,18 +88,13 @@ internal constructor(
   }
 
   /**
-   * An id for a number, a path or a picture. It is of 16 bits: a drawing operation has no more, and
-   * in an integer expression those above are operators.
+   * An id for a value, a text, a path or a picture. AndroidX's player drops what is set by an id of
+   * [ID_LIMIT] or more, and says nothing.
    */
   public fun newId(): Int {
-    while (nextValue in usage.used) nextValue--
-    return nextValue--
-  }
-
-  /** An id for a text, which may be a larger one. */
-  public fun newTextId(): Int {
-    while (nextText in usage.used) nextText--
-    return nextText--
+    while (nextId in usage.used) nextId--
+    require(nextId >= FIRST_ID) { "The document has no ids left for what it is lowered to" }
+    return nextId--
   }
 
   /** An id for a list, which has to be one of those an expression takes for a list. */
@@ -111,7 +105,7 @@ internal constructor(
 
   /** The id of the constant text [value]. */
   public fun text(value: String): Int =
-    shared.getOrPut(value) { newTextId().also { declare(RcTextData(it, value)) } }
+    shared.getOrPut(value) { newId().also { declare(RcTextData(it, value)) } }
 
   /** The id of a list of the constant texts [values]. */
   public fun texts(values: List<String>): Int {
@@ -211,7 +205,7 @@ internal constructor(
         val ids = joined.map { if (it is RcText.Id) it.id else text((it as RcText.Literal).text) }
         val last =
           ids.subList(1, ids.lastIndex).fold(ids.first()) { left, right ->
-            newTextId().also { emit(RcTextMerge(it, left, right)) }
+            newId().also { emit(RcTextMerge(it, left, right)) }
           }
         emit(RcTextMerge(id, last, ids.last()))
       }
@@ -223,7 +217,7 @@ internal constructor(
     if (index is RcInt.Constant) return RcText.Literal(values[index.value])
     if (values.distinct().size == 1) return RcText.Literal(values.first())
     val at = store(index) as RcInt.Variable
-    val id = newTextId()
+    val id = newId()
     emit(RcTextLookupInt(id, texts(values), at.id))
     return RcText.Id(id)
   }
@@ -299,10 +293,10 @@ internal constructor(
           "6000020000050001e9fadcd80000000049454e44ae426082")
         .hexToByteArray()
 
-    const val LAST_VALUE_ID = 0xFFFF
+    const val ID_LIMIT = 10_000
 
-    /** Those above it are of arrays and the like. */
-    const val LAST_TEXT_ID = 0xFFFFF
+    /** Those below it are the player's own. */
+    const val FIRST_ID = 42
     const val LAST_ARRAY_ID = 0x2FFFFF
   }
 }

@@ -280,11 +280,18 @@ private class ClockFields(private val scope: RcLoweringScope) : Fields {
   /** A part of the date, read with the minute so that the next day's is drawn when it comes. */
   private fun date(id: Int): RcInt = scope.store(RcInt.Variable(id) + minutes * 0)
 
+  /**
+   * A part of the date counted from 0 instead of 1, and below [count] whatever the player has in
+   * it. AndroidX's embedded player works a document out once before it sets its clock, and a list
+   * read past its end fails the whole document.
+   */
+  private fun fromZero(id: Int, count: Int): RcInt = scope.store((date(id) + (count - 1)) % count)
+
   override val year
     get() = date(RcSystemVariables.YEAR)
 
   override val month
-    get() = scope.store(date(RcSystemVariables.CALENDAR_MONTH) - 1)
+    get() = fromZero(RcSystemVariables.CALENDAR_MONTH, 12)
 
   override val day
     get() = date(RcSystemVariables.DAY_OF_MONTH)
@@ -293,7 +300,7 @@ private class ClockFields(private val scope: RcLoweringScope) : Fields {
     get() = date(RcSystemVariables.DAY_OF_YEAR)
 
   override val weekday
-    get() = scope.store(date(RcSystemVariables.WEEK_DAY) - 1)
+    get() = fromZero(RcSystemVariables.WEEK_DAY, 7)
 
   override val hour by lazy(LazyThreadSafetyMode.NONE) { scope.store(minutes / 60) }
 

@@ -40,6 +40,7 @@ import ee.schimke.composeai.rctimeseries.creation.drawTimeLine
 import ee.schimke.composeai.rctimeseries.creation.rememberTimeScale
 import ee.schimke.composeai.rctimeseries.creation.rememberTimeSeries
 import ee.schimke.composeai.rctimeseries.edit.RcTimeSeriesLowering
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.test.assertEquals
@@ -116,6 +117,13 @@ private fun PowerCard() {
   }
 }
 
+/** Keeps [bytes] beside the pictures, for another player to play. */
+private fun keep(name: String, bytes: ByteArray) {
+  val directory = File(System.getProperty("rc.time.series.renders") ?: return)
+  directory.mkdirs()
+  directory.resolve("$name.rc").writeBytes(bytes)
+}
+
 /** The width of the cards' graphs. */
 private const val GRAPH = 656
 
@@ -165,7 +173,10 @@ private fun shown(
     waitForIdle()
     if (finger != null) drag(finger)
     result = texts() to captureToImage().toPixelMap()
-    if (evidence != null) evidence("lowered-$evidence")
+    if (evidence != null) {
+      evidence("lowered-$evidence")
+      keep("lowered-$evidence", bytes)
+    }
   }
   return checkNotNull(result)
 }
