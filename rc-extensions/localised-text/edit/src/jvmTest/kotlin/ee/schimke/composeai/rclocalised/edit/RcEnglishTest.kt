@@ -23,16 +23,8 @@ val RcEnglishTest by testSuite {
   for (skeleton in "$dates $times $both".split(' ')) {
     test("the pattern for $skeleton") {
       val fields = RcTimeFields(skeleton)
-      // English has no other names for a month or a day that is alone.
-      fun of(language: RcLanguage) =
-        language
-          .pattern(fields)
-          .pattern
-          .replace('L', 'M')
-          .replace("cccc", "EEEE")
-          .replace("ccc", "EEE")
-      assertEquals(of(icu), of(RcEnglish))
-      assertEquals(of(clock24), of(RcEnglish(hour24 = true)))
+      assertEquals(usualPattern(icu, fields), usualPattern(RcEnglish, fields))
+      assertEquals(usualPattern(clock24, fields), usualPattern(RcEnglish(hour24 = true), fields))
     }
   }
 
@@ -52,7 +44,7 @@ val RcEnglishTest by testSuite {
     }
 
     for (unit in RcUnits.ALL + null) {
-      for (value in listOf(0.0, 1.0, 2.5, -7.0, 21.36, 1_234.0, 98_765.432)) {
+      for (value in listOf(0.0, 1.0, -1.0, 2.5, -7.0, 21.36, 1_234.0, 98_765.432)) {
         test("$value as a $width number in ${unit ?: "no unit"}") {
           val format = RcNumberFormat(maximumFraction = 1)
           val expected = icu.number(value, format, unit, width)
@@ -74,6 +66,12 @@ val RcEnglishTest by testSuite {
       test("$value as $format") {
         val expected = icu.number(value, format, null, RcTextWidth.Short)
         assertEquals(expected, RcEnglish.number(value, format, null, RcTextWidth.Short))
+      }
+    }
+    for (value in listOf(1.0, -1.0, 0.0, 1_001.0)) {
+      test("$value metres as $format") {
+        val expected = icu.number(value, format, "meter", RcTextWidth.Long)
+        assertEquals(expected, RcEnglish.number(value, format, "meter", RcTextWidth.Long))
       }
     }
   }
@@ -119,6 +117,10 @@ val RcEnglishTest by testSuite {
     }
   }
 }
+
+/** The pattern of [language] for [fields], with the [usual] names. */
+private fun usualPattern(language: RcLanguage, fields: RcTimeFields): String =
+  language.pattern(fields).pattern.replace('L', 'M').replace("cccc", "EEEE").replace("ccc", "EEE")
 
 /** English has no other names for a month or a day that is alone. */
 private fun usual(part: RcTimePattern.Part) =

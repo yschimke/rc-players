@@ -173,7 +173,7 @@ public open class RcEnglish(private val hour24: Boolean = false) : RcLanguage {
     val symbol = RcUnits.SYMBOLS.getValue(unit)
     return when {
       unit == RcUnits.PERCENT -> "$number%"
-      width == RcTextWidth.Long -> "$number ${if (number == "1") singular(unit) else plural(unit)}"
+      width == RcTextWidth.Long -> "$number ${if (isOne(number)) singular(unit) else plural(unit)}"
       width == RcTextWidth.Narrow -> number + NARROW.getOrElse(unit) { symbol }
       unit == "celsius" || unit == "fahrenheit" -> number + symbol
       unit == "degree" -> "$number deg"
@@ -181,6 +181,9 @@ public open class RcEnglish(private val hour24: Boolean = false) : RcLanguage {
       else -> "$number $symbol"
     }
   }
+
+  /** Whether [number] counts one thing, whatever its sign and padding: `1.0` doesn't. */
+  private fun isOne(number: String) = number.trimStart('-', '0', ',') == "1"
 
   private fun singular(unit: String) =
     when (unit) {
