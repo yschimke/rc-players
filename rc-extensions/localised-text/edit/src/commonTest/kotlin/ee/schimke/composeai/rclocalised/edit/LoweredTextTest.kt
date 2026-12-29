@@ -87,6 +87,9 @@ val LoweredTextTest by testSuite {
   // Leap years, the ends of years and of centuries.
   val days =
     listOf(
+      "1901-12-31T00:00:00Z" to "Tue 31 Dec 1901 365",
+      "1960-03-01T00:00:00Z" to "Tue 1 Mar 1960 61",
+      "1969-12-31T18:29:59Z" to "Wed 31 Dec 1969 365",
       "1970-01-01T00:00:00Z" to "Thu 1 Jan 1970 1",
       "1999-12-31T23:59:59Z" to "Fri 31 Dec 1999 365",
       "2000-02-29T12:00:00Z" to "Tue 29 Feb 2000 60",
@@ -99,18 +102,20 @@ val LoweredTextTest by testSuite {
     test("$iso from its seconds is $expected") {
       val seconds = (Instant.parse(iso).epochSeconds).toInt()
       // 0 is no time, so the first one is a second later.
-      val value = RcIntegerConstant(50, seconds.coerceAtLeast(1))
+      val value = RcIntegerConstant(50, if (seconds == 0) 1 else seconds)
       val operation = RcDateTime(OUT, RcInstant.Seconds(50), RcTimePattern("EEE d MMM y D"), 0)
       assertEquals(expected, played(listOf(value, named(50, INT), operation), offset = 0).text())
     }
-    test("$iso from its milliseconds is as many seconds") {
-      val at = Instant.parse(iso).toEpochMilliseconds().coerceAtLeast(3_600_000L)
-      val values = listOf(RcLongConstant(50, at), named(50, LONG))
-      val now = at + 5 * 60_000
-      val operation = RcRelativeTime(OUT, RcInstant.Millis(50), RcTextWidth.Long, 0)
-      assertEquals("5 minutes ago", played(values + operation, now).text())
-      assertEquals("5 minutes ago", played(values + operation, now, offset = -34_200).text())
-    }
+    // How long ago it is is counted from 1970.
+    if (Instant.parse(iso).epochSeconds >= 0)
+      test("$iso from its milliseconds is as many seconds") {
+        val at = Instant.parse(iso).toEpochMilliseconds().coerceAtLeast(3_600_000L)
+        val values = listOf(RcLongConstant(50, at), named(50, LONG))
+        val now = at + 5 * 60_000
+        val operation = RcRelativeTime(OUT, RcInstant.Millis(50), RcTextWidth.Long, 0)
+        assertEquals("5 minutes ago", played(values + operation, now).text())
+        assertEquals("5 minutes ago", played(values + operation, now, offset = -34_200).text())
+      }
   }
 
   val fields =
@@ -155,6 +160,25 @@ val LoweredTextTest by testSuite {
         assertTrue(lowered.reads(RcSystemVariables.TIME_IN_MIN))
       }
     }
+  }
+
+  // Whether it is set, which isn't whether it is after 1970.
+  for ((millis, expected) in
+    mapOf(1L to "00:00", 1_800_000L to "00:30", -1L to "23:59", -1_800_000L to "23:30")) {
+    for (zone in listOf("", "UTC")) {
+      test("$millis milliseconds is a time in the zone '$zone'") {
+        val zoned = listOf(RcLongConstant(50, millis), named(50, LONG), RcTextData(51, zone))
+        val time = RcDateTime(OUT, RcInstant.Millis(50), RcTimePattern("HH:mm"), 51)
+        assertEquals(expected, played(zoned + time, offset = 0).text())
+        val phase = RcTimePhase(OUT, RcInstant.Millis(50), RcInstant.Fixed(MOMENT + HOUR))
+        assertEquals(1, played(zoned + phase).integer(OUT))
+      }
+    }
+  }
+  test("seconds before 1970 are a time") {
+    val values = listOf(RcIntegerConstant(50, -1_000_000_000), named(50, INT))
+    val phase = RcTimePhase(OUT, RcInstant.Seconds(50), RcInstant.Fixed(MOMENT + HOUR))
+    assertEquals(1, played(values + phase).integer(OUT))
   }
 
   val minute = RcInstant.Fixed(MOMENT - MOMENT % MINUTE)

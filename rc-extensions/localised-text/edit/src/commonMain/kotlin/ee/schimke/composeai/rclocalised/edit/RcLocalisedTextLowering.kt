@@ -180,9 +180,7 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     val dateAfter = operation.dateAfterDays
     // It changes at half a minute, or 45 seconds, from a time that can be at any second.
     val now = clockSeconds(scope, everySecond = true)
-    if (moment.fixed != null && moment.fixed / 1000 > Int.MAX_VALUE) {
-      scope.note(Change.Approximate, "a time after January 2038 counts as in that month")
-    }
+    scope.noteFarAway(moment)
     // Whole seconds of a time that has a fraction, as the extension has them.
     val future = scope.store(moment.seconds - now)
     val seconds = scope.store(max(future, now - moment.secondsUp))
@@ -313,6 +311,7 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     if (operation.start == RcInstant.Now && operation.end == RcInstant.Now) {
       return listOf(constantDuration(0, operation.width, operation.maxUnits))
     }
+    scope.noteFarAway(start, end)
     val now = clockSeconds(scope, everySecond = true)
     fun up(moment: Moment, instant: RcInstant) =
       if (instant == RcInstant.Now) now else moment.secondsOf { (it + 500).floorDiv(1000L) }
@@ -427,6 +426,7 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
       val value = ((end.fixed - start.fixed) / (length * 1000.0)).toFloat()
       return emit(RcFloatConstant(operation.outId, RcFloats.literal(value)))
     }
+    noteFarAway(start, end)
     // One in hours changes little in a minute, but should pass 0 when it does.
     val isFine = operation.unit <= RcTimeUnit.Minute
     val passes = start.isWholeMinute(operation.start) && end.isWholeMinute(operation.end)
@@ -447,6 +447,14 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     words += RcFloats.literal(length.toFloat())
     words += RcFloats.DIVIDE
     emitFloat(operation.outId, words)
+  }
+
+  private fun RcLoweringScope.noteFarAway(vararg moments: Moment) {
+    if (moments.all { it.fixed == null || it.fixed / 1000 in 0..Int.MAX_VALUE }) return
+    note(
+      Change.Approximate,
+      "a time before 1970 or after January 2038 counts as the nearest in them",
+    )
   }
 
   /** Whether the clock can only pass this on a new minute, or it is the clock itself. */

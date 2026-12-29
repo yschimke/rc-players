@@ -5,9 +5,11 @@ import ee.schimke.composeai.rclowering.RcFloats
 import ee.schimke.composeai.rclowering.RcInt
 import ee.schimke.composeai.rclowering.RcLoweringNote.Change
 import ee.schimke.composeai.rclowering.RcLoweringScope
+import ee.schimke.composeai.rclowering.abs as rcAbs
 import ee.schimke.composeai.rclowering.div
 import ee.schimke.composeai.rclowering.ifPositive
 import ee.schimke.composeai.rclowering.isLess
+import ee.schimke.composeai.rclowering.max
 import ee.schimke.composeai.rclowering.minus
 import ee.schimke.composeai.rclowering.plus
 import ee.schimke.composeai.rclowering.rc
@@ -34,7 +36,10 @@ internal class Moment(
   val fixed: Long? = null,
   private val epochSeconds: () -> RcInt,
 ) {
-  /** Whole seconds since the epoch, as it is: a fixed one is rounded by [secondsOf]. */
+  /**
+   * Whole seconds since the epoch, as it is: a fixed one is rounded by [secondsOf]. A time before
+   * 1970 is 0 here, so that what is between it and another fits in an integer.
+   */
   val seconds: RcInt by lazy(LazyThreadSafetyMode.NONE, epochSeconds)
 
   /** Whole seconds since the epoch, rounded up. */
@@ -82,16 +87,24 @@ internal fun RcLoweringScope.moment(instant: RcInstant, zoneId: Int = 0): Moment
       val always = constantInteger(instant.id)
       if (always != null) return if (always == 0) null else fixed(always * 1000L, zone)
       val seconds = RcInt.Variable(instant.id)
-      Moment(seconds, inZone(seconds, zone)) { seconds }
+      Moment(store(rcAbs(seconds)), inZone(seconds, zone)) { store(max(seconds, 0.rc())) }
     }
     is RcInstant.Millis -> {
       val always = constantLong(instant.id)
       if (always != null) return if (always == 0L) null else fixed(always, zone)
       val fields = LongFields(this, instant.id)
       val seconds by lazy(LazyThreadSafetyMode.NONE) { store(fields.epochSeconds) }
-      // A long that isn't set is 0, which is no hours since the epoch.
-      val exists = store(RcInt.Variable(fields.hoursSinceEpoch))
-      Moment(exists, if (zone == null) fields else inZone(seconds, zone)) { seconds }
+      // A long that isn't set is 0, which is no hours since the epoch. Any other is a part of one.
+      val exists = newId()
+      val any = listOf(RcFloats.ABSOLUTE, RcFloats.literal(1e7f), RcFloats.MULTIPLY)
+      val one = listOf(RcFloats.literal(1f), RcFloats.MIN)
+      emitFloat(exists, listOf(RcFloats.value(fields.hoursSinceEpoch)) + any + one)
+      Moment(
+        RcInt.Variable(exists),
+        if (zone == null) fields else inZone(seconds, zone),
+      ) {
+        store(max(seconds, 0.rc()))
+      }
     }
     is RcInstant.Iso -> {
       val always = constantText(instant.id)
@@ -327,7 +340,7 @@ private class ClockFields(private val scope: RcLoweringScope) : Fields {
   override val zone: String? = null
 }
 
-/** The parts of a number of seconds, worked out from the calendar's rules. Not before 1970. */
+/** The parts of a number of seconds, worked out from the calendar's rules. */
 private class CivilFields(
   private val scope: RcLoweringScope,
   seconds: RcInt,
@@ -336,7 +349,10 @@ private class CivilFields(
   private val isClock: Boolean = false,
 ) : Fields {
   private val local by lazy(LazyThreadSafetyMode.NONE) { scope.store(seconds + offset) }
-  private val days by lazy(LazyThreadSafetyMode.NONE) { scope.store(local / 86_400) }
+  /** Of the day, also for one before 1970. */
+  private val within by
+    lazy(LazyThreadSafetyMode.NONE) { scope.store((local % 86_400 + 86_400) % 86_400) }
+  private val days by lazy(LazyThreadSafetyMode.NONE) { scope.store((local - within) / 86_400) }
 
   // Years that start in March and come in fours of centuries, which are all the same.
   private val sinceMarch by lazy(LazyThreadSafetyMode.NONE) { scope.store(days + 719_468) }
@@ -373,23 +389,23 @@ private class CivilFields(
       scope.store(days - daysBefore(year) + 1)
     }
 
-  override val weekday by lazy(LazyThreadSafetyMode.NONE) { scope.store((days + 3) % 7) }
+  override val weekday by lazy(LazyThreadSafetyMode.NONE) { scope.store((sinceMarch + 2) % 7) }
 
-  override val hour by lazy(LazyThreadSafetyMode.NONE) { scope.store(local % 86_400 / 3_600) }
+  override val hour by lazy(LazyThreadSafetyMode.NONE) { scope.store(within / 3_600) }
 
-  override val minute by lazy(LazyThreadSafetyMode.NONE) { scope.store(local % 3_600 / 60) }
+  override val minute by lazy(LazyThreadSafetyMode.NONE) { scope.store(within % 3_600 / 60) }
 
   /** Read with the second the clock is at, so that the next one is drawn when it comes. */
   override val second by
     lazy(LazyThreadSafetyMode.NONE) {
-      val within = local % 60
+      val second = within % 60
       val clock = RcInt.Variable(RcSystemVariables.TIME_IN_SEC)
-      scope.store(if (isClock) within + clock * 0 else within)
+      scope.store(if (isClock) second + clock * 0 else second)
     }
 
   override val millis = 0
 }
 
-/** The days from the epoch to the first of [year], from 1970 on. */
+/** The days from the epoch to the first of [year]. */
 private fun daysBefore(year: RcInt): RcInt =
-  (year - 1970) * 365 + (year - 1969) / 4 - (year - 1901) / 100 + (year - 1601) / 400
+  (year - 1970) * 365 + (year - 1) / 4 - (year - 1) / 100 + (year - 1) / 400 - 477

@@ -60,6 +60,7 @@ languages, make a document for each.
   one. That is a note.
 - A time in ISO 8601 stays what the document has it as, even if the app may set another: no built-in
   operation reads a date from text. A time in seconds or milliseconds can change.
+- How long it is to or from a time before 1970 is counted from 1970. Its date is right.
 - A number that can change has the decimals that a float of its size has, about seven digits in all,
   and stops at 2,147,483,647.
 
