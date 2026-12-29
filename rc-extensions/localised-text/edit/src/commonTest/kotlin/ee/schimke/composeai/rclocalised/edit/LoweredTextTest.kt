@@ -157,6 +157,33 @@ val LoweredTextTest by testSuite {
     }
   }
 
+  val minute = RcInstant.Fixed(MOMENT - MOMENT % MINUTE)
+  val other = RcInstant.Fixed(MOMENT)
+  val live = RcInstant.Seconds(50)
+  val now = RcInstant.Now
+  val clocks =
+    mapOf(
+      "a relative time" to (RcRelativeTime(OUT, minute, RcTextWidth.Long, 0) to true),
+      "a duration" to (RcDurationBetween(OUT, now, minute, RcTextWidth.Long, 2) to true),
+      "minutes to a time" to (RcTimeBetween(OUT, now, minute, RcTimeUnit.Minute) to true),
+      "hours to a whole minute" to (RcTimeBetween(OUT, now, minute, RcTimeUnit.Hour) to false),
+      "hours to another time" to (RcTimeBetween(OUT, now, other, RcTimeUnit.Hour) to true),
+      "hours to the host's time" to (RcTimeBetween(OUT, now, live, RcTimeUnit.Hour) to true),
+      "a phase of whole minutes" to (RcTimePhase(OUT, minute, minute) to false),
+      "a phase of another time" to (RcTimePhase(OUT, minute, other) to true),
+      "a phase of the host's times" to (RcTimePhase(OUT, live, live) to true),
+    )
+  for ((name, clock) in clocks) {
+    val (operation, everySecond) = clock
+    test("$name is worked out every ${if (everySecond) "second" else "minute"}") {
+      val values = listOf(RcIntegerConstant(50, 0), named(50, INT))
+      val lowered =
+        document(values + operation).lowerExtensions(listOf(RcLocalisedTextLowering())).document
+      assertEquals(everySecond, lowered.reads(RcSystemVariables.TIME_IN_SEC))
+      assertEquals(!everySecond, lowered.reads(RcSystemVariables.TIME_IN_MIN))
+    }
+  }
+
   for ((name, instant, value) in
     listOf(
       Triple("seconds", RcInstant.Seconds(50), listOf(RcIntegerConstant(50, 0), named(50, INT))),

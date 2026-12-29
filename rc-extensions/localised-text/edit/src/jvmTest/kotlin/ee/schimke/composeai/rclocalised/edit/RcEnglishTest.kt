@@ -58,11 +58,26 @@ val RcEnglishTest by testSuite {
     listOf(
       RcNumberFormat(minimumInteger = 3, maximumFraction = 0),
       RcNumberFormat(minimumFraction = 2, maximumFraction = 4),
+      RcNumberFormat(maximumFraction = 6),
       RcNumberFormat(grouping = RcGrouping.Never),
       RcNumberFormat(grouping = RcGrouping.Min2),
     )
+  val fractions =
+    listOf(
+      0.0,
+      0.125,
+      0.375,
+      2.0,
+      1_234.5,
+      12_345.67891,
+      -0.5,
+      0.00005,
+      0.00015,
+      9.99996,
+      999.99999,
+    ) + listOf(1e13, 40_000_000_000.1, -1.5e18, 3.4028235e38, 1e-12)
   for (format in formats) {
-    for (value in listOf(0.0, 0.125, 0.375, 2.0, 1_234.5, 12_345.67891, -0.5)) {
+    for (value in fractions) {
       test("$value as $format") {
         val expected = icu.number(value, format, null, RcTextWidth.Short)
         assertEquals(expected, RcEnglish.number(value, format, null, RcTextWidth.Short))

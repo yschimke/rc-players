@@ -178,7 +178,8 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     val moment = scope.moment(operation.instant) ?: return emptyList()
     val width = operation.width
     val dateAfter = operation.dateAfterDays
-    val now = clockSeconds(scope)
+    // It changes at half a minute, or 45 seconds, from a time that can be at any second.
+    val now = clockSeconds(scope, everySecond = true)
     if (moment.fixed != null && moment.fixed / 1000 > Int.MAX_VALUE) {
       scope.note(Change.Approximate, "a time after January 2038 counts as in that month")
     }
@@ -426,7 +427,10 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
       val value = ((end.fixed - start.fixed) / (length * 1000.0)).toFloat()
       return emit(RcFloatConstant(operation.outId, RcFloats.literal(value)))
     }
-    val now = clockSeconds(this, everySecond = operation.unit <= RcTimeUnit.Minute)
+    // One in hours changes little in a minute, but should pass 0 when it does.
+    val isFine = operation.unit <= RcTimeUnit.Minute
+    val passes = start.isWholeMinute(operation.start) && end.isWholeMinute(operation.end)
+    val now = clockSeconds(this, everySecond = isFine || !passes)
     fun secondsOf(moment: Moment, instant: RcInstant) =
       if (instant == RcInstant.Now) now else moment.seconds
     fun millisOf(moment: Moment) = moment.fixed?.mod(1000) ?: 0
@@ -445,12 +449,16 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     emitFloat(operation.outId, words)
   }
 
+  /** Whether the clock can only pass this on a new minute, or it is the clock itself. */
+  private fun Moment.isWholeMinute(instant: RcInstant) =
+    instant == RcInstant.Now || fixed?.mod(60_000) == 0
+
   private fun RcLoweringScope.timePhase(operation: RcTimePhase) {
     val start = moment(operation.start)
     val end = moment(operation.end)
     if (start == null || end == null) return emitInt(operation.outId, RcTimePhase.BEFORE.rc())
-    val wholeMinutes = listOfNotNull(start.fixed, end.fixed).all { it.mod(60_000) == 0 }
-    val now = clockSeconds(this, everySecond = !wholeMinutes)
+    val passes = start.isWholeMinute(operation.start) && end.isWholeMinute(operation.end)
+    val now = clockSeconds(this, everySecond = !passes)
     fun secondsOf(moment: Moment, instant: RcInstant) =
       if (instant == RcInstant.Now) now else moment.secondsUp
     val phase =

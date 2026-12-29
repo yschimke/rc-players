@@ -8,7 +8,6 @@ import ee.schimke.composeai.rclocalised.RcTimePattern
 import ee.schimke.composeai.rclocalised.RcTimeUnit
 import ee.schimke.composeai.rclocalised.RcUnits
 import kotlin.math.abs
-import kotlin.math.floor
 
 /**
  * American English as CLDR has it, on every platform, with the 12-hour clock or the 24-hour one. A
@@ -208,27 +207,38 @@ public open class RcEnglish(private val hour24: Boolean = false) : RcLanguage {
 
   /** [value] rounded to the decimals [format] has, halves to the even digit. */
   private fun digits(value: Double, format: RcNumberFormat): String {
-    var power = 1L
-    repeat(format.maximumFraction) { power *= 10 }
-    val exact = abs(value) * power
-    val below = floor(exact)
-    val left = exact - below
-    val isHalf = abs(left - 0.5) < 1e-6
-    val up = if (isHalf) below % 2 == 1.0 else left > 0.5
-    val scaled = below.toLong() + if (up) 1 else 0
-    val whole = (scaled / power).toString().padStart(format.minimumInteger, '0')
+    // By its digits, of which there can be more than a long has.
+    val (written, point) = decimal(abs(value))
+    val integers = maxOf(point, 1)
+    val all = "0".repeat(integers - point) + written
+    val end = integers + format.maximumFraction
+    val kept = all.take(end).padEnd(end, '0')
+    val left = all.drop(end).trimEnd('0')
+    val up = left > "5" || left == "5" && (kept.last() - '0') % 2 == 1
+    val rounded = if (up) next(kept) else kept
+    val whole = rounded.dropLast(format.maximumFraction).padStart(format.minimumInteger, '0')
     val fraction =
-      (scaled % power)
-        .toString()
-        .padStart(format.maximumFraction, '0')
-        .take(format.maximumFraction)
-        .trimEnd('0')
-        .padEnd(format.minimumFraction, '0')
+      rounded.takeLast(format.maximumFraction).trimEnd('0').padEnd(format.minimumFraction, '0')
     val groups =
       if (!format.grouping.appliesTo(value)) whole
       else whole.reversed().chunked(3).joinToString(",").reversed()
     val sign = if (value < 0) "-" else ""
     return sign + groups + if (fraction.isEmpty()) "" else ".$fraction"
+  }
+
+  /** The digits of [value], and how many of them are before its point. */
+  private fun decimal(value: Double): Pair<String, Int> {
+    val parts = value.toString().lowercase().split('e')
+    val exponent = parts.getOrNull(1)?.toInt() ?: 0
+    val whole = parts[0].substringBefore('.')
+    return whole + parts[0].substringAfter('.', "") to whole.length + exponent
+  }
+
+  /** The number after the one these [digits] are. */
+  private fun next(digits: String): String {
+    val nines = digits.takeLastWhile { it == '9' }.length
+    val head = digits.dropLast(nines).ifEmpty { "0" }
+    return head.dropLast(1) + (head.last() + 1) + "0".repeat(nines)
   }
 }
 

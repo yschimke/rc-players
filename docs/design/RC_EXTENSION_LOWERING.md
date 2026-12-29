@@ -47,7 +47,8 @@ can't be read back.
 **Dates and times still work.** Each field, such as the hour or the day of the week, is a built-in
 `TimeAttribute` that the player works out in the reader's time zone. Words come from lists that it
 picks from. "5 minutes ago", a duration, a phase or a clock goes on with the player's clock, with
-nothing sent.
+nothing sent. The extension looks once a minute at a time that is hours away. A lowered document can't
+change how often it looks, so what can change on any second is worked out every second.
 
 What is fixed is the language, with its order, words, plurals and digits. On the JVM and on Android
 `icuLanguage(tag)` has any that ICU has; `RcEnglish` is on every platform. For readers of several
