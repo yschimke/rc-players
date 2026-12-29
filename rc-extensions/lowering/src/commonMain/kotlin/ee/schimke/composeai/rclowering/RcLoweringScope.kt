@@ -25,7 +25,6 @@ import ee.schimke.composeai.rcplayer.protocol.RcLongConstant
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
-import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcRowLayout
 import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
 import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
@@ -248,10 +247,10 @@ internal constructor(
   public fun drawnSize(): Pair<RcFloatWord, RcFloatWord> {
     val component = enclosing().firstNotNullOfOrNull { document.operations[it].sizedComponentId() }
     if (component == null) {
-      if (enclosingMacro() != null) {
+      if (enclosingDefinition() != null) {
         note(
           RcLoweringNote.Change.Approximate,
-          "in a macro outside any component of its own, it has the size of the whole document",
+          "in a definition with no component around it, it has the size of the whole document",
         )
       }
       return RcFloats.value(RcSystemVariables.WINDOW_WIDTH) to
@@ -270,27 +269,9 @@ internal constructor(
         document.operations[it].sizedComponentId() != null
       }
     val settings = RcPaintSettings()
-    var at = component ?: enclosingMacro()?.plus(1) ?: 0
-    while (at < index) {
-      val operation = document.operations[at]
-      // A macro that is only defined here paints nothing.
-      if (operation.opensMacro) at = endOf(at)
-      else if (operation is RcPaintData) settings.apply(operation.words)
-      at++
-    }
+    val start = component ?: enclosingDefinition()?.plus(1) ?: 0
+    RcPaintTrail(document.operations, settings).follow(start, index)
     return settings
-  }
-
-  /** Where the container or macro that starts at [start] ends. */
-  private fun endOf(start: Int): Int {
-    var open = 0
-    for (at in start until index) {
-      val operation = document.operations[at]
-      if (operation.opcode == RcOpcodes.CONTAINER_END) {
-        if (--open == 0) return at
-      } else if (operation.startsContainer || operation.opensMacro) open++
-    }
-    return index
   }
 
   /** Where the containers that the operation is in start, from the nearest one out. */
@@ -301,20 +282,20 @@ internal constructor(
       if (operation.opcode == RcOpcodes.CONTAINER_END) closed++
       else if (operation.startsContainer || operation.opensMacro) {
         if (closed > 0) closed--
-        // What a macro is defined in isn't what it is called from.
-        else if (operation.opensMacro) return@sequence else yield(at)
+        // What a definition is in isn't what it is used in.
+        else if (operation.opensDefinition) return@sequence else yield(at)
       }
     }
   }
 
-  /** Where the macro whose body the operation is in starts, or null when it is in none. */
-  private fun enclosingMacro(): Int? {
+  /** Where the definition that the operation is in starts, or null when it is in none. */
+  private fun enclosingDefinition(): Int? {
     var open = 0
     for (at in index - 1 downTo 0) {
       val operation = document.operations[at]
       if (operation.opcode == RcOpcodes.CONTAINER_END) open--
       else if (operation.startsContainer || operation.opensMacro) {
-        if (open < 0) open++ else if (operation.opensMacro) return at
+        if (open < 0) open++ else if (operation.opensDefinition) return at
       }
     }
     return null

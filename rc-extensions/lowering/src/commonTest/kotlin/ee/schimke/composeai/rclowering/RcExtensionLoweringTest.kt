@@ -9,7 +9,10 @@ import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
+import ee.schimke.composeai.rcplayer.protocol.RcIncludeReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcMacroArgument
+import ee.schimke.composeai.rcplayer.protocol.RcMacroBlock
 import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
 import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
@@ -19,6 +22,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
+import ee.schimke.composeai.rcplayer.protocol.RcReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
@@ -311,5 +315,32 @@ val RcExtensionLoweringTest by testSuite {
       )
     document.lowerExtensions(listOf(lowering { colors += paint().color }))
     assertEquals(listOf(0xff000000, 0xff0000ff, 0xffff0000).map { it.toInt() }, colors.toList())
+  }
+
+  val blue = RcPaintData(listOf(4, 0xff0000ff.toInt()))
+  val end = RcNoArg(END)
+  val used =
+    mapOf(
+      "a macro" to inBytes(listOf(blue)).toList() + RcMacroCall(50, listOf(42)) + end,
+      "referenced operations" to
+        listOf(RcReferencedOperations(50), blue, end, RcIncludeReferencedOperations(50)),
+      "content given to a macro" to
+        inBytes(listOf(RcMacroArgument(0))).toList() +
+          listOf(RcMacroCall(50, listOf(42)), RcMacroBlock(0), blue, end, end),
+    )
+  for ((what, operations) in used) {
+    test("the paint that $what set is still there after it") {
+      val document = document(RcTextData(42, "Ada"), *operations.toTypedArray(), Greeting(43, 42))
+      document.lowerExtensions(
+        listOf(lowering { assertEquals(0xff0000ff.toInt(), paint().color) }),
+      )
+    }
+  }
+
+  test("a color that a macro is called with is the paint after it") {
+    val colored = inBytes(listOf(RcPaintData(listOf(19, 51))))
+    val call = arrayOf(RcMacroCall(50, listOf(44)), end)
+    val document = document(RcTextData(42, "Ada"), *colored, *call, Greeting(43, 42))
+    document.lowerExtensions(listOf(lowering { assertEquals(44, paint().colorId) }))
   }
 }

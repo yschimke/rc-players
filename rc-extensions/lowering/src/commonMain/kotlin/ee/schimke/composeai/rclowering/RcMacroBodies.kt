@@ -5,6 +5,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
 import ee.schimke.composeai.rcplayer.protocol.startsContainer
@@ -16,6 +17,10 @@ import ee.schimke.composeai.rcplayer.runtime.RcDocumentLinker
  */
 internal val RcOperation.opensMacro: Boolean
   get() = this is RcMacroDefine && body.isEmpty()
+
+/** Whether the operations after this are only defined there, and run where they are used. */
+internal val RcOperation.opensDefinition: Boolean
+  get() = opensMacro || this is RcReferencedOperations
 
 /** Writes the bodies of a document's macros out as operations, and puts them back. */
 internal class RcMacroBodies(private val extensions: RcWireExtensions) {
