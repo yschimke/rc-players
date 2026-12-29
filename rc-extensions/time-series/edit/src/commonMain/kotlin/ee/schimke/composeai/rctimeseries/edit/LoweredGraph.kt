@@ -41,14 +41,15 @@ internal class LoweredGraph(
 
   fun line(series: RcTimeReadings, lineWidth: RcFloatWord) {
     val runs = series.runs(frame, columns)
-    val lines = Shape()
-    runs.filter { it.size > 1 }.forEach { lines.trace(it, first = true) }
+    val lines = shapes { columns ->
+      series.runs(frame, columns).filter { it.size > 1 }.forEach { trace(it, first = true) }
+    }
     val dots = runs.filter { it.size == 1 }
     val above = float(listOf(lineWidth, RcFloats.literal(-1f), RcFloats.MULTIPLY))
     val below = float(listOf(height, lineWidth, RcFloats.ADD))
     // A line on the edge of the graph keeps all its width; one that goes on beyond it is cut.
     clipped(above, below) {
-      painted(RcPaintSettings.roundStroke(lineWidth.bits)) { draw(lines) }
+      painted(RcPaintSettings.roundStroke(lineWidth.bits)) { lines.forEach(::draw) }
       if (dots.isEmpty()) return@clipped
       painted(RcPaintSettings.Fill) {
         for (dot in dots) {
@@ -61,28 +62,30 @@ internal class LoweredGraph(
   }
 
   fun area(series: RcTimeReadings, fades: Boolean) {
-    val shape = Shape()
-    for (run in series.runs(frame, columns)) {
-      shape.move(run.x(0), base)
-      shape.trace(run, first = false)
-      shape.line(run.x(run.size - 1), base)
-      shape.close()
+    val shapes = shapes { columns ->
+      for (run in series.runs(frame, columns)) {
+        move(run.x(0), base)
+        trace(run, first = false)
+        line(run.x(run.size - 1), base)
+        close()
+      }
     }
-    if (shape.isEmpty) return
+    if (shapes.isEmpty()) return
     clipped(ZERO, height) {
-      painted(if (fades) fading() else RcPaintSettings.Fill) { draw(shape) }
+      painted(if (fades) fading() else RcPaintSettings.Fill) { shapes.forEach(::draw) }
     }
   }
 
   fun band(low: RcTimeReadings, high: RcTimeReadings) {
-    val shape = Shape()
-    for ((lows, highs) in bandRuns(low, high, frame, columns)) {
-      shape.trace(highs, first = true)
-      for (i in lows.size - 1 downTo 0) shape.line(lows.x(i), frame.y(lows.value(i)))
-      shape.close()
+    val shapes = shapes { columns ->
+      for ((lows, highs) in bandRuns(low, high, frame, columns)) {
+        trace(highs, first = true)
+        for (i in lows.size - 1 downTo 0) line(lows.x(i), frame.y(lows.value(i)))
+        close()
+      }
     }
-    if (shape.isEmpty) return
-    clipped(ZERO, height) { painted(RcPaintSettings.Fill) { draw(shape) } }
+    if (shapes.isEmpty()) return
+    clipped(ZERO, height) { painted(RcPaintSettings.Fill) { shapes.forEach(::draw) } }
   }
 
   fun bars(series: RcTimeReadings, measure: RcFloatWord) {
@@ -196,12 +199,33 @@ internal class LoweredGraph(
   }
 
   /**
+   * What [build] draws in as many paths as it takes for none to be too long to write. A piece of it
+   * stays whole, and has less detail where it alone would be too long.
+   */
+  private fun shapes(build: Shape.(columns: Int) -> Unit): List<Shape> {
+    var detail = columns
+    while (true) {
+      val pieces = Shape().apply { build(detail) }.pieces()
+      if (detail <= 2 || pieces.all { it.words <= MAX_WORDS }) return joined(pieces)
+      detail = detail * 3 / 4
+    }
+  }
+
+  private fun joined(pieces: List<Shape>): List<Shape> {
+    val shapes = ArrayList<Shape>()
+    for (piece in pieces) {
+      val last = shapes.lastOrNull()
+      if (last != null && last.words + piece.words <= MAX_WORDS) last += piece else shapes += piece
+    }
+    return shapes
+  }
+
+  /**
    * Draws [shape] over the whole component. No operation stretches a path without its lines getting
    * wider too, but one goes from a path to another by a share of the way: from the corner to a very
    * wide and a very high copy of it, and then halfway between those two.
    */
   private fun draw(shape: Shape) {
-    if (shape.isEmpty) return
     val none = shape.declare(0f, 0f)
     val wide = shape.declare(FAR, 0f)
     val high = shape.declare(0f, FAR)
@@ -221,8 +245,9 @@ internal class LoweredGraph(
     private val xs = ArrayList<Float>()
     private val ys = ArrayList<Float>()
 
-    val isEmpty: Boolean
-      get() = commands.isEmpty()
+    /** How long the path is when it is written. */
+    var words = 0
+      private set
 
     fun move(x: Float, y: Float) = add(RcPathCommands.MOVE, x, y)
 
@@ -241,6 +266,26 @@ internal class LoweredGraph(
       commands += command
       xs += x
       ys += y
+      words +=
+        when (command) {
+          RcPathCommands.CLOSE -> 1
+          RcPathCommands.LINE -> 5
+          else -> 3
+        }
+    }
+
+    operator fun plusAssign(other: Shape) {
+      for (i in other.commands.indices) add(other.commands[i], other.xs[i], other.ys[i])
+    }
+
+    /** The parts of this that each start with a move. */
+    fun pieces(): List<Shape> {
+      val pieces = ArrayList<Shape>()
+      for (i in commands.indices) {
+        if (commands[i] == RcPathCommands.MOVE) pieces += Shape()
+        pieces.last().add(commands[i], xs[i], ys[i])
+      }
+      return pieces
     }
 
     /** The id of this path, [across] wide and [along] high. */
@@ -271,6 +316,9 @@ internal class LoweredGraph(
 
     /** A path's words are numbers but for its commands. */
     const val PATH_COMMAND = 0x7fc00000
+
+    /** The most words a path has. */
+    const val MAX_WORDS = 20_000
 
     /** The most values a list has. */
     const val MAX_LIST = 2_000

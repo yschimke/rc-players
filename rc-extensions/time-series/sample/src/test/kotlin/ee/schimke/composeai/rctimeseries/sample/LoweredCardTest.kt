@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -29,19 +30,20 @@ import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.edit.RcTargetProfiles
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcPathData
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rctimeseries.RcTimePoints
 import ee.schimke.composeai.rctimeseries.RcTimeSeriesExtension
 import ee.schimke.composeai.rctimeseries.compose.RcTimeSeriesPlayerExtension
 import ee.schimke.composeai.rctimeseries.compose.RcTimeSeriesStore
 import ee.schimke.composeai.rctimeseries.creation.drawTimeArea
+import ee.schimke.composeai.rctimeseries.creation.drawTimeBand
 import ee.schimke.composeai.rctimeseries.creation.drawTimeBars
 import ee.schimke.composeai.rctimeseries.creation.drawTimeLine
 import ee.schimke.composeai.rctimeseries.creation.rememberTimeScale
 import ee.schimke.composeai.rctimeseries.creation.rememberTimeSeries
 import ee.schimke.composeai.rctimeseries.edit.RcTimeSeriesLowering
 import java.io.File
-import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -88,6 +90,63 @@ val LoweredCardTest by testSuite {
       val plain = extended(card.content).operations.map { it.opcode }.toSet()
       val added = loweredOpcodes - plain
       assertEquals(emptySet(), added - RcTargetProfiles.WIDGETS_V6.supportedOpcodes)
+    }
+  }
+
+  for ((what, everyGap) in mapOf("dense" to null, "scattered" to 4)) for (shape in
+    GraphShape.entries) {
+    test("$what readings that take more words than a path has are drawn as a $shape") {
+      val low = dense(everyGap) { -5f + wave(it) }
+      val high = dense(everyGap) { 5f + wave(it) }
+      val card = Card(what, mapOf(LOW to low, HIGH to high)) { DenseCard(shape) }
+      val document = extended(card.content)
+      // The most columns there are.
+      val lowered = document.lowered(card, columns = 900)
+      val paths = lowered.operations.filterIsInstance<RcPathData>()
+      assertTrue(paths.any { it.words.size > 10_000 })
+      RcDocumentCodec.encode(lowered)
+      val (_, expected) = shown(document, card, finger = null)
+      val (_, actual) = shown(lowered, card = null, finger = null, "$what-$shape")
+      // A path too long to write has fewer columns, so its edges move by up to a pixel.
+      val different = expected.differentFrom(actual, reach = 1)
+      assertTrue(different < 60, "$different pixels differ")
+    }
+  }
+}
+
+private enum class GraphShape {
+  Band,
+  Area,
+  Line,
+}
+
+private const val LOW = "low"
+private const val HIGH = "high"
+
+/** 9,000 readings in a day, with nothing for the last of every [everyGap]. */
+private fun dense(everyGap: Int?, value: (Int) -> Float): RcTimePoints =
+  RcTimePoints.of(
+    LongArray(9_000) { NOW - DAY + it * DAY / 9_000 },
+    FloatArray(9_000) {
+      if (everyGap != null && it % everyGap == everyGap - 1) Float.NaN else value(it)
+    },
+  )
+
+/** A slow wave that also goes up and down a little from each reading to the next. */
+private fun wave(reading: Int): Float = sin(reading / 900f) + reading % 7 * 0.002f
+
+@Composable
+@RemoteComposable
+private fun DenseCard(shape: GraphShape) {
+  val low = rememberTimeSeries(LOW, holds = true)
+  val high = rememberTimeSeries(HIGH, holds = true)
+  val scale = rememberTimeScale(low, high, includesZero = true)
+  val paint = RemotePaint { color = RemoteColor(0xff287a3c.toInt()) }
+  RemoteCanvas(RemoteModifier.fillMaxSize().background(RemoteColor(-1))) {
+    when (shape) {
+      GraphShape.Band -> drawTimeBand(scale, low, high, paint)
+      GraphShape.Area -> drawTimeArea(scale, low, paint)
+      GraphShape.Line -> drawTimeLine(scale, high, 2f.rf, paint)
     }
   }
 }
@@ -181,11 +240,24 @@ private fun shown(
   return checkNotNull(result)
 }
 
-/** How many pixels are clearly another colour, more than the edge of a line that is drawn twice. */
-private fun PixelMap.differentFrom(other: PixelMap): Int =
+/**
+ * How many pixels are clearly another colour, more than the edge of a line that is drawn twice,
+ * than what [other] has there, or than all between what it has at most [reach] pixels away.
+ */
+private fun PixelMap.differentFrom(other: PixelMap, reach: Int = 0): Int =
   (0..<width).sumOf { x ->
     (0..<height).count { y ->
-      val (a, b) = this[x, y] to other[x, y]
-      maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) > 0.1f
+      val near =
+        (x - reach..x + reach).flatMap { column ->
+          (y - reach..y + reach).map { row ->
+            other[column.coerceIn(0, width - 1), row.coerceIn(0, height - 1)]
+          }
+        }
+      val color = this[x, y]
+      listOf(Color::red, Color::green, Color::blue).any { part ->
+        val least = near.minOf { part(it) }
+        val most = near.maxOf { part(it) }
+        part(color) !in least - 0.1f..most + 0.1f
+      }
     }
   }

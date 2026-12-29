@@ -345,6 +345,7 @@ private fun joined(parts: List<RcText>): List<RcText> {
 /** Which ids a document uses, and which of them are constants. */
 private class RcIdUsage(document: RcDocument, extensions: RcWireExtensions) {
   val used = HashSet<Int>()
+  private val computed = HashSet<Int>()
   private val mentions = HashMap<Int, MutableList<RcOperation>>()
 
   init {
@@ -361,6 +362,9 @@ private class RcIdUsage(document: RcDocument, extensions: RcWireExtensions) {
 
         override fun operation(start: Int, end: Int, operation: RcOperation) {
           for (id in ids) mentions.getOrPut(id, ::ArrayList) += operation
+          // Each that computes a value has its id first.
+          if (operation.opcode in COMPUTING) computed += ids.first()
+          if (operation is RcExtensionOperation) computed += operation.declaredIds
           ids.clear()
         }
       },
@@ -371,6 +375,7 @@ private class RcIdUsage(document: RcDocument, extensions: RcWireExtensions) {
 
   /** The one operation that says what [id] is, unless anything else could say so too. */
   fun constant(id: Int): RcOperation? {
+    if (id in computed) return null
     val all = mentions[id] ?: return null
     val declared = all.filter { declares(it, id) }
     if (declared.size != 1) return null
@@ -389,14 +394,9 @@ private class RcIdUsage(document: RcDocument, extensions: RcWireExtensions) {
     }
 
   private companion object {
-    /** Operations that read the ids of values they name and set none. Any other might. */
-    val READERS =
+    /** Operations that work out the value they declare, and only read the other ones they name. */
+    val COMPUTING =
       setOf(
-        RcOpcodes.LAYOUT_TEXT,
-        RcOpcodes.CORE_TEXT,
-        RcOpcodes.DRAW_TEXT_ANCHOR,
-        RcOpcodes.DRAW_TEXT_RUN,
-        RcOpcodes.ACCESSIBILITY_SEMANTICS,
         RcOpcodes.ANIMATED_FLOAT,
         RcOpcodes.INTEGER_EXPRESSION,
         RcOpcodes.ID_LIST,
@@ -407,7 +407,18 @@ private class RcIdUsage(document: RcDocument, extensions: RcWireExtensions) {
         RcOpcodes.TEXT_MERGE,
         RcOpcodes.TEXT_SUBTEXT,
         RcOpcodes.TEXT_TRANSFORM,
-        RcOpcodes.HOST_NAMED_ACTION,
       )
+
+    /** Operations that set none of the values they name, but for their own. Any other might. */
+    val READERS =
+      COMPUTING +
+        setOf(
+          RcOpcodes.LAYOUT_TEXT,
+          RcOpcodes.CORE_TEXT,
+          RcOpcodes.DRAW_TEXT_ANCHOR,
+          RcOpcodes.DRAW_TEXT_RUN,
+          RcOpcodes.ACCESSIBILITY_SEMANTICS,
+          RcOpcodes.HOST_NAMED_ACTION,
+        )
   }
 }

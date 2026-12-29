@@ -16,6 +16,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
 import ee.schimke.composeai.rcplayer.protocol.RcWireReader
@@ -65,6 +66,13 @@ private fun lowering(write: RcLoweringScope.(Greeting) -> Unit) =
     override fun lower(operation: RcExtensionOperation, scope: RcLoweringScope) =
       scope.write(operation as Greeting)
   }
+
+/** The constant that the last [Greeting] of [document] has for a name, or null. */
+private fun nameIn(document: RcDocument): String? {
+  var text: String? = null
+  document.lowerExtensions(listOf(lowering { text = constantText(it.nameId) }))
+  return text
+}
 
 private fun document(vararg operations: RcOperation) =
   RcDocument(
@@ -135,15 +143,22 @@ val RcExtensionLoweringTest by testSuite {
     )
   }
 
-  test("a text that the app sets by name is not a constant") {
-    val named = RcNamedVariable(42, RcNamedVariable.STRING_TYPE, "USER:name")
-    fun constant(document: RcDocument): String? {
-      var text: String? = null
-      document.lowerExtensions(listOf(lowering { text = constantText(it.nameId) }))
-      return text
+  test("a text that is only read is a constant") {
+    assertEquals("Ada", nameIn(HELLO))
+    val read = RcTextMerge(44, 42, 42)
+    assertEquals("Ada", nameIn(document(RcTextData(42, "Ada"), read, Greeting(43, 42))))
+  }
+  val writers =
+    mapOf(
+      "the app sets by name" to RcNamedVariable(42, RcNamedVariable.STRING_TYPE, "USER:name"),
+      "an expression sets" to RcTextMerge(42, 44, 44),
+      "an extension sets" to Greeting(42, 44),
+    )
+  for ((what, writer) in writers) {
+    test("a text that $what is not a constant") {
+      val initial = listOf(RcTextData(44, "Eve"), RcTextData(42, "Ada"))
+      assertNull(nameIn(document(*initial.toTypedArray(), writer, Greeting(43, 42))))
     }
-    assertEquals("Ada", constant(HELLO))
-    assertNull(constant(document(RcTextData(42, "Ada"), named, Greeting(43, 42))))
   }
 
   test("values with the same name are copies of the first") {

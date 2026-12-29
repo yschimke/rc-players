@@ -46,7 +46,7 @@ import kotlinx.datetime.toLocalDateTime
  * [zone]. Lower the document again for later ones.
  *
  * A graph keeps the detail of one [columns] pixels wide, and what a finger on it reads moves in as
- * many steps.
+ * many steps. A line, area or band too long for one path to hold has less detail.
  */
 @ExperimentalRcTimeSeries
 public class RcTimeSeriesLowering(
@@ -264,7 +264,9 @@ public class RcTimeSeriesLowering(
     /** How many buckets may be of each other, as in the player. */
     const val MAX_NESTED = 16
 
-    /** A path of 20,000 words has 1,000 columns of four places, and a list 2,000 values. */
+    /**
+     * More detail than a path of 20,000 words has room for, and well within a list's 2,000 values.
+     */
     const val MAX_COLUMNS = 900
   }
 }

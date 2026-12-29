@@ -118,13 +118,11 @@ val LoweredAgainstExtensionTest by testSuite {
   for ((language, calendar) in mapOf("fa" to "persian", "th" to "buddhist", "de" to null)) {
     test("a date in $language is Gregorian, with a note if it usually isn't") {
       val document = document(RcDateTime(OUT, fixed, RcTimePattern("d MMMM y"), 0))
-      fun lowered(tag: String) =
-        document.lowerExtensions(listOf(RcLocalisedTextLowering(icuLanguage(tag))))
-      val lowered = lowered(language)
+      val lowered = lowered(document, language)
       val messages = lowered.notes.map { it.message }
       if (calendar == null) assertEquals(emptyList(), messages)
       else assertEquals(1, messages.count { calendar in it })
-      val gregorian = lowered("$language-u-ca-gregory")
+      val gregorian = lowered(document, "$language-u-ca-gregory")
       assertEquals(emptyList(), gregorian.notes)
       assertEquals(
         gregorian.document.text(MOMENT, 0f, extension = null),
@@ -146,6 +144,9 @@ private fun Any.name() =
     is RcTimePattern -> "'$pattern'"
     else -> toString()
   }
+
+private fun lowered(document: RcDocument, language: String) =
+  document.lowerExtensions(listOf(RcLocalisedTextLowering(icuLanguage(language))))
 
 private fun document(operation: RcOperation) =
   RcDocument(
