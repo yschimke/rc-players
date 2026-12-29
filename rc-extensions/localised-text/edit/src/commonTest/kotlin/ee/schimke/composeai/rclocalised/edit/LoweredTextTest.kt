@@ -162,6 +162,15 @@ val LoweredTextTest by testSuite {
     }
   }
 
+  for ((start, expected) in mapOf(100 to 0.5f, 101 to -0.5f, 0 to 0f)) {
+    test("from the host's $start seconds to 100.5 is $expected") {
+      val values = listOf(RcIntegerConstant(50, start), named(50, INT))
+      val end = RcInstant.Fixed(100_500)
+      val between = RcTimeBetween(OUT, RcInstant.Seconds(50), end, RcTimeUnit.Second)
+      assertEquals(expected, played(values + between).float(OUT))
+    }
+  }
+
   // Whether it is set, which isn't whether it is after 1970.
   for ((millis, expected) in
     mapOf(1L to "00:00", 1_800_000L to "00:30", -1L to "23:59", -1_800_000L to "23:30")) {

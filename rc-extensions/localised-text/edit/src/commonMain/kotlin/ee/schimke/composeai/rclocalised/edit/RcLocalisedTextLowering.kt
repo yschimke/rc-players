@@ -440,8 +440,12 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     val words = ArrayList<RcFloatWord>()
     words += whole.word()
     val millis = millisOf(end) - millisOf(start)
-    if (millis != 0 && shown == null) {
+    if (millis != 0) {
       words += RcFloats.literal(millis / 1000f)
+      if (shown != null) {
+        words += store(ifPositive(shown, 1.rc(), 0.rc())).word()
+        words += RcFloats.MULTIPLY
+      }
       words += RcFloats.ADD
     }
     words += RcFloats.literal(length.toFloat())
