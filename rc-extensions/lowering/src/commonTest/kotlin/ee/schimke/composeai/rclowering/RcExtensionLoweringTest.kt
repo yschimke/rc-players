@@ -9,12 +9,14 @@ import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
+import ee.schimke.composeai.rcplayer.protocol.RcIdList
 import ee.schimke.composeai.rcplayer.protocol.RcIncludeReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcMacroArgument
 import ee.schimke.composeai.rcplayer.protocol.RcMacroBlock
 import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
 import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
+import ee.schimke.composeai.rcplayer.protocol.RcMacroForEach
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
@@ -106,6 +108,7 @@ private val RcDocument.profiles
 private val BODY = listOf<RcOperation>(Greeting(43, 51))
 
 private const val END = RcOpcodes.CONTAINER_END
+private const val LIST = 0x200000
 
 private val GREETING = lowering {
   emitText(it.outId, listOf(RcText.Literal("Hi "), RcText.Id(it.nameId)))
@@ -342,5 +345,21 @@ val RcExtensionLoweringTest by testSuite {
     val call = arrayOf(RcMacroCall(50, listOf(44)), end)
     val document = document(RcTextData(42, "Ada"), *colored, *call, Greeting(43, 42))
     document.lowerExtensions(listOf(lowering { assertEquals(44, paint().colorId) }))
+  }
+
+  for ((items, color) in mapOf(emptyList<Int>() to 44, listOf(45, 46) to 46)) {
+    test("the paint after a loop over $items is color $color") {
+      val document =
+        document(
+          RcIdList(LIST, items),
+          RcTextData(42, "Ada"),
+          RcPaintData(listOf(19, 44)),
+          RcMacroForEach(LIST, 51),
+          RcPaintData(listOf(19, 51)),
+          end,
+          Greeting(43, 42),
+        )
+      document.lowerExtensions(listOf(lowering { assertEquals(color, paint().colorId) }))
+    }
   }
 }

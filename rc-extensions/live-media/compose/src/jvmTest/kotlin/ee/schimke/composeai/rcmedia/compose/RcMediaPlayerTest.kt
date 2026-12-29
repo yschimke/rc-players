@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -55,6 +57,9 @@ import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.rf
 import ee.schimke.composeai.rccreation.compose.state.ri
 import ee.schimke.composeai.rccreation.compose.state.rs
+import ee.schimke.composeai.rclowering.RcLoweredDocument
+import ee.schimke.composeai.rclowering.lowerExtensions
+import ee.schimke.composeai.rcmedia.RcLiveMedia
 import ee.schimke.composeai.rcmedia.RcMediaCommand
 import ee.schimke.composeai.rcmedia.RcMediaPlaybackState
 import ee.schimke.composeai.rcmedia.RcMediaSource
@@ -62,19 +67,29 @@ import ee.schimke.composeai.rcmedia.creation.RemoteMediaButton
 import ee.schimke.composeai.rcmedia.creation.RemoteMediaPicture
 import ee.schimke.composeai.rcmedia.creation.rememberRemoteMedia
 import ee.schimke.composeai.rcmedia.creation.rememberRemoteMediaControls
+import ee.schimke.composeai.rcmedia.edit.RcLiveMediaLowering
+import ee.schimke.composeai.rcmedia.edit.RcLoweredMediaNames
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.compose.RcExtensionSession
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtension
 import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
+import ee.schimke.composeai.rcplayer.edit.RcTargetProfiles
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.runtime.RcExtensionValues
+import ee.schimke.composeai.rcplayer.runtime.RcHostActionValue
+import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
+import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 
 /** A camera in documents that are made, encoded and played. */
 val RcMediaPlayerTest by testSuite {
@@ -306,7 +321,7 @@ private class CountedExtension {
     }
 }
 
-internal val STILL = Color(0xFF37474F)
+private val STILL = Color(0xFF37474F)
 
 private class TestCamera : RcMediaProvider {
   val pictures = Channel<ImageBitmap>(Channel.UNLIMITED)
@@ -325,7 +340,7 @@ private class TestCamera : RcMediaProvider {
   }
 }
 
-internal fun picture(color: Color) =
+private fun picture(color: Color) =
   ImageBitmap(16, 9).also {
     Canvas(it).drawRect(0f, 0f, 16f, 9f, Paint().apply { this.color = color })
   }
@@ -341,7 +356,7 @@ private fun document(): ByteArray = runBlocking {
 
 @Composable
 @RemoteComposable
-internal fun DoorCard() {
+private fun DoorCard() {
   val play = remember { MutableRemoteBoolean(true) }
   val camera = rememberRemoteMedia("camera.door".rs, play)
   RemoteColumn(RemoteModifier.fillMaxSize()) {
@@ -481,7 +496,7 @@ private fun ownControls(provider: RcMediaProvider?, check: SkikoComposeUiTest.()
 
 @Composable
 @RemoteComposable
-internal fun OwnControls() {
+private fun OwnControls() {
   val talk = rememberRemoteMedia("talk".rs)
   val player = rememberRemoteMediaControls(talk)
   val liked = remember { player.customBoolean("liked") }
@@ -510,14 +525,14 @@ internal fun OwnControls() {
 
 @Composable
 @RemoteComposable
-internal fun ControlText(button: RemoteMediaButton, name: RemoteString) {
+private fun ControlText(button: RemoteMediaButton, name: RemoteString) {
   RemoteText(
     name + button.isEnabled.select(" on".rs, " off".rs),
     RemoteModifier.clickable(button.onClick),
   )
 }
 
-internal fun SkikoComposeUiTest.tap(text: String) {
+private fun SkikoComposeUiTest.tap(text: String) {
   onNodeWithText(text).performTouchInput { click() }
   waitForIdle()
 }
@@ -526,7 +541,138 @@ private fun TestCamera.show(color: Color) {
   pictures.trySend(picture(color))
 }
 
-internal fun SkikoComposeUiTest.pixel(x: Int, y: Int): Color {
+private fun SkikoComposeUiTest.pixel(x: Int, y: Int): Color {
   waitForIdle()
   return captureToImage().toPixelMap()[x, y]
 }
+
+/** Documents with live media lowered to built-in operations, in a player without the extension. */
+val LoweredMediaTest by testSuite {
+  test("the still shows until the app sets a picture") {
+    lowered({ DoorCard() }) { app ->
+      assertEquals(STILL, pixel(50, 150))
+      onNodeWithText("status 0, age -1").assertExists()
+      val door = RcLoweredMediaNames("camera.door")
+      app.values[door.picture] = RcNamedValue.Image(picture(Color.Red).png())
+      app.values[door.status] = RcNamedValue.Integer(2)
+      app.values[door.age] = RcNamedValue.Integer(0)
+      waitUntil(timeoutMillis = 5_000) { pixel(50, 150) == Color.Red }
+      onNodeWithText("status 2, age 0").assertExists()
+    }
+  }
+
+  test("the app sets its own state, and gets its commands after their arguments") {
+    lowered({ OwnControls() }) { app ->
+      onNodeWithText("not liked by 0, 0 half stars by ").assertExists()
+      val talk = RcLoweredMediaNames("talk")
+      app.values[talk.customState("liked")] = RcNamedValue.Integer(1)
+      app.values[talk.customState("likes")] = RcNamedValue.Integer(3)
+      app.values[talk.customState("stars")] = RcNamedValue.FloatValue(4.5f)
+      app.values[talk.customState("by")] = RcNamedValue.Text("Ada")
+      app.values[talk.isCustomEnabled("rate")] = RcNamedValue.Integer(1)
+      waitForIdle()
+      onNodeWithText("liked by 3, 9 half stars by Ada").assertExists()
+      tap("rate on")
+      assertEquals(
+        listOf<Pair<String, RcHostActionValue>>(
+          talk.customArgument("rate", "stars") to RcHostActionValue.IntegerValue(5),
+          talk.customArgument("rate", "weight") to RcHostActionValue.FloatValue(0.5f),
+          talk.customArgument("rate", "public") to RcHostActionValue.IntegerValue(1),
+          talk.customArgument("rate", "note") to RcHostActionValue.TextValue("Good"),
+          talk.customAction("rate") to RcHostActionValue.None,
+        ),
+        app.actions,
+      )
+    }
+  }
+
+  test("a command is a named action with its value, and two readers of a value both have it") {
+    lowered({ Commands() }) { app ->
+      val talk = RcLoweredMediaNames("talk")
+      app.values[talk.isEnabled(RcMediaCommand.PlayPause)] = RcNamedValue.Integer(1)
+      waitForIdle()
+      tap("play on")
+      tap("again on")
+      tap("minute")
+      assertEquals(
+        listOf<Pair<String, RcHostActionValue>>(
+          talk.action(RcMediaCommand.PlayPause) to RcHostActionValue.None,
+          talk.action(RcMediaCommand.PlayPause) to RcHostActionValue.None,
+          talk.action(RcMediaCommand.SeekInCurrentMediaItem) to RcHostActionValue.FloatValue(60f),
+        ),
+        app.actions,
+      )
+    }
+  }
+
+  for ((name, content) in CARDS) {
+    test("what $name is lowered to is all in one of API 36's widgets") {
+      val before = document(content).operations.map { it.opcode }.toSet()
+      val after = document(content).lowered().document.operations.map { it.opcode }.toSet()
+      assertEquals(emptySet(), after - before - RcTargetProfiles.WIDGETS_V6.supportedOpcodes)
+    }
+  }
+}
+
+private val CARDS: Map<String, @Composable @RemoteComposable () -> Unit> =
+  mapOf("a camera" to { DoorCard() }, "an app's own controls" to { OwnControls() })
+
+/** What an app has to do for a lowered document: set values, and take actions. */
+private class App {
+  val values = mutableStateMapOf<String, RcNamedValue>()
+  val actions = mutableListOf<Pair<String, RcHostActionValue>>()
+}
+
+@Composable
+@RemoteComposable
+private fun Commands() {
+  val player = rememberRemoteMediaControls(rememberRemoteMedia("talk".rs))
+  val again = rememberRemoteMediaControls(rememberRemoteMedia("talk".rs))
+  RemoteColumn {
+    ControlText(player.playPause, "play".rs)
+    ControlText(again.playPause, "again".rs)
+    RemoteText(
+      "minute".rs,
+      RemoteModifier.clickable(
+        player.seekTo(60f.rf),
+      ),
+    )
+  }
+}
+
+private fun document(content: @Composable @RemoteComposable () -> Unit) =
+  RcDocumentCodec.decode(
+    runBlocking {
+      captureCommonRemoteDocument(
+        RemoteCreationDisplayInfo(200, 200, 160),
+        profile = RcPlatformProfiles.ANDROIDX.withVendorExtensions(),
+      ) {
+        content()
+      }
+    },
+    RcWireExtensions(RcLiveMedia),
+  )
+
+private fun RcDocument.lowered(): RcLoweredDocument = lowerExtensions(listOf(RcLiveMediaLowering))
+
+private fun lowered(
+  content: @Composable @RemoteComposable () -> Unit,
+  check: SkikoComposeUiTest.(App) -> Unit,
+) =
+  runSkikoComposeUiTest(Size(200f, 400f), Density(1f)) {
+    val bytes = RcDocumentCodec.encode(document(content).lowered().document)
+    val app = App()
+    setContent {
+      RcComposePlayer(
+        bytes,
+        Modifier.size(200.dp),
+        namedValues = app.values,
+        onEvent = { if (it is RcPlayerEvent.HostNamedAction) app.actions += it.name to it.value },
+      )
+    }
+    waitForIdle()
+    check(app)
+  }
+
+private fun ImageBitmap.png(): ByteArray =
+  checkNotNull(Image.makeFromBitmap(asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)).bytes

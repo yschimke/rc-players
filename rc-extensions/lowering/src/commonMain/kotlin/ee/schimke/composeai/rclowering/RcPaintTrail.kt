@@ -1,12 +1,14 @@
 package ee.schimke.composeai.rclowering
 
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcIdList
 import ee.schimke.composeai.rcplayer.protocol.RcIdRemapper
 import ee.schimke.composeai.rcplayer.protocol.RcIncludeReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcMacroArgument
 import ee.schimke.composeai.rcplayer.protocol.RcMacroBlock
 import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
 import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
+import ee.schimke.composeai.rcplayer.protocol.RcMacroForEach
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
@@ -56,6 +58,17 @@ internal class RcPaintTrail(
             val names = (operations[body - 1] as RcMacroDefine).parameterIds
             val values = operation.argumentIds.map { ids[it] ?: it }
             follow(body, bodyEnd, names.zip(values).toMap(), given)
+          }
+          at = end
+        }
+        operation is RcMacroForEach && endOf(at) < until -> {
+          val end = endOf(at)
+          val collection = ids[operation.collectionId] ?: operation.collectionId
+          val items = operations.firstNotNullOfOrNull {
+            (it as? RcIdList)?.takeIf { it.id == collection }?.ids
+          }
+          for (item in items.orEmpty()) {
+            follow(at + 1, end, ids + (operation.localItemId to item), blocks)
           }
           at = end
         }
