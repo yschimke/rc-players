@@ -68,8 +68,9 @@ languages, make a document for each.
 
 A graph is a picture of the readings, at the size its component turns out to have. The value and the
 time under a finger are read from lists, in 200 steps along the graph unless `columns` says otherwise,
-so scrubbing works. A graph of more than 500 bars has square ones, drawn as one shape, because a player
-stops drawing after 20,000 operations. Lower the document again for later readings.
+so scrubbing works. A player stops drawing after 20,000 operations in all, so a graph of more than 500
+bars, or one after 1,000 bars in other graphs, has square ones, drawn as one shape.
+Lower the document again for later readings.
 
 ### Live media
 

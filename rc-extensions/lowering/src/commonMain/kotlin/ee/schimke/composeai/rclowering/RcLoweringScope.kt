@@ -56,6 +56,7 @@ internal constructor(
   private val notes = LinkedHashSet<RcLoweringNote>()
   private var name = ""
   private var nextId = ID_LIMIT - 1
+  private var operationsLeft = MAX_OPERATIONS
   private var nextArray = LAST_ARRAY_ID
 
   /** Where in [document] the operation being lowered is. */
@@ -262,6 +263,16 @@ internal constructor(
     return RcFloats.value(width) to RcFloats.value(height)
   }
 
+  /**
+   * Whether the player has room to run [count] more operations each time it draws, which are then
+   * taken. A player stops drawing after 20,000 in all, and the document's own need some of them.
+   */
+  public fun takeOperations(count: Int): Boolean {
+    if (count > operationsLeft) return false
+    operationsLeft -= count
+    return true
+  }
+
   /** The paint that the operation is drawn with. */
   public fun paint(): RcPaintSettings {
     val component =
@@ -270,7 +281,14 @@ internal constructor(
       }
     val settings = RcPaintSettings()
     val start = component ?: enclosingDefinition()?.plus(1) ?: 0
-    RcPaintTrail(document.operations, settings).follow(start, index)
+    val trail = RcPaintTrail(document.operations, settings, ::constantFloat)
+    trail.follow(start, index)
+    if (trail.isUncertain) {
+      note(
+        RcLoweringNote.Change.Approximate,
+        "it has the paint that is set on a condition before it, whether that is met or not",
+      )
+    }
     return settings
   }
 
@@ -316,6 +334,9 @@ internal constructor(
         .hexToByteArray()
 
     const val ID_LIMIT = 10_000
+
+    /** Half of what a player runs before it stops. */
+    const val MAX_OPERATIONS = 10_000
 
     /** Those below it are the player's own. */
     const val FIRST_ID = 42

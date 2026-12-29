@@ -1,9 +1,12 @@
 package ee.schimke.composeai.rclowering
 
+import ee.schimke.composeai.rcplayer.protocol.RcConditionalOperations
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcIdList
 import ee.schimke.composeai.rcplayer.protocol.RcIdRemapper
 import ee.schimke.composeai.rcplayer.protocol.RcIncludeReferencedOperations
+import ee.schimke.composeai.rcplayer.protocol.RcLoopOperation
 import ee.schimke.composeai.rcplayer.protocol.RcMacroArgument
 import ee.schimke.composeai.rcplayer.protocol.RcMacroBlock
 import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
@@ -23,7 +26,13 @@ import ee.schimke.composeai.rcplayer.protocol.startsContainer
 internal class RcPaintTrail(
   private val operations: List<RcOperation>,
   private val settings: RcPaintSettings,
+  /** The float that a word always is, or null when it isn't always the same. */
+  private val constant: (RcFloatWord) -> Float?,
 ) {
+  /** Whether some of the paint is only set at times, which only a player can tell. */
+  var isUncertain: Boolean = false
+    private set
+
   /** The definitions being followed, which one that uses itself is not again. */
   private val active = HashSet<Int>()
   private var steps = 0
@@ -61,6 +70,17 @@ internal class RcPaintTrail(
           }
           at = end
         }
+        (operation is RcLoopOperation || operation is RcConditionalOperations) &&
+          endOf(at) < until -> {
+          val end = endOf(at)
+          val runs = runs(operation)
+          if (runs != false) {
+            val before = settings.copy()
+            follow(at + 1, end, ids, blocks)
+            if (runs == null && settings != before) isUncertain = true
+          }
+          at = end
+        }
         operation is RcMacroForEach && endOf(at) < until -> {
           val end = endOf(at)
           val collection = ids[operation.collectionId] ?: operation.collectionId
@@ -74,6 +94,28 @@ internal class RcPaintTrail(
         }
       }
       at++
+    }
+  }
+
+  /** Whether the content of a loop or a condition runs at all, or null when that can change. */
+  private fun runs(operation: RcOperation): Boolean? {
+    val (left, right) =
+      when (operation) {
+        is RcLoopOperation -> operation.from to operation.until
+        is RcConditionalOperations -> operation.left to operation.right
+        else -> return true
+      }
+    val first = constant(left) ?: return null
+    val second = constant(right) ?: return null
+    if (operation !is RcConditionalOperations) return first < second
+    return when (operation.type) {
+      RcConditionalOperations.EQUAL -> first == second
+      RcConditionalOperations.NOT_EQUAL -> first != second
+      RcConditionalOperations.LESS_THAN -> first < second
+      RcConditionalOperations.LESS_THAN_OR_EQUAL -> first <= second
+      RcConditionalOperations.GREATER_THAN -> first > second
+      RcConditionalOperations.GREATER_THAN_OR_EQUAL -> first >= second
+      else -> null
     }
   }
 

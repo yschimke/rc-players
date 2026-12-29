@@ -2,16 +2,19 @@ package ee.schimke.composeai.rclowering
 
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rclowering.RcLoweringNote.Change
+import ee.schimke.composeai.rcplayer.protocol.RcConditionalOperations
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtendedOpcode
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
 import ee.schimke.composeai.rcplayer.protocol.RcIdList
 import ee.schimke.composeai.rcplayer.protocol.RcIncludeReferencedOperations
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcLoopOperation
 import ee.schimke.composeai.rcplayer.protocol.RcMacroArgument
 import ee.schimke.composeai.rcplayer.protocol.RcMacroBlock
 import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
@@ -35,6 +38,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
 import ee.schimke.composeai.rcplayer.runtime.RcDocumentLinker
 import ee.schimke.composeai.rcplayer.runtime.RcLinkedNode
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -361,5 +365,56 @@ val RcExtensionLoweringTest by testSuite {
         )
       document.lowerExtensions(listOf(lowering { assertEquals(color, paint().colorId) }))
     }
+  }
+
+  fun word(value: Float) = RcFloatWord.literal(value)
+  val conditions =
+    listOf(
+      Triple("a loop that runs", RcLoopOperation(60, word(0f), word(1f), word(2f)), 45),
+      Triple("a loop that never runs", RcLoopOperation(60, word(0f), word(1f), word(0f)), 44),
+      Triple(
+        "a condition that is met",
+        RcConditionalOperations(RcConditionalOperations.EQUAL, word(1f), word(1f)),
+        45,
+      ),
+      Triple(
+        "a condition that is never met",
+        RcConditionalOperations(RcConditionalOperations.LESS_THAN, word(1f), word(1f)),
+        44,
+      ),
+      // The seconds of the clock.
+      Triple(
+        "a condition that can change",
+        RcConditionalOperations(RcConditionalOperations.LESS_THAN, RcFloats.value(2), word(9f)),
+        45,
+      ),
+    )
+  for ((what, operation, color) in conditions) {
+    test("the paint after $what") {
+      val document =
+        document(
+          RcTextData(42, "Ada"),
+          RcPaintData(listOf(19, 44)),
+          operation,
+          RcPaintData(listOf(19, 45)),
+          end,
+          Greeting(43, 42),
+        )
+      val notes =
+        document.lowerExtensions(listOf(lowering { assertEquals(color, paint().colorId) })).notes
+      assertEquals(if ("can change" in what) 1 else 0, notes.size)
+    }
+  }
+
+  test("operations are there to take until there are none left") {
+    HELLO.lowerExtensions(
+      listOf(
+        lowering {
+          assertTrue(takeOperations(6_000))
+          assertFalse(takeOperations(6_000))
+          assertTrue(takeOperations(4_000))
+        },
+      ),
+    )
   }
 }

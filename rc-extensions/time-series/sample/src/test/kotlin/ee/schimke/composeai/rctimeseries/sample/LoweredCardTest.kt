@@ -15,12 +15,16 @@ import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rccreation.compose.layout.RemoteCanvas
+import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
 import ee.schimke.composeai.rccreation.compose.modifier.background
 import ee.schimke.composeai.rccreation.compose.modifier.fillMaxSize
+import ee.schimke.composeai.rccreation.compose.modifier.fillMaxWidth
+import ee.schimke.composeai.rccreation.compose.modifier.height
 import ee.schimke.composeai.rccreation.compose.state.RemoteColor
 import ee.schimke.composeai.rccreation.compose.state.RemotePaint
+import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.rememberNamedRemoteColor
 import ee.schimke.composeai.rccreation.compose.state.rf
 import ee.schimke.composeai.rclowering.lowerExtensions
@@ -30,6 +34,7 @@ import ee.schimke.composeai.rcplayer.compose.RcPlayerExtensions
 import ee.schimke.composeai.rcplayer.edit.RcTargetProfiles
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcLoopOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPathData
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rctimeseries.RcTimeAggregate
@@ -110,6 +115,22 @@ val LoweredCardTest by testSuite {
     }
   }
 
+  test("the bars of several graphs are drawn with fewer operations than a player stops after") {
+    val step = DAY / 500
+    val hours =
+      RcTimePoints.of(LongArray(490) { NOW - DAY + (it + 1) * step }, FloatArray(490, ::wave))
+    val card = Card("several", mapOf(POWER to hours)) { SeveralCard() }
+    val document = extended(card.content)
+    val lowered = document.lowered(card, columns = 900)
+    val bars =
+      lowered.operations.filterIsInstance<RcLoopOperation>().sumOf { it.until.value.toInt() }
+    assertEquals(980, bars)
+    val (_, expected) = shown(document, card, finger = null)
+    val (_, actual) = shown(lowered, card = null, finger = null, "several")
+    val different = expected.differentFrom(actual, reach = 1)
+    assertTrue(different < 60, "$different pixels differ")
+  }
+
   for ((what, everyGap) in mapOf("dense" to null, "scattered" to 4)) for (shape in
     GraphShape.entries) {
     test("$what readings that take more words than a path has are drawn as a $shape") {
@@ -185,6 +206,22 @@ private fun MarksCard(marks: Marks) {
   RemoteCanvas(RemoteModifier.fillMaxSize().background(RemoteColor(-1))) {
     if (marks == Marks.Dots) drawTimeLine(scale, shown, 2f.rf, paint)
     else drawTimeBars(scale, shown, 2f.rf, paint)
+  }
+}
+
+/** Four graphs that each have few enough bars to draw them apart. */
+@Composable
+@RemoteComposable
+private fun SeveralCard() {
+  val power = rememberTimeSeries(POWER)
+  val scale = rememberTimeScale(power, includesZero = true)
+  val paint = RemotePaint { color = RemoteColor(0xff287a3c.toInt()) }
+  RemoteColumn(RemoteModifier.fillMaxSize().background(RemoteColor(-1))) {
+    repeat(4) {
+      RemoteCanvas(RemoteModifier.fillMaxWidth().height(50.rdp)) {
+        drawTimeBars(scale, power, 1f.rf, paint)
+      }
+    }
   }
 }
 

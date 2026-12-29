@@ -52,7 +52,7 @@ internal class LoweredGraph(
     clipped(above, below) {
       painted(RcPaintSettings.roundStroke(lineWidth.bits)) { lines.forEach(::draw) }
       if (dots.isEmpty()) return@clipped
-      if (dots.size > MAX_SEPARATE) {
+      if (!haveRoom(dots.size, DOT_OPERATIONS)) {
         // Lines from a place to itself, which are only their round ends.
         val places = shapes {
           for (dot in dots) {
@@ -109,7 +109,7 @@ internal class LoweredGraph(
         .filter { !points.value(it).isNaN() }
         .map { Bar(frame.x(points.time(it)), frame.x(points.time(it) + series.bucketMillis), it) }
         .filter { it.right >= 0 && it.left <= 1 }
-    if (shown.size > MAX_SEPARATE) return narrow(shown, series, measure)
+    if (!haveRoom(shown.size, BAR_OPERATIONS)) return narrow(shown, series, measure)
     val (up, down) = shown.partition { frame.y(points.value(it.index)) <= base }
     val zero = float(listOf(height, RcFloats.literal(base), RcFloats.MULTIPLY))
     painted(RcPaintSettings.Fill) {
@@ -123,14 +123,18 @@ internal class LoweredGraph(
     }
   }
 
+  /** Whether [marks] bars or dots can each have [operations] of their own. */
+  private fun haveRoom(marks: Int, operations: Int): Boolean =
+    marks <= MAX_SEPARATE && scope.takeOperations(marks * operations)
+
   private class Bar(val left: Float, val right: Float, val index: Int)
 
   /**
-   * Draws [bars] as paths, since a player stops after 20,000 operations in all, and each bar of a
-   * loop is ten. There are so many that they are narrow, and their round corners are left out.
+   * Draws [bars] as paths, for when there are too many in the document for each to have operations
+   * of its own. Their round corners are left out.
    */
   private fun narrow(bars: List<Bar>, series: RcTimeReadings, measure: RcFloatWord) {
-    scope.note(Change.Approximate, "a graph of more than $MAX_SEPARATE bars has square ones")
+    scope.note(Change.Approximate, "with so many bars in the document, a graph has square ones")
     val isBucket = series.bucketMillis > 0
     val shapes = shapes {
       for (bar in bars) {
@@ -362,7 +366,13 @@ internal class LoweredGraph(
     /** The most words a path has. */
     const val MAX_WORDS = 20_000
 
-    /** The most bars or dots that have operations of their own. */
+    /** The most bars or dots of one graph that have operations of their own. */
     const val MAX_SEPARATE = 500
+
+    /** What a player runs for each bar of a loop, the loop itself included. */
+    const val BAR_OPERATIONS = 10
+
+    /** What a player runs for a dot: where it is, and the circle. */
+    const val DOT_OPERATIONS = 3
   }
 }

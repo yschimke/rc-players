@@ -28,6 +28,12 @@ public class RcPaintSettings internal constructor() {
     return slots.sorted().flatMap { settings[it] ?: DEFAULTS[it].orEmpty() }
   }
 
+  internal fun copy(): RcPaintSettings = RcPaintSettings().also { it.settings += settings }
+
+  override fun equals(other: Any?): Boolean = other is RcPaintSettings && settings == other.settings
+
+  override fun hashCode(): Int = settings.hashCode()
+
   internal fun apply(words: List<Int>) {
     var index = 0
     while (index < words.size) {
