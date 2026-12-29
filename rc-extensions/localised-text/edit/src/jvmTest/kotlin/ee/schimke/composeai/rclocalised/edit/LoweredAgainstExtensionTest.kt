@@ -4,6 +4,7 @@ import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rclocalised.RcDateTime
 import ee.schimke.composeai.rclocalised.RcDuration
 import ee.schimke.composeai.rclocalised.RcDurationBetween
+import ee.schimke.composeai.rclocalised.RcGrouping
 import ee.schimke.composeai.rclocalised.RcInstant
 import ee.schimke.composeai.rclocalised.RcNumber
 import ee.schimke.composeai.rclocalised.RcNumberFormat
@@ -66,6 +67,18 @@ val LoweredAgainstExtensionTest by testSuite {
       put("a range of times, $until", RcTimeRange(OUT, fixed, end, RcTimeFields.Time, 0))
       val dated = RcTimeFields.MonthDay + RcTimeFields.Time
       put("a range of days and times, $until", RcTimeRange(OUT, fixed, end, dated, 0))
+    }
+    for (format in listOf("y", "yMMM")) {
+      for (days in listOf(9, 40, 400)) {
+        val end = RcInstant.Fixed(MOMENT + days * DAY)
+        put("a range of $format, $days days", RcTimeRange(OUT, fixed, end, RcTimeFields(format), 0))
+      }
+    }
+    for ((least, grouping) in
+      listOf(2 to RcGrouping.Auto, 4 to RcGrouping.Auto, 5 to RcGrouping.Auto) +
+        listOf(7 to RcGrouping.Min2, 12 to RcGrouping.Auto, 12 to RcGrouping.Never)) {
+      val format = RcNumberFormat(least, 0, 1, grouping)
+      put("$least digits, $grouping", RcNumber(OUT, value, "", RcTextWidth.Short, format))
     }
     for ((length, until) in listOf(1 to "tomorrow", 9 to "the same month", 40 to "the same year")) {
       val end = RcInstant.Fixed(MOMENT + length * DAY)

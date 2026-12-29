@@ -5,6 +5,7 @@ import ee.schimke.composeai.rclocalised.RcGrouping
 import ee.schimke.composeai.rclocalised.RcNumberFormat
 import ee.schimke.composeai.rclocalised.RcTextWidth
 import ee.schimke.composeai.rclocalised.RcTimeFields
+import ee.schimke.composeai.rclocalised.RcTimePattern
 import ee.schimke.composeai.rclocalised.RcTimeUnit
 import ee.schimke.composeai.rclocalised.RcUnits
 import kotlin.test.assertEquals
@@ -86,14 +87,43 @@ val RcEnglishTest by testSuite {
   }
 
   for (fields in
-    listOf("jm", "jms", "MMMdjm", "yMMMEEEdjm", "MMMd", "yMMMd", "yMMMMd", "MMMEEEd")) {
+    listOf(
+      "jm",
+      "jms",
+      "MMMdjm",
+      "yMMMEEEdjm",
+      "MMMd",
+      "yMMMd",
+      "yMMMMd",
+      "MMMEEEd",
+      "y",
+      "Gy",
+      "GyMMMd",
+      "yMMM",
+      "yMMMM",
+      "yM",
+      "MMM",
+      "EEE",
+    )) {
     for (span in RcRangeSpan.entries) {
       val isTime = 'j' in fields
       if (!isTime && span < RcRangeSpan.Month) continue
       test("a range of $fields that is ${span.name} apart") {
-        val written = RcEnglish.range(RcTimeFields(fields), span).toList().map { it.parts }
-        assertEquals(icu.range(RcTimeFields(fields), span).toList().map { it.parts }, written)
+        val written =
+          RcEnglish.range(RcTimeFields(fields), span).toList().map { it?.parts?.map(::usual) }
+        assertEquals(
+          icu.range(RcTimeFields(fields), span).toList().map { it?.parts?.map(::usual) },
+          written,
+        )
       }
     }
   }
 }
+
+/** English has no other names for a month or a day that is alone. */
+private fun usual(part: RcTimePattern.Part) =
+  when ((part as? RcTimePattern.Part.Field)?.symbol) {
+    'L' -> RcTimePattern.Part.Field('M', part.length)
+    'c' -> RcTimePattern.Part.Field('E', part.length)
+    else -> part
+  }

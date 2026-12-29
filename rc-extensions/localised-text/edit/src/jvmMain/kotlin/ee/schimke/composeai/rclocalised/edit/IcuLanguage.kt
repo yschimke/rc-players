@@ -63,7 +63,7 @@ private class IcuLanguage(tag: String, hour24: Boolean?) : RcLanguage {
   override fun range(
     fields: RcTimeFields,
     span: RcRangeSpan,
-  ): Pair<RcTimePattern, RcTimePattern> {
+  ): Pair<RcTimePattern, RcTimePattern?> {
     val full = pattern(fields)
     val isTime = 'j' in fields.skeleton
     val start = Date(Instant.parse(if (isTime) "2026-04-05T13:05:07Z" else "2026-04-05T00:00:00Z"))
@@ -111,6 +111,7 @@ private class IcuLanguage(tag: String, hour24: Boolean?) : RcLanguage {
       literal(until)
       return RcTimePattern(pattern.toString())
     }
+    if (endsFrom == 0) return part(0, text.length, start) to null
     return part(0, endsFrom, start) to part(endsFrom, text.length, end)
   }
 

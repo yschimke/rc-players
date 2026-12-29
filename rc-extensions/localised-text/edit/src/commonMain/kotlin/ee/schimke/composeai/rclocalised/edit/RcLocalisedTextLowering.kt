@@ -154,7 +154,9 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
       if (isRange == null && hasTime) emptyList() else during(0) { dateTime(fields, start, it) }
     return alone +
       written.flatMapIndexed { index, (from, to) ->
-        during(index + 1) { dateTime(from, start, it) + dateTime(to, end, it) }
+        during(index + 1) {
+          dateTime(from, start, it) + if (to == null) emptyList() else dateTime(to, end, it)
+        }
       }
   }
 
@@ -488,11 +490,10 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     val sign = alone(-7.0).substringBefore(alone(7.0), "-")
     // Outside the unit in most languages, and next to the digits in Japanese: `摂氏 -3 度`.
     val isOutside = negative.startsWith(sign)
-    fun signAt(outside: Boolean) =
-      if (outside == isOutside) listOf(literal(sign, number.isNegative)) else emptyList()
-    return signAt(outside = true) +
+    val before = if (isOutside) listOf(literal(sign, number.isNegative)) else emptyList()
+    return before +
       RcText.Literal(format.prefix) +
-      number.within({ value -> Rows.row(written(value), alone(value)) }, signAt(outside = false)) +
+      number.within({ Rows.row(written(it), alone(it)) }, if (isOutside) "" else sign) +
       RcText.Literal(format.suffix)
   }
 
@@ -557,11 +558,11 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
 
     /**
      * The number in the words [row] has for it. Whole numbers and those with a fraction can be
-     * different ones: `1 mile`, `1.5 miles`.
+     * different ones: `1 mile`, `1.5 miles`. [sign] is before the digits of a negative one.
      */
     fun within(
       row: (Double) -> Rows.Row,
-      sign: List<RcText> = emptyList(),
+      sign: String,
       shown: RcInt? = null,
     ): List<RcText> {
       val wholes = Rows(0, (0..199).map { row(it.toDouble()) })
@@ -585,9 +586,13 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
             ofWhole,
           )
       val stored = scope.store(index)
+      val numbered = numbered(table, stored, shown)
+      val minus =
+        if (sign.isEmpty()) emptyList()
+        else listOf(text.literal(sign, text.both(numbered, isNegative)))
       return listOf(text.oneOf(table.map { it.before }, stored, shown)) +
-        sign +
-        digits(numbered(table, stored, shown)) +
+        minus +
+        digits(numbered) +
         text.oneOf(table.map { it.after }, stored, shown)
     }
 
@@ -625,12 +630,16 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     private fun wholeDigits(shown: RcInt?): List<RcText> {
       val separator = groupSeparator
       val grouped = format.grouping != RcGrouping.Never && separator != null
-      if (!grouped || format.minimumInteger > 1)
-        return text.number(whole, format.minimumInteger, 10, shown)
+      if (!grouped) {
+        // An integer has ten digits.
+        val zeros = (11..format.minimumInteger).map { text.digit(0.rc(), 0, shown) }
+        return zeros + text.number(whole, format.minimumInteger.coerceAtMost(10), 10, shown)
+      }
       if (
         language.digits != LoweredText.LATIN ||
           shown != null ||
           format.grouping == RcGrouping.Min2 ||
+          format.minimumInteger > 1 ||
           !groupsFourDigits ||
           groupPlaces != THREES
       ) {
@@ -654,15 +663,26 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
 
     /** For what the player's own grouping can't write. */
     private fun groupedDigits(shown: RcInt?, separator: String): List<RcText> {
-      val from = if (format.grouping == RcGrouping.Min2 || !groupsFourDigits) 10_000 else 1_000
+      val padded = format.minimumInteger
+      val isMin2 = format.grouping == RcGrouping.Min2
+      val from = if (isMin2 || !groupsFourDigits) 10_000 else 1_000
       val parts = ArrayList<RcText>()
-      for (place in 9 downTo 0) {
-        val used = if (place == 0) null else whole isAtLeast LoweredText.POWERS[place].rc()
-        parts += text.digit(whole, place, text.both(shown, used), isFirst = place == 9)
-        if (place in groupPlaces) {
-          val least = if (place == 3) from else LoweredText.POWERS[place]
-          parts += text.literal(separator, text.both(shown, whole isAtLeast least.rc()))
-        }
+      for (place in (padded - 1).coerceAtLeast(9) downTo 0) {
+        val used = if (place < padded) null else whole isAtLeast LoweredText.POWERS[place].rc()
+        val isShown = text.both(shown, used)
+        // An integer has ten digits.
+        parts +=
+          if (place > 9) text.digit(0.rc(), 0, isShown)
+          else text.digit(whole, place, isShown, isFirst = place == 9)
+        if (place !in groupPlaces) continue
+        val separated =
+          when {
+            place >= padded && place > 3 -> used
+            place >= padded || isMin2 -> whole isAtLeast from.rc()
+            place == 3 && !groupsFourDigits && padded == 4 -> whole isAtLeast from.rc()
+            else -> null
+          }
+        parts += text.literal(separator, text.both(shown, separated))
       }
       return parts
     }
@@ -694,17 +714,16 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     val sign =
       language.number(-7.0, format, null, RcTextWidth.Short).substringBefore(digitsOf(7), "-")
     // The sign belongs to the number, which is inside the words.
-    val written =
-      number.within({ value ->
-        val text = form(value)
-        Rows.row(
-          text.substringBefore('#') +
-            (if ('#' in text) "#" else "") +
-            text.substringAfter('#', "").replace("#", ""),
-          "#",
-        )
-      })
-    return written.take(1) + literal(sign, number.isNegative) + written.drop(1)
+    fun row(value: Double): Rows.Row {
+      val text = form(value)
+      return Rows.row(
+        text.substringBefore('#') +
+          (if ('#' in text) "#" else "") +
+          text.substringAfter('#', "").replace("#", ""),
+        "#",
+      )
+    }
+    return number.within(::row, sign)
   }
 
   private fun digitsOf(amount: Int): String =
@@ -721,7 +740,8 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
 
   /** How many digits there are after each separator: in Hindi `1,23,45,67,890` has other ones. */
   private val groupPlaces: Set<Int> by lazy {
-    val text = digitsOf(1_234_567_890)
+    val number = 123_456_789_012_345.0
+    val text = language.number(number, RcNumberFormat(), null, RcTextWidth.Short)
     text.indices
       .filter { text[it] !in language.digits }
       .map { at -> text.drop(at).count { it in language.digits } }
@@ -741,7 +761,7 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
 
     const val MILLION = 1_000_000
 
-    val THREES = setOf(3, 6, 9)
+    val THREES = setOf(3, 6, 9, 12)
 
     /** Up to here a float has every whole number. */
     const val EXACT = 16_777_216f

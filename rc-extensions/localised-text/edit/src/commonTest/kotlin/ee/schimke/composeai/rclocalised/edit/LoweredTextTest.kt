@@ -345,6 +345,18 @@ val LoweredTextTest by testSuite {
     }
   }
 
+  for ((count, expected) in
+    mapOf(-1f to "a single item", -2f to "-2 items", 1f to "a single item")) {
+    test("$count of what has no number for one is $expected") {
+      val forms = listOf(RcTextData(60, "# items"), RcTextData(61, "a single item"))
+      val categories = mapOf(RcPluralCategory.Other to 60, RcPluralCategory.One to 61)
+      val operation = RcPlural(OUT, RcFloats.value(50), "en", categories)
+      val value = RcFloatConstant(50, RcFloats.literal(count))
+      assertEquals(expected, played(forms + value + operation).text())
+      assertEquals(expected, played(forms + value + named(50, FLOAT) + operation).text())
+    }
+  }
+
   test("a lowered document has no vendor's operations left, and says so in its header") {
     val lowered =
       document(listOf(RcRelativeTime(OUT, RcInstant.Now, RcTextWidth.Long, 7)))

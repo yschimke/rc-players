@@ -41,7 +41,7 @@ public open class RcEnglish(private val hour24: Boolean = false) : RcLanguage {
   override fun range(
     fields: RcTimeFields,
     span: RcRangeSpan,
-  ): Pair<RcTimePattern, RcTimePattern> {
+  ): Pair<RcTimePattern, RcTimePattern?> {
     val symbols = RcTimeFields.split(fields.skeleton).associateBy { it[0] }
     val date = symbols.filterKeys { it in "GyMEd" }
     val time = symbols.filterKeys { it !in "GyMEd" }.values.joinToString("")
@@ -51,10 +51,11 @@ public open class RcEnglish(private val hour24: Boolean = false) : RcLanguage {
     val missing =
       when {
         date.isEmpty() && span > RcRangeSpan.Day -> RcTimeFields.NumericDate
-        'M' in date && 'd' in date && span == RcRangeSpan.Apart -> RcTimeFields("y")
+        'M' in date && span == RcRangeSpan.Apart -> RcTimeFields("y")
         else -> null
       }
-    val full = pattern(missing?.plus(fields) ?: fields).pattern
+    val all = missing?.plus(fields) ?: fields
+    val full = pattern(all).pattern
     if (time.isNotEmpty()) {
       if (span > RcRangeSpan.Day) return ends(full, full)
       val clock = pattern(RcTimeFields(time)).pattern
@@ -62,8 +63,17 @@ public open class RcEnglish(private val hour24: Boolean = false) : RcLanguage {
       val start = if (isOnce) full.replace("\u202Fa", "") else full
       return ends(start, clock)
     }
+    val isSame =
+      when (span) {
+        RcRangeSpan.Apart -> false
+        RcRangeSpan.Year -> date.keys.none { it in "MEd" }
+        else -> date.keys.none { it in "Ed" }
+      }
+    if (isSame) return RcTimePattern(full) to null
     val isText = (date['M']?.length ?: 0) > 2
-    if (!isText || 'd' !in date || span == RcRangeSpan.Apart) return ends(full, full)
+    if (span == RcRangeSpan.Apart)
+      return ends(pattern(RcTimeFields(all.skeleton.trimStart('G'))).pattern, full)
+    if (!isText) return ends(full, full)
     val withoutYear = pattern(RcTimeFields(fields.skeleton.trimStart('G', 'y'))).pattern
     if (span == RcRangeSpan.Year || 'E' in date) return ends(withoutYear, full)
     return ends(withoutYear, full.substringAfter(' '))

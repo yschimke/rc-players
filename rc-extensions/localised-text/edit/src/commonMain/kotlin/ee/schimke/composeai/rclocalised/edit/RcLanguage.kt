@@ -22,9 +22,10 @@ public interface RcLanguage {
   /**
    * What a range of [fields] is written with when its ends are [span] apart: a pattern for the
    * start, which has what is between the two after it, and one for the end. `Apr 20 – 22, 2026` is
-   * `MMM d' – '` and `d, y`.
+   * `MMM d' – '` and `d, y`. The second is null where the two are written the same, as the years of
+   * two days in 2026 are.
    */
-  public fun range(fields: RcTimeFields, span: RcRangeSpan): Pair<RcTimePattern, RcTimePattern>
+  public fun range(fields: RcTimeFields, span: RcRangeSpan): Pair<RcTimePattern, RcTimePattern?>
 
   /**
    * The names the field [symbol] of a pattern has when it is [length] letters long: the months for
