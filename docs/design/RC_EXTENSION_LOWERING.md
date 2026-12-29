@@ -96,6 +96,11 @@ of the extension, with an `RcLoweringScope` to write to:
 AndroidX's player ignores a value whose id is 10,000 or more, without a word, and a list has to have an
 id from `0x200000` to `0x2FFFFF`; `newId` and `newArrayId` give such ids.
 
+It also refuses a whole document in which an expression comes to NaN, or reads a value that is NaN.
+Lowered text is empty while its number is infinite, and isn't calculated from it. A number that is
+itself NaN can't be guarded against there: an app that shows a document in AndroidX's player should
+set another value.
+
 ## Not done
 
 - **Streams.** A lowered document is made once: `RcTimeSeriesFeeds` and the like still leave the graph

@@ -26,6 +26,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerExpression
@@ -381,6 +382,31 @@ val LoweredTextTest by testSuite {
       val expected = played(listOf(operation)).text()
       val values = listOf(RcFloatConstant(50, RcFloats.literal(value)), named(50, FLOAT))
       assertEquals(expected, played(values + operation.copy(value = RcFloats.value(50))).text())
+    }
+  }
+
+  val number = RcFloats.value(50)
+  val ofNumbers =
+    mapOf(
+      "a number" to RcNumber(OUT, number, "celsius", RcTextWidth.Long, RcNumberFormat(2, 1, 2)),
+      "a whole number" to RcNumber(OUT, number, "", RcTextWidth.Short, RcNumberFormat(1, 0, 0)),
+      "a price" to
+        RcNumber(OUT, number, "", RcTextWidth.Short, RcNumberPattern("'EUR' 0.00 'each'").format),
+      "a duration" to RcDuration(OUT, number, RcTextWidth.Long, 2),
+      "a plural" to RcPlural(OUT, number, "en", mapOf(RcPluralCategory.Other to 60)),
+    )
+  for ((name, operation) in ofNumbers) {
+    for (value in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+      test("$name has no text while it is of $value") {
+        val values = listOf(RcFloatConstant(50, RcFloats.literal(value)), named(50, FLOAT))
+        assertEquals("", played(values + RcTextData(60, "# items") + operation).text())
+      }
+    }
+    test("$name has no text while it is divided by 0") {
+      val none = RcFloatConstant(51, RcFloats.literal(0f))
+      val words = listOf(RcFloats.literal(1f), RcFloats.value(51), RcFloats.DIVIDE)
+      val values = listOf(none, named(51, FLOAT), RcFloatExpression(50, words, null))
+      assertEquals("", played(values + RcTextData(60, "# items") + operation).text())
     }
   }
 

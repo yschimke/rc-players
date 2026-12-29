@@ -286,9 +286,11 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
         constantDuration(abs(always.toDouble()).roundToLong(), operation.width, operation.maxUnits),
       )
     }
+    val shown = scope.isFinite(operation.seconds)
     val whole = scope.newId()
-    scope.emitFloat(whole, listOf(operation.seconds, RcFloats.ABSOLUTE, RcFloats.ROUND))
-    return durationOf(RcInt.Variable(whole), null, operation.width, operation.maxUnits)
+    val seconds = scope.finite(operation.seconds, shown)
+    scope.emitFloat(whole, listOf(seconds, RcFloats.ABSOLUTE, RcFloats.ROUND))
+    return durationOf(RcInt.Variable(whole), shown, operation.width, operation.maxUnits)
   }
 
   private fun constantDuration(seconds: Long, width: RcTextWidth, maxUnits: Int): RcText {
@@ -516,18 +518,39 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
         RcText.Literal(text.replaceFirst(digits, format.prefix + digits + format.suffix)),
       )
     }
-    val number = LiveNumber(this, operation.value, format)
+    val shown = scope.isFinite(operation.value)
+    val number = LiveNumber(this, scope.finite(operation.value, shown), format)
     // The number alone, in the text with its unit.
     fun alone(value: Double) = language.number(value, format, null, operation.width)
     val negative = written(-7.0)
     val sign = alone(-7.0).substringBefore(alone(7.0), "-")
     // Outside the unit in most languages, and next to the digits in Japanese: `摂氏 -3 度`.
     val isOutside = negative.startsWith(sign)
-    val before = if (isOutside) listOf(literal(sign, number.isNegative)) else emptyList()
+    val before =
+      if (isOutside) listOf(literal(sign, both(shown, number.isNegative))) else emptyList()
     return before +
-      RcText.Literal(format.prefix) +
-      number.within({ Rows.row(written(it), alone(it)) }, if (isOutside) "" else sign) +
-      RcText.Literal(format.suffix)
+      literal(format.prefix, shown) +
+      number.within({ Rows.row(written(it), alone(it)) }, if (isOutside) "" else sign, shown) +
+      literal(format.suffix, shown)
+  }
+
+  /** More than 0 while [value] is a number: there is no text for any other. */
+  private fun RcLoweringScope.isFinite(value: RcFloatWord): RcInt {
+    val id = newId()
+    val room = listOf(RcFloats.literal(Float.MAX_VALUE), value, RcFloats.ABSOLUTE)
+    val choice = listOf(RcFloats.literal(0f), RcFloats.literal(1f)) + room
+    emitFloat(id, choice + RcFloats.SUBTRACT + RcFloats.IF_ELSE)
+    return RcInt.Variable(id)
+  }
+
+  /**
+   * [value], or 0 while it isn't [isFinite]. AndroidX's players drop the whole document when an
+   * expression comes to no number, as infinity less infinity does.
+   */
+  private fun RcLoweringScope.finite(value: RcFloatWord, isFinite: RcInt): RcFloatWord {
+    val id = newId()
+    emitFloat(id, listOf(RcFloats.literal(0f), value, isFinite.word(), RcFloats.IF_ELSE))
+    return RcFloats.value(id)
   }
 
   /** A float as whole numbers a player can write in the language's way. */
@@ -759,7 +782,8 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
       val number = language.number(value, format, null, RcTextWidth.Short)
       return listOf(RcText.Literal(form(value).replace("#", number)))
     }
-    val number = LiveNumber(this, operation.value, format)
+    val shown = scope.isFinite(operation.value)
+    val number = LiveNumber(this, scope.finite(operation.value, shown), format)
     if (forms.values.any { form -> form.count { it == '#' } > 1 }) {
       scope.note(Change.Approximate, "only the first number in a plural's text is written")
     }
@@ -775,7 +799,7 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
         "#",
       )
     }
-    return number.within(::row, sign)
+    return number.within(::row, sign, shown)
   }
 
   private fun digitsOf(amount: Int): String =
