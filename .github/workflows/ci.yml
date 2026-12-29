@@ -581,6 +581,11 @@ jobs:
             :rc-player-compose:jvmTest \
             :rc-player-3d:jvmTest \
             :rc-player-3d:compileAndroidMain \
+            :rc-localised-text:compileAndroidMain \
+            :rc-localised-text-creation:compileAndroidMain \
+            :rc-part-visibility:compileAndroidMain \
+            :rc-part-visibility-creation:compileAndroidMain \
+            :rc-part-visibility-compose:compileAndroidMain \
             :rc-live-media:compileAndroidMain \
             :rc-live-media-creation:compileAndroidMain \
             :rc-live-media-compose:compileAndroidMain \
@@ -866,6 +871,12 @@ jobs:
             :rc-creation-bridge:checkKotlinAbi \
             :rc-player-embedded:checkKotlinAbi \
             :rc-player-embedded:compileKotlinWasmJs \
+            :rc-localised-text:checkKotlinAbi \
+            :rc-localised-text-creation:checkKotlinAbi \
+            :rc-localised-text-compose:checkKotlinAbi \
+            :rc-part-visibility:checkKotlinAbi \
+            :rc-part-visibility-creation:checkKotlinAbi \
+            :rc-part-visibility-compose:checkKotlinAbi \
             :rc-live-media:checkKotlinAbi \
             :rc-live-media-creation:checkKotlinAbi \
             :rc-live-media-compose:checkKotlinAbi \

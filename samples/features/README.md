@@ -24,8 +24,7 @@ and the player that shows it. Nothing is shared between them, so any one can be 
 ./gradlew :rc-feature-samples:run -Psample=LiveQuery
 ```
 
-The features are experimental and only the Compose player has them. `VendorDrawing`, `LiveMedia`,
-`MediaControls` and `TimeSeries` need only published modules; each of the others needs one that is not
-published yet.
+The features are experimental and only the Compose player has them. `HostList`,
+`StructuredData`, `StreamedData` and `LiveQuery` need modules that are not published yet.
 
 `SamplesTest` taps through each one. `-Prc.samples.renders=<directory>` keeps its pictures.

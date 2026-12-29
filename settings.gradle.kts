@@ -252,7 +252,7 @@ include(":rc-extension-expansion")
 project(":rc-extension-expansion").projectDir = file("rc-extensions/expansion")
 
 // Which parts of a document were on the screen, and for how long, as an extension: its operation, a
-// modifier that writes it, and the player's half. Not published. See docs/design/RC_PART_VISIBILITY.md.
+// modifier that writes it, and the player's half. Published. See docs/design/RC_PART_VISIBILITY.md.
 include(":rc-part-visibility")
 
 project(":rc-part-visibility").projectDir = file("rc-extensions/part-visibility/core")
@@ -299,7 +299,7 @@ include(":rc-live-media-compose")
 project(":rc-live-media-compose").projectDir = file("rc-extensions/live-media/compose")
 
 // Text in the reader's language, made on the player: times, durations, numbers with units, plurals.
-// Not published. See docs/design/RC_LOCALISED_TEXT.md.
+// Published. See docs/design/RC_LOCALISED_TEXT.md.
 include(":rc-localised-text")
 
 project(":rc-localised-text").projectDir = file("rc-extensions/localised-text/core")
