@@ -11,6 +11,7 @@ kotlin {
   explicitApi()
   sourceSets.all {
     languageSettings.optIn("ee.schimke.composeai.rcplayer.protocol.ExperimentalRcWireExtension")
+    languageSettings.optIn("ee.schimke.composeai.rcvisibility.ExperimentalRcPartVisibility")
   }
 
   jvm()

@@ -1,6 +1,7 @@
 @file:OptIn(
   ExperimentalRcLiveMedia::class,
   ExperimentalRcLocalisedText::class,
+  ExperimentalRcPartVisibility::class,
   ExperimentalRcTimeSeries::class,
   ExperimentalRcWireExtension::class,
 )
@@ -28,6 +29,7 @@ import ee.schimke.composeai.rctimeseries.RcTimeRead
 import ee.schimke.composeai.rctimeseries.RcTimeScale
 import ee.schimke.composeai.rctimeseries.RcTimeSeries
 import ee.schimke.composeai.rctimeseries.RcTimeValue
+import ee.schimke.composeai.rcvisibility.ExperimentalRcPartVisibility
 import ee.schimke.composeai.rcvisibility.RcReportVisibility
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
