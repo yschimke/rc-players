@@ -96,24 +96,40 @@ val LoweredAgainstExtensionTest by testSuite {
   val numbers =
     listOf(0f, 1f, -3.25f, 21.5f, 59.6f, 1234.5f, 93_784f, -0.3f, 0.125f, 1_234_567f, 20_304_050f)
 
-  for (language in listOf("en-US", "en-GB", "de", "fr", "pl", "ja", "ar-EG", "hi")) {
+  for (language in
+    listOf("en-US", "en-GB", "de", "fr", "pl", "ja", "ar-EG", "hi", "fa-u-ca-gregory")) {
     val settings = RcLocaleSettings(language, ZONE)
     val extension = RcLocalisedTextExtension(platformLocaleFormatter(settings))
     val lowering = RcLocalisedTextLowering(icuLanguage(language))
     for ((name, operation) in operations) {
-      test("$language: $name") {
-        val document = document(operation)
-        val lowered = document.lowerExtensions(listOf(lowering)).document
-        val differences = ArrayList<String>()
-        numbers.forEachIndexed { index, number ->
-          val after = moments[index % moments.size]
+      val document = document(operation)
+      val lowered by lazy { document.lowerExtensions(listOf(lowering)).document }
+      numbers.forEachIndexed { index, number ->
+        val after = moments[index % moments.size]
+        test("$language: $name, $after ms later and of $number") {
           val now = MOMENT + after
           val expected = document.text(now, number, extension)
-          val actual = lowered.text(now, number, extension = null)
-          if (expected != actual) differences += "$after, $number: '$expected' but '$actual'"
+          assertEquals(expected, lowered.text(now, number, extension = null))
         }
-        assertEquals("", differences.joinToString("\n"))
       }
+    }
+  }
+
+  for ((language, calendar) in mapOf("fa" to "persian", "th" to "buddhist", "de" to null)) {
+    test("a date in $language is Gregorian, with a note if it usually isn't") {
+      val document = document(RcDateTime(OUT, fixed, RcTimePattern("d MMMM y"), 0))
+      fun lowered(tag: String) =
+        document.lowerExtensions(listOf(RcLocalisedTextLowering(icuLanguage(tag))))
+      val lowered = lowered(language)
+      val messages = lowered.notes.map { it.message }
+      if (calendar == null) assertEquals(emptyList(), messages)
+      else assertEquals(1, messages.count { calendar in it })
+      val gregorian = lowered("$language-u-ca-gregory")
+      assertEquals(emptyList(), gregorian.notes)
+      assertEquals(
+        gregorian.document.text(MOMENT, 0f, extension = null),
+        lowered.document.text(MOMENT, 0f, extension = null),
+      )
     }
   }
 }

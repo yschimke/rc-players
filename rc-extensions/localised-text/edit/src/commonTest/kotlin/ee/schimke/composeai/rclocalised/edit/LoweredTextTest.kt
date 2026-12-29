@@ -357,6 +357,20 @@ val LoweredTextTest by testSuite {
     }
   }
 
+  val counts =
+    listOf(0f, 1f, 2f, 5f, 0.05f, 1.1f, 1.2f, 1.5f, 1.11f, 2.1f, 21.21f, 1e6f, 3e6f, 1_000_100f)
+  for (language in listOf("en", "hr", "is", "da", "lv", "fr", "es", "cs", "ar")) for (count in
+    counts) {
+    test("$count in the plural of $language is the same live") {
+      val forms = RcPluralCategory.entries.mapIndexed { at, it -> RcTextData(60 + at, "# $it") }
+      val categories = RcPluralCategory.entries.mapIndexed { at, it -> it to 60 + at }.toMap()
+      val operation = RcPlural(OUT, RcFloats.value(50), language, categories)
+      val value = RcFloatConstant(50, RcFloats.literal(count))
+      val expected = played(forms + value + operation).text()
+      assertEquals(expected, played(forms + value + named(50, FLOAT) + operation).text())
+    }
+  }
+
   test("a lowered document has no vendor's operations left, and says so in its header") {
     val lowered =
       document(listOf(RcRelativeTime(OUT, RcInstant.Now, RcTextWidth.Long, 7)))

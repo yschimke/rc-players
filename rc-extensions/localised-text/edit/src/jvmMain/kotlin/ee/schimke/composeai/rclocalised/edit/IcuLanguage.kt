@@ -11,6 +11,7 @@ import com.ibm.icu.text.NumberFormat
 import com.ibm.icu.text.NumberingSystem
 import com.ibm.icu.text.RelativeDateTimeFormatter
 import com.ibm.icu.text.SimpleDateFormat
+import com.ibm.icu.util.Calendar
 import com.ibm.icu.util.DateInterval
 import com.ibm.icu.util.Measure
 import com.ibm.icu.util.MeasureUnit
@@ -35,7 +36,13 @@ import kotlin.time.Instant
 public fun icuLanguage(tag: String, hour24: Boolean? = null): RcLanguage = IcuLanguage(tag, hour24)
 
 private class IcuLanguage(tag: String, hour24: Boolean?) : RcLanguage {
-  private val locale = ULocale.forLanguageTag(tag)
+  private val given = ULocale.forLanguageTag(tag)
+
+  override val calendar: String? =
+    Calendar.getInstance(given).type.takeIf { it != "gregorian" && it != "iso8601" }
+
+  private val locale =
+    if (calendar == null) given else given.setKeywordValue("calendar", "gregorian")
   private val patterns = DateTimePatternGenerator.getInstance(locale)
   private val symbols = DateFormatSymbols.getInstance(locale)
 

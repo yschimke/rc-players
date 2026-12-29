@@ -55,6 +55,8 @@ languages, make a document for each.
 
 - A time that can change, in a zone that the document names, keeps the offset the zone has when it is
   lowered.
+- Dates are in the Gregorian calendar, where the extension has the language's own, such as the Persian
+  one. That is a note.
 - A time in ISO 8601 stays what the document has it as, even if the app may set another: no built-in
   operation reads a date from text. A time in seconds or milliseconds can change.
 - A number that can change has the decimals that a float of its size has, about seven digits in all,

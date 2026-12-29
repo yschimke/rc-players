@@ -16,6 +16,13 @@ public interface RcLanguage {
   /** The ten digits, from nought. */
   public val digits: String
 
+  /**
+   * The calendar that its dates are usually in, where that isn't the Gregorian one, which is the
+   * only one a player has. The patterns and names here are for the Gregorian one all the same.
+   */
+  public val calendar: String?
+    get() = null
+
   /** The order and the separators of [fields], none of which is optional (`m?`). */
   public fun pattern(fields: RcTimeFields): RcTimePattern
 

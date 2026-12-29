@@ -566,25 +566,28 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
       shown: RcInt? = null,
     ): List<RcText> {
       val wholes = Rows(0, (0..199).map { row(it.toDouble()) })
-      val fractions =
-        if (places == 0) Rows(0, wholes.rows.takeLast(1)) else Rows(0, (0..3).map { row(it + 0.5) })
       val wholeRows = (0..wholes.lastDifferent).map(wholes::row)
-      val fractionRows = (0..fractions.lastDifferent).map(fractions::row)
-      val same =
-        wholeRows.size == 1 && fractionRows.size == 1 && wholeRows[0].isLike(fractionRows[0])
-      val table = if (same || places == 0) wholeRows else wholeRows + fractionRows
       val large =
         if (wholeRows.size > 100) ifPositive(whole isAtLeast 200.rc(), whole % 100 + 100, whole)
         else whole
-      val ofWhole = min(large, wholeRows.lastIndex.rc())
-      val index =
-        if (table.size == wholeRows.size) ofWhole
-        else
-          ifPositive(
-            fraction,
-            min(whole, fractionRows.lastIndex.rc()) + wholeRows.size,
-            ofWhole,
-          )
+      var table = wholeRows
+      var index = min(large, wholeRows.lastIndex.rc())
+      // In the Romance languages `1 000 000 de personnes`.
+      val millions = row(MILLION.toDouble())
+      if (!millions.isLike(wholes.row(100))) {
+        val isMillions = min(whole / MILLION, 1.rc() - whole % MILLION)
+        index = ifPositive(isMillions, table.size.rc(), index)
+        table = table + millions
+      }
+      if (places > 0) {
+        val (fractionRows, ofFraction) = fractions(row)
+        val isOne = table.size == 1 && fractionRows.size == 1 && table[0].isLike(fractionRows[0])
+        if (!isOne) {
+          index =
+            ifPositive(fraction, min(ofFraction, fractionRows.lastIndex.rc()) + table.size, index)
+          table = table + fractionRows
+        }
+      }
       val stored = scope.store(index)
       val numbered = numbered(table, stored, shown)
       val minus =
@@ -594,6 +597,22 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
         minus +
         digits(numbered) +
         text.oneOf(table.map { it.after }, stored, shown)
+    }
+
+    /** The words of numbers with a fraction, and which of them this number has. */
+    private fun fractions(row: (Double) -> Rows.Row): Pair<List<Rows.Row>, RcInt> {
+      // In Croatian it is the last digits that choose, `1.1 sat` but `1.5 sati`; in others the
+      // whole part, if anything.
+      val of = if (places == 1) 10 else 100
+      val byDigits = Rows(0, listOf(row(0.5)) + (1 until of).map { row(it.toDouble() / of) })
+      if (byDigits.lastDifferent == 0) {
+        val byWhole = Rows(0, (0..3).map { row(it + 0.5) })
+        return (0..byWhole.lastDifferent).map(byWhole::row) to whole
+      }
+      // Of more than two decimals, the last two there are.
+      var last: RcInt = fraction
+      repeat(places - 2) { last = scope.store(ifPositive(last % 10, last, last / 10)) }
+      return byDigits.rows to if (places > 2) last % 100 else last
     }
 
     /** Shown while the row at [index] of [table] has a number in it. */

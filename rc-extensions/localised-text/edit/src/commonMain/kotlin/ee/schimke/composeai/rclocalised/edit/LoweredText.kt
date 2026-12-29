@@ -76,6 +76,11 @@ internal class LoweredText(val scope: RcLoweringScope, private val language: RcL
 
   private fun field(symbol: Char, length: Int, moment: Moment, shown: RcInt?): List<RcText> {
     val time = moment.fields
+    if (symbol in "GyMLdD") {
+      language.calendar?.let {
+        scope.note(Change.Approximate, "dates are in the Gregorian calendar and not the $it one")
+      }
+    }
     fun number(value: RcInt, most: Int = 2) = number(value, length.coerceAtMost(most), most, shown)
     return when (symbol) {
       'G' -> listOf(literal(language.names(symbol, length)[1], shown))
