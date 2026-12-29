@@ -399,8 +399,21 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     val numbered =
       both(shown, if (withoutNumber < 0) null else amount isAtLeast (withoutNumber + 1).rc())
     return listOf(oneOf(table.map { it.before }, index, shown)) +
-      number(amount, 1, if (unit == RcTimeUnit.Day) 5 else 2, numbered) +
+      (if (unit == RcTimeUnit.Day) days(amount, numbered) else number(amount, 1, 2, numbered)) +
       oneOf(table.map { it.after }, index, shown)
+  }
+
+  /** A number of days, which is less than 100,000 in the seconds that an integer has. */
+  private fun LoweredText.days(amount: RcInt, shown: RcInt?): List<RcText> {
+    val separator = groupSeparator ?: return number(amount, 1, 5, shown)
+    fun digits(places: IntProgression) = places.map { place ->
+      val used = if (place == 0) null else amount isAtLeast LoweredText.POWERS[place].rc()
+      digit(amount, place, both(shown, used), isFirst = place == 4)
+    }
+    val from = if (groupsFourDigits) 1_000 else 10_000
+    return digits(4 downTo 3) +
+      literal(separator, both(shown, amount isAtLeast from.rc())) +
+      digits(2 downTo 0)
   }
 
   /** What is between two parts, between the first ones of more, and before the last of those. */

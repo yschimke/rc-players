@@ -94,7 +94,8 @@ val LoweredAgainstExtensionTest by testSuite {
   val moments =
     listOf(0L, 50_000L, 2 * HOUR, -3 * HOUR, 5 * HOUR, 47 * HOUR, 3 * DAY, 9 * DAY, -100 * DAY)
   val numbers =
-    listOf(0f, 1f, -3.25f, 21.5f, 59.6f, 1234.5f, 93_784f, -0.3f, 0.125f, 1_234_567f, 20_304_050f)
+    listOf(0f, 1f, -3.25f, 21.5f, 59.6f, 1234.5f, 93_784f, -0.3f, 0.125f, 1_234_567f, 20_304_050f) +
+      listOf(106_617_600f, 1_000_000_000f)
 
   for (language in
     listOf("en-US", "en-GB", "de", "fr", "pl", "ja", "ar-EG", "hi", "fa-u-ca-gregory")) {
