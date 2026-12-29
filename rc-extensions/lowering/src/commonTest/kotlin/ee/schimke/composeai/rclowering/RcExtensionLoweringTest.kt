@@ -10,7 +10,11 @@ import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderProperty
 import ee.schimke.composeai.rcplayer.protocol.RcHeaderValue
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
+import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
+import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcOperationCodec
 import ee.schimke.composeai.rcplayer.protocol.RcOperationSpec
@@ -19,8 +23,11 @@ import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtension
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.protocol.RcWireReader
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
+import ee.schimke.composeai.rcplayer.runtime.RcDocumentLinker
+import ee.schimke.composeai.rcplayer.runtime.RcLinkedNode
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -90,6 +97,51 @@ private fun document(vararg operations: RcOperation) =
 
 private val RcDocument.profiles
   get() = header.properties.single().value
+
+/** The body of a macro whose one parameter is 51. */
+private val BODY = listOf<RcOperation>(Greeting(43, 51))
+
+private const val END = RcOpcodes.CONTAINER_END
+
+private val GREETING = lowering {
+  emitText(it.outId, listOf(RcText.Literal("Hi "), RcText.Id(it.nameId)))
+}
+
+/** Macro [id] with its [body] in bytes. */
+private fun inBytes(body: List<RcOperation>, id: Int = 50): Array<RcOperation> {
+  val extensions = RcWireExtensions.of(body)
+  val output = RcWireWriter()
+  body.forEach { RcDocumentCodec.encodeOperation(output, it, extensions) }
+  return arrayOf(RcMacroDefine(id, listOf(51), output.toByteArray()).with(extensions))
+}
+
+/** The ways to write macro 50 with [BODY]. */
+private val MACROS =
+  mapOf(
+    "a macro's bytes" to inBytes(BODY).toList(),
+    "a macro's bytes with an end" to inBytes(BODY).toList() + RcNoArg(END),
+    "the operations after a macro" to
+      listOf(RcMacroDefine(50, listOf(51), ByteArray(0))) + BODY + RcNoArg(END),
+    "a macro that a macro calls" to
+      listOf(
+        *inBytes(BODY, id = 52),
+        *inBytes(listOf(RcMacroCall(52, listOf(51)), RcNoArg(END))),
+      ),
+  )
+
+/** An operation that nothing lowers. */
+private data object Other : RcExtensionOperation, RcOperationCodec<Other>, RcWireExtension {
+  override val id = "test.other"
+  override val extensionId = id
+  override val codecs = listOf(this)
+  override val codec = this
+  override val spec = RcOperationSpec(RcExtendedOpcode.of(0x7001, 2), "Other")
+  override val opcode = spec.opcode
+
+  override fun decode(input: RcWireReader) = this
+
+  override fun encode(output: RcWireWriter, value: Other) = Unit
+}
 
 private val HELLO = document(RcTextData(42, "Ada"), Greeting(43, 42))
 
@@ -171,6 +223,43 @@ val RcExtensionLoweringTest by testSuite {
     )
     assertTrue(RcIntegerConstant(43, 7) in lowered.operations)
     assertTrue(lowered.operations.none { it is RcIntegerConstant && it.id == 44 })
+  }
+
+  for ((form, macro) in MACROS) {
+    test("what is in $form is lowered there, and each call has its own") {
+      val calls = listOf(42, 44).flatMap { listOf(RcMacroCall(50, listOf(it)), RcNoArg(END)) }
+      val document =
+        document(RcTextData(42, "Ada"), RcTextData(44, "Eve"), *(macro + calls).toTypedArray())
+      val lowered = document.lowerExtensions(listOf(GREETING))
+      assertEquals(RcHeaderValue.IntValue(0x200), lowered.document.profiles)
+      // The decoder and the player that know no extension play it.
+      val read = RcDocumentCodec.decode(RcDocumentCodec.encode(lowered.document))
+      assertEquals(lowered.document.operations, read.operations)
+      val played =
+        RcDocumentLinker.link(read).operations.map {
+          (it as RcLinkedNode.Operation).operation
+        }
+      val hi = played.filterIsInstance<RcTextData>().single { it.text == "Hi " }.id
+      val merged = played.filterIsInstance<RcTextMerge>()
+      assertEquals(listOf(hi to 42, hi to 44), merged.map { it.leftId to it.rightId })
+      assertEquals(2, merged.map { it.outId }.distinct().size)
+    }
+  }
+
+  test("what a macro is called with is not a constant in it") {
+    assertNull(nameIn(document(RcTextData(42, "Ada"), RcTextData(51, "Eve"), *inBytes(BODY))))
+  }
+
+  test("a new id is none that is in a macro's body") {
+    val taken = document(RcTextData(42, "Ada"), *inBytes(listOf(Greeting(9_999, 51))))
+    taken.lowerExtensions(listOf(lowering { assertEquals(9_998, newId()) }))
+  }
+
+  test("a macro with an extension's operation that isn't lowered keeps it, and so the header") {
+    val document = document(Greeting(43, 42), *inBytes(listOf(Other)))
+    val lowered = document.lowerExtensions(listOf(lowering {})).document
+    assertEquals(document.profiles, lowered.profiles)
+    assertEquals(document.operations.drop(1), lowered.operations)
   }
 
   test("a paint is put back as it was, with the alpha that a color would have reset") {

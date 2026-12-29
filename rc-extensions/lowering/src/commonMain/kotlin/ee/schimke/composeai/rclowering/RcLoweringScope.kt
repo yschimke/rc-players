@@ -46,7 +46,7 @@ import ee.schimke.composeai.rcplayer.protocol.startsContainer
  */
 public class RcLoweringScope
 internal constructor(
-  /** The document as it was. */
+  /** The document as it was, but with the body of each macro as the operations after it. */
   public val document: RcDocument,
   extensions: RcWireExtensions,
 ) {
@@ -248,6 +248,12 @@ internal constructor(
   public fun drawnSize(): Pair<RcFloatWord, RcFloatWord> {
     val component = enclosing().firstNotNullOfOrNull { document.operations[it].sizedComponentId() }
     if (component == null) {
+      if (inMacro()) {
+        note(
+          RcLoweringNote.Change.Approximate,
+          "in a macro outside any component of its own, it has the size of the whole document",
+        )
+      }
       return RcFloats.value(RcSystemVariables.WINDOW_WIDTH) to
         RcFloats.value(RcSystemVariables.WINDOW_HEIGHT)
     }
@@ -273,10 +279,25 @@ internal constructor(
     for (at in index - 1 downTo 0) {
       val operation = document.operations[at]
       if (operation.opcode == RcOpcodes.CONTAINER_END) closed++
-      else if (operation.startsContainer) {
-        if (closed == 0) yield(at) else closed--
+      else if (operation.startsContainer || operation.opensMacro) {
+        if (closed > 0) closed--
+        // What a macro is defined in isn't what it is called from.
+        else if (operation.opensMacro) return@sequence else yield(at)
       }
     }
+  }
+
+  /** Whether the operation is in a macro's body. */
+  private fun inMacro(): Boolean {
+    var open = 0
+    for (at in index - 1 downTo 0) {
+      val operation = document.operations[at]
+      if (operation.opcode == RcOpcodes.CONTAINER_END) open--
+      else if (operation.startsContainer || operation.opensMacro) {
+        if (open < 0) open++ else if (operation.opensMacro) return true
+      }
+    }
+    return false
   }
 
   /** What the document says the text [id] is to begin with. */

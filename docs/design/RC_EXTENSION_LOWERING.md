@@ -90,6 +90,8 @@ of the extension, with an `RcLoweringScope` to write to:
 - **`emit` writes where the operation was; `text`, `numbers` and `declare` ahead of the document**,
   where a constant is there for everything.
 - **`RcInt` writes integer expressions** with ordinary operators, and splits one that is too long.
+- **A macro's body is lowered where it is**, once for all its calls, so a value it is called with is
+  never a constant there.
 - **Call `note` for everything that will look or behave differently.** An operation that writes
   nothing is removed.
 

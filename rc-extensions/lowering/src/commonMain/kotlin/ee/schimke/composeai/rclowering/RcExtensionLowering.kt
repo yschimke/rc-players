@@ -49,19 +49,22 @@ public class RcLoweredDocument(
  * vendor's operations. [extensions] are those whose operations have no codec of their own.
  *
  * Every id keeps its meaning, so what reads an operation's text or number needs no change, and the
- * new ids are ones this document doesn't use.
+ * new ids are ones this document doesn't use. What is in a macro's body is lowered there, once for
+ * all its calls.
  */
 public fun RcDocument.lowerExtensions(
   lowerings: List<RcExtensionLowering>,
   extensions: RcWireExtensions = RcWireExtensions.None,
 ): RcLoweredDocument {
   val byExtension = lowerings.associateBy { it.extension.id }
-  if (operations.none { it is RcExtensionOperation && it.extensionId in byExtension }) {
+  val known = RcWireExtensions.of(operations, extensions)
+  val macros = RcMacroBodies(known)
+  val unfolded = copy(operations = macros.unfold(operations))
+  if (unfolded.operations.none { it is RcExtensionOperation && it.extensionId in byExtension }) {
     return RcLoweredDocument(this, emptyList())
   }
-  val known = RcWireExtensions.of(operations, extensions)
-  val scope = RcLoweringScope(this, known)
-  for ((index, operation) in operations.withIndex()) {
+  val scope = RcLoweringScope(unfolded, known)
+  for ((index, operation) in unfolded.operations.withIndex()) {
     val lowering = (operation as? RcExtensionOperation)?.let { byExtension[it.extensionId] }
     if (lowering == null) {
       scope.emit(operation)
@@ -73,7 +76,10 @@ public fun RcDocument.lowerExtensions(
   val lowered: List<RcOperation> = scope.operations()
   val vendors = lowered.any { it is RcExtensionOperation }
   return RcLoweredDocument(
-    copy(header = if (vendors) header else header.withoutVendors(), operations = lowered),
+    copy(
+      header = if (vendors) header else header.withoutVendors(),
+      operations = macros.fold(lowered),
+    ),
     scope.notes(),
   )
 }

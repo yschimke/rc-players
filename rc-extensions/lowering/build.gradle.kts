@@ -25,10 +25,10 @@ kotlin {
   @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class) wasmJs { browser() }
 
   sourceSets {
-    commonMain.dependencies { api(project(":rc-player-protocol")) }
-    commonTest.dependencies {
-      implementation(kotlin("test"))
+    commonMain.dependencies {
+      api(project(":rc-player-protocol"))
       implementation(project(":rc-player-runtime"))
     }
+    commonTest.dependencies { implementation(kotlin("test")) }
   }
 }
