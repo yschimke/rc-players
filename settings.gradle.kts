@@ -251,11 +251,21 @@ include(":rc-extension-expansion")
 
 project(":rc-extension-expansion").projectDir = file("rc-extensions/expansion")
 
+// An extension's operations written as built-in ones, for a player without the extension: what the
+// extensions' `edit` modules share. Not published. See docs/design/RC_EXTENSION_LOWERING.md.
+include(":rc-extension-lowering")
+
+project(":rc-extension-lowering").projectDir = file("rc-extensions/lowering")
+
 // Which parts of a document were on the screen, and for how long, as an extension: its operation, a
 // modifier that writes it, and the player's half. Not published. See docs/design/RC_PART_VISIBILITY.md.
 include(":rc-part-visibility")
 
 project(":rc-part-visibility").projectDir = file("rc-extensions/part-visibility/core")
+
+include(":rc-part-visibility-edit")
+
+project(":rc-part-visibility-edit").projectDir = file("rc-extensions/part-visibility/edit")
 
 include(":rc-part-visibility-creation")
 
@@ -270,6 +280,10 @@ project(":rc-part-visibility-compose").projectDir = file("rc-extensions/part-vis
 include(":rc-time-series")
 
 project(":rc-time-series").projectDir = file("rc-extensions/time-series/core")
+
+include(":rc-time-series-edit")
+
+project(":rc-time-series-edit").projectDir = file("rc-extensions/time-series/edit")
 
 include(":rc-time-series-creation")
 
@@ -289,6 +303,10 @@ include(":rc-live-media")
 
 project(":rc-live-media").projectDir = file("rc-extensions/live-media/core")
 
+include(":rc-live-media-edit")
+
+project(":rc-live-media-edit").projectDir = file("rc-extensions/live-media/edit")
+
 include(":rc-live-media-creation")
 
 project(":rc-live-media-creation").projectDir = file("rc-extensions/live-media/creation")
@@ -302,6 +320,10 @@ project(":rc-live-media-compose").projectDir = file("rc-extensions/live-media/co
 include(":rc-localised-text")
 
 project(":rc-localised-text").projectDir = file("rc-extensions/localised-text/core")
+
+include(":rc-localised-text-edit")
+
+project(":rc-localised-text-edit").projectDir = file("rc-extensions/localised-text/edit")
 
 include(":rc-localised-text-creation")
 

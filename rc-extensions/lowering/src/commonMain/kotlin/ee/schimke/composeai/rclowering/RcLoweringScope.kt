@@ -1,0 +1,286 @@
+package ee.schimke.composeai.rclowering
+
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
+import ee.schimke.composeai.rcplayer.protocol.RcFloatList
+import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcIdList
+import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcLongConstant
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextLookupInt
+import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
+import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
+import ee.schimke.composeai.rcplayer.protocol.RcWireIdField
+import ee.schimke.composeai.rcplayer.protocol.RcWireScanSink
+import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
+
+/**
+ * Where an [RcExtensionLowering] writes. [emit] puts an operation where the extension's was;
+ * constants ([text], [texts], [numbers], [long]) go ahead of the whole document, each once however
+ * many operations need it.
+ */
+public class RcLoweringScope
+internal constructor(
+  /** The document as it was. */
+  public val document: RcDocument,
+  extensions: RcWireExtensions,
+) {
+  private val usage = RcIdUsage(document, extensions)
+  private val constants = ArrayList<RcOperation>()
+  private val body = ArrayList<RcOperation>()
+  private val shared = HashMap<Any, Int>()
+  private val notes = LinkedHashSet<RcLoweringNote>()
+  private var name = ""
+  private var nextValue = LAST_VALUE_ID
+  private var nextText = LAST_TEXT_ID
+  private var nextArray = LAST_ARRAY_ID
+
+  /** Where in [document] the operation being lowered is. */
+  public var index: Int = 0
+    private set
+
+  internal fun begin(index: Int, name: String) {
+    this.index = index
+    this.name = name
+  }
+
+  internal fun operations(): List<RcOperation> = constants + body
+
+  internal fun notes(): List<RcLoweringNote> = notes.toList()
+
+  /** Says that the player will show the operation being lowered differently. */
+  public fun note(change: RcLoweringNote.Change, message: String) {
+    notes += RcLoweringNote(name, change, message)
+  }
+
+  /** Writes [operation] where the extension's operation was. */
+  public fun emit(operation: RcOperation) {
+    body += operation
+  }
+
+  /** Writes [operation] ahead of the document, for a constant with an id of its own. */
+  public fun declare(operation: RcOperation) {
+    constants += operation
+  }
+
+  /**
+   * An id for a number, a path or a picture. It is of 16 bits: a drawing operation has no more, and
+   * in an integer expression those above are operators.
+   */
+  public fun newId(): Int {
+    while (nextValue in usage.used) nextValue--
+    return nextValue--
+  }
+
+  /** An id for a text, which may be a larger one. */
+  public fun newTextId(): Int {
+    while (nextText in usage.used) nextText--
+    return nextText--
+  }
+
+  /** An id for a list, which has to be one of those an expression takes for a list. */
+  public fun newArrayId(): Int {
+    while (nextArray in usage.used) nextArray--
+    return nextArray--
+  }
+
+  /** The id of the constant text [value]. */
+  public fun text(value: String): Int =
+    shared.getOrPut(value) { newTextId().also { declare(RcTextData(it, value)) } }
+
+  /** The id of a list of the constant texts [values]. */
+  public fun texts(values: List<String>): Int {
+    val ids = values.map(::text)
+    return shared.getOrPut("texts" to ids) { newArrayId().also { declare(RcIdList(it, ids)) } }
+  }
+
+  /** The id of a list of [values]. */
+  public fun numbers(values: List<Float>): Int =
+    shared.getOrPut("numbers" to values) {
+      newArrayId().also { declare(RcFloatList(it, values.map(RcFloatWord::literal))) }
+    }
+
+  /** The id of the constant long [value]. */
+  public fun long(value: Long): Int =
+    shared.getOrPut(value) { newId().also { declare(RcLongConstant(it, value)) } }
+
+  /** Writes what [value] is, and returns it as something short enough to use more than once. */
+  public fun store(value: RcInt): RcInt =
+    when (value) {
+      is RcInt.Constant,
+      is RcInt.Variable -> value
+      is RcInt.Operation -> newId().let { id -> RcInt.Variable(id).also { emitInt(id, value) } }
+    }
+
+  /** Writes the integer [id], which is [value]. */
+  public fun emitInt(id: Int, value: RcInt) {
+    if (value is RcInt.Constant) emit(RcIntegerConstant(id, value.value))
+    else RcIntWriter(this).write(id, value)
+  }
+
+  /** Writes the float [id], worked out by [expression] in the player's reverse Polish notation. */
+  public fun emitFloat(id: Int, expression: List<RcFloatWord>) {
+    emit(RcFloatExpression(id, expression, animation = null))
+  }
+
+  /** Writes the text [id], which is [parts] one after the other. */
+  public fun emitText(id: Int, parts: List<RcText>) {
+    val joined = joined(parts)
+    when {
+      joined.isEmpty() -> emit(RcTextData(id, ""))
+      joined.size == 1 -> {
+        when (val only = joined.single()) {
+          is RcText.Literal -> emit(RcTextData(id, only.text))
+          is RcText.Id -> emit(RcTextMerge(id, only.id, text("")))
+        }
+      }
+      else -> {
+        val ids = joined.map { if (it is RcText.Id) it.id else text((it as RcText.Literal).text) }
+        val last =
+          ids.subList(1, ids.lastIndex).fold(ids.first()) { left, right ->
+            newTextId().also { emit(RcTextMerge(it, left, right)) }
+          }
+        emit(RcTextMerge(id, last, ids.last()))
+      }
+    }
+  }
+
+  /** The one of [values] that [index] says. */
+  public fun pick(values: List<String>, index: RcInt): RcText {
+    if (index is RcInt.Constant) return RcText.Literal(values[index.value])
+    if (values.distinct().size == 1) return RcText.Literal(values.first())
+    val at = store(index) as RcInt.Variable
+    val id = newTextId()
+    emit(RcTextLookupInt(id, texts(values), at.id))
+    return RcText.Id(id)
+  }
+
+  /** The text [id] always is, or null when it isn't always the same. */
+  public fun constantText(id: Int): String? = (usage.constant(id) as? RcTextData)?.text
+
+  /** The integer [id] always is, or null when it isn't always the same. */
+  public fun constantInteger(id: Int): Int? = (usage.constant(id) as? RcIntegerConstant)?.value
+
+  /** The long [id] always is, or null when it isn't always the same. */
+  public fun constantLong(id: Int): Long? = (usage.constant(id) as? RcLongConstant)?.value
+
+  /** The float [word] always is, or null when it isn't always the same. */
+  public fun constantFloat(word: RcFloatWord): Float? {
+    val id = word.referencedId ?: return word.value
+    return when (val constant = usage.constant(id)) {
+      is RcFloatConstant -> constant.value.takeUnless { it.isNaNEncoded }?.value
+      is RcIntegerConstant -> constant.value.toFloat()
+      else -> null
+    }
+  }
+
+  /** What the document says the text [id] is to begin with. */
+  public fun initialText(id: Int): String? =
+    document.operations.firstNotNullOfOrNull { (it as? RcTextData)?.takeIf { it.id == id }?.text }
+
+  private companion object {
+    const val LAST_VALUE_ID = 0xFFFF
+
+    /** Those above it are of arrays and the like. */
+    const val LAST_TEXT_ID = 0xFFFFF
+    const val LAST_ARRAY_ID = 0x2FFFFF
+  }
+}
+
+/** Part of a text: either the same always, or the text an id is. */
+public sealed interface RcText {
+  public data class Literal(val text: String) : RcText
+
+  public data class Id(val id: Int) : RcText
+}
+
+/** [parts] with the literals that are next to each other in one, and no empty ones. */
+private fun joined(parts: List<RcText>): List<RcText> {
+  val joined = ArrayList<RcText>()
+  for (part in parts) {
+    val last = joined.lastOrNull()
+    when {
+      part is RcText.Literal && part.text.isEmpty() -> {}
+      part is RcText.Literal && last is RcText.Literal ->
+        joined[joined.lastIndex] = RcText.Literal(last.text + part.text)
+      else -> joined += part
+    }
+  }
+  return joined
+}
+
+/** Which ids a document uses, and which of them are constants. */
+private class RcIdUsage(document: RcDocument, extensions: RcWireExtensions) {
+  val used = HashSet<Int>()
+  private val mentions = HashMap<Int, MutableList<RcOperation>>()
+
+  init {
+    val output = RcWireWriter()
+    document.operations.forEach { RcDocumentCodec.encodeOperation(output, it, extensions) }
+    val bytes = output.toByteArray()
+    val ids = LinkedHashSet<Int>()
+    RcDocumentCodec.scan(
+      bytes,
+      object : RcWireScanSink {
+        override fun idField(offset: Int, kind: Int) {
+          ids += RcWireIdField.read(bytes, offset, kind)
+        }
+
+        override fun operation(start: Int, end: Int, operation: RcOperation) {
+          for (id in ids) mentions.getOrPut(id, ::ArrayList) += operation
+          ids.clear()
+        }
+      },
+      extensions,
+    )
+    used += mentions.keys
+  }
+
+  /** The one operation that says what [id] is, unless anything else could say so too. */
+  fun constant(id: Int): RcOperation? {
+    val all = mentions[id] ?: return null
+    val declared = all.filter { declares(it, id) }
+    if (declared.size != 1) return null
+    return declared.single().takeIf {
+      all.all { it === declared.single() || it is RcExtensionOperation || it.opcode in READERS }
+    }
+  }
+
+  private fun declares(operation: RcOperation, id: Int): Boolean =
+    when (operation) {
+      is RcTextData -> operation.id == id
+      is RcIntegerConstant -> operation.id == id
+      is RcLongConstant -> operation.id == id
+      is RcFloatConstant -> operation.id == id
+      else -> false
+    }
+
+  private companion object {
+    /** Operations that read the ids of values they name and set none. Any other might. */
+    val READERS =
+      setOf(
+        RcOpcodes.LAYOUT_TEXT,
+        RcOpcodes.CORE_TEXT,
+        RcOpcodes.DRAW_TEXT_ANCHOR,
+        RcOpcodes.DRAW_TEXT_RUN,
+        RcOpcodes.ACCESSIBILITY_SEMANTICS,
+        RcOpcodes.ANIMATED_FLOAT,
+        RcOpcodes.INTEGER_EXPRESSION,
+        RcOpcodes.ID_LIST,
+        RcOpcodes.TEXT_FROM_FLOAT,
+        RcOpcodes.TEXT_LENGTH,
+        RcOpcodes.TEXT_LOOKUP,
+        RcOpcodes.TEXT_LOOKUP_INT,
+        RcOpcodes.TEXT_MERGE,
+        RcOpcodes.TEXT_SUBTEXT,
+        RcOpcodes.TEXT_TRANSFORM,
+        RcOpcodes.HOST_NAMED_ACTION,
+      )
+  }
+}

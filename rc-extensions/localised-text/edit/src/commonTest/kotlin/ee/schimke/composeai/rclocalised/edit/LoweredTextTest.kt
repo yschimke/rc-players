@@ -1,0 +1,403 @@
+package ee.schimke.composeai.rclocalised.edit
+
+import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.rclocalised.RcDateTime
+import ee.schimke.composeai.rclocalised.RcDuration
+import ee.schimke.composeai.rclocalised.RcDurationBetween
+import ee.schimke.composeai.rclocalised.RcGrouping
+import ee.schimke.composeai.rclocalised.RcInstant
+import ee.schimke.composeai.rclocalised.RcNumber
+import ee.schimke.composeai.rclocalised.RcNumberFormat
+import ee.schimke.composeai.rclocalised.RcNumberPattern
+import ee.schimke.composeai.rclocalised.RcPlural
+import ee.schimke.composeai.rclocalised.RcPluralCategory
+import ee.schimke.composeai.rclocalised.RcRelativeTime
+import ee.schimke.composeai.rclocalised.RcTextWidth
+import ee.schimke.composeai.rclocalised.RcTimeBetween
+import ee.schimke.composeai.rclocalised.RcTimeFields
+import ee.schimke.composeai.rclocalised.RcTimePattern
+import ee.schimke.composeai.rclocalised.RcTimePhase
+import ee.schimke.composeai.rclocalised.RcTimeRange
+import ee.schimke.composeai.rclocalised.RcTimeUnit
+import ee.schimke.composeai.rclowering.RcFloats
+import ee.schimke.composeai.rclowering.RcLoweringNote.Change
+import ee.schimke.composeai.rclowering.lowerExtensions
+import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
+import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
+import ee.schimke.composeai.rcplayer.protocol.RcHeader
+import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcLongConstant
+import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcVersion
+import ee.schimke.composeai.rcplayer.runtime.RcDocumentLinker
+import ee.schimke.composeai.rcplayer.runtime.RcPlayerState
+import ee.schimke.composeai.rcplayer.runtime.RcTimeSnapshot
+import ee.schimke.composeai.rcplayer.runtime.RcTimeSource
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.datetime.UtcOffset
+import kotlinx.datetime.asTimeZone
+import kotlinx.datetime.toLocalDateTime
+
+/** What a player with no extension shows of a lowered document. */
+val LoweredTextTest by testSuite {
+  val patterns =
+    mapOf(
+      "EEE d MMM, HH:mm" to "Mon 20 Apr, 19:35",
+      "EEEE, d. MMMM yyyy" to "Monday, 20. April 2026",
+      "dd/MM/yy" to "20/04/26",
+      "h:mm:ss a" to "7:35:07 PM",
+      "hh K H" to "07 7 19",
+      "s.SSS" to "7.089",
+      "D DDD" to "110 110",
+      "y G" to "2026 AD",
+      "HH:mm x xx xxx X" to "19:35 +0530 +0530 +05:30 +0530",
+      "O OOOO" to "GMT+5:30 GMT+05:30",
+    )
+  val instants =
+    mapOf(
+      "a fixed time" to Case(RcInstant.Fixed(MOMENT)),
+      "the time it is" to Case(RcInstant.Now),
+      "seconds" to
+        Case(RcInstant.Seconds(50), RcIntegerConstant(50, (MOMENT / 1000).toInt()), named(50, INT)),
+      "milliseconds" to Case(RcInstant.Millis(50), RcLongConstant(50, MOMENT), named(50, LONG)),
+      "ISO text" to Case(RcInstant.Iso(50), RcTextData(50, "2026-04-20T14:05:07.089Z")),
+      "constant seconds" to
+        Case(RcInstant.Seconds(50), RcIntegerConstant(50, (MOMENT / 1000).toInt())),
+    )
+  for ((pattern, expected) in patterns) {
+    for ((name, case) in instants) {
+      test("$pattern of $name") {
+        val wholeSeconds =
+          name in listOf("the time it is", "seconds", "milliseconds", "constant seconds")
+        val text = if (wholeSeconds) expected.replace(".089", ".000") else expected
+        val operation = RcDateTime(OUT, case.instant, RcTimePattern(pattern), 0)
+        assertEquals(text, played(case.values + operation).text())
+      }
+    }
+  }
+
+  // Leap years, the ends of years and of centuries.
+  val days =
+    listOf(
+      "1970-01-01T00:00:00Z" to "Thu 1 Jan 1970 1",
+      "1999-12-31T23:59:59Z" to "Fri 31 Dec 1999 365",
+      "2000-02-29T12:00:00Z" to "Tue 29 Feb 2000 60",
+      "2000-03-01T00:00:00Z" to "Wed 1 Mar 2000 61",
+      "2024-12-31T00:00:00Z" to "Tue 31 Dec 2024 366",
+      "2025-01-01T00:00:00Z" to "Wed 1 Jan 2025 1",
+      "2037-07-15T08:00:00Z" to "Wed 15 Jul 2037 196",
+    )
+  for ((iso, expected) in days) {
+    test("$iso from its seconds is $expected") {
+      val seconds = (Instant.parse(iso).epochSeconds).toInt()
+      // 0 is no time, so the first one is a second later.
+      val value = RcIntegerConstant(50, seconds.coerceAtLeast(1))
+      val operation = RcDateTime(OUT, RcInstant.Seconds(50), RcTimePattern("EEE d MMM y D"), 0)
+      assertEquals(expected, played(listOf(value, named(50, INT), operation), offset = 0).text())
+    }
+    test("$iso from its milliseconds is as many seconds") {
+      val at = Instant.parse(iso).toEpochMilliseconds().coerceAtLeast(3_600_000L)
+      val values = listOf(RcLongConstant(50, at), named(50, LONG))
+      val now = at + 5 * 60_000
+      val operation = RcRelativeTime(OUT, RcInstant.Millis(50), RcTextWidth.Long, 0)
+      assertEquals("5 minutes ago", played(values + operation, now).text())
+      assertEquals("5 minutes ago", played(values + operation, now, offset = -34_200).text())
+    }
+  }
+
+  val fields =
+    listOf(
+      Triple("jm", MOMENT, "7:35\u202FPM"),
+      Triple("jm?", MOMENT, "7:35\u202FPM"),
+      Triple("jm?", MOMENT - 35 * 60_000, "7\u202FPM"),
+      Triple("yMMMEEEdjm", MOMENT, "Mon, Apr 20, 2026, 7:35\u202FPM"),
+      Triple("yMd", MOMENT, "4/20/2026"),
+    )
+  for ((skeleton, at, expected) in fields) {
+    test("the fields $skeleton at $at are $expected") {
+      val operation = RcDateTime(OUT, RcInstant.Fixed(at), RcTimeFields(skeleton), 0)
+      assertEquals(expected, played(listOf(operation)).text())
+    }
+  }
+
+  val zones =
+    mapOf(
+      "Asia/Tokyo" to "23:05 GMT+9",
+      "" to "19:35 GMT+5:30",
+      "Mars/Base" to "19:35 GMT+5:30",
+    )
+  for ((zone, expected) in zones) {
+    test("in the zone '$zone' it is $expected") {
+      val format = RcTimePattern("HH:mm O")
+      val values = listOf(RcTextData(50, zone))
+      for (instant in listOf(RcInstant.Fixed(MOMENT), RcInstant.Now)) {
+        assertEquals(expected, played(values + RcDateTime(OUT, instant, format, 50)).text())
+      }
+    }
+  }
+
+  for ((name, instant, value) in
+    listOf(
+      Triple("seconds", RcInstant.Seconds(50), listOf(RcIntegerConstant(50, 0), named(50, INT))),
+      Triple("milliseconds", RcInstant.Millis(50), listOf(RcLongConstant(50, 0), named(50, LONG))),
+      Triple("constant seconds", RcInstant.Seconds(50), listOf(RcIntegerConstant(50, 0))),
+      Triple("ISO text", RcInstant.Iso(50), listOf(RcTextData(50, ""))),
+    )) {
+    val operations =
+      listOf(
+        RcDateTime(OUT, instant, RcTimeFields("yMMMEEEdjmz"), 0),
+        RcRelativeTime(OUT, instant, RcTextWidth.Short, 7),
+        RcTimeRange(OUT, instant, RcInstant.Now, RcTimeFields("jm"), 0),
+        RcDurationBetween(OUT, instant, RcInstant.Now, RcTextWidth.Short, 2),
+      )
+    for (operation in operations) {
+      test("no $name is an empty ${operation::class.simpleName}") {
+        assertEquals("", played(value + operation).text())
+      }
+    }
+  }
+
+  val distances =
+    listOf(
+      0L to "now",
+      44_000L to "now",
+      45_000L to "1 minute ago",
+      -45_000L to "in 1 minute",
+      90_000L to "2 minutes ago",
+      44 * MINUTE to "44 minutes ago",
+      45 * MINUTE to "1 hour ago",
+      -3 * HOUR to "in 3 hours",
+      21 * HOUR to "21 hours ago",
+      22 * HOUR to "1 day ago",
+      6 * DAY to "6 days ago",
+      8 * DAY to "1 week ago",
+      -20 * DAY to "in 3 weeks",
+      40 * DAY to "1 month ago",
+      300 * DAY to "10 months ago",
+      800 * DAY to "2 years ago",
+      14 * 365 * DAY to "14 years ago",
+    )
+  for ((after, expected) in distances) {
+    test("$after ms after it, a time is $expected") {
+      val wholeSecond = MOMENT - MOMENT % 1000
+      val operation = RcRelativeTime(OUT, RcInstant.Fixed(wholeSecond), RcTextWidth.Long, 0)
+      assertEquals(expected, played(listOf(operation), wholeSecond + after).text())
+    }
+  }
+  test("from a week away a relative time is the date") {
+    val operation = RcRelativeTime(OUT, RcInstant.Fixed(MOMENT), RcTextWidth.Short, 7)
+    assertEquals("5 days ago", played(listOf(operation), MOMENT + 5 * DAY).text())
+    assertEquals("Apr 20, 2026", played(listOf(operation), MOMENT + 7 * DAY).text())
+    assertEquals("in 2 hr.", played(listOf(operation), MOMENT - 2 * HOUR).text())
+  }
+
+  val ranges =
+    listOf(
+      Range("jm", 45 * MINUTE, "7:35\u2009–\u20098:20\u202FPM"),
+      Range("jm", 5 * HOUR, "4/20/2026, 7:35\u202FPM\u2009–\u20094/21/2026, 12:35\u202FAM"),
+      Range("jm", -5 * HOUR, "7:35\u202FPM"),
+      Range("MMMdjm", 45 * MINUTE, "Apr 20, 7:35\u2009–\u20098:20\u202FPM"),
+      Range("MMMdjm", 2 * DAY, "Apr 20, 7:35\u202FPM\u2009–\u2009Apr 22, 7:35\u202FPM"),
+      Range("MMMd", 2 * DAY, "Apr 20\u2009–\u200922"),
+      Range("MMMd", HOUR, "Apr 20"),
+    )
+  for (range in ranges) {
+    test("$range") {
+      val end = RcInstant.Fixed(MOMENT + range.length)
+      val operation = RcTimeRange(OUT, RcInstant.Fixed(MOMENT), end, RcTimeFields(range.fields), 0)
+      assertEquals(range.expected, played(listOf(operation)).text())
+      val values = listOf(RcLongConstant(50, MOMENT), named(50, LONG))
+      assertEquals(
+        range.expected,
+        played(values + operation.copy(start = RcInstant.Millis(50))).text(),
+      )
+    }
+  }
+
+  val durations =
+    listOf(
+      Triple(0f, 2, "0 sec"),
+      Triple(3_900f, 2, "1 hr, 5 min"),
+      Triple(-3_900f, 2, "1 hr, 5 min"),
+      Triple(3_580f, 1, "1 hr"),
+      Triple(3_600f, 3, "1 hr"),
+      Triple(93_784f, 4, "1 day, 2 hr, 3 min, 4 sec"),
+      Triple(93_784f, 2, "1 day, 2 hr"),
+      Triple(86_399f, 2, "1 day"),
+      Triple(172_805f, 4, "2 days, 5 sec"),
+      Triple(59.6f, 2, "1 min"),
+    )
+  for ((seconds, units, expected) in durations) {
+    test("$seconds seconds in $units units are $expected") {
+      val operation = RcDuration(OUT, RcFloats.literal(seconds), RcTextWidth.Short, units)
+      assertEquals(expected, played(listOf(operation)).text())
+      val values = listOf(RcFloatConstant(50, RcFloats.literal(seconds)), named(50, FLOAT))
+      assertEquals(expected, played(values + operation.copy(seconds = RcFloats.value(50))).text())
+    }
+  }
+  test("what is left counts down with the clock, and up again after it") {
+    val end = RcInstant.Fixed(1_776_700_000_000)
+    val text = RcDurationBetween(OUT, RcInstant.Now, end, RcTextWidth.Narrow, 2)
+    val number = RcTimeBetween(OUT, RcInstant.Now, end, RcTimeUnit.Minute)
+    for ((before, expected) in
+      mapOf(5_400 to "1h 30m", 61 to "1m 1s", 0 to "0s", -90 to "1m 30s")) {
+      val now = 1_776_700_000_000 - before * 1_000L
+      assertEquals(expected, played(listOf(text), now).text())
+      assertEquals(before / 60f, played(listOf(number), now).float(OUT))
+    }
+  }
+
+  for ((now, phase) in mapOf(MOMENT - 1000 to 0, MOMENT + 1000 to 1, MOMENT + HOUR + 1000 to 2)) {
+    test("$now is phase $phase") {
+      val operation = RcTimePhase(OUT, RcInstant.Fixed(MOMENT), RcInstant.Fixed(MOMENT + HOUR))
+      assertEquals(phase, played(listOf(operation), now).integer(OUT))
+      val values = listOf(RcLongConstant(50, MOMENT), named(50, LONG))
+      val live = operation.copy(start = RcInstant.Millis(50))
+      assertEquals(phase, played(values + live, now).integer(OUT))
+    }
+  }
+
+  val numbers =
+    listOf(
+      Triple(21.5f, "celsius", RcNumberFormat()),
+      Triple(21.3f, "celsius", RcNumberFormat()),
+      Triple(-3.25f, "", RcNumberFormat()),
+      Triple(0f, "percent", RcNumberFormat(maximumFraction = 0)),
+      Triple(42.6f, "percent", RcNumberFormat(maximumFraction = 0)),
+      Triple(1f, "mile", RcNumberFormat()),
+      Triple(1_234.5f, "", RcNumberFormat(minimumFraction = 2)),
+      Triple(1_234.5f, "", RcNumberFormat(grouping = RcGrouping.Never, maximumFraction = 1)),
+      Triple(1_234f, "", RcNumberFormat(grouping = RcGrouping.Min2)),
+      Triple(98_765f, "", RcNumberFormat(grouping = RcGrouping.Min2)),
+      Triple(9f, "", RcNumberFormat(minimumInteger = 3)),
+      Triple(1_250.5f, "", RcNumberPattern("~#,##0.00 'talks'").format),
+      Triple(0.05f, "", RcNumberFormat()),
+      Triple(2_000_000f, "", RcNumberFormat()),
+    )
+  for (width in listOf(RcTextWidth.Short, RcTextWidth.Long)) for ((value, unit, format) in
+    numbers) {
+    test("$value as a $width number in '$unit' as $format is the same live") {
+      val operation = RcNumber(OUT, RcFloats.literal(value), unit, width, format)
+      val expected = played(listOf(operation)).text()
+      val values = listOf(RcFloatConstant(50, RcFloats.literal(value)), named(50, FLOAT))
+      assertEquals(expected, played(values + operation.copy(value = RcFloats.value(50))).text())
+    }
+  }
+
+  val polish =
+    mapOf(
+      0f to "0 minut",
+      1f to "jedna minuta",
+      2f to "2 minuty",
+      5f to "5 minut",
+      22f to "22 minuty",
+      112f to "112 minut",
+      1.5f to "1.5 minuty!",
+      1_202f to "1,202 minuty",
+    )
+  for ((count, expected) in polish) {
+    test("$count in Polish is $expected") {
+      val forms =
+        listOf(
+          RcTextData(60, "# minuty!"),
+          RcTextData(61, "jedna minuta"),
+          RcTextData(62, "# minuty"),
+          RcTextData(63, "# minut"),
+        )
+      val operation =
+        RcPlural(
+          OUT,
+          RcFloats.value(50),
+          "pl",
+          mapOf(
+            RcPluralCategory.Other to 60,
+            RcPluralCategory.One to 61,
+            RcPluralCategory.Few to 62,
+            RcPluralCategory.Many to 63,
+          ),
+        )
+      val value = RcFloatConstant(50, RcFloats.literal(count))
+      assertEquals(expected, played(forms + value + operation).text())
+      assertEquals(expected, played(forms + value + named(50, FLOAT) + operation).text())
+    }
+  }
+
+  test("a lowered document has no vendor's operations left, and says so in its header") {
+    val lowered =
+      document(listOf(RcRelativeTime(OUT, RcInstant.Now, RcTextWidth.Long, 7)))
+        .lowerExtensions(listOf(RcLocalisedTextLowering()))
+    assertTrue(lowered.document.operations.none { it is RcExtensionOperation })
+    assertEquals(emptyList(), lowered.notes)
+  }
+  test("a time that is ISO text of the host's is fixed, and that is a note") {
+    val values = listOf(RcTextData(50, "2026-04-20T14:05:07Z"), named(50, TEXT))
+    val operation = RcDateTime(OUT, RcInstant.Iso(50), RcTimeFields.Time, 0)
+    val lowered = document(values + operation).lowerExtensions(listOf(RcLocalisedTextLowering()))
+    assertEquals(listOf(Change.Fixed), lowered.notes.map { it.change })
+  }
+}
+
+private const val MOMENT = 1_776_693_907_089 // Monday 2026-04-20T14:05:07.089Z
+private const val MINUTE = 60_000L
+private const val HOUR = 60 * MINUTE
+private const val DAY = 24 * HOUR
+private const val OUT = 45
+private const val INT = RcNamedVariable.INT_TYPE
+private const val LONG = RcNamedVariable.LONG_TYPE
+private const val FLOAT = RcNamedVariable.FLOAT_TYPE
+private const val TEXT = RcNamedVariable.STRING_TYPE
+
+private class Case(val instant: RcInstant, vararg values: RcOperation) {
+  val values: List<RcOperation> = values.toList()
+}
+
+private data class Range(val fields: String, val length: Long, val expected: String)
+
+/** A name the host may set the value by, so that it is no constant. */
+private fun named(id: Int, type: Int) = RcNamedVariable(id, type, "USER:value$id")
+
+private fun document(operations: List<RcOperation>) =
+  RcDocument(RcHeader(RcVersion(1, 1, 0)), operations)
+
+/** [operations] lowered, written and read back, and played for a reader half past from UTC. */
+private fun played(
+  operations: List<RcOperation>,
+  now: Long = MOMENT,
+  offset: Int = 19_800,
+): RcPlayerState {
+  val lowered = document(operations).lowerExtensions(listOf(RcLocalisedTextLowering())).document
+  val read = RcDocumentCodec.decode(RcDocumentCodec.encode(lowered))
+  val clock =
+    object : RcTimeSource {
+      override fun currentTimeMillis() = now
+
+      override fun snapshot(epochMillis: Long): RcTimeSnapshot {
+        val zone = UtcOffset(seconds = offset).asTimeZone()
+        val local = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(zone)
+        return RcTimeSnapshot(
+          epochMillis,
+          local.year,
+          local.month.ordinal + 1,
+          local.day,
+          local.dayOfYear,
+          local.hour,
+          local.minute,
+          local.second,
+          local.dayOfWeek.ordinal + 1,
+          offset,
+        )
+      }
+    }
+  val state = RcPlayerState(read, timeSource = clock)
+  state.beginFrame(0f)
+  state.applyContentStateOperations(RcDocumentLinker.link(read).operations)
+  return state
+}
+
+private fun RcPlayerState.text() = text(OUT)
