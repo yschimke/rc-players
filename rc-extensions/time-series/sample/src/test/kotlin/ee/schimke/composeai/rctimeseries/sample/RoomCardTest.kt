@@ -201,7 +201,7 @@ val RoomCardTest by testSuite {
 /** 14:00 on 28 December 2026, in UTC. */
 internal val NOW = Instant.parse("2026-12-28T14:00:00Z").toEpochMilli()
 
-private fun roomStore() =
+internal fun roomStore() =
   RcTimeSeriesStore().also {
     it.replace(TEMPERATURE, day(NOW - DAY))
     it.replace(TARGET, targets(NOW - DAY))
@@ -286,7 +286,7 @@ internal fun SkikoComposeUiTest.texts(): List<String> =
     .map { node -> node.config[SemanticsProperties.Text].joinToString("") }
     .filterNot { it.isEmpty() }
 
-private fun SkikoComposeUiTest.evidence(name: String) {
+internal fun SkikoComposeUiTest.evidence(name: String) {
   val directory = File(System.getProperty("rc.time.series.renders") ?: return)
   val image = Image.makeFromBitmap(captureToImage().asSkiaBitmap())
   directory.mkdirs()

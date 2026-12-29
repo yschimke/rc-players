@@ -21,11 +21,12 @@ public object RcFloats {
   /** What a path is drawn along, in its own expressions. */
   public val VARIABLE: RcFloatWord = operator(70)
 
-  /** The value [id], or a list for [ELEMENT]. */
-  public fun value(id: Int): RcFloatWord = RcFloatWord(0x7fc00000 or id)
+  /** The value [id], or a list for [ELEMENT], which is told apart by all the bits of its id. */
+  public fun value(id: Int): RcFloatWord = RcFloatWord(NAN or id)
 
   public fun literal(value: Float): RcFloatWord = RcFloatWord.literal(value)
 
-  private fun operator(number: Int): RcFloatWord =
-    RcFloatWord(0xff800000.toInt() or (0x310000 + number))
+  private fun operator(number: Int): RcFloatWord = RcFloatWord(NAN or (0x310000 + number))
+
+  private const val NAN = 0xff800000.toInt()
 }

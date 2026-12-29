@@ -1,24 +1,41 @@
 package ee.schimke.composeai.rclowering
 
+import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCollapsibleColumnLayout
+import ee.schimke.composeai.rcplayer.protocol.RcCollapsibleRowLayout
+import ee.schimke.composeai.rcplayer.protocol.RcColumnLayout
+import ee.schimke.composeai.rcplayer.protocol.RcComponentStart
+import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
+import ee.schimke.composeai.rcplayer.protocol.RcCoreText
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
+import ee.schimke.composeai.rcplayer.protocol.RcFitBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatExpression
 import ee.schimke.composeai.rcplayer.protocol.RcFloatList
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcFlowLayout
 import ee.schimke.composeai.rcplayer.protocol.RcIdList
+import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcLongConstant
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcPaintData
+import ee.schimke.composeai.rcplayer.protocol.RcRowLayout
+import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
+import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
+import ee.schimke.composeai.rcplayer.protocol.RcTextLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextLookupInt
 import ee.schimke.composeai.rcplayer.protocol.RcTextMerge
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
 import ee.schimke.composeai.rcplayer.protocol.RcWireIdField
 import ee.schimke.composeai.rcplayer.protocol.RcWireScanSink
 import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
+import ee.schimke.composeai.rcplayer.protocol.startsContainer
 
 /**
  * Where an [RcExtensionLowering] writes. [emit] puts an operation where the extension's was;
@@ -180,6 +197,44 @@ internal constructor(
     }
   }
 
+  /**
+   * The size of the component that is drawn where the operation is, or of the document when it is
+   * in none.
+   */
+  public fun drawnSize(): Pair<RcFloatWord, RcFloatWord> {
+    val component = enclosing().firstNotNullOfOrNull { document.operations[it].sizedComponentId() }
+    if (component == null) {
+      return RcFloats.value(RcSystemVariables.WINDOW_WIDTH) to
+        RcFloats.value(RcSystemVariables.WINDOW_HEIGHT)
+    }
+    val (width, height) = newId() to newId()
+    emit(RcComponentValue(RcComponentValue.WIDTH, component, width))
+    emit(RcComponentValue(RcComponentValue.HEIGHT, component, height))
+    return RcFloats.value(width) to RcFloats.value(height)
+  }
+
+  /** The paint that the operation is drawn with. */
+  public fun paint(): RcPaintSettings {
+    val start = enclosing().firstOrNull { document.operations[it].sizedComponentId() != null } ?: 0
+    val settings = RcPaintSettings()
+    for (operation in document.operations.subList(start, index)) {
+      if (operation is RcPaintData) settings.apply(operation.words)
+    }
+    return settings
+  }
+
+  /** Where the containers that the operation is in start, from the nearest one out. */
+  private fun enclosing(): Sequence<Int> = sequence {
+    var closed = 0
+    for (at in index - 1 downTo 0) {
+      val operation = document.operations[at]
+      if (operation.opcode == RcOpcodes.CONTAINER_END) closed++
+      else if (operation.startsContainer) {
+        if (closed == 0) yield(at) else closed--
+      }
+    }
+  }
+
   /** What the document says the text [id] is to begin with. */
   public fun initialText(id: Int): String? =
     document.operations.firstNotNullOfOrNull { (it as? RcTextData)?.takeIf { it.id == id }?.text }
@@ -192,6 +247,25 @@ internal constructor(
     const val LAST_ARRAY_ID = 0x2FFFFF
   }
 }
+
+/** The id that [RcComponentValue] knows a component by that has a size of its own. */
+private fun RcOperation.sizedComponentId(): Int? =
+  when (this) {
+    is RcCanvasLayout -> componentId
+    is RcBoxLayout -> componentId
+    is RcColumnLayout -> componentId
+    is RcRowLayout -> componentId
+    is RcFlowLayout -> componentId
+    is RcFitBoxLayout -> componentId
+    is RcStateLayout -> componentId
+    is RcCollapsibleColumnLayout -> componentId
+    is RcCollapsibleRowLayout -> componentId
+    is RcImageLayout -> componentId
+    is RcTextLayout -> componentId
+    is RcCoreText -> componentId.takeUnless { it == -1 }
+    is RcComponentStart -> componentId
+    else -> null
+  }
 
 /** Part of a text: either the same always, or the text an id is. */
 public sealed interface RcText {
