@@ -114,6 +114,8 @@ private val BODY = listOf<RcOperation>(Greeting(43, 51))
 private const val END = RcOpcodes.CONTAINER_END
 private const val LIST = 0x200000
 
+private fun word(value: Float) = RcFloatWord.literal(value)
+
 private val GREETING = lowering {
   emitText(it.outId, listOf(RcText.Literal("Hi "), RcText.Id(it.nameId)))
 }
@@ -367,7 +369,6 @@ val RcExtensionLoweringTest by testSuite {
     }
   }
 
-  fun word(value: Float) = RcFloatWord.literal(value)
   val conditions =
     listOf(
       Triple("a loop that runs", RcLoopOperation(60, word(0f), word(1f), word(2f)), 45),
