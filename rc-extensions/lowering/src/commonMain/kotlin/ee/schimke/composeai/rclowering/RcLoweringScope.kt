@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rclowering
 
+import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCollapsibleColumnLayout
@@ -21,6 +22,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcIdList
 import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
 import ee.schimke.composeai.rcplayer.protocol.RcLongConstant
+import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaintData
@@ -126,6 +128,54 @@ internal constructor(
   /** The id of the constant long [value]. */
   public fun long(value: Long): Int =
     shared.getOrPut(value) { newId().also { declare(RcLongConstant(it, value)) } }
+
+  /** Writes the integer [id], which the app may set by [name] and is [initial] until it does. */
+  public fun emitNamedInt(id: Int, name: String, initial: Int) {
+    val first = named(name, RcNamedVariable.INT_TYPE, id) { RcIntegerConstant(id, initial) }
+    if (first != id) emitInt(id, RcInt.Variable(first))
+  }
+
+  /** As [emitNamedInt], for a float. */
+  public fun emitNamedFloat(id: Int, name: String, initial: Float) {
+    val constant = RcFloatConstant(id, RcFloatWord.literal(initial))
+    val first = named(name, RcNamedVariable.FLOAT_TYPE, id) { constant }
+    if (first != id) emitFloat(id, listOf(RcFloats.value(first)))
+  }
+
+  /** As [emitNamedInt], for a text that is empty until the app sets it. */
+  public fun emitNamedText(id: Int, name: String) {
+    val first = named(name, RcNamedVariable.STRING_TYPE, id) { RcTextData(id, "") }
+    if (first != id) emitText(id, listOf(RcText.Id(first)))
+  }
+
+  /** The id of a picture that the app may set by [name], with nothing to see until it does. */
+  public fun namedPicture(name: String): Int {
+    val key = RcNamedVariable.IMAGE_TYPE to name
+    return shared[key]
+      ?: newId().also { id ->
+        named(name, RcNamedVariable.IMAGE_TYPE, id) {
+          RcBitmapData(
+            id,
+            1,
+            1,
+            RcBitmapData.TYPE_PNG_8888,
+            RcBitmapData.ENCODING_INLINE,
+            NO_PICTURE,
+          )
+        }
+      }
+  }
+
+  /**
+   * The id that has [name], which is [id] unless another took it before: a player knows one value
+   * by a name, so any more are copies of it.
+   */
+  private fun named(name: String, type: Int, id: Int, initial: () -> RcOperation): Int =
+    shared.getOrPut(type to name) {
+      declare(initial())
+      declare(RcNamedVariable(id, type, USER + name))
+      id
+    }
 
   /** Writes what [value] is, and returns it as something short enough to use more than once. */
   public fun store(value: RcInt): RcInt =
@@ -240,6 +290,15 @@ internal constructor(
     document.operations.firstNotNullOfOrNull { (it as? RcTextData)?.takeIf { it.id == id }?.text }
 
   private companion object {
+    /** The names that an app sets values by all start with it. */
+    const val USER = "USER:"
+
+    /** A PNG of one clear pixel. */
+    val NO_PICTURE =
+      ("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b4944415478da63" +
+          "6000020000050001e9fadcd80000000049454e44ae426082")
+        .hexToByteArray()
+
     const val LAST_VALUE_ID = 0xFFFF
 
     /** Those above it are of arrays and the like. */

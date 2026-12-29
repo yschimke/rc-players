@@ -306,7 +306,7 @@ private class CountedExtension {
     }
 }
 
-private val STILL = Color(0xFF37474F)
+internal val STILL = Color(0xFF37474F)
 
 private class TestCamera : RcMediaProvider {
   val pictures = Channel<ImageBitmap>(Channel.UNLIMITED)
@@ -325,7 +325,7 @@ private class TestCamera : RcMediaProvider {
   }
 }
 
-private fun picture(color: Color) =
+internal fun picture(color: Color) =
   ImageBitmap(16, 9).also {
     Canvas(it).drawRect(0f, 0f, 16f, 9f, Paint().apply { this.color = color })
   }
@@ -341,7 +341,7 @@ private fun document(): ByteArray = runBlocking {
 
 @Composable
 @RemoteComposable
-private fun DoorCard() {
+internal fun DoorCard() {
   val play = remember { MutableRemoteBoolean(true) }
   val camera = rememberRemoteMedia("camera.door".rs, play)
   RemoteColumn(RemoteModifier.fillMaxSize()) {
@@ -477,47 +477,47 @@ private fun controls(
 
 /** As [controls], with what is the app's own. */
 private fun ownControls(provider: RcMediaProvider?, check: SkikoComposeUiTest.() -> Unit) =
-  shown(
-    provider,
-    {
-      val talk = rememberRemoteMedia("talk".rs)
-      val player = rememberRemoteMediaControls(talk)
-      val liked = remember { player.customBoolean("liked") }
-      val likes = remember { player.customInt("likes") }
-      val stars = remember { player.customFloat("stars") }
-      val by = remember { player.customString("by") }
-      val rate = remember {
-        player.customButton(
-          "rate",
-          mapOf("stars" to 5.ri, "weight" to 0.5f.rf, "public" to true.rb, "note" to "Good".rs),
-        )
-      }
-      RemoteColumn(RemoteModifier.fillMaxSize()) {
-        RemoteText(
-          liked.select("liked by ".rs, "not liked by ".rs) +
-            likes.toRemoteString() +
-            ", ".rs +
-            (stars * 2f.rf).toRemoteInt().toRemoteString() +
-            " half stars by ".rs +
-            by,
-        )
-        ControlText(rate, "rate".rs)
-        RemoteMediaPicture(talk, RemoteModifier.fillMaxWidth().height(40.rdp))
-      }
-    },
-    check,
-  )
+  shown(provider, { OwnControls() }, check)
 
 @Composable
 @RemoteComposable
-private fun ControlText(button: RemoteMediaButton, name: RemoteString) {
+internal fun OwnControls() {
+  val talk = rememberRemoteMedia("talk".rs)
+  val player = rememberRemoteMediaControls(talk)
+  val liked = remember { player.customBoolean("liked") }
+  val likes = remember { player.customInt("likes") }
+  val stars = remember { player.customFloat("stars") }
+  val by = remember { player.customString("by") }
+  val rate = remember {
+    player.customButton(
+      "rate",
+      mapOf("stars" to 5.ri, "weight" to 0.5f.rf, "public" to true.rb, "note" to "Good".rs),
+    )
+  }
+  RemoteColumn(RemoteModifier.fillMaxSize()) {
+    RemoteText(
+      liked.select("liked by ".rs, "not liked by ".rs) +
+        likes.toRemoteString() +
+        ", ".rs +
+        (stars * 2f.rf).toRemoteInt().toRemoteString() +
+        " half stars by ".rs +
+        by,
+    )
+    ControlText(rate, "rate".rs)
+    RemoteMediaPicture(talk, RemoteModifier.fillMaxWidth().height(40.rdp))
+  }
+}
+
+@Composable
+@RemoteComposable
+internal fun ControlText(button: RemoteMediaButton, name: RemoteString) {
   RemoteText(
     name + button.isEnabled.select(" on".rs, " off".rs),
     RemoteModifier.clickable(button.onClick),
   )
 }
 
-private fun SkikoComposeUiTest.tap(text: String) {
+internal fun SkikoComposeUiTest.tap(text: String) {
   onNodeWithText(text).performTouchInput { click() }
   waitForIdle()
 }
@@ -526,7 +526,7 @@ private fun TestCamera.show(color: Color) {
   pictures.trySend(picture(color))
 }
 
-private fun SkikoComposeUiTest.pixel(x: Int, y: Int): Color {
+internal fun SkikoComposeUiTest.pixel(x: Int, y: Int): Color {
   waitForIdle()
   return captureToImage().toPixelMap()[x, y]
 }
