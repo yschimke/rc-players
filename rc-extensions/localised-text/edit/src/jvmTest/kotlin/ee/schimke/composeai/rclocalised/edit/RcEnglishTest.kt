@@ -36,21 +36,23 @@ val RcEnglishTest by testSuite {
   }
 
   for (width in RcTextWidth.entries) {
-    test("$width relative times and durations") {
-      for (unit in RcTimeUnit.entries) for (amount in listOf(-2L, -1L, 0L, 1L, 2L, 44L)) {
+    for (unit in RcTimeUnit.entries) for (amount in listOf(-2L, -1L, 0L, 1L, 2L, 44L)) {
+      test("a $width relative time of $amount $unit") {
         val expected = icu.relativeTime(amount, unit, width)
         assertEquals(expected, RcEnglish.relativeTime(amount, unit, width))
       }
-      val parts = RcTimeUnit.OfDurations.mapIndexed { index, unit -> index + 1L to unit }
-      for (count in 1..4) for (more in listOf(0L, 1L, 2_000L)) {
-        val shown = parts.takeLast(count).map { it.first + more to it.second }
+    }
+    val parts = RcTimeUnit.OfDurations.mapIndexed { index, unit -> index + 1L to unit }
+    for (count in 1..4) for (more in listOf(0L, 1L, 2_000L)) {
+      val shown = parts.takeLast(count).map { it.first + more to it.second }
+      test("a $width duration of $shown") {
         assertEquals(icu.duration(shown, width), RcEnglish.duration(shown, width))
       }
     }
 
     for (unit in RcUnits.ALL + null) {
-      test("$width numbers in ${unit ?: "no unit"}") {
-        for (value in listOf(0.0, 1.0, 2.5, -7.0, 21.36, 1_234.0, 98_765.432)) {
+      for (value in listOf(0.0, 1.0, 2.5, -7.0, 21.36, 1_234.0, 98_765.432)) {
+        test("$value as a $width number in ${unit ?: "no unit"}") {
           val format = RcNumberFormat(maximumFraction = 1)
           val expected = icu.number(value, format, unit, width)
           assertEquals(expected, RcEnglish.number(value, format, unit, width))
@@ -67,8 +69,8 @@ val RcEnglishTest by testSuite {
       RcNumberFormat(grouping = RcGrouping.Min2),
     )
   for (format in formats) {
-    test("numbers as $format") {
-      for (value in listOf(0.0, 0.125, 0.375, 2.0, 1_234.5, 12_345.67891, -0.5)) {
+    for (value in listOf(0.0, 0.125, 0.375, 2.0, 1_234.5, 12_345.67891, -0.5)) {
+      test("$value as $format") {
         val expected = icu.number(value, format, null, RcTextWidth.Short)
         assertEquals(expected, RcEnglish.number(value, format, null, RcTextWidth.Short))
       }

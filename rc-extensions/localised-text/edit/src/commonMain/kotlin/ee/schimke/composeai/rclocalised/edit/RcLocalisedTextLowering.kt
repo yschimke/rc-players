@@ -504,21 +504,56 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
   ) {
     private val scope = text.scope
     private val places = format.maximumFraction
-    private val power = LoweredText.POWERS[places]
-    private val scaled: RcInt
     val whole: RcInt
     val fraction: RcInt
     val isNegative: RcInt
 
     init {
-      val id = scope.newId()
-      val words = listOf(value, RcFloats.literal(power.toFloat()), RcFloats.MULTIPLY)
-      scope.emitFloat(id, words + RcFloats.ROUND)
-      scaled = scope.store(rcAbs(RcInt.Variable(id)))
-      isNegative = scope.store(0.rc() - RcInt.Variable(id))
-      whole = scope.store(scaled / power)
-      fraction = if (places == 0) 0.rc() else scope.store(scaled % power)
+      val size = float(listOf(value, RcFloats.ABSOLUTE))
+      // As many decimals as a float of this size has, so that they are true and fit an integer.
+      var power = RcFloats.literal(1f)
+      for (place in 1..places) {
+        val next = RcFloats.literal(LoweredText.POWERS[place].toFloat())
+        val room = listOf(RcFloats.literal(EXACT), size, next, RcFloats.MULTIPLY, RcFloats.SUBTRACT)
+        power = float(listOf(power, next) + room + RcFloats.IF_ELSE)
+      }
+      val exact = float(listOf(size, power, RcFloats.MULTIPLY))
+      val below = float(listOf(exact, RcFloats.FLOOR))
+      val two = RcFloats.literal(2f)
+      val even = listOf(below, two, RcFloats.DIVIDE, RcFloats.FLOOR, two, RcFloats.MULTIPLY)
+      val isOdd = float(listOf(below) + even + RcFloats.SUBTRACT)
+      val left = listOf(exact, below, RcFloats.SUBTRACT)
+      val overHalf = left + RcFloats.literal(0.5f) + RcFloats.SUBTRACT
+      // More than 0 past the half, and at it when the digit is odd: halves go to the even one.
+      val isUp = overHalf + listOf(isOdd, RcFloats.literal(LEAST), RcFloats.MULTIPLY, RcFloats.ADD)
+      val above = listOf(below, RcFloats.literal(1f), RcFloats.ADD)
+      val rounded = float(listOf(below) + above + isUp + RcFloats.IF_ELSE)
+      // What rounds to nothing keeps its sign, as it does in ICU.
+      val zero = RcFloats.literal(0f)
+      val isBelowZero = listOf(zero, value, RcFloats.SUBTRACT)
+      val negative = float(listOf(zero, RcFloats.literal(1f)) + isBelowZero + RcFloats.IF_ELSE)
+      val scaled = integer(rounded)
+      isNegative = integer(negative)
+      if (places == 0) {
+        whole = scaled
+        fraction = 0.rc()
+      } else {
+        val used = scope.store(max(integer(power), 1.rc()))
+        whole = scope.store(scaled / used)
+        fraction = scope.store(scaled % used * (LoweredText.POWERS[places].rc() / used))
+      }
     }
+
+    /** What [words] come to, to read in other expressions. */
+    private fun float(words: List<RcFloatWord>): RcFloatWord {
+      val id = scope.newId()
+      scope.emitFloat(id, words)
+      return RcFloats.value(id)
+    }
+
+    /** A value of [float] in integer expressions. */
+    private fun integer(value: RcFloatWord): RcInt =
+      scope.store(RcInt.Variable(value.bits and 0x3fffff))
 
     /**
      * The number in the words [row] has for it. Whole numbers and those with a fraction can be
@@ -596,7 +631,8 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
         language.digits != LoweredText.LATIN ||
           shown != null ||
           format.grouping == RcGrouping.Min2 ||
-          !groupsFourDigits
+          !groupsFourDigits ||
+          groupPlaces != THREES
       ) {
         return groupedDigits(shown, checkNotNull(separator))
       }
@@ -604,22 +640,29 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
       val id = scope.newId()
       val flags =
         LoweredText.NOTHING_AFTER or LoweredText.NOTHING_BEFORE or THOUSANDS or (flag shl 6)
-      scope.emit(RcTextFromFloat(id, whole.word(), 13, 0, flags))
-      return listOf(RcText.Id(id))
+      // From 10,000,000 a player writes `.0` after it, so the last six digits are apart.
+      val isLarge = scope.store(whole isAtLeast MILLION.rc())
+      val first = scope.store(ifPositive(isLarge, whole / MILLION, whole))
+      scope.emit(RcTextFromFloat(id, first.word(), 13, 0, flags))
+      val parts = arrayListOf<RcText>(RcText.Id(id))
+      for (place in 5 downTo 0) {
+        if (place % 3 == 2) parts += text.literal(separator, isLarge)
+        parts += text.digit(whole, place, isLarge)
+      }
+      return parts
     }
 
-    /** Up to 999,999,999, for what the player's own grouping can't write. */
+    /** For what the player's own grouping can't write. */
     private fun groupedDigits(shown: RcInt?, separator: String): List<RcText> {
       val from = if (format.grouping == RcGrouping.Min2 || !groupsFourDigits) 10_000 else 1_000
       val parts = ArrayList<RcText>()
-      val hasMillions = text.both(shown, whole isAtLeast 1_000_000.rc())
-      parts += text.number(whole / 1_000_000, 1, 3, hasMillions)
-      parts += text.literal(separator, hasMillions)
-      for (place in 5 downTo 0) {
+      for (place in 9 downTo 0) {
         val used = if (place == 0) null else whole isAtLeast LoweredText.POWERS[place].rc()
-        parts += text.digit(whole, place, text.both(shown, used))
-        if (place == 3)
-          parts += text.literal(separator, text.both(shown, whole isAtLeast from.rc()))
+        parts += text.digit(whole, place, text.both(shown, used), isFirst = place == 9)
+        if (place in groupPlaces) {
+          val least = if (place == 3) from else LoweredText.POWERS[place]
+          parts += text.literal(separator, text.both(shown, whole isAtLeast least.rc()))
+        }
       }
       return parts
     }
@@ -676,6 +719,15 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     digitsOf(12_345).filter { it !in language.digits }.ifEmpty { null }
   }
 
+  /** How many digits there are after each separator: in Hindi `1,23,45,67,890` has other ones. */
+  private val groupPlaces: Set<Int> by lazy {
+    val text = digitsOf(1_234_567_890)
+    text.indices
+      .filter { text[it] !in language.digits }
+      .map { at -> text.drop(at).count { it in language.digits } }
+      .toSet()
+  }
+
   /** Whether 1,000 has a separator, which in Spanish it hasn't. */
   private val groupsFourDigits: Boolean by lazy {
     digitsOf(1_000).any { it !in language.digits }
@@ -686,6 +738,16 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     const val TIME = "jmsSzOv"
 
     const val THOUSANDS = 1 shl 4
+
+    const val MILLION = 1_000_000
+
+    val THREES = setOf(3, 6, 9)
+
+    /** Up to here a float has every whole number. */
+    const val EXACT = 16_777_216f
+
+    /** Half of what the nearest float to a half is away from it. */
+    const val LEAST = 1f / (1 shl 26)
 
     /** A day on which the clocks go back. */
     const val DAY_MILLIS = 25 * 3_600_000L

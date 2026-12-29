@@ -132,13 +132,11 @@ val LoweredTextTest by testSuite {
       "" to "19:35 GMT+5:30",
       "Mars/Base" to "19:35 GMT+5:30",
     )
-  for ((zone, expected) in zones) {
-    test("in the zone '$zone' it is $expected") {
+  for ((zone, expected) in zones) for (instant in listOf(RcInstant.Fixed(MOMENT), RcInstant.Now)) {
+    test("in the zone '$zone' $instant is $expected") {
       val format = RcTimePattern("HH:mm O")
       val values = listOf(RcTextData(50, zone))
-      for (instant in listOf(RcInstant.Fixed(MOMENT), RcInstant.Now)) {
-        assertEquals(expected, played(values + RcDateTime(OUT, instant, format, 50)).text())
-      }
+      assertEquals(expected, played(values + RcDateTime(OUT, instant, format, 50)).text())
     }
   }
 
@@ -241,12 +239,11 @@ val LoweredTextTest by testSuite {
       assertEquals(expected, played(values + operation.copy(seconds = RcFloats.value(50))).text())
     }
   }
-  test("what is left counts down with the clock, and up again after it") {
-    val end = RcInstant.Fixed(1_776_700_000_000)
-    val text = RcDurationBetween(OUT, RcInstant.Now, end, RcTextWidth.Narrow, 2)
-    val number = RcTimeBetween(OUT, RcInstant.Now, end, RcTimeUnit.Minute)
-    for ((before, expected) in
-      mapOf(5_400 to "1h 30m", 61 to "1m 1s", 0 to "0s", -90 to "1m 30s")) {
+  for ((before, expected) in mapOf(5_400 to "1h 30m", 61 to "1m 1s", 0 to "0s", -90 to "1m 30s")) {
+    test("$before seconds before the end, $expected is between now and it") {
+      val end = RcInstant.Fixed(1_776_700_000_000)
+      val text = RcDurationBetween(OUT, RcInstant.Now, end, RcTextWidth.Narrow, 2)
+      val number = RcTimeBetween(OUT, RcInstant.Now, end, RcTimeUnit.Minute)
       val now = 1_776_700_000_000 - before * 1_000L
       assertEquals(expected, played(listOf(text), now).text())
       assertEquals(before / 60f, played(listOf(number), now).float(OUT))
@@ -279,6 +276,26 @@ val LoweredTextTest by testSuite {
       Triple(1_250.5f, "", RcNumberPattern("~#,##0.00 'talks'").format),
       Triple(0.05f, "", RcNumberFormat()),
       Triple(2_000_000f, "", RcNumberFormat()),
+      // Halves go to the even digit.
+      Triple(0.5f, "", RcNumberFormat(maximumFraction = 0)),
+      Triple(-0.5f, "", RcNumberFormat(maximumFraction = 0)),
+      Triple(2.5f, "", RcNumberFormat(maximumFraction = 0)),
+      Triple(-2.5f, "", RcNumberFormat(maximumFraction = 0)),
+      Triple(3.5f, "", RcNumberFormat(maximumFraction = 0)),
+      Triple(0.49999997f, "", RcNumberFormat(maximumFraction = 0)),
+      Triple(1.15f, "", RcNumberFormat(maximumFraction = 1)),
+      Triple(0.125f, "", RcNumberFormat()),
+      Triple(0.375f, "", RcNumberFormat()),
+      // More digits than an integer or a float has room for.
+      Triple(3_000f, "", RcNumberFormat(maximumFraction = 6)),
+      Triple(-3_000.1f, "", RcNumberFormat(maximumFraction = 6)),
+      Triple(12_345.678f, "", RcNumberFormat(maximumFraction = 3)),
+      Triple(999_999.94f, "", RcNumberFormat(maximumFraction = 1)),
+      Triple(100_000_000f, "", RcNumberFormat(minimumFraction = 2)),
+      Triple(20_304_050f, "byte", RcNumberFormat()),
+      Triple(20_304_050f, "", RcNumberFormat(grouping = RcGrouping.Never)),
+      Triple(2_000_000_000f, "", RcNumberFormat()),
+      Triple(2_000_000_000f, "", RcNumberFormat(grouping = RcGrouping.Min2)),
     )
   for (width in listOf(RcTextWidth.Short, RcTextWidth.Long)) for ((value, unit, format) in
     numbers) {

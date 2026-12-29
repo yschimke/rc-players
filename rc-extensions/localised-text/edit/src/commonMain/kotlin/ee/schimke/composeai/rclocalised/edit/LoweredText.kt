@@ -41,7 +41,9 @@ internal class LoweredText(val scope: RcLoweringScope, private val language: RcL
       return listOf(RcText.Literal(text.map { language.digits[it - '0'] }.joinToString("")))
     }
     val stored = scope.store(value)
-    if (shown == null && language.digits == LATIN && (least == 1 || least == most)) {
+    // A player writes `.0` after a number of more digits than that.
+    val isWritten = language.digits == LATIN && most <= 7 && (least == 1 || least == most)
+    if (shown == null && isWritten) {
       val id = scope.newId()
       val word = RcFloats.value((stored as RcInt.Variable).id)
       val padding = if (least == most) ZERO_BEFORE else NOTHING_BEFORE
