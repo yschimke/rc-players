@@ -297,4 +297,19 @@ val RcExtensionLoweringTest by testSuite {
       ),
     )
   }
+
+  test("a paint in a macro's body is that of the macro only") {
+    val red = RcPaintData(listOf(4, 0xffff0000.toInt()))
+    val blue = RcPaintData(listOf(4, 0xff0000ff.toInt()))
+    val colors = ArrayList<Int?>()
+    val document =
+      document(
+        RcTextData(42, "Ada"),
+        red,
+        *inBytes(listOf(Greeting(43, 51), blue, Greeting(44, 51))),
+        Greeting(45, 42),
+      )
+    document.lowerExtensions(listOf(lowering { colors += paint().color }))
+    assertEquals(listOf(0xff000000, 0xff0000ff, 0xffff0000).map { it.toInt() }, colors.toList())
+  }
 }

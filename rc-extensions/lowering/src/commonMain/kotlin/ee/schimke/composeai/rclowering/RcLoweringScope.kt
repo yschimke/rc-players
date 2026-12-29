@@ -248,7 +248,7 @@ internal constructor(
   public fun drawnSize(): Pair<RcFloatWord, RcFloatWord> {
     val component = enclosing().firstNotNullOfOrNull { document.operations[it].sizedComponentId() }
     if (component == null) {
-      if (inMacro()) {
+      if (enclosingMacro() != null) {
         note(
           RcLoweringNote.Change.Approximate,
           "in a macro outside any component of its own, it has the size of the whole document",
@@ -265,12 +265,32 @@ internal constructor(
 
   /** The paint that the operation is drawn with. */
   public fun paint(): RcPaintSettings {
-    val start = enclosing().firstOrNull { document.operations[it].sizedComponentId() != null } ?: 0
+    val component =
+      enclosing().firstOrNull {
+        document.operations[it].sizedComponentId() != null
+      }
     val settings = RcPaintSettings()
-    for (operation in document.operations.subList(start, index)) {
-      if (operation is RcPaintData) settings.apply(operation.words)
+    var at = component ?: enclosingMacro()?.plus(1) ?: 0
+    while (at < index) {
+      val operation = document.operations[at]
+      // A macro that is only defined here paints nothing.
+      if (operation.opensMacro) at = endOf(at)
+      else if (operation is RcPaintData) settings.apply(operation.words)
+      at++
     }
     return settings
+  }
+
+  /** Where the container or macro that starts at [start] ends. */
+  private fun endOf(start: Int): Int {
+    var open = 0
+    for (at in start until index) {
+      val operation = document.operations[at]
+      if (operation.opcode == RcOpcodes.CONTAINER_END) {
+        if (--open == 0) return at
+      } else if (operation.startsContainer || operation.opensMacro) open++
+    }
+    return index
   }
 
   /** Where the containers that the operation is in start, from the nearest one out. */
@@ -287,17 +307,17 @@ internal constructor(
     }
   }
 
-  /** Whether the operation is in a macro's body. */
-  private fun inMacro(): Boolean {
+  /** Where the macro whose body the operation is in starts, or null when it is in none. */
+  private fun enclosingMacro(): Int? {
     var open = 0
     for (at in index - 1 downTo 0) {
       val operation = document.operations[at]
       if (operation.opcode == RcOpcodes.CONTAINER_END) open--
       else if (operation.startsContainer || operation.opensMacro) {
-        if (open < 0) open++ else if (operation.opensMacro) return true
+        if (open < 0) open++ else if (operation.opensMacro) return at
       }
     }
-    return false
+    return null
   }
 
   /** What the document says the text [id] is to begin with. */

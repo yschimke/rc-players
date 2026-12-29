@@ -579,10 +579,16 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
       val two = RcFloats.literal(2f)
       val even = listOf(below, two, RcFloats.DIVIDE, RcFloats.FLOOR, two, RcFloats.MULTIPLY)
       val isOdd = float(listOf(below) + even + RcFloats.SUBTRACT)
-      val left = listOf(exact, below, RcFloats.SUBTRACT)
-      val overHalf = left + RcFloats.literal(0.5f) + RcFloats.SUBTRACT
+      // The float that the half would be written as: `1.055` times 100 isn't `105.5` in floats, but
+      // `105.5` over 100 is `1.055`.
+      val half = listOf(below, RcFloats.literal(0.5f), RcFloats.ADD, power, RcFloats.DIVIDE)
+      val overHalf = listOf(size) + half + RcFloats.SUBTRACT
       // More than 0 past the half, and at it when the digit is odd: halves go to the even one.
-      val isUp = overHalf + listOf(isOdd, RcFloats.literal(LEAST), RcFloats.MULTIPLY, RcFloats.ADD)
+      val pastHalf =
+        float(overHalf + listOf(isOdd, RcFloats.literal(LEAST), RcFloats.MULTIPLY, RcFloats.ADD))
+      // A float so large that it has no halves is whole already.
+      val left = listOf(exact, below, RcFloats.SUBTRACT)
+      val isUp = listOf(RcFloats.literal(0f), pastHalf) + left + RcFloats.IF_ELSE
       val above = listOf(below, RcFloats.literal(1f), RcFloats.ADD)
       val rounded = float(listOf(below) + above + isUp + RcFloats.IF_ELSE)
       // What rounds to nothing keeps its sign, as it does in ICU.
@@ -842,8 +848,8 @@ public class RcLocalisedTextLowering(private val language: RcLanguage = RcEnglis
     /** Up to here a float has every whole number. */
     const val EXACT = 16_777_216f
 
-    /** Half of what the nearest float to a half is away from it. */
-    const val LEAST = 1f / (1 shl 26)
+    /** Less than any two floats that are the halves of a number's last digit are apart. */
+    const val LEAST = 1e-20f
 
     /** A day on which the clocks go back. */
     const val DAY_MILLIS = 25 * 3_600_000L
