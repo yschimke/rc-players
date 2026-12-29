@@ -281,4 +281,20 @@ val RcExtensionLoweringTest by testSuite {
       ),
     )
   }
+
+  test("a texture is put back, with its matrix") {
+    val texture = listOf(24, 46, 1 or (1 shl 16), 0)
+    val words = listOf(4, 0x11223344) + texture + listOf(22, 47)
+    val document = document(RcTextData(42, "Ada"), RcPaintData(words), Greeting(43, 42))
+    document.lowerExtensions(
+      listOf(
+        lowering {
+          assertEquals(
+            listOf(8) + texture + listOf(22, 47),
+            paint().restoring(RcPaintSettings.Fill),
+          )
+        },
+      ),
+    )
+  }
 }

@@ -12,6 +12,7 @@ import ee.schimke.composeai.rclocalised.edit.RcEnglish
 import ee.schimke.composeai.rclocalised.edit.RcLocalisedTextLowering
 import ee.schimke.composeai.rclowering.RcExtensionLowering
 import ee.schimke.composeai.rclowering.lowerExtensions
+import ee.schimke.composeai.rclowering.operationsWithMacroBodies
 import ee.schimke.composeai.rcmedia.ExperimentalRcLiveMedia
 import ee.schimke.composeai.rcmedia.edit.RcLiveMediaLowering
 import ee.schimke.composeai.rcplayer.protocol.ExperimentalRcWireExtension
@@ -50,7 +51,7 @@ internal fun RcDocument.lowered(
   hour24: Boolean,
   note: (String) -> Unit,
 ): RcDocument {
-  val series = operations.filterIsInstance<RcTimeSeries>()
+  val series = operationsWithMacroBodies(extensions).filterIsInstance<RcTimeSeries>()
   val unused = readings.keys - series.map { it.name }.toSet()
   if (unused.isNotEmpty()) fail("$path: the document has no series ${unused.joinToString(" ")}")
   for (one in series) {
@@ -70,8 +71,11 @@ internal fun RcDocument.lowered(
 
 /** Whether there is anything in this document for [lowered] to do. */
 internal val RcDocument.canLower: Boolean
-  get() = LOWERED.any { one ->
-    operations.any { it is RcExtensionOperation && it.extensionId == one.id }
+  get() {
+    val ids = LOWERED.map { it.id }
+    return operationsWithMacroBodies(extensions).any {
+      it is RcExtensionOperation && it.extensionId in ids
+    }
   }
 
 /** The readings in [text]: `2026-12-28T14:00:00Z,17.8`, or the milliseconds since 1970 first. */

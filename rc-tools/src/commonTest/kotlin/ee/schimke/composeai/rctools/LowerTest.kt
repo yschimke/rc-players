@@ -19,9 +19,14 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
+import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
+import ee.schimke.composeai.rcplayer.protocol.RcNoArg
+import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
+import ee.schimke.composeai.rcplayer.protocol.RcWireWriter
 import ee.schimke.composeai.rctimeseries.ExperimentalRcTimeSeries
 import ee.schimke.composeai.rctimeseries.RcTimeEnd
 import ee.schimke.composeai.rctimeseries.RcTimePoints
@@ -44,12 +49,25 @@ private fun extended(vararg operations: RcOperation): ByteArray =
 private val DURATION = RcDuration(42, RcFloatWord.literal(5_400f), RcTextWidth.Short, maxUnits = 2)
 
 /** The latest reading of the series "power". */
-private val POWER =
-  extended(
+private val POWER_OPERATIONS =
+  arrayOf<RcOperation>(
     RcTimeSeries(43, "power", 0, false, RcTimePoints.Empty),
     RcTimeScale(44, listOf(43), 0, RcTimeEnd.Latest, null, null, false),
     RcTimeValue(45, 44, 43, RcFloatWord.literal(1f), RcTimeRead.Value),
   )
+private val POWER = extended(*POWER_OPERATIONS)
+
+/** A macro with [body], and a call of it. */
+private fun inMacro(vararg body: RcOperation): Array<RcOperation> {
+  val extensions = RcWireExtensions(LOWERED)
+  val output = RcWireWriter()
+  body.forEach { RcDocumentCodec.encodeOperation(output, it, extensions) }
+  return arrayOf(
+    RcMacroDefine(90, emptyList(), output.toByteArray()),
+    RcMacroCall(90, emptyList()),
+    RcNoArg(RcOpcodes.CONTAINER_END),
+  )
+}
 
 val LowerTest by testSuite {
   for (edits in listOf("lower", "appwidget36", "lower,optimize")) {
@@ -75,6 +93,23 @@ val LowerTest by testSuite {
     val ran = tool("rcedit", "lower", input = extended(DURATION))
     assertEquals(0, ran.status, ran.error)
     assertEquals(listOf("1 hr, 30 min"), texts(ran.bytes))
+  }
+
+  test("what is only in a macro's body is lowered as well") {
+    val ran = tool("rcedit", "lower", input = extended(*inMacro(DURATION)))
+    assertEquals(0, ran.status, ran.error)
+    val macro =
+      RcDocumentCodec.decode(ran.bytes).operations.filterIsInstance<RcMacroDefine>().single()
+    // Read by the decoder that knows no vendor's operations.
+    val body = RcDocumentCodec.decodeOperations(macro.body)
+    assertEquals(listOf(RcTextData(42, "1 hr, 30 min")), body)
+  }
+
+  test("the readings of a graph in a macro's body are read from a file") {
+    val graph = extended(*inMacro(*POWER_OPERATIONS))
+    val files = mapOf("power.csv" to "0,17.5".encodeToByteArray())
+    val ran = tool("rcedit", "-r", "power=power.csv", "lower", input = graph, files = files)
+    assertEquals(0, ran.status, ran.error)
   }
 
   test("the readings of a graph are read from a file, in any order") {

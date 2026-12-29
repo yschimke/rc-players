@@ -84,6 +84,14 @@ public fun RcDocument.lowerExtensions(
   )
 }
 
+/**
+ * The operations of this document, with those in each macro's body after the macro. [extensions]
+ * are those whose operations have no codec of their own.
+ */
+public fun RcDocument.operationsWithMacroBodies(
+  extensions: RcWireExtensions = RcWireExtensions.None,
+): List<RcOperation> = RcMacroBodies(RcWireExtensions.of(operations, extensions)).unfold(operations)
+
 /** This header no longer saying that the document may have a vendor's operations. */
 private fun RcHeader.withoutVendors(): RcHeader =
   copy(

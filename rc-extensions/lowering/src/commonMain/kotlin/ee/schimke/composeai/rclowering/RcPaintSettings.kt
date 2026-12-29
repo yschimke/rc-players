@@ -20,8 +20,11 @@ public class RcPaintSettings internal constructor() {
   public fun restoring(changed: List<Int>): List<Int> {
     val other = RcPaintSettings()
     other.apply(changed)
-    // A colour brings its own alpha with it, so one that was set apart goes on again after it.
-    val slots = if (COLOR in other.settings) other.settings.keys + ALPHA else other.settings.keys
+    val slots = other.settings.keys.toMutableSet()
+    // A colour brings its own alpha with it, so one that was set apart goes on again after it. A
+    // matrix is that of the shader there is.
+    if (COLOR in slots) slots += ALPHA
+    if (SHADER in slots) slots += SHADER_MATRIX
     return slots.sorted().flatMap { settings[it] ?: DEFAULTS[it].orEmpty() }
   }
 
@@ -70,6 +73,7 @@ public class RcPaintSettings internal constructor() {
       SHADER_MATRIX -> 2
       FONT_AXIS -> 1 + 2 * high
       PATH_EFFECT -> 1 + high
+      TEXTURE -> 4
       GRADIENT -> {
         val colors = (words.getOrNull(at + 1) ?: return null) and 0xff
         val stops = words.getOrNull(at + 2 + colors) ?: return null
