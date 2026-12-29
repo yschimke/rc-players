@@ -1,6 +1,7 @@
 package ee.schimke.composeai.rctimeseries.edit
 
 import ee.schimke.composeai.rclowering.RcFloats
+import ee.schimke.composeai.rclowering.RcLoweringNote.Change
 import ee.schimke.composeai.rclowering.RcLoweringScope
 import ee.schimke.composeai.rclowering.RcPaintSettings
 import ee.schimke.composeai.rcplayer.protocol.RcColorAttribute
@@ -51,6 +52,19 @@ internal class LoweredGraph(
     clipped(above, below) {
       painted(RcPaintSettings.roundStroke(lineWidth.bits)) { lines.forEach(::draw) }
       if (dots.isEmpty()) return@clipped
+      if (dots.size > MAX_SEPARATE) {
+        // Lines from a place to itself, which are only their round ends.
+        val places = shapes {
+          for (dot in dots) {
+            val y = frame.y(dot.value(0))
+            move(dot.x(0), y)
+            line(dot.x(0), y)
+          }
+        }
+        val across = float(listOf(lineWidth, RcFloats.literal(2f), RcFloats.MULTIPLY))
+        painted(RcPaintSettings.roundStroke(across.bits)) { places.forEach(::draw) }
+        return@clipped
+      }
       painted(RcPaintSettings.Fill) {
         for (dot in dots) {
           val x = float(listOf(width, RcFloats.literal(dot.x(0)), RcFloats.MULTIPLY))
@@ -95,7 +109,7 @@ internal class LoweredGraph(
         .filter { !points.value(it).isNaN() }
         .map { Bar(frame.x(points.time(it)), frame.x(points.time(it) + series.bucketMillis), it) }
         .filter { it.right >= 0 && it.left <= 1 }
-        .takeLast(MAX_LIST)
+    if (shown.size > MAX_SEPARATE) return narrow(shown, series, measure)
     val (up, down) = shown.partition { frame.y(points.value(it.index)) <= base }
     val zero = float(listOf(height, RcFloats.literal(base), RcFloats.MULTIPLY))
     painted(RcPaintSettings.Fill) {
@@ -110,6 +124,34 @@ internal class LoweredGraph(
   }
 
   private class Bar(val left: Float, val right: Float, val index: Int)
+
+  /**
+   * Draws [bars] as paths, since a player stops after 20,000 operations in all, and each bar of a
+   * loop is ten. There are so many that they are narrow, and their round corners are left out.
+   */
+  private fun narrow(bars: List<Bar>, series: RcTimeReadings, measure: RcFloatWord) {
+    scope.note(Change.Approximate, "a graph of more than $MAX_SEPARATE bars has square ones")
+    val isBucket = series.bucketMillis > 0
+    val shapes = shapes {
+      for (bar in bars) {
+        val end = frame.y(series.points.value(bar.index))
+        if (isBucket) {
+          // A bar too narrow for the space between them to fit fills half of what there is.
+          val space = (bar.right - bar.left) / 4
+          move(bar.left + space, base)
+          line(bar.left + space, end)
+          line(bar.right - space, end)
+          line(bar.right - space, base)
+          close()
+        } else {
+          move(bar.left, base)
+          line(bar.left, end)
+        }
+      }
+    }
+    val settings = if (isBucket) RcPaintSettings.Fill else RcPaintSettings.flatStroke(measure.bits)
+    clipped(ZERO, height) { painted(settings) { shapes.forEach(::draw) } }
+  }
 
   private fun bars(
     bars: List<Bar>,
@@ -320,7 +362,7 @@ internal class LoweredGraph(
     /** The most words a path has. */
     const val MAX_WORDS = 20_000
 
-    /** The most values a list has. */
-    const val MAX_LIST = 2_000
+    /** The most bars or dots that have operations of their own. */
+    const val MAX_SEPARATE = 500
   }
 }

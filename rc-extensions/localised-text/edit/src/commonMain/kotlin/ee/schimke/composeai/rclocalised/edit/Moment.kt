@@ -74,7 +74,8 @@ internal fun RcLoweringScope.moment(instant: RcInstant, zoneId: Int = 0): Moment
   return when (instant) {
     is RcInstant.Fixed -> fixed(instant.epochMillis, zone)
     RcInstant.Now -> {
-      val fields = if (zone == null) ClockFields(this) else inZone(clockSeconds(this), zone)
+      val fields =
+        if (zone == null) ClockFields(this) else inZone(clockSeconds(this), zone, isClock = true)
       Moment(null, fields) { RcInt.Variable(RcSystemVariables.EPOCH_SECOND) }
     }
     is RcInstant.Seconds -> {
@@ -152,8 +153,15 @@ private fun RcLoweringScope.iso(text: String, zone: TimeZone?): Moment? {
   }
 }
 
-/** [seconds] since the epoch, in [zone] or the reader's, with the offset it has at the moment. */
-private fun RcLoweringScope.inZone(seconds: RcInt, zone: TimeZone?): Fields {
+/**
+ * [seconds] since the epoch, in [zone] or the reader's, with the offset it has at the moment. With
+ * [isClock] they are the player's own, which it follows by the minute.
+ */
+private fun RcLoweringScope.inZone(
+  seconds: RcInt,
+  zone: TimeZone?,
+  isClock: Boolean = false,
+): Fields {
   if (zone == null) {
     note(Change.Approximate, "a time from seconds is an hour off across a change of the clocks")
     return CivilFields(this, seconds, RcInt.Variable(RcSystemVariables.OFFSET_TO_UTC), null)
@@ -164,7 +172,7 @@ private fun RcLoweringScope.inZone(seconds: RcInt, zone: TimeZone?): Fields {
   if (year.any { it != offset }) {
     note(Change.Fixed, "a time in ${zone.id} keeps the offset that zone has now")
   }
-  return CivilFields(this, seconds, offset.rc(), zone.id)
+  return CivilFields(this, seconds, offset.rc(), zone.id, isClock)
 }
 
 private fun Long.days() = kotlin.time.Duration.parse("${this}d")
@@ -325,6 +333,7 @@ private class CivilFields(
   seconds: RcInt,
   override val offset: RcInt,
   override val zone: String?,
+  private val isClock: Boolean = false,
 ) : Fields {
   private val local by lazy(LazyThreadSafetyMode.NONE) { scope.store(seconds + offset) }
   private val days by lazy(LazyThreadSafetyMode.NONE) { scope.store(local / 86_400) }
@@ -370,7 +379,13 @@ private class CivilFields(
 
   override val minute by lazy(LazyThreadSafetyMode.NONE) { scope.store(local % 3_600 / 60) }
 
-  override val second by lazy(LazyThreadSafetyMode.NONE) { scope.store(local % 60) }
+  /** Read with the second the clock is at, so that the next one is drawn when it comes. */
+  override val second by
+    lazy(LazyThreadSafetyMode.NONE) {
+      val within = local % 60
+      val clock = RcInt.Variable(RcSystemVariables.TIME_IN_SEC)
+      scope.store(if (isClock) within + clock * 0 else within)
+    }
 
   override val millis = 0
 }

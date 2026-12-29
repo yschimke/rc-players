@@ -135,6 +135,10 @@ public class RcPaintSettings internal constructor() {
         0,
       )
 
+    /** Draws lines of [width] in the paint's colour, which end where they end. */
+    public fun flatStroke(width: Int): List<Int> =
+      listOf(STYLE or (1 shl 16), STROKE_WIDTH, width, STROKE_CAP, STROKE_JOIN, SHADER, 0)
+
     /**
      * Fills with a gradient from the top to [height], a float word, of [from] to [to]: ARGB, or
      * with [areIds] the ids of two colours. The paint's own colour is made opaque for it, since the

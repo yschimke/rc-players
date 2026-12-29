@@ -28,9 +28,11 @@ import ee.schimke.composeai.rcplayer.protocol.RcExtensionOperation
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcHeader
 import ee.schimke.composeai.rcplayer.protocol.RcIntegerConstant
+import ee.schimke.composeai.rcplayer.protocol.RcIntegerExpression
 import ee.schimke.composeai.rcplayer.protocol.RcLongConstant
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
+import ee.schimke.composeai.rcplayer.protocol.RcSystemVariables
 import ee.schimke.composeai.rcplayer.protocol.RcTextData
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.runtime.RcDocumentLinker
@@ -137,6 +139,21 @@ val LoweredTextTest by testSuite {
       val format = RcTimePattern("HH:mm O")
       val values = listOf(RcTextData(50, zone))
       assertEquals(expected, played(values + RcDateTime(OUT, instant, format, 50)).text())
+    }
+  }
+
+  for ((zone, hour) in mapOf("" to "19:35", "UTC" to "14:05")) {
+    for ((pattern, text) in mapOf("HH:mm" to hour, "HH:mm:ss" to "$hour:07")) {
+      test("a clock in the zone '$zone' as $pattern follows the time it shows") {
+        val time = RcDateTime(OUT, RcInstant.Now, RcTimePattern(pattern), 50)
+        val operations = listOf(RcTextData(50, zone), time)
+        assertEquals(text, played(operations).text())
+        val lowered =
+          document(operations).lowerExtensions(listOf(RcLocalisedTextLowering())).document
+        // A player that has nothing else to draw wakes for the clocks that a document reads.
+        assertEquals("ss" in pattern, lowered.reads(RcSystemVariables.TIME_IN_SEC))
+        assertTrue(lowered.reads(RcSystemVariables.TIME_IN_MIN))
+      }
     }
   }
 
@@ -407,6 +424,11 @@ private fun named(id: Int, type: Int) = RcNamedVariable(id, type, "USER:value$id
 
 private fun document(operations: List<RcOperation>) =
   RcDocument(RcHeader(RcVersion(1, 1, 0)), operations)
+
+private fun RcDocument.reads(id: Int) =
+  operations.filterIsInstance<RcIntegerExpression>().any { expression ->
+    expression.values.indices.any { expression.isMarked(it) && expression.values[it] == id }
+  }
 
 /** [operations] lowered, written and read back, and played for a reader half past from UTC. */
 private fun played(

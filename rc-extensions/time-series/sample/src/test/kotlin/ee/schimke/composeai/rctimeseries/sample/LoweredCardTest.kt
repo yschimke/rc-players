@@ -32,6 +32,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcPathData
 import ee.schimke.composeai.rcplayer.protocol.RcWireExtensions
+import ee.schimke.composeai.rctimeseries.RcTimeAggregate
 import ee.schimke.composeai.rctimeseries.RcTimePoints
 import ee.schimke.composeai.rctimeseries.RcTimeSeriesExtension
 import ee.schimke.composeai.rctimeseries.compose.RcTimeSeriesPlayerExtension
@@ -40,6 +41,7 @@ import ee.schimke.composeai.rctimeseries.creation.drawTimeArea
 import ee.schimke.composeai.rctimeseries.creation.drawTimeBand
 import ee.schimke.composeai.rctimeseries.creation.drawTimeBars
 import ee.schimke.composeai.rctimeseries.creation.drawTimeLine
+import ee.schimke.composeai.rctimeseries.creation.rememberBuckets
 import ee.schimke.composeai.rctimeseries.creation.rememberTimeScale
 import ee.schimke.composeai.rctimeseries.creation.rememberTimeSeries
 import ee.schimke.composeai.rctimeseries.edit.RcTimeSeriesLowering
@@ -90,6 +92,21 @@ val LoweredCardTest by testSuite {
       val plain = extended(card.content).operations.map { it.opcode }.toSet()
       val added = loweredOpcodes - plain
       assertEquals(emptySet(), added - RcTargetProfiles.WIDGETS_V6.supportedOpcodes)
+    }
+  }
+
+  // With an operation or more for each, a player would stop drawing after 20,000.
+  for (marks in Marks.entries) {
+    test("thousands of $marks are all drawn") {
+      val readings = dense(everyGap = if (marks == Marks.Dots) 2 else null) { wave(it) }
+      val card = Card("$marks", mapOf(POWER to readings)) { MarksCard(marks) }
+      val document = extended(card.content)
+      val lowered = document.lowered(card, columns = 900)
+      val (_, expected) = shown(document, card, finger = null)
+      val (_, actual) = shown(lowered, card = null, finger = null, "$marks")
+      // As one shape, the edges of marks that overlap are lighter.
+      val different = expected.differentFrom(actual, reach = 1)
+      assertTrue(different < 60, "$different pixels differ")
     }
   }
 
@@ -148,6 +165,26 @@ private fun DenseCard(shape: GraphShape) {
       GraphShape.Area -> drawTimeArea(scale, low, paint)
       GraphShape.Line -> drawTimeLine(scale, high, 2f.rf, paint)
     }
+  }
+}
+
+private enum class Marks {
+  Bars,
+  Buckets,
+  Dots,
+}
+
+@Composable
+@RemoteComposable
+private fun MarksCard(marks: Marks) {
+  val power = rememberTimeSeries(POWER)
+  val shown =
+    if (marks == Marks.Buckets) rememberBuckets(power, 1.minutes, RcTimeAggregate.Mean) else power
+  val scale = rememberTimeScale(shown, includesZero = true)
+  val paint = RemotePaint { color = RemoteColor(0xff287a3c.toInt()) }
+  RemoteCanvas(RemoteModifier.fillMaxSize().background(RemoteColor(-1))) {
+    if (marks == Marks.Dots) drawTimeLine(scale, shown, 2f.rf, paint)
+    else drawTimeBars(scale, shown, 2f.rf, paint)
   }
 }
 
