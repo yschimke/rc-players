@@ -960,7 +960,9 @@ def copies_changed(directory, old, new):
     New ones are in no artifact yet. A changed import counts when a declaration may use it. A changed private constant counts when any declaration names it.
     """
     (old_public, old_private), (new_public, new_private) = copied_declarations(old), copied_declarations(new)
-    if old_public - new_public or (old_public and imports_matter(old, new, old_public)):
+    # Private constants too: a public one in any file may be made from them.
+    use_imports = [*old_public, *(d for d in old_private if re.search(r"\bconst\b", d))]
+    if old_public - new_public or (use_imports and imports_matter(old, new, use_imports)):
         return True
     for gone in old_private - new_private:
         name = re.search(r"\bconst\s+val\s+(\w+)", gone)

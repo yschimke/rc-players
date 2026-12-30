@@ -91,11 +91,14 @@ published reader reader 'val v = project(":core").version'
 core="${fixture}/repo/core"
 mkdir -p "${core}/api/jvm" "${core}/src/commonMain/kotlin" "${core}/src/androidMain/kotlin" "${fixture}/repo/mid/api"
 cat >"${core}/src/commonMain/kotlin/Core.kt" <<'EOF'
+import old.TOKEN
 import old.emit
 
 public const val LIMIT: Int = BASE + 1
 
 private const val BASE = 4
+
+private const val BORROWED = TOKEN
 
 private const val UNUSED = 1
 
@@ -445,6 +448,8 @@ core_inline() { sed -i '0,/  block()/s//  block(); block()/' "${core_kt}"; }
 check "an inline function's body: every module above publishes" "core mid reader top" core_inline
 core_import() { sed -i 's/import old.emit/import new.emit/' "${core_kt}"; }
 check "an import an inline function may use: every module above publishes" "core mid reader top" core_import
+core_import_private() { sed -i 's/import old.TOKEN/import new.TOKEN/' "${core_kt}"; }
+check "an import a private constant uses: every module above publishes" "core mid reader top" core_import_private
 core_import_unused() { sed -i 's/^import old.emit/&\nimport other.thing/' "${core_kt}"; }
 check "an import no inline function names: its dependents are skipped" "core reader" core_import_unused
 core_import_operator() { sed -i 's/^import old.emit/&\nimport other.plus/' "${core_kt}"; }
