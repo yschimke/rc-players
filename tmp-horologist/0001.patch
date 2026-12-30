@@ -1,0 +1,442 @@
+From 28b66a652e9ed201697a4b5b86e181dea319cd78 Mon Sep 17 00:00:00 2001
+From: Yuri Schimke <yuri@schimke.ee>
+Date: Wed, 30 Dec 2026 18:44:49 +0000
+Subject: [PATCH] Clip to opaque rectangular Lottie mattes instead of using
+ bitmaps
+
+A track matte that is one opaque, unrotated rectangle only cuts its target,
+so record a clip for it. Every other matte still uses two offscreen bitmaps
+the size of the animation.
+
+Claude-Session: https://claude.ai/code/session_017xSuvoL8TooKe8VeBY6qU3
+---
+ remotecompose/lottie/README.md                |   2 +-
+ .../remotecompose/lottie/MatteRectClipTest.kt | 161 ++++++++++++++++++
+ .../lottie/renderer/layers/LayerEffects.kt    |  83 ++++++---
+ .../lottie/renderer/layers/MatteRect.kt       | 126 ++++++++++++++
+ 4 files changed, 346 insertions(+), 26 deletions(-)
+ create mode 100644 remotecompose/lottie/src/androidHostTest/kotlin/com/google/android/horologist/remotecompose/lottie/MatteRectClipTest.kt
+ create mode 100644 remotecompose/lottie/src/commonMain/kotlin/com/google/android/horologist/remotecompose/lottie/renderer/layers/MatteRect.kt
+
+diff --git a/remotecompose/lottie/README.md b/remotecompose/lottie/README.md
+index d3e44a78..b2f9817f 100644
+--- a/remotecompose/lottie/README.md
++++ b/remotecompose/lottie/README.md
+@@ -31,7 +31,7 @@ RemoteCanvas(modifier = RemoteModifier.fillMaxSize()) {
+ - **Null Layers (`ty = 3`)**: Non-rendering parent transform anchors (`parent` / `ind` hierarchy).
+ - **Shape Layers (`ty = 4`)**: Full group hierarchy (`gr`), paths (`sh`), rectangles (`rc`), ellipses (`el`), polystars (`sr`), fills (`fl`), strokes (`st`, dashes `d`), and linear/radial gradients (`gf`, `gs`).
+ - **Text Layers (`ty = 5`)**: Keyframed text documents (`t.d.k`), justification, tracking (`tr`), line height (`lh`), baseline shift (`ls`), vector glyph shapes (`chars`), and system font fallback.
+-- **Track Mattes (`tt` / `td` / `tp`)**: `Alpha` (`1`) and `InvertedAlpha` (`2`) masking.
++- **Track Mattes (`tt` / `td` / `tp`)**: `Alpha` (`1`) and `InvertedAlpha` (`2`) masking. A matte that is one opaque, unrotated rectangle is drawn as a clip; any other uses two offscreen bitmaps the size of the animation.
+ - **Blend Modes (`bm`)**: Standard Porter-Duff and separable blend modes (`0..15`).
+ 
+ ### Shape Modifiers
+diff --git a/remotecompose/lottie/src/androidHostTest/kotlin/com/google/android/horologist/remotecompose/lottie/MatteRectClipTest.kt b/remotecompose/lottie/src/androidHostTest/kotlin/com/google/android/horologist/remotecompose/lottie/MatteRectClipTest.kt
+new file mode 100644
+index 00000000..35d11ad4
+--- /dev/null
++++ b/remotecompose/lottie/src/androidHostTest/kotlin/com/google/android/horologist/remotecompose/lottie/MatteRectClipTest.kt
+@@ -0,0 +1,161 @@
++/*
++ * Copyright 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.google.android.horologist.remotecompose.lottie
++
++import android.content.Context
++import androidx.compose.remote.core.Operation
++import androidx.compose.remote.core.RemoteComposeBuffer
++import androidx.compose.remote.core.operations.BitmapData
++import androidx.compose.remote.core.operations.ClipRect
++import androidx.compose.remote.creation.compose.capture.captureSingleRemoteDocument
++import androidx.test.core.app.ApplicationProvider
++import androidx.test.ext.junit.runners.AndroidJUnit4
++import com.google.android.horologist.remotecompose.lottie.format.Animation
++import com.google.android.horologist.remotecompose.lottie.renderer.layers.LottieRect
++import com.google.android.horologist.remotecompose.lottie.renderer.layers.MatteContext
++import com.google.android.horologist.remotecompose.lottie.renderer.layers.MatteRectClip
++import com.google.android.horologist.remotecompose.lottie.renderer.layers.asRectClip
++import com.google.common.truth.Truth.assertThat
++import com.google.common.truth.Truth.assertWithMessage
++import java.io.ByteArrayInputStream
++import kotlinx.coroutines.runBlocking
++import org.junit.Test
++import org.junit.runner.RunWith
++
++/** Which mattes are drawn as a clip. How those look is in [RemainingCompositingRegressionTest]. */
++@RunWith(AndroidJUnit4::class)
++class MatteRectClipTest {
++  @Test
++  fun clipsToRectanglesAndRectangularPaths() {
++    val expected = LottieRect(-10f, 0f, 30f, 60f)
++    for (shape in listOf(RECTANGLE, path("[-10,0],[30,0],[30,60],[-10,60]"))) {
++      assertThat(clip(shape = shape)?.rect).isEqualTo(expected)
++      assertThat(clip(shape = shape, grouped = true)?.rect).isEqualTo(expected)
++    }
++  }
++
++  @Test
++  fun followsAMatteThatMoves() {
++    val moving = """{"a":1,"k":[{"t":0,"s":[0,0],"h":1},{"t":10,"s":[9,0]}]}"""
++    assertThat(clip(position = moving)?.transforms).hasSize(1)
++  }
++
++  @Test
++  fun keepsBitmapsForWhatAClipCannotDo() {
++    val refused =
++      mapOf(
++        "inverted" to clip(mode = 2),
++        "see-through fill" to clip(fillOpacity = "50"),
++        "see-through layer" to clip(opacity = "50"),
++        "rotated" to clip(rotation = "30"),
++        "scaled to nothing" to clip(scale = "[0,100]"),
++        "rounded" to clip(shape = ROUNDED),
++        "slanted path" to clip(shape = path("[0,0],[30,0],[40,60],[0,60]")),
++        "crossed path" to clip(shape = path("[0,0],[30,60],[30,0],[0,60]")),
++        "gone before its target" to clip(outPoint = 10),
++        "two shapes" to clip(shape = "$RECTANGLE,$RECTANGLE"),
++        "has a mask" to clip(extra = "\"masksProperties\":[{\"mode\":\"a\"}],"),
++      )
++    for ((why, clip) in refused) assertWithMessage(why).that(clip).isNull()
++  }
++
++  @Test
++  fun recordsNoOffscreenBitmaps() {
++    val clipped = record(document())
++    assertThat(clipped.filterIsInstance<BitmapData>()).isEmpty()
++    assertThat(clipped.filterIsInstance<ClipRect>()).hasSize(1)
++
++    val masked = record(document(mode = 2))
++    assertThat(masked.filterIsInstance<BitmapData>()).isNotEmpty()
++    assertThat(masked.filterIsInstance<ClipRect>()).isEmpty()
++  }
++
++  private fun record(json: String): List<Operation> = runBlocking {
++    val context = ApplicationProvider.getApplicationContext<Context>()
++    val bytes = captureSingleRemoteDocument(context) { LottieAnimation(json) }.bytes
++    ArrayList<Operation>().also {
++      RemoteComposeBuffer.fromInputStream(ByteArrayInputStream(bytes)).inflateFromBuffer(it)
++    }
++  }
++
++  private fun clip(
++    shape: String = RECTANGLE,
++    grouped: Boolean = false,
++    mode: Int = 1,
++    position: String = "{\"a\":0,\"k\":[0,0]}",
++    rotation: String = "0",
++    scale: String = "[100,100]",
++    opacity: String = "100",
++    fillOpacity: String = "100",
++    outPoint: Int = 40,
++    extra: String = "",
++  ): MatteRectClip? {
++    val json =
++      document(
++        shape,
++        grouped,
++        mode,
++        position,
++        rotation,
++        scale,
++        opacity,
++        fillOpacity,
++        outPoint,
++        extra,
++      )
++    val (matte, target) = Animation.decodeFromString(json).layers
++    return MatteContext(matte, emptyList(), target.matteMode).asRectClip(target)
++  }
++
++  private fun document(
++    shape: String = RECTANGLE,
++    grouped: Boolean = false,
++    mode: Int = 1,
++    position: String = "{\"a\":0,\"k\":[0,0]}",
++    rotation: String = "0",
++    scale: String = "[100,100]",
++    opacity: String = "100",
++    fillOpacity: String = "100",
++    outPoint: Int = 40,
++    extra: String = "",
++  ): String {
++    val fill = """{"ty":"fl","r":1,"c":{"a":0,"k":[1,1,1,1]},"o":{"a":0,"k":$fillOpacity}}"""
++    val shapes =
++      if (grouped) {
++        """{"ty":"gr","it":[$shape,$fill,{"ty":"tr","o":{"a":0,"k":100}}]}"""
++      } else {
++        "$shape,$fill"
++      }
++    return """{"v":"5.7.4","fr":20,"ip":0,"op":40,"w":64,"h":64,"ddd":0,"assets":[],"layers":[
++      {"ty":4,"ind":1,"td":1,"ip":0,"op":$outPoint,"st":0,"sr":1,$extra"ks":{"a":{"a":0,"k":[0,0]},
++      "p":$position,"r":{"a":0,"k":$rotation},"s":{"a":0,"k":$scale},"o":{"a":0,"k":$opacity}},
++      "shapes":[$shapes]},
++      {"ty":1,"ind":2,"tt":$mode,"ip":0,"op":40,"st":0,"sr":1,"sw":64,"sh":64,"sc":"#FF0000",
++      "ks":{"p":{"a":0,"k":[0,0]}}}]}"""
++  }
++
++  private fun path(vertices: String): String =
++    """{"ty":"sh","ks":{"a":0,"k":{"c":true,"v":[$vertices],
++      "i":[[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0]]}}}"""
++
++  private companion object {
++    const val RECTANGLE =
++      """{"ty":"rc","p":{"a":0,"k":[10,30]},"s":{"a":0,"k":[40,60]},"r":{"a":0,"k":0}}"""
++    const val ROUNDED =
++      """{"ty":"rc","p":{"a":0,"k":[10,30]},"s":{"a":0,"k":[40,60]},"r":{"a":0,"k":4}}"""
++  }
++}
+diff --git a/remotecompose/lottie/src/commonMain/kotlin/com/google/android/horologist/remotecompose/lottie/renderer/layers/LayerEffects.kt b/remotecompose/lottie/src/commonMain/kotlin/com/google/android/horologist/remotecompose/lottie/renderer/layers/LayerEffects.kt
+index 584281b2..c4700362 100644
+--- a/remotecompose/lottie/src/commonMain/kotlin/com/google/android/horologist/remotecompose/lottie/renderer/layers/LayerEffects.kt
++++ b/remotecompose/lottie/src/commonMain/kotlin/com/google/android/horologist/remotecompose/lottie/renderer/layers/LayerEffects.kt
+@@ -96,6 +96,38 @@ internal fun RemoteCanvas.withContainingSurface(
+   }
+ }
+ 
++/** Clips the content to [rect], which is in the coordinates that [transforms] lead to. */
++private fun RemoteModifier.clipToRect(
++  rect: LottieRect,
++  transforms: List<Transform>,
++  settings: LottieSettings,
++  fitToViewport: Boolean,
++): RemoteModifier = drawWithContent {
++  val canvas = remoteCanvas
++  canvas.save()
++  if (fitToViewport) {
++    val lottieWidth = settings.width.rf
++    val lottieHeight = settings.height.rf
++    val scale = min(size.width / lottieWidth, size.height / lottieHeight)
++    val invScale = computeInverseScale(scale)
++    val dx = (size.width - lottieWidth * scale) / 2.rf
++    val dy = (size.height - lottieHeight * scale) / 2.rf
++    canvas.translate(dx, dy)
++    canvas.scale(scale, scale)
++    for (t in transforms) transform(t, null, settings, canvas)
++    canvas.clipRect(rect.left.rf, rect.top.rf, rect.right.rf, rect.bottom.rf)
++    for (t in transforms.reversed()) inverseTransform(t, settings, canvas)
++    canvas.scale(invScale, invScale)
++    canvas.translate(-dx, -dy)
++  } else {
++    for (t in transforms) transform(t, null, settings, canvas)
++    canvas.clipRect(rect.left.rf, rect.top.rf, rect.right.rf, rect.bottom.rf)
++    for (t in transforms.reversed()) inverseTransform(t, settings, canvas)
++  }
++  drawContent()
++  canvas.restore()
++}
++
+ private fun Layer.asVisible(): Layer =
+   when (this) {
+     is ShapeLayer -> copy(hidden = false.rb, matteTarget = 0)
+@@ -136,37 +168,38 @@ internal fun LayerEffects(
+     // Clipping alone needs no bitmap: retain vector resolution at the player's actual scale.
+     RemoteBox(
+       modifier =
+-        RemoteModifier.fillMaxSize().drawWithContent {
+-          val canvas = remoteCanvas
+-          canvas.save()
+-          if (containingSurface == null) {
+-            val lottieWidth = settings.width.rf
+-            val lottieHeight = settings.height.rf
+-            val scale = min(size.width / lottieWidth, size.height / lottieHeight)
+-            val invScale = computeInverseScale(scale)
+-            val dx = (size.width - lottieWidth * scale) / 2.rf
+-            val dy = (size.height - lottieHeight * scale) / 2.rf
+-            canvas.translate(dx, dy)
+-            canvas.scale(scale, scale)
+-            for (t in transforms) transform(t, null, settings, canvas)
+-            canvas.clipRect(0f.rf, 0f.rf, layer.width.rf, layer.height.rf)
+-            for (t in transforms.reversed()) inverseTransform(t, settings, canvas)
+-            canvas.scale(invScale, invScale)
+-            canvas.translate(-dx, -dy)
+-          } else {
+-            for (t in transforms) transform(t, null, settings, canvas)
+-            canvas.clipRect(0f.rf, 0f.rf, layer.width.rf, layer.height.rf)
+-            for (t in transforms.reversed()) inverseTransform(t, settings, canvas)
+-          }
+-          drawContent()
+-          canvas.restore()
+-        },
++        RemoteModifier.fillMaxSize()
++          .clipToRect(
++            LottieRect(0f, 0f, layer.width, layer.height),
++            transforms,
++            settings,
++            fitToViewport = containingSurface == null,
++          ),
+     ) {
+       Layer(layer, parentTransforms, extraTransform, effectsApplied = true)
+     }
+     return
+   }
+   val containingSurface = LocalEffectSurface.current
++  // An opaque rectangular matte only cuts its target, so clip to it and skip the bitmaps. A target
++  // inside another effect draws into that effect's bitmap, which a clip out here can't reach.
++  if (
++    containingSurface == null &&
++      masks.isEmpty() &&
++      (layer.blendMode == null || layer.blendMode == LottieBlendMode.Normal)
++  ) {
++    val clip = matte?.asRectClip(layer)
++    if (clip != null) {
++      RemoteBox(
++        modifier =
++          RemoteModifier.fillMaxSize()
++            .clipToRect(clip.rect, clip.transforms, settings, fitToViewport = true),
++      ) {
++        Layer(layer, parentTransforms, extraTransform, effectsApplied = true)
++      }
++      return
++    }
++  }
+   val width = settings.width.toInt()
+   val height = settings.height.toInt()
+   require(width in 1..32767 && height in 1..32767 && width.toLong() * height <= 16_777_216) {
+diff --git a/remotecompose/lottie/src/commonMain/kotlin/com/google/android/horologist/remotecompose/lottie/renderer/layers/MatteRect.kt b/remotecompose/lottie/src/commonMain/kotlin/com/google/android/horologist/remotecompose/lottie/renderer/layers/MatteRect.kt
+new file mode 100644
+index 00000000..91e2780d
+--- /dev/null
++++ b/remotecompose/lottie/src/commonMain/kotlin/com/google/android/horologist/remotecompose/lottie/renderer/layers/MatteRect.kt
+@@ -0,0 +1,126 @@
++/*
++ * Copyright 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.google.android.horologist.remotecompose.lottie.renderer.layers
++
++import com.google.android.horologist.remotecompose.lottie.format.graphicelement.GraphicElement
++import com.google.android.horologist.remotecompose.lottie.format.graphicelement.geometry.Path
++import com.google.android.horologist.remotecompose.lottie.format.graphicelement.geometry.Rectangle
++import com.google.android.horologist.remotecompose.lottie.format.graphicelement.grouping.Group
++import com.google.android.horologist.remotecompose.lottie.format.graphicelement.grouping.Transform
++import com.google.android.horologist.remotecompose.lottie.format.graphicelement.styles.Fill
++import com.google.android.horologist.remotecompose.lottie.format.layer.BlendMode
++import com.google.android.horologist.remotecompose.lottie.format.layer.Layer
++import com.google.android.horologist.remotecompose.lottie.format.layer.MatteMode
++import com.google.android.horologist.remotecompose.lottie.format.layer.ShapeLayer
++import com.google.android.horologist.remotecompose.lottie.format.properties.BaseScalarProperty
++import com.google.android.horologist.remotecompose.lottie.format.properties.StaticBezierProperty
++import com.google.android.horologist.remotecompose.lottie.format.properties.StaticPositionProperty
++import com.google.android.horologist.remotecompose.lottie.format.properties.StaticScalarProperty
++import com.google.android.horologist.remotecompose.lottie.format.properties.StaticVectorProperty
++
++/** A rectangle in Lottie coordinates. */
++internal data class LottieRect(
++  val left: Float,
++  val top: Float,
++  val right: Float,
++  val bottom: Float,
++)
++
++/** The [rect] that a matte lets through, in the coordinates that [transforms] lead to. */
++internal class MatteRectClip(val rect: LottieRect, val transforms: List<Transform>)
++
++private fun BaseScalarProperty?.isConstant(expected: Float): Boolean =
++  this == null ||
++    (this is StaticScalarProperty && slotId == null && value.constantValueOrNull == expected)
++
++/**
++ * Whether a clip can go through this transform and back: rectangles stay rectangles, and no scale
++ * reaches zero, which has no inverse.
++ */
++private fun Transform.keepsRectangles(): Boolean {
++  val factors =
++    (scale as? StaticVectorProperty)?.takeIf { it.slotId == null }?.value ?: return false
++  return effectiveRotation.isConstant(0f) &&
++    skew.isConstant(0f) &&
++    factors.size >= 2 &&
++    factors.take(2).all { (it.constantValueOrNull ?: 0f) != 0f }
++}
++
++/**
++ * The clip that does the same as this matte, or null if none does. That takes an alpha matte of one
++ * opaque, unrotated rectangle, shown for at least as long as [target].
++ */
++internal fun MatteContext.asRectClip(target: Layer): MatteRectClip? {
++  val layer = matteLayer as? ShapeLayer ?: return null
++  if (matteMode != MatteMode.Alpha || layer.masksProperties.isNotEmpty()) return null
++  if (layer.blendMode != null && layer.blendMode != BlendMode.Normal) return null
++  if (layer.startFrame.constantValue > target.startFrame.constantValue) return null
++  if (layer.endFrame.constantValue < target.endFrame.constantValue) return null
++
++  // Either [shape, fill], or one group of [shape, fill, transform].
++  val group = layer.shapes.singleOrNull() as? Group
++  val elements = group?.shapes ?: layer.shapes
++  if ((elements + listOfNotNull(group)).any { it.isMaybeHidden() }) return null
++  if (elements.size != if (group == null) 2 else 3) return null
++  val (shape, fill) = elements
++  val groupTransform = elements.getOrNull(2)
++  if (fill !is Fill || (groupTransform != null && groupTransform !is Transform)) return null
++
++  val ownTransforms = listOfNotNull(layer.transform, groupTransform as? Transform)
++  val opaque = fill.opacity.isConstant(100f) && ownTransforms.all { it.opacity.isConstant(100f) }
++  if (!opaque) return null
++  val transforms = matteTransforms + ownTransforms
++  if (!transforms.all { it.keepsRectangles() }) return null
++  val rect =
++    when (shape) {
++      is Rectangle -> shape.staticRect()
++      is Path -> shape.staticRect()
++      else -> null
++    } ?: return null
++  return MatteRectClip(rect, transforms)
++}
++
++private fun GraphicElement.isMaybeHidden(): Boolean =
++  hidden?.let { it.constantValueOrNull != false } ?: false
++
++private fun Rectangle.staticRect(): LottieRect? {
++  val center = (position as? StaticPositionProperty)?.takeIf { it.slotId == null } ?: return null
++  val extent = (size as? StaticVectorProperty)?.takeIf { it.slotId == null } ?: return null
++  if (!cornerRadius.isConstant(0f) || extent.value.size < 2) return null
++  val x = center.value.x.constantValueOrNull ?: return null
++  val y = center.value.y.constantValueOrNull ?: return null
++  val halfWidth = (extent.value[0].constantValueOrNull ?: return null) / 2f
++  val halfHeight = (extent.value[1].constantValueOrNull ?: return null) / 2f
++  return LottieRect(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight)
++}
++
++/** The path's bounds, if it is four straight sides that are level and upright in turn. */
++private fun Path.staticRect(): LottieRect? {
++  val bezier = (shape as? StaticBezierProperty)?.takeIf { it.slotId == null }?.value ?: return null
++  if (bezier.vertices.size != 4) return null
++  val curved =
++    (bezier.inTangents + bezier.outTangents).any {
++      it.x.constantValueOrNull != 0f || it.y.constantValueOrNull != 0f
++    }
++  if (curved) return null
++  val xs = bezier.vertices.map { it.x.constantValueOrNull ?: return null }
++  val ys = bezier.vertices.map { it.y.constantValueOrNull ?: return null }
++  val levelFirst = ys[0] == ys[1] && xs[1] == xs[2] && ys[2] == ys[3] && xs[3] == xs[0]
++  val uprightFirst = xs[0] == xs[1] && ys[1] == ys[2] && xs[2] == xs[3] && ys[3] == ys[0]
++  if (!levelFirst && !uprightFirst) return null
++  return LottieRect(xs.min(), ys.min(), xs.max(), ys.max())
++}
+-- 
+2.43.0
+
