@@ -872,11 +872,35 @@ COPIED = re.compile(r"\b(inline|const|typealias)\b")
 
 HIDDEN = re.compile(r"^(?:@\w+(?:\([^()]*\))? )*(?:private|internal)\b")
 
+def without_comment_lines(text):
+    """`text` without the comments that have their lines to themselves.
+
+    One after code stays, and counts as code: telling it from `"//"` in a string needs a parser.
+    """
+    text = re.sub(r"^[ \t]*/\*.*?\*/[ \t]*$", "", text, flags=re.S | re.M)
+    return re.sub(r"^[ \t]*//.*$", "", text, flags=re.M)
+
+# Functions the language calls for an operator, a delegate, a loop or a destructuring, unnamed.
+UNNAMED_CALL = re.compile(
+    r"(getValue|setValue|provideDelegate|get|set|invoke|iterator|next|hasNext|component\d+|contains|compareTo"
+    r"|equals|rangeTo|rangeUntil|not|inc|dec|unaryPlus|unaryMinus|(plus|minus|times|div|rem)(Assign)?)$")
+
+def imports_matter(old, new, declarations):
+    """Did an import change that can alter what a name in `declarations` means, or go unnamed there?"""
+    lines = lambda text: set(re.findall(r"^import (.+)$", text or "", re.M))
+    for line in lines(old) ^ lines(new):
+        name = re.search(r"([\w*]+)`?\s*$", line)
+        if not name or name[1] == "*" or UNNAMED_CALL.match(name[1].strip()):
+            return True
+        if any(re.search(rf"\b{re.escape(name[1])}\b", d) for d in declarations):
+            return True
+    return False
+
 def copied_declarations(text):
     """`(declarations, private ones)`: every inline, const and typealias declaration in `text`, whole.
 
     A declaration runs to the next line indented no deeper than its first, past the lines that close
-    its brackets, which is how the formatter writes one. Comments are left out. A file with a raw
+    its brackets, which is how the formatter writes one. Comment lines are left out. A file with a raw
     string, whose lines can be indented anyhow, counts as a whole when it has any. Private and
     internal ones can't be copied into another module, but a public constant may be made from one.
     """
@@ -884,7 +908,7 @@ def copied_declarations(text):
         return collections.Counter(), collections.Counter()
     if '"""' in text:
         return collections.Counter([text] if COPIED.search(text) else []), collections.Counter()
-    lines = [l.rstrip() for l in code_only(text).splitlines() if l.strip()]
+    lines = [l.rstrip() for l in without_comment_lines(text).splitlines() if l.strip()]
     indent = lambda l: len(l) - len(l.lstrip())
     public, private = collections.Counter(), collections.Counter()
     for i, line in enumerate(lines):
@@ -907,10 +931,10 @@ def all_copied(directory):
 def copies_changed(directory, old, new):
     """Did a declaration that a dependent may hold a copy of change or go, between two texts of a file?
 
-    New ones are in no artifact yet. A changed private constant counts when any declaration names it.
+    New ones are in no artifact yet. A changed import counts when a declaration may use it. A changed private constant counts when any declaration names it.
     """
     (old_public, old_private), (new_public, new_private) = copied_declarations(old), copied_declarations(new)
-    if old_public - new_public:
+    if old_public - new_public or (old_public and imports_matter(old, new, old_public)):
         return True
     for gone in old_private - new_private:
         name = re.search(r"\bconst\s+val\s+(\w+)", gone)

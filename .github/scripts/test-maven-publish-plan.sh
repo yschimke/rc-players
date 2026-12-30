@@ -91,6 +91,8 @@ published reader reader 'val v = project(":core").version'
 core="${fixture}/repo/core"
 mkdir -p "${core}/api/jvm" "${core}/src/commonMain/kotlin" "${core}/src/androidMain/kotlin" "${fixture}/repo/mid/api"
 cat >"${core}/src/commonMain/kotlin/Core.kt" <<'EOF'
+import old.emit
+
 public const val LIMIT: Int = BASE + 1
 
 private const val BASE = 4
@@ -102,6 +104,10 @@ public inline fun twice(
 ) {
   block()
   block()
+}
+
+public inline fun note() {
+  emit("/* old */") // says so
 }
 
 public fun size(): Int {
@@ -421,6 +427,16 @@ core_body() { sed -i 's/return 1/return 2/' "${core_kt}"; }
 check "a change inside a dependency: its dependents are skipped" "core reader" core_body
 core_inline() { sed -i '0,/  block()/s//  block(); block()/' "${core_kt}"; }
 check "an inline function's body: every module above publishes" "core mid reader top" core_inline
+core_import() { sed -i 's/import old.emit/import new.emit/' "${core_kt}"; }
+check "an import an inline function may use: every module above publishes" "core mid reader top" core_import
+core_import_unused() { sed -i 's/^import old.emit/&\nimport other.thing/' "${core_kt}"; }
+check "an import no inline function names: its dependents are skipped" "core reader" core_import_unused
+core_import_operator() { sed -i 's/^import old.emit/&\nimport other.plus/' "${core_kt}"; }
+check "an imported operator, which nothing names: every module above publishes" "core mid reader top" core_import_operator
+core_string() { sed -i 's/old \*/new */' "${core_kt}"; }
+check "a comment marker inside an inline function's string: every module above publishes" "core mid reader top" core_string
+core_comment() { sed -i 's|^public inline fun twice|/** Runs [block]\n * twice. */\n&|; s|^  block()$|  // Once.\n&|' "${core_kt}"; }
+check "comment lines in and above an inline function: its dependents are skipped" "core reader" core_comment
 core_const() { sed -i 's/BASE + 1/BASE + 2/' "${core_kt}"; }
 check "a public constant's value: every module above publishes" "core mid reader top" core_const
 core_private_const() { sed -i 's/BASE = 4/BASE = 5/' "${core_kt}"; }
