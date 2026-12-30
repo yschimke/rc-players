@@ -106,6 +106,22 @@ public inline fun twice(
   block()
 }
 
+public class Low(
+  public val a: Int
+) {
+  public companion object {
+    public const val VALUE: Int = 10
+  }
+}
+
+public class High(
+  public val b: Int
+) {
+  public companion object {
+    public const val VALUE: Int = 20
+  }
+}
+
 public inline fun note() {
   emit("/* old */") // says so
 }
@@ -441,6 +457,8 @@ core_const() { sed -i 's/BASE + 1/BASE + 2/' "${core_kt}"; }
 check "a public constant's value: every module above publishes" "core mid reader top" core_const
 core_private_const() { sed -i 's/BASE = 4/BASE = 5/' "${core_kt}"; }
 check "a private constant a public one is made from: every module above publishes" "core mid reader top" core_private_const
+core_swap() { sed -i 's/Int = 10$/Int = 0/; s/Int = 20$/Int = 10/; s/Int = 0$/Int = 20/' "${core_kt}"; }
+check "two constants of one name trading values: every module above publishes" "core mid reader top" core_swap
 core_unused_const() { sed -i 's/UNUSED = 1/UNUSED = 2/' "${core_kt}"; }
 check "a private constant nothing else names: its dependents are skipped" "core reader" core_unused_const
 core_new_const() { printf '%s\n' '' 'public const val ADDED: Int = 1' >>"${core_kt}"; }
@@ -453,6 +471,8 @@ core_profile() { mkdir -p core/src/androidMain/generated/baselineProfiles && ech
 check "a dependency's baseline profile: its dependents are skipped" "core reader" core_profile
 api_member() { sed -i '/final fun size/a\    final fun more() // core/Thing.more|more(){}[0]' core/api/core.klib.api; }
 check "a new member of a class: its dependents are skipped" "core reader" api_member
+api_overload() { sed -i '/final fun size/a\    final fun size(kotlin/Int): kotlin/Int // core/Thing.size|size(kotlin.Int){}[0]' core/api/core.klib.api; }
+check "a new overload: every module above publishes" "core mid reader top" api_overload
 api_interface_member() { sed -i '/abstract fun changed/a\    open fun gone() // core/Listener.gone|gone(){}[0]' core/api/core.klib.api; }
 check "a new member of an interface: every module above publishes" "core mid reader top" api_interface_member
 api_abstract_member() { sed -i '/public final fun size/a\	public abstract fun more ()I' core/api/jvm/core.api; }

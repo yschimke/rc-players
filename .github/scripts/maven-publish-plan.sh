@@ -75,13 +75,16 @@
 # a consumer gets the newer one from the BOM. One that doesn't use the BOM gets it only by naming it.
 #
 # The API is what the dumps in `api/` record. It may grow, since what is new can't be in an artifact
-# built before it, unless an interface or an abstract member does: a class that delegates or
-# implements has to be built again. The dumps leave out what a dependent's artifact can hold a copy
-# of: the bodies of inline functions, the values of constants, and typealiases. They also record no
-# nullability for `androidMain` and `jvmMain`. So a dependent is skipped only when, since its OWN last
-# release, every changed file of the dependency is Kotlin in a source set the klib dump covers, the
-# dumps only grew in that way, and every such declaration is as it was. That has to hold for every
-# module below the dependent, since inlined code can come through one.
+# built before it, with two exceptions. A new member of an interface, or a new abstract one of a
+# class, needs whatever implements or delegates to it built again. And a new overload of a function
+# can take over calls to it.
+#
+# The dumps leave out what a dependent's artifact can hold a copy of: the bodies of inline functions,
+# the values of constants, and typealiases. They also record no nullability for `androidMain` and
+# `jvmMain`. So a dependent is skipped only when, since its OWN last release, every changed file of the
+# dependency is Kotlin in a source set the klib dump covers, the dumps only grew in that way, and every
+# such declaration is as it was. That has to hold for every module below the dependent, since inlined
+# code can come through one.
 #
 # Checked on what v4.13.0..v4.21.2 published: of the artifacts these rules would have skipped, 320 were
 # compared with the release before, and every file in each was the same.
@@ -851,6 +854,17 @@ def dump_entries(text):
         targets = ""
     return out
 
+# A function's name in the klib dump, from the signature at the end of its line.
+KLIB_FUNCTION = re.compile(r"\bfun\b.* // .*\|([\w<>-]+)[@#(]|\bconstructor\b.* // .*\|(<init>)[@#(]")
+
+def function_name(parents, entry):
+    """What an overload shares with `entry`: its name, and for a constructor its class. None for an accessor."""
+    m = KLIB_FUNCTION.search(entry)
+    name = m and (m[1] or m[2])
+    if not name or name.startswith(("<get-", "<set-")):
+        return None
+    return (name, parents) if name == "<init>" else name
+
 def only_grew(old, new):
     """Can a module built against the API dump `old` link to `new`, and mean the same by it?"""
     if old is None or new is None:
@@ -858,6 +872,7 @@ def only_grew(old, new):
     had, has = collections.Counter(dump_entries(old)), collections.Counter(dump_entries(new))
     if had - has:
         return False
+    named = {function_name(p, e) for p, e in had} - {None}
     existing = {e for parents, entry in had for e in (*parents, entry)}
     for parents, entry in has - had:
         # A new type, or part of one, is in no artifact yet. Only what joins an existing type counts.
@@ -865,6 +880,9 @@ def only_grew(old, new):
             continue
         owner = next((p for p in reversed(parents) if TYPE.search(p)), "")
         if re.search(r"\binterface\b", owner) or (owner and re.search(r"\babstract\b", entry)):
+            return False
+        # An overload can take over a call, in an inline body or in the dependent itself, once rebuilt.
+        if function_name(parents, entry) in named:
             return False
     return True
 # Declarations whose content can be compiled into a dependent.
@@ -914,11 +932,19 @@ def copied_declarations(text):
     for i, line in enumerate(lines):
         if not COPIED.search(line):
             continue
+        # What it is declared in, so that two of one name in different objects are not taken for each other.
+        owners, level = [], indent(line)
+        for above in reversed(lines[:i]):
+            if indent(above) < level or (indent(above) == level and owners and owners[-1][0] in ")}]"):
+                owners.append(above.strip())
+                level = indent(above)
+            if level == 0 and owners and owners[-1][0] not in ")}]":
+                break
         end = i + 1
         while end < len(lines) and (indent(lines[end]) > indent(line) or lines[end].lstrip()[0] in ")}]"):
             end += 1
         hidden = HIDDEN.match(line.strip()) and "PublishedApi" not in text
-        (private if hidden else public)["\n".join(l.strip() for l in lines[i:end])] += 1
+        (private if hidden else public)["\n".join([*(f"in {o}" for o in owners), *(l.strip() for l in lines[i:end])])] += 1
     return public, private
 
 @functools.lru_cache(maxsize=None)
