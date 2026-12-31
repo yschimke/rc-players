@@ -23,4 +23,20 @@ val ArrayIdTest by testSuite {
       assertEquals(0, writer.addText("text") and ARRAY_RANGE)
     }
   }
+
+  for (scopedFirst in listOf(true, false)) {
+    test("ids in and outside a scope differ, scopedFirst=$scopedFirst") {
+      val writer = RemoteDocumentWriter(100, 100)
+      val ids = mutableListOf<Int>()
+      fun add(scope: Long, count: Int) {
+        writer.dataIdScope(scope)
+        repeat(count) { ids += Utils.idFromNan(writer.addDynamicFloatArray(1f)) }
+      }
+      // Enough outside a scope to reach the ids that scopes are given.
+      if (scopedFirst) add(7L, 100)
+      add(0L, 0x10000)
+      if (!scopedFirst) add(7L, 100)
+      assertEquals(ids.size, ids.toSet().size)
+    }
+  }
 }

@@ -379,7 +379,10 @@ private constructor(
    * below that range as a number.
    */
   private fun newArrayId(): Int {
-    val id = scopedId()?.let { it or ArrayIds } ?: nextArrayId++
+    val scoped = scopedId { it or ArrayIds >= nextArrayId }
+    var id = scoped?.or(ArrayIds) ?: nextArrayId++
+    // The counter skips what a scope was given, as [allocateId]'s does.
+    while (scoped == null && id xor ArrayIds in keyedIds) id = nextArrayId++
     undefinedId = id
     return id
   }
@@ -412,25 +415,33 @@ private constructor(
 
   private data class ScopedKey(val scope: Long, val key: Any)
 
-  /** The next id of the scope being written, or null outside one. */
-  private fun scopedId(): Int? {
+  /**
+   * The next id of the scope being written, of those a counter has not given out ([unused]), or
+   * null outside a scope.
+   */
+  private inline fun scopedId(unused: (Int) -> Boolean): Int? {
     if (idScope == 0L) return null
     val ordinal = scopeOrdinals[idScope] ?: 0
     scopeOrdinals[idScope] = ordinal + 1
-    return keyedDataId(idScope, ordinal)
+    return keyedDataId(idScope, ordinal, unused)
   }
 
   private fun allocateId(): Int {
-    scopedId()?.let {
-      return it
-    }
+    scopedId { it >= nextDataId }
+      ?.let {
+        return it
+      }
     while (true) {
       val id = nextDataId++
       if (id !in keyedIds) return id
     }
   }
 
-  private fun keyedDataId(scope: Long, ordinal: Int): Int? {
+  private inline fun keyedDataId(
+    scope: Long,
+    ordinal: Int,
+    unused: (Int) -> Boolean,
+  ): Int? {
     var h = scope xor (ordinal.toLong() * -0x61c8864680b583ebL)
     h = (h xor (h ushr 33)) * -0xae502812aa7333L
     h = h xor (h ushr 33)
@@ -439,7 +450,7 @@ private constructor(
     for (probe in 0 until KeyedDataIdProbes) {
       val id = KeyedDataIdFirst + ((home + probe) % slots).toInt()
       // Not one the counter gave out already; the counter skips the keyed ones.
-      if (id >= nextDataId && keyedIds.add(id)) return id
+      if (unused(id) && keyedIds.add(id)) return id
     }
     return null
   }
