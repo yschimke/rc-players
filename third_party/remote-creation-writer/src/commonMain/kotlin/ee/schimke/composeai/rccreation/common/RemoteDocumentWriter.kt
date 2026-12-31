@@ -2283,10 +2283,13 @@ private constructor(
     }
   }
 
-  /** As `RemoteComposeWriter.pathCreate`. A path the player builds is a new one each time. */
+  /**
+   * As `RemoteComposeWriter.pathCreate`. This and [pathAppend] are operations, not declarations:
+   * they change the path when the player reaches them, so they stay where they are called.
+   */
   override fun pathCreate(x: Float, y: Float): Int {
     val id = newId()
-    declaration(PathCreate, id, inBody(x) || inBody(y))
+    operation(PathCreate)
     wire.writeInt(id)
     wire.writeFloat(x)
     wire.writeFloat(y)
@@ -2294,7 +2297,7 @@ private constructor(
   }
 
   override fun pathAppend(pathId: Int, vararg data: Float) {
-    declaration(PathAppend, pathId, inBody(pathId) || inBody(data))
+    operation(PathAppend)
     wire.writeInt(pathId)
     wire.writeInt(data.size)
     data.forEach(wire::writeFloat)
@@ -3340,8 +3343,6 @@ private constructor(
         DataFloat,
         AnimatedFloat,
         DataPath,
-        PathCreate,
-        PathAppend,
         DataShader,
         ColorExpression,
         TextFromFloat,
