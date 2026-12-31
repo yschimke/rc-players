@@ -231,6 +231,11 @@ public class RemoteParticle internal constructor() {
      * spawn block set, or from what `onUpdate` sets, which reads the spawn block's color here. So
      * it may be any remote color, such as an HSV of a [RemoteParticleSpawnScope.random] hue or a
      * `lerp` by the particle's age, but a change can't build on the last frame's.
+     *
+     * `onUpdate` is run again for the color, with the numbers it has already updated and a
+     * [RemoteParticleUpdateScope.deltaTime] of 0. So set the color from numbers the particle keeps,
+     * such as its age or [alpha], and not from `deltaTime` or from a number that flips on every
+     * frame.
      */
     public var color: RemoteColor = RemoteColor.White
 
