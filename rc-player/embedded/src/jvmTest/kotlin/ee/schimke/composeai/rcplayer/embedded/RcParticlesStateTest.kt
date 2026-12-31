@@ -8,8 +8,12 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -22,6 +26,8 @@ import androidx.compose.ui.unit.Density
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rccreation.compose.action.valueChangeAction
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
+import ee.schimke.composeai.rccreation.compose.capture.RemoteImageBitmap
+import ee.schimke.composeai.rccreation.compose.capture.RemotePngImage
 import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
 import ee.schimke.composeai.rccreation.compose.layout.RemoteBox
 import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
@@ -52,6 +58,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 
 /**
  * Compose Foundation's particle API written into a document (`RemoteParticlesState`,
@@ -144,26 +152,26 @@ val RcParticlesStateTest by testSuite {
   }
 
   /** At 20 a second and living half a second, ten are alive; without an end the 40 places fill. */
-  test("an emitter keeps its rate and reuses what is deactivated") {
-    play({
-      val state = RemoteParticlesState(maxParticles = 40) { Aging() }
-      val emitter =
-        RemoteParticleEmitter<Aging>(particlesPerSecond = 20f) { particle, _ ->
-          particle.centerX = (spawnIndex % 10f.rf) * 20f + 10f
-          particle.centerY = floor(spawnIndex / 10f) * 20f + 10f
-          particle.width = 10f.rf
-          particle.height = 10f.rf
-        }
-      RemoteBox(
-        RemoteModifier.fillMaxSize().particles(state, square, emitter = emitter) { _, data ->
-          data.age += deltaTime
-          deactivateIf(data.age.isGreaterThan(0.5f.rf))
-        },
-      )
-    }) {
-      for (at in listOf(1, 3, 5)) {
-        advance(if (at == 1) 1_000 else 2_000)
-        assertTrue(white() / 100 in 9..11, "at $at s: ${white() / 100.0}")
+  for (seconds in listOf(1, 3, 5)) {
+    test("an emitter keeps its rate and reuses what is deactivated, after $seconds s") {
+      play({
+        val state = RemoteParticlesState(maxParticles = 40) { Aging() }
+        val emitter =
+          RemoteParticleEmitter<Aging>(particlesPerSecond = 20f) { particle, _ ->
+            particle.centerX = (spawnIndex % 10f.rf) * 20f + 10f
+            particle.centerY = floor(spawnIndex / 10f) * 20f + 10f
+            particle.width = 10f.rf
+            particle.height = 10f.rf
+          }
+        RemoteBox(
+          RemoteModifier.fillMaxSize().particles(state, square, emitter = emitter) { _, data ->
+            data.age += deltaTime
+            deactivateIf(data.age.isGreaterThan(0.5f.rf))
+          },
+        )
+      }) {
+        advance(seconds * 1_000L)
+        assertTrue(white() / 100 in 9..11, "${white() / 100.0}")
       }
     }
   }
@@ -293,6 +301,40 @@ val RcParticlesStateTest by testSuite {
       assertEquals(Color.White, pixels()[20, 20])
       advance(500)
       assertEquals(0.5f, pixels()[20, 20].alpha, 0.01f)
+    }
+  }
+
+  test("an image has the particle's color, and its alpha once") {
+    play({
+      val white =
+        ImageBitmap(8, 8).also {
+          Canvas(it).drawRect(0f, 0f, 8f, 8f, Paint().apply { color = Color.White })
+        }
+      val png =
+        checkNotNull(
+            Image.makeFromBitmap(white.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG),
+          )
+          .bytes
+      val atlas = RemoteTextureAtlas { addImage(RemoteImageBitmap(RemotePngImage(png, 8, 8))) }
+      val state = RemoteParticlesState(maxParticles = 1)
+      val burst =
+        state.spawn(1, lifetimeSeconds = 2f) { particle, _ ->
+          particle.centerX = 50f.rf
+          particle.centerY = 50f.rf
+          particle.width = 20f.rf
+          particle.height = 20f.rf
+          particle.alpha = 0.5f.rf
+          particle.color = RemoteColor(Color.Green)
+        }
+      RemoteBox(
+        RemoteModifier.fillMaxSize().clickable(burst).particles(state, atlas) { _, _ -> },
+      )
+    }) {
+      onRoot().performTouchInput { click() }
+      advance(300)
+      val pixel = pixels()[50, 50]
+      assertEquals(0.5f, pixel.alpha, 0.02f)
+      assertEquals(Color.Green, pixel.copy(alpha = 1f))
     }
   }
 

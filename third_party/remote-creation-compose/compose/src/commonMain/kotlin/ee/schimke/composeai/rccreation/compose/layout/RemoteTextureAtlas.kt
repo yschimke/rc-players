@@ -26,6 +26,7 @@ import ee.schimke.composeai.rccreation.compose.state.RemoteFloat
 import ee.schimke.composeai.rccreation.compose.state.RemoteImageBitmap
 import ee.schimke.composeai.rccreation.compose.state.RemotePaint
 import ee.schimke.composeai.rccreation.compose.state.rdp
+import ee.schimke.composeai.rccreation.compose.state.rf
 
 /**
  * What particles are drawn as: Compose UI's `TextureAtlas`, by the index of
@@ -88,8 +89,12 @@ public class RemoteTextureAtlasScope internal constructor() {
                         color = tint.color
                         blendMode = tint.blendMode
                         if (tint.color.constantValueOrNull != RemoteColor.White.constantValue) {
+                            // The paint has the alpha already.
                             colorFilter =
-                                RemoteBlendModeColorFilter(tint.color, RemoteBlendMode.Modulate)
+                                RemoteBlendModeColorFilter(
+                                    tint.color.copy(alpha = 1f.rf),
+                                    RemoteBlendMode.Modulate,
+                                )
                         }
                     },
             )
