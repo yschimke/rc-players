@@ -52,7 +52,6 @@ import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import ee.schimke.composeai.rcplayer.protocol.RcParticleCompare
 import ee.schimke.composeai.rcplayer.protocol.RcParticleDefine
-import ee.schimke.composeai.rcplayer.protocol.RcParticleLoop
 import kotlin.math.hypot
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -193,6 +192,35 @@ val RcParticlesStateTest by testSuite {
     }) {
       advance(101_000)
       assertEquals(100, white() / 100)
+    }
+  }
+
+  /** 3,600 frames are a minute. */
+  test("a particle that lives for over a minute still moves and ends") {
+    play({
+      val state = RemoteParticlesState(maxParticles = 1) { Aging() }
+      val burst =
+        state.spawn(1, lifetimeSeconds = 100f) { particle, _ ->
+          particle.centerX = 10f.rf
+          particle.centerY = 50f.rf
+          particle.width = 10f.rf
+          particle.height = 10f.rf
+        }
+      RemoteBox(
+        RemoteModifier.fillMaxSize().clickable(burst).particles(state, square) { particle, data ->
+          data.age += deltaTime
+          particle.centerX += 2f.rf * deltaTime
+          deactivateIf(data.age.isGreaterThan(75f.rf))
+        },
+      )
+    }) {
+      onRoot().performTouchInput { click() }
+      advance(65_000)
+      val left = pixels().left()
+      advance(5_000)
+      assertTrue(pixels().left() - left in 9..11, "2 px a second: ${pixels().left() - left}")
+      advance(10_000)
+      assertEquals(0, white(), "deactivated")
     }
   }
 
@@ -413,9 +441,14 @@ val RcParticlesStateTest by testSuite {
         )
         .operations
     // The index, whether it is alive, its seed, centerX and centerY.
-    assertEquals(5, operations.filterIsInstance<RcParticleDefine>().single().variableIds.size)
-    assertEquals(1, operations.filterIsInstance<RcParticleLoop>().size)
-    assertEquals(2, operations.filterIsInstance<RcParticleCompare>().size)
+    val system = operations.filterIsInstance<RcParticleDefine>().single { it.particleCount == 8 }
+    assertEquals(5, system.variableIds.size)
+    // To update, to spawn and to draw.
+    assertEquals(
+      listOf(system.id),
+      operations.filterIsInstance<RcParticleCompare>().map { it.id }.distinct(),
+    )
+    assertEquals(3, operations.filterIsInstance<RcParticleCompare>().size)
   }
 
   test("a burst larger than the state, or without an end, is refused") {

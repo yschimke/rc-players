@@ -85,7 +85,7 @@ import kotlin.reflect.KProperty
  *   `kotlin.random` would give every particle one number: use [RemoteParticleSpawnScope.random].
  * - [spawn] returns the action that spawns, to give to a `clickable`, and says how long its
  *   particles live at most, so that the player can stop when they are gone.
- * - Each number a particle keeps is one equation of at most 32 words for `onUpdate` and 46 for
+ * - Each number a particle keeps is one equation of at most 46 words for `onUpdate` and another for
  *   spawning; a longer one is refused with a message that says so.
  *
  * A document with particles from here needs `ParticlesCompare`, so it is for players of the
@@ -305,7 +305,9 @@ internal constructor(
  * Particles come evenly spread over time, whatever the frame rate, as long as
  * [RemoteParticlesState.maxParticles] is at least [particlesPerSecond] times the longest a particle
  * lives. A document has a place for each particle, which takes its turn to spawn; a particle still
- * alive when its place's turn comes makes the emitter skip that turn.
+ * alive when its place's turn comes makes the emitter skip that turn. Below 10 frames a second the
+ * whole simulation slows down, spawning included, as Foundation's does
+ * ([RemoteParticleUpdateScope.deltaTime]).
  *
  * @param T the state's per-particle data
  * @param particlesPerSecond how many particles to spawn each second
@@ -456,10 +458,9 @@ private class ParticleProgram<T : RemoteParticleData>(
         kept = spawned.indices.filter { it !in constant }
 
         val (values, scope) = runUpdate(current, FrameTime)
-        // One that isn't spawned yet is updated too, and has to stay so.
         val stillAlive =
             scope.deactivations.fold(alive as RemoteFloat) { value, gone ->
-                gone.select(min(alive, 0f), value)
+                gone.select(0f.rf, value)
             }
         handles = listOf(index, alive, seed) + kept.map { variables[it] }
         updated = listOf(index, stillAlive, seed) + kept.map { values.numbers[it] }
@@ -525,10 +526,14 @@ private fun RemoteDrawScope.simulate(
         }
     val system = RemoteParticleSystem(program.count, program.handles, seeded)
     remoteCanvas.defineParticles(system)
+    // AndroidX's player draws another frame for a loop, whatever is alive.
+    val tick = MutableRemoteFloat.createReserved()
+    val ticker = RemoteParticleSystem(1, listOf(tick), listOf(0f.rf))
+    remoteCanvas.defineParticles(ticker)
     impulse.process {
-        // An emitter's idle particle is seeded again on every frame: rc-players' players stop
-        // updating a particle that goes 3,600 frames without.
-        particlesLoop(system, program.updated, restart = emitter?.let { 1f.rf - alive }) {}
+        particlesLoop(ticker, listOf(tick)) {}
+        // Not a loop: rc-players' players stop updating a particle after 3,600 frames of one.
+        particlesComparison(system, condition = alive, then = program.updated)
         val due = if (emitter == null) -alive else program.isDue(emitter)
         particlesComparison(system, condition = due, then = program.initial)
         particlesComparison(system, condition = alive, then = system.variables) {
