@@ -18,6 +18,10 @@ import ee.schimke.composeai.rcplayer.compose.RcTypefaceLoader
 internal class RcPhoneTypefaces(missing: List<String> = emptyList()) : RcTypefaceLoader {
   override val families: Set<String> = OWN + missing.map { it.trim().lowercase() }
 
+  private val faces by lazy {
+    RcFontFaces((100..900 step 100).map { RcFontFace("RobotoFlex", data, weight = it) })
+  }
+
   override fun typeface(family: String, variations: RcFontVariations?): FontFamily? =
     if (family in families) faces.family(variations) else null
 
@@ -25,13 +29,14 @@ internal class RcPhoneTypefaces(missing: List<String> = emptyList()) : RcTypefac
     /** `default` is the player's key for text that names no family. */
     val OWN = setOf("default", "roboto", "roboto flex")
 
-    val faces by lazy {
-      val data =
-        checkNotNull(RcPhoneTypefaces::class.java.getResourceAsStream("/fonts/RobotoFlex.ttf")) {
-            "RobotoFlex.ttf is missing from the player"
-          }
-          .use { it.readBytes() }
-      RcFontFaces((100..900 step 100).map { RcFontFace("RobotoFlex", data, weight = it) })
+    /**
+     * The font's bytes, shared: each loader keeps its own [RcFontFaces], which isn't thread-safe.
+     */
+    val data: ByteArray by lazy {
+      checkNotNull(RcPhoneTypefaces::class.java.getResourceAsStream("/fonts/RobotoFlex.ttf")) {
+          "RobotoFlex.ttf is missing from the player"
+        }
+        .use { it.readBytes() }
     }
   }
 }
