@@ -23,6 +23,8 @@ for i in "${!suites[@]}"; do
   # Swift Testing's last line: "Test run with 432 tests in 48 suites passed after 28.1 seconds with 13 known issues."
   summary=$(grep -aoE 'Test run with [0-9]+ tests? .*' "$out/$suite.log" | tail -n 1 || true)
   echo "$suite: ${summary:-no result} (exit $code)"
+  # The tests that took over 10 seconds: some have a time limit.
+  grep -aE '^[^ ]+ Test [^ ].* after [0-9]{2,}\.[0-9]+ seconds' "$out/$suite.log" | grep -av 'Test run with' | cut -c 1-200 | sed 's/^/  /' || true
   if [ "$code" != 0 ] || ! [[ $summary =~ ^Test\ run\ with\ [1-9][0-9]*\ tests?\ .*passed ]]; then
     status=1
     echo "::group::$suite: what failed, and the end of its log"
