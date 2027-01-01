@@ -68,6 +68,7 @@ val RcResizeBitmapsTest by testSuite {
       "is drawn into" to RcDrawToBitmap(ID, 0, 0),
       "a host can replace" to RcNamedVariable(ID, 3, "USER:photo"),
       "a value may pick" to drawnInt().copy(imageId = 0x40000000 or 42),
+      "a value may pick to draw into" to RcDrawToBitmap(0x40000000 or 42, 0, 0),
       "is there twice" to bitmap.copy(data = byteArrayOf(9)),
     )
   for ((name, reader) in kept) {

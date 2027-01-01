@@ -5,6 +5,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcDocument
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmapInt
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmapScaled
+import ee.schimke.composeai.rcplayer.protocol.RcDrawToBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcImageAttribute
 import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
@@ -81,6 +82,8 @@ private fun RcOperation.sizedBitmapId(): Int? =
     is RcDrawBitmapScaled -> imageId
     is RcImageLayout -> bitmapId
     is RcImageAttribute -> imageId
+    // 0 goes back to the document's own canvas.
+    is RcDrawToBitmap -> bitmapId.takeIf { it != 0 }
     else -> null
   }
 
