@@ -4,6 +4,7 @@ import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
+import ee.schimke.composeai.rcplayer.protocol.RcDrawToBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatConstant
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
@@ -11,6 +12,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcPaddingModifier
 import ee.schimke.composeai.rcplayer.protocol.RcRowLayout
+import ee.schimke.composeai.rcplayer.protocol.RcScrollModifier
 import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyle
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyleProperty
@@ -77,6 +79,20 @@ val RcUnwrapSingleChildBoxesTest by testSuite {
       "holds a child with a z-index" to boxed(20, content = boxed(30, RcZIndexModifier(one))),
       "holds a child with a limit to its size" to
         boxed(20, fill, content = boxed(30, RcWidthInModifier(one, one), fill)),
+      "holds a child that scrolls" to
+        boxed(
+          20,
+          fill,
+          content =
+            boxed(
+              30,
+              RcScrollModifier(RcScrollModifier.HORIZONTAL, zero, zero, zero),
+              END,
+              fill,
+            ),
+        ),
+      "is drawn into a bitmap" to
+        boxed(20, content = boxed(30)) + RcDrawToBitmap(90, RcDrawToBitmap.MODE_COMPONENT_ID, 20),
       "holds a state layout" to
         boxed(
           20,
@@ -111,6 +127,7 @@ val RcUnwrapSingleChildBoxesTest by testSuite {
   }
 }
 
+private val zero = RcFloatWord.literal(0f)
 private val one = RcFloatWord.literal(1f)
 private val exact = RcWidthModifier(RcDimensionType.EXACT, RcFloatWord.literal(20f))
 private val fill = RcWidthModifier(RcDimensionType.FILL, one)

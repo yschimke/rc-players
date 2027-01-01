@@ -1,5 +1,6 @@
 package ee.schimke.composeai.rcplayer.edit
 
+import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcCanvasLayout
 import ee.schimke.composeai.rcplayer.protocol.RcColumnLayout
@@ -7,6 +8,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcComponentValue
 import ee.schimke.composeai.rcplayer.protocol.RcCoreText
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
 import ee.schimke.composeai.rcplayer.protocol.RcDocument
+import ee.schimke.composeai.rcplayer.protocol.RcDrawToBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
 import ee.schimke.composeai.rcplayer.protocol.RcHeightModifier
 import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
@@ -38,20 +40,28 @@ import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
  *   which case the child takes the weight.
  *
  * Plain values written in the box stay where they were. A `ComponentValue` of the box's width or
- * height measures the child instead. A box is left alone when its child's place in its parent means
- * something else to the parent than the box's did (a visibility, z-index, alignment line or
- * collapsible priority), when the child's size has limits of its own, when a position in it is
- * read, or when anything else in the box could have an effect. A document using macros is returned
- * as it is.
+ * height measures the child instead. A box is left alone when its child has a modifier that could
+ * mean something else in the box's place, when a position in it is read, or when anything else in
+ * the box could have an effect. A document that uses macros, or draws components into bitmaps by
+ * their ids, is returned as it is.
  */
 public fun RcDocument.unwrapSingleChildBoxes(): RcDocument {
-  if (operations.any { it is RcMacroDefine || it is RcMacroCall || it is RcMacroForEach }) {
-    return this
-  }
+  if (operations.any { it.canNameAnyComponent() }) return this
   var document = this
   // Each pass takes out at least one box, and boxes directly inside one another take one each.
   while (true) document = document.unwrapOnce() ?: return document
 }
+
+/** Whether what this does to a component can't be told from the document as it is. */
+private fun RcOperation.canNameAnyComponent(): Boolean =
+  when (this) {
+    is RcMacroDefine,
+    is RcMacroCall,
+    is RcMacroForEach -> true
+    is RcDrawToBitmap -> mode and RcDrawToBitmap.MODE_COMPONENT_ID != 0
+    is RcBitmapData -> encoding == RcBitmapData.ENCODING_COMPONENT_OFFSCREEN_BUFFER
+    else -> false
+  }
 
 /** One pass: no box is unwrapped together with its own child. Null when there is none to unwrap. */
 private fun RcDocument.unwrapOnce(): RcDocument? {
@@ -121,7 +131,7 @@ private fun unwrapping(
   val child = content.children.singleOrNull { it.isContainer } ?: return null
   if (!child.operation.canTakeThePlaceOfItsBox()) return null
   if (!content.children.all { it === child || it.isValue() }) return null
-  if (child.children.any { it.operation.opcode in KEEPS_THE_BOX }) return null
+  if (!child.children.all { it.isValue() || it.operation.opcode in LEAVES_THE_PLACE }) return null
 
   val childId = child.operation.declaredComponentId() ?: return null
   val removedComponents = listOfNotNull(box.componentId, content.operation.declaredComponentId())
@@ -194,18 +204,31 @@ private val OWN_SIZES = setOf(RcDimensionType.EXACT, RcDimensionType.EXACT_DP, R
 private val SIZES = setOf(RcComponentValue.WIDTH, RcComponentValue.HEIGHT)
 
 /**
- * Modifiers of a child that keep its box: those a parent reads from its own children, where the
- * box's parent would now read them, and limits on the child's size, which can leave it smaller than
- * a box it fills.
+ * What a child may have and still be laid out in its box's place as it was in the box. Deliberately
+ * absent: what a parent reads from its own children (an alignment line, a priority, a visibility, a
+ * z-index), since another parent would read it; what can leave the child smaller than a box it
+ * fills (a limit to its size, a scroll); and anything this does not know.
  */
-private val KEEPS_THE_BOX =
+private val LEAVES_THE_PLACE =
   setOf(
-    RcOpcodes.MODIFIER_ALIGN_BY,
-    RcOpcodes.MODIFIER_COLLAPSIBLE_PRIORITY,
-    RcOpcodes.MODIFIER_VISIBILITY,
-    RcOpcodes.MODIFIER_ZINDEX,
-    RcOpcodes.LAYOUT_COMPUTE,
-    RcOpcodes.MODIFIER_WIDTH_IN,
-    RcOpcodes.MODIFIER_HEIGHT_IN,
-    RcOpcodes.MODIFIER_DIMENSION_CONSTRAINTS,
+    RcOpcodes.LAYOUT_CONTENT,
+    RcOpcodes.LAYOUT_CANVAS_CONTENT,
+    RcOpcodes.CANVAS_OPERATIONS,
+    RcOpcodes.ACCESSIBILITY_SEMANTICS,
+    RcOpcodes.ANIMATION_SPEC,
+    RcOpcodes.MODIFIER_BACKGROUND,
+    RcOpcodes.MODIFIER_BORDER,
+    RcOpcodes.MODIFIER_CLICK,
+    RcOpcodes.MODIFIER_CLIP_RECT,
+    RcOpcodes.MODIFIER_DRAW_CONTENT,
+    RcOpcodes.MODIFIER_GRAPHICS_LAYER,
+    RcOpcodes.MODIFIER_HEIGHT,
+    RcOpcodes.MODIFIER_MULTI_CLICK,
+    RcOpcodes.MODIFIER_PADDING,
+    RcOpcodes.MODIFIER_RIPPLE,
+    RcOpcodes.MODIFIER_ROUNDED_CLIP_RECT,
+    RcOpcodes.MODIFIER_TOUCH_CANCEL,
+    RcOpcodes.MODIFIER_TOUCH_DOWN,
+    RcOpcodes.MODIFIER_TOUCH_UP,
+    RcOpcodes.MODIFIER_WIDTH,
   )
