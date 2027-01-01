@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
-# Runs the test apps that build.py made, side by side, and fails if a test did or if a suite ran none.
+# In the image: runs the test apps that build.py made, side by side, and fails if a test did or if a suite ran none.
 #
-#   scripts/ios-linux/run.sh KIT OUT [SUITE...]
+#   scripts/ios-linux/run.sh OUT
 set -euo pipefail
 
-kit=$1 out=$2
-shift 2
-suites=("$@")
-if [ ${#suites[@]} = 0 ]; then
-  for app in "$out"/apps/*.app; do suites+=("$(basename "$app" .app)"); done
-fi
+out=$1
+suites=()
+for app in "$out"/apps/*.app; do suites+=("$(basename "$app" .app)"); done
 
 pids=()
 for suite in "${suites[@]}"; do
   mkdir -p "$out/state/$suite"
   APKSIM_STATE="$out/state/$suite" timeout --kill-after 10 900 \
-    "$kit/runner/apksim-ios-linux" "$out/apps/$suite.app" > "$out/$suite.log" 2>&1 &
+    apksim-ios-linux "$out/apps/$suite.app" > "$out/$suite.log" 2>&1 &
   pids+=($!)
 done
 

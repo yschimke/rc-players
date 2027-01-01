@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# Builds what scripts/check-native-swift-ios-tests-linux.sh needs into a folder that CI caches: ios-lab's runner, SDK and Swift
-# libraries, and the compiler.
-#
-#   scripts/ios-linux/prepare.sh DESTINATION
-#
-# Needs an arm64 Linux machine with packages.txt installed.
+# Builds what the image has in /opt/ios-lab: ios-lab's runner, SDK and Swift libraries, Swift's compiler, and Swift Testing. The Dockerfile
+# runs it.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-destination=$1
+destination=${IOS_LAB_KIT:-/opt/ios-lab}
 . "$here/versions.env"
 
 work=$(mktemp -d)
@@ -52,9 +48,22 @@ cp -L "$usr/bin/clang" "$destination/toolchain/bin/"
 cp -r "$usr/lib/clang" "$destination/toolchain/lib/"
 cp -r "$usr"/lib/swift/{clang,host} "$destination/toolchain/lib/swift/"
 cp "$usr"/lib/swift/linux/*.so "$destination/toolchain/lib/swift/linux/"
-python3 "$here/build.py" testing "$destination" "$work/testing" "$build"
-# What is kept of ios-lab, Swift and Swift Testing is under these.
-mkdir "$destination/licenses"
-cp "$work/lab/LICENSE" "$destination/licenses/ios-lab.txt"
-cp "$work/testing/LICENSE.txt" "$destination/licenses/swift-testing.txt"
+IOS_LAB_KIT=$destination python3 "$here/build-testing.py" "$work/testing" "$lab"
+
+# The notices of all that is kept. ios-lab and Swift Testing are changed: by the patches that are beside their licences.
+notices="$destination/licenses"
+mkdir "$notices"
+cp "$work/lab/LICENSE" "$notices/ios-lab.LICENSE"
+cp "$work/lab/NOTICE" "$notices/ios-lab.NOTICE"
+cp "$work/lab/THIRD-PARTY-NOTICES.md" "$notices/ios-lab.THIRD-PARTY-NOTICES.md"
+cp "$lab/frameworks/Foundation/format/UNICODE-LICENSE.txt" "$notices/unicode.LICENSE"
+cp "$build/quickjs-src/LICENSE" "$notices/quickjs-ng.LICENSE"
+cp "$build/cxx-src/libcxx/LICENSE.TXT" "$notices/libc++.LICENSE"
+cp "$from/swift-src/LICENSE.txt" "$notices/swift.LICENSE"
+cp "$from/swift-foundation/LICENSE.md" "$notices/swift-foundation.LICENSE"
+cp "$from/swift-foundation/NOTICE.txt" "$notices/swift-foundation.NOTICE"
+cp "$from/foundation-icu/LICENSE.md" "$notices/icu.LICENSE"
+cp "$from/swift-collections/LICENSE.txt" "$notices/swift-collections.LICENSE"
+cp "$work/testing/LICENSE.txt" "$notices/swift-testing.LICENSE"
+cp "$here"/patches/*.patch "$here/versions.env" "$notices/"
 du -sh "$destination"
