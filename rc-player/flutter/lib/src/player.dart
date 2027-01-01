@@ -86,7 +86,7 @@ class _RemoteComposePlayerState extends State<RemoteComposePlayer> {
   Uint8List? _document;
   bool? _lenient;
   String? _theme;
-  Map<String, Object>? _values;
+  Map<String, List<Object>>? _values;
 
   @override
   void didUpdateWidget(RemoteComposePlayer old) {
@@ -131,15 +131,27 @@ class _RemoteComposePlayerState extends State<RemoteComposePlayer> {
         'lenient': widget.lenient,
       });
     }
-    if (again || !mapEquals(_values, widget.values)) {
-      channel.invokeMethod<void>('values', widget.values.map((k, v) => MapEntry(k, _encode(k, v))));
-    }
+    // Encoded, which copies: the app may change its own map or a list in it and build again.
+    final Map<String, List<Object>> values = widget.values.map(
+      (name, value) => MapEntry(name, _encode(name, value)),
+    );
+    if (again || !_same(_values, values)) channel.invokeMethod<void>('values', values);
     _document = widget.document;
     _lenient = widget.lenient;
     _theme = theme;
-    // A copy: the app may change its own map and build again.
-    _values = {...widget.values};
+    _values = values;
   }
+
+  static bool _same(Map<String, List<Object>>? a, Map<String, List<Object>> b) =>
+      a != null &&
+      a.length == b.length &&
+      b.entries.every(
+        (entry) => switch ((a[entry.key], entry.value)) {
+          ([final type, final Float64List was], [final now, final Float64List list]) =>
+            type == now && listEquals(was, list),
+          (final was, final now) => listEquals(was, now),
+        },
+      );
 
   /// A value as `[type, value]`: the channel doesn't keep a colour or a time apart from an int.
   static List<Object> _encode(String name, Object value) => switch (value) {

@@ -83,15 +83,23 @@ public class RcComposePlayerView(
    */
   public fun play(bytes: ByteArray, lenient: Boolean = false) {
     prepared = null
-    store.attach(emptyMap())
-    val document = decodeCmpDocument(bytes)
-    // The desktop profile: one Compose implementation draws the same operations on both.
-    document
-      .composeSupportReport(
-        RcOperationProfiles.CMP_DESKTOP_ALPHA18,
-        availableFontFamilies = typefaces.families,
-      )
-      .requireRenderable(lenient)
+    val document =
+      try {
+        // The desktop profile: one Compose implementation draws the same operations on both. The
+        // player's own image loader fetches images the document only names.
+        decodeCmpDocument(bytes).also {
+          it
+            .composeSupportReport(
+              RcOperationProfiles.CMP_DESKTOP_ALPHA18,
+              availableFontFamilies = typefaces.families,
+              allowExternalImagePlaceholders = true,
+            )
+            .requireRenderable(lenient)
+        }
+      } catch (e: Exception) {
+        store.attach(emptyMap())
+        throw e
+      }
     store.attach(declaredVariables(document))
     prepared = RcPreparedDocument(document)
   }

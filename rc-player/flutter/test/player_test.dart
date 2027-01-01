@@ -72,6 +72,27 @@ void main() {
     ], reason: 'a new one needs its values');
   }, variant: platforms);
 
+  testWidgets('sends a value the app changed in place', (tester) async {
+    final fake = FakePlayer();
+    final points = [1.0, 2.0];
+    final values = <String, Object>{'points': points, 'count': 3};
+    Widget build() => sized(RemoteComposePlayer(document: Uint8List(1), values: values));
+    await tester.pumpWidget(build());
+    await tester.pump();
+    fake.calls.clear();
+    await tester.pumpWidget(build());
+    expect(fake.calls, isEmpty);
+    points[1] = 5;
+    await tester.pumpWidget(build());
+    expect((fake.calls.single.arguments as Map)['points'], [
+      'floats',
+      [1.0, 5.0],
+    ]);
+    values['count'] = 3.0;
+    await tester.pumpWidget(build());
+    expect((fake.calls.last.arguments as Map)['count'], ['float', 3.0]);
+  }, variant: platforms);
+
   testWidgets('keeps the types apart that the channel would not', (tester) async {
     final fake = FakePlayer();
     await tester.pumpWidget(

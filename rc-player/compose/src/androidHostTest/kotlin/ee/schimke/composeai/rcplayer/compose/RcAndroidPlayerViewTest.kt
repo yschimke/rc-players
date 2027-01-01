@@ -13,6 +13,7 @@ import de.infix.testBalloon.integration.robolectric.RobolectricTestSuiteContent
 import de.infix.testBalloon.integration.robolectric.robolectric
 import de.infix.testBalloon.integration.robolectric.robolectricTestSuite
 import ee.schimke.composeai.rcplayer.protocol.RcBackgroundModifier
+import ee.schimke.composeai.rcplayer.protocol.RcBitmapData
 import ee.schimke.composeai.rcplayer.protocol.RcBoxLayout
 import ee.schimke.composeai.rcplayer.protocol.RcColorConstant
 import ee.schimke.composeai.rcplayer.protocol.RcDimensionType
@@ -25,6 +26,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcLayoutContent
 import ee.schimke.composeai.rcplayer.protocol.RcNamedVariable
 import ee.schimke.composeai.rcplayer.protocol.RcNoArg
 import ee.schimke.composeai.rcplayer.protocol.RcOpcodes
+import ee.schimke.composeai.rcplayer.protocol.RcOperation
 import ee.schimke.composeai.rcplayer.protocol.RcRootLayout
 import ee.schimke.composeai.rcplayer.protocol.RcVersion
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
@@ -71,6 +73,10 @@ internal class RcAndroidPlayerViewTestContent :
       root.removeView(view)
       root.addView(view, LayoutParams(SIZE, SIZE))
       root.untilDrawn(GREEN)
+
+      // Another document takes the values it has names for, and may name an image to fetch.
+      view.play(document(RcBitmapData(9, 1, 1, RcBitmapData.TYPE_PNG, RcBitmapData.ENCODING_URL, ByteArray(0))))
+      root.untilDrawn(GREEN)
       assertTrue(view.clear("USER:fill"))
       root.untilDrawn(RED)
 
@@ -99,11 +105,12 @@ private fun FrameLayout.untilDrawn(argb: Int) {
   }
 }
 
-private fun document(): ByteArray =
+private fun document(vararg more: RcOperation): ByteArray =
   RcDocumentCodec.encode(
     RcDocument(
       RcHeader(RcVersion(1, 0, 0), legacyWidth = SIZE, legacyHeight = SIZE, modern = false),
       listOf(
+        *more,
         RcRootLayout(1),
         RcColorConstant(42, RED),
         RcNamedVariable(42, RcNamedVariable.COLOR_TYPE, "USER:fill"),
