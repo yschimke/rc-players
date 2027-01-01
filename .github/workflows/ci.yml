@@ -270,8 +270,8 @@ jobs:
           echo "kotlin-version=$kotlin_version" | tee -a "$GITHUB_OUTPUT"
 
       # `native-core` gates `native-core-linux` and `native-fuzz-linux`. It used to be a step of the
-      # first, where it never skipped anything: git refuses the workspace inside a container job (its owner differs), so
-      # the base always looked unreadable. Here it also saves the runner.
+      # first, where it never skipped anything: git refuses the workspace inside a container job (its
+      # owner differs), so the base always looked unreadable. Here it also saves the runner.
       - name: Check whether the native core changed
         id: native-core-filter
         env:
@@ -1786,8 +1786,8 @@ jobs:
   # because a regression is reviewed from the numbers.
   apple-native-evidence:
     name: Bundle native performance evidence
-    needs: [apple-changes, native-fuzz-linux, apple-native-swift, apple-simulator-validation, apple-simulator-benchmarks]
-    if: ${{ always() && !cancelled() && !(startsWith(github.head_ref || github.ref_name, 'release-please--') && (github.event.pull_request.user.login || github.actor) == 'github-actions[bot]') && (needs.apple-native-swift.result != 'skipped' || needs.apple-simulator-validation.result != 'skipped' || needs.apple-simulator-benchmarks.result != 'skipped') }}
+    needs: [apple-changes, native-fuzz-linux, apple-simulator-validation, apple-simulator-benchmarks]
+    if: ${{ always() && !cancelled() && !(startsWith(github.head_ref || github.ref_name, 'release-please--') && (github.event.pull_request.user.login || github.actor) == 'github-actions[bot]') && (needs.native-fuzz-linux.result != 'skipped' || needs.apple-simulator-validation.result != 'skipped' || needs.apple-simulator-benchmarks.result != 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
