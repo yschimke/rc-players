@@ -71,7 +71,8 @@ private class Player(context: Context, private val channel: MethodChannel) :
         else -> RcPlayerTheme.System
       }
     val document = call.argument<ByteArray>("document") ?: return
-    shown = emptySet()
+    // The view keeps the values the new document also has names for, so `shown` still lists them:
+    // the `values` that follows clears those the app left out.
     playing = false
     try {
       player.play(document, lenient = call.argument<Boolean>("lenient") == true)
