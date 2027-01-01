@@ -51,7 +51,8 @@
         return rowStarts.filter { row in
           row == 0
             || memcmp(
-              start + row, start + row - pixelsPerRow, pixelsPerRow * MemoryLayout<UInt32>.size) != 0
+              start + row, start + row - pixelsPerRow, pixelsPerRow * MemoryLayout<UInt32>.size)
+              != 0
         }.map { $0..<$0 + pixelsPerRow }
       }
     }
