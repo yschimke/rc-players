@@ -6,6 +6,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmap
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmapInt
 import ee.schimke.composeai.rcplayer.protocol.RcDrawBitmapScaled
 import ee.schimke.composeai.rcplayer.protocol.RcFloatWord
+import ee.schimke.composeai.rcplayer.protocol.RcImageAttribute
+import ee.schimke.composeai.rcplayer.protocol.RcImageLayout
 import ee.schimke.composeai.rcplayer.protocol.RcMacroCall
 import ee.schimke.composeai.rcplayer.protocol.RcMacroDefine
 import ee.schimke.composeai.rcplayer.protocol.RcMacroForEach
@@ -46,14 +48,18 @@ public class RcEncodedPicture(
  *
  * Any other bitmap stays: one in an image layout (which may wrap its picture), a texture, a mesh or
  * a list, one whose size is read or that is drawn into, one a host can replace by name (freeze the
- * names it won't first, with [hardcodeUnboundNamedValues]), and every one in a document with
- * macros, since an expanded macro can name any id.
+ * names it won't first, with [hardcodeUnboundNamedValues]), and every one in a document that picks
+ * a bitmap while it plays, by a value or with macros, which could pick any.
  *
  * Keep the aspect ratio, as near as whole pixels allow: a scale type that keeps the picture's draws
  * the new one's.
  */
 public fun RcDocument.resizeBitmaps(resize: (RcBitmapData) -> RcEncodedPicture?): RcDocument {
   if (operations.any { it is RcMacroDefine || it is RcMacroCall || it is RcMacroForEach }) {
+    return this
+  }
+  val defined = operations.filterIsInstance<RcBitmapData>().mapTo(mutableSetOf()) { it.imageId }
+  if (operations.any { operation -> operation.sizedBitmapId()?.let { it !in defined } == true }) {
     return this
   }
   val encoded = operations.filterIsInstance<RcBitmapData>().filter { it.isEncoded() }
@@ -67,6 +73,16 @@ public fun RcDocument.resizeBitmaps(resize: (RcBitmapData) -> RcEncodedPicture?)
   if (pictures.isEmpty()) return this
   return copy(operations = operations.map { it.with(pictures) })
 }
+
+/** The bitmap whose size matters to this, which may be a value's id in place of the bitmap's. */
+private fun RcOperation.sizedBitmapId(): Int? =
+  when (this) {
+    is RcDrawBitmapInt -> imageId
+    is RcDrawBitmapScaled -> imageId
+    is RcImageLayout -> bitmapId
+    is RcImageAttribute -> imageId
+    else -> null
+  }
 
 private fun RcBitmapData.isEncoded(): Boolean =
   encoding == RcBitmapData.ENCODING_INLINE &&
