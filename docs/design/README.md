@@ -17,6 +17,7 @@ Choose a task below. For published artifacts, dependencies and supported hosts, 
 | Write times and numbers in the reader's language (experiment) | [Localised text](RC_LOCALISED_TEXT.md) | [Vendor operations](RC_OEM_EXTENSIONS.md) |
 | Graph a host's readings as they come (experiment) | [Time series](RC_TIME_SERIES.md) | [A vendor's operations](RC_OEM_EXTENSIONS.md), [streams](RC_STREAM.md) |
 | Host a widget | [Widgets](RC_WIDGETS.md) | [Launcher creation APIs](LAUNCHER_EITHER_API.md), [Wear sessions](RC_WEAR_WIDGET_SESSIONS.md) |
+| [WIDGET_COMPAT.md](WIDGET_COMPAT.md) | Publishing a document as a widget on launchers that cannot play it |
 
 ## Players and hosts
 
