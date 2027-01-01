@@ -249,6 +249,7 @@ val RcRenderLiveTest by testSuite {
       "of no type" to """{"type":"dance"}""",
       "without what it needs" to """{"type":"resize","columns":30}""",
       "of another shape" to """{"type":{"a":1}}""",
+      "a key that types nothing" to """{"type":"key_event","key":"char","char":""}""",
     )) {
     test("a message that is $name is an error, and the document plays on") {
       val live = LiveRun(WIDE)
@@ -269,8 +270,13 @@ val RcRenderLiveTest by testSuite {
     assertEquals(0, live.end())
   }
 
-  test("it takes one file, and not the options of a single picture") {
-    for (arguments in listOf(listOf("-s", "2", "card.rc"), listOf("-"), listOf("a.rc", "b.rc"))) {
+  for ((name, arguments) in
+    listOf(
+      "a scale" to listOf("-s", "2", "card.rc"),
+      "standard input" to listOf("-"),
+      "two files" to listOf("a.rc", "b.rc"),
+    )) {
+    test("it does not go with $name") {
       val io = FakeIo("card.rc" to WIDE)
       assertEquals(2, run("rcrender", listOf("-i", "now.png") + arguments, io, listOf(RCRENDER)))
     }

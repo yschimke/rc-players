@@ -158,7 +158,7 @@ private class LiveSession(private val live: RcLivePicture) {
   private fun key(message: JsonObject) {
     val name = requireNotNull(message.text("key")) { "a key is needed" }
     val typed = message.text("char")?.takeIf { name == "char" } ?: " ".takeIf { name == "space" }
-    require(name != "char" || typed != null) { "a char is needed" }
+    require(name != "char" || !typed.isNullOrEmpty()) { "a char is needed" }
     val modifiers =
       message["modifiers"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty().toSet()
     live.key(
