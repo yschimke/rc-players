@@ -15,6 +15,7 @@ import ee.schimke.composeai.rcplayer.protocol.RcStateLayout
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyle
 import ee.schimke.composeai.rcplayer.protocol.RcTextStyleProperty
 import ee.schimke.composeai.rcplayer.protocol.RcVisibilityModifier
+import ee.schimke.composeai.rcplayer.protocol.RcWidthInModifier
 import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
 import ee.schimke.composeai.rcplayer.protocol.RcZIndexModifier
 import kotlin.test.assertEquals
@@ -74,6 +75,8 @@ val RcUnwrapSingleChildBoxesTest by testSuite {
       "holds more than values" to boxed(20, content = listOf(style) + boxed(30)),
       "holds a child that can be gone" to boxed(20, content = boxed(30, RcVisibilityModifier(70))),
       "holds a child with a z-index" to boxed(20, content = boxed(30, RcZIndexModifier(one))),
+      "holds a child with a limit to its size" to
+        boxed(20, fill, content = boxed(30, RcWidthInModifier(one, one), fill)),
       "holds a state layout" to
         boxed(
           20,

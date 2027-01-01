@@ -40,8 +40,9 @@ import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
  * Plain values written in the box stay where they were. A `ComponentValue` of the box's width or
  * height measures the child instead. A box is left alone when its child's place in its parent means
  * something else to the parent than the box's did (a visibility, z-index, alignment line or
- * collapsible priority), when a position in it is read, or when anything else in the box could have
- * an effect. A document using macros is returned as it is.
+ * collapsible priority), when the child's size has limits of its own, when a position in it is
+ * read, or when anything else in the box could have an effect. A document using macros is returned
+ * as it is.
  */
 public fun RcDocument.unwrapSingleChildBoxes(): RcDocument {
   if (operations.any { it is RcMacroDefine || it is RcMacroCall || it is RcMacroForEach }) {
@@ -120,7 +121,7 @@ private fun unwrapping(
   val child = content.children.singleOrNull { it.isContainer } ?: return null
   if (!child.operation.canTakeThePlaceOfItsBox()) return null
   if (!content.children.all { it === child || it.isValue() }) return null
-  if (child.children.any { it.operation.opcode in MEANT_FOR_THE_PARENT }) return null
+  if (child.children.any { it.operation.opcode in KEEPS_THE_BOX }) return null
 
   val childId = child.operation.declaredComponentId() ?: return null
   val removedComponents = listOfNotNull(box.componentId, content.operation.declaredComponentId())
@@ -193,13 +194,18 @@ private val OWN_SIZES = setOf(RcDimensionType.EXACT, RcDimensionType.EXACT_DP, R
 private val SIZES = setOf(RcComponentValue.WIDTH, RcComponentValue.HEIGHT)
 
 /**
- * Modifiers that a parent reads from its children: on the child of a box, the box's parent doesn't.
+ * Modifiers of a child that keep its box: those a parent reads from its own children, where the
+ * box's parent would now read them, and limits on the child's size, which can leave it smaller than
+ * a box it fills.
  */
-private val MEANT_FOR_THE_PARENT =
+private val KEEPS_THE_BOX =
   setOf(
     RcOpcodes.MODIFIER_ALIGN_BY,
     RcOpcodes.MODIFIER_COLLAPSIBLE_PRIORITY,
     RcOpcodes.MODIFIER_VISIBILITY,
     RcOpcodes.MODIFIER_ZINDEX,
     RcOpcodes.LAYOUT_COMPUTE,
+    RcOpcodes.MODIFIER_WIDTH_IN,
+    RcOpcodes.MODIFIER_HEIGHT_IN,
+    RcOpcodes.MODIFIER_DIMENSION_CONSTRAINTS,
   )
