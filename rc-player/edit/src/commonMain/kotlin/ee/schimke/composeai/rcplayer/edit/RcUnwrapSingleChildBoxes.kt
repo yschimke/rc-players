@@ -36,8 +36,8 @@ import ee.schimke.composeai.rcplayer.protocol.RcWidthModifier
  * - it is a child of a box, row or column, and holds one box, row, column, canvas, text or image;
  * - it has no modifiers but its width and height, and no animation;
  * - on each axis the box and its child agree: both fill, or the box has no size of its own and its
- *   child does not fill, or the box is weighted in its row or column and its child fills it, in
- *   which case the child takes the weight.
+ *   child does not fill, or the box has a constant weight in its row or column and its child fills
+ *   it, in which case the child takes the weight.
  *
  * Plain values written in the box stay where they were. A `ComponentValue` of the box's width or
  * height measures the child instead. A box is left alone when its child has a modifier that could
@@ -148,7 +148,7 @@ private fun unwrapping(
       ownSize == null -> if (innerSize != null && innerSize.type !in OWN_SIZES) return null
       innerSize?.fillsAll() != true -> return null
       ownSize.fillsAll() -> Unit
-      ownSize.type == RcDimensionType.WEIGHT && axis.isMainOf(parent) ->
+      ownSize.sharesTheRoom() && axis.isMainOf(parent) ->
         replaced[inner.single().start] = own.single().operation
       else -> return null
     }
@@ -162,6 +162,10 @@ private fun unwrapping(
 }
 
 private class AxisSize(val type: Int, val value: RcFloatWord) {
+  /** A weight that is never zero. Without one, what fills its box would wrap its own content. */
+  fun sharesTheRoom(): Boolean =
+    type == RcDimensionType.WEIGHT && value.value.isFinite() && value.value > 0f
+
   fun fillsAll(): Boolean = type == RcDimensionType.FILL && value == RcFloatWord.literal(1f)
 }
 

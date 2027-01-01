@@ -72,6 +72,14 @@ val RcUnwrapSingleChildBoxesTest by testSuite {
       "fills half" to boxed(20, halfWidth, content = boxed(30, halfWidth)),
       "has no size around a child that fills" to boxed(20, content = boxed(30, fill)),
       "is weighted across its row" to boxed(20, weightedHeight, content = boxed(30, fillHeight)),
+      "has no share of its row" to
+        boxed(20, RcWidthModifier(RcDimensionType.WEIGHT, zero), content = boxed(30, fill)),
+      "has a weight that can change" to
+        boxed(
+          20,
+          RcWidthModifier(RcDimensionType.WEIGHT, RcFloatWord(0x7fc00000 or 70)),
+          content = boxed(30, fill),
+        ),
       "is animated" to
         listOf(RcBoxLayout(20, 5, 0, 0), RcLayoutContent(-980)) + boxed(30) + listOf(END, END),
       "holds more than values" to boxed(20, content = listOf(style) + boxed(30)),
