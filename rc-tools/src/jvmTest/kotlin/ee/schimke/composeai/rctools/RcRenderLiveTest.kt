@@ -210,6 +210,8 @@ val RcRenderLiveTest by testSuite {
     live.frame()
     live.send("""{"type":"mouse_event","kind":"press","col":1,"row":1}""")
     live.send("""{"type":"mouse_event","kind":"release","col":1,"row":1}""")
+    live.send("""{"type":"key_event","key":"char","char":"q"}""")
+    live.send("""{"type":"key_event","key":"char","char":"a","modifiers":["ctrl"]}""")
     for (char in listOf("h", "é", "👍", "x")) {
       live.send("""{"type":"key_event","key":"char","char":"$char"}""")
     }

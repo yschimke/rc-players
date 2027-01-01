@@ -170,6 +170,9 @@ private constructor(
       when {
         name != null -> requireNotNull(KEYS[name]) { "no key has the name $name" }
         codePoint == ' '.code -> Key.Spacebar
+        // AWT's codes for letters are the capitals. Shortcuts such as select all go by these.
+        codePoint.toChar().lowercaseChar() in 'a'..'z' ->
+          Key(codePoint.toChar().uppercaseChar().code)
         else -> Key.Unknown
       }
     fun send(type: KeyEventType, native: Any? = null): Boolean =
