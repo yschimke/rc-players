@@ -2,8 +2,8 @@
 
 Builds `RcNativePlayerCoreTests`, `RcNativePlayerUIKitTests` and `RcComposePlayerSwiftUITests` for iOS and runs them on arm64 Linux, in
 [ios-lab](https://github.com/aglose/apksim-ios-lab) (`experimental/ios-linux-macho`): an open-source loader for iOS apps with its own UIKit,
-Core Graphics and SwiftUI. Nothing of Apple's is used, neither to build nor to run. `scripts/check-native-swift-ios-tests.sh` runs the same
-suites on Apple's simulator.
+Core Graphics and SwiftUI. Nothing of Apple's is used, neither to build nor to run. CI does this on every pull request that touches the
+Swift package. `scripts/check-native-swift-ios-tests.sh` runs the same suites on Apple's simulator, which CI does on main and nightly.
 
 ```sh
 scripts/ios-linux/test.sh                            # all three

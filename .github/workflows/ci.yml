@@ -491,6 +491,7 @@ jobs:
           EOF
 
   # The iOS suites of the Swift package, built and run without a Mac: scripts/ios-linux/README.md.
+  # `apple-native-swift` runs them on Apple's simulator, on main only.
   native-ios-linux:
     name: Native Swift iOS tests (Linux)
     needs: apple-changes
@@ -498,33 +499,13 @@ jobs:
     if: ${{ !cancelled() && github.event.action != 'closed' && (needs.apple-changes.result != 'success' || needs.apple-changes.outputs.native-ios != 'false') }}
     # arm64, as the tests are built for an iPhone's processor.
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the packages that the runner needs
-        run: scripts/ios-linux/install-packages.sh
-      - name: Restore the iOS runner, its SDK and the compiler
-        id: kit
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/ios-linux-kit
-          key: ios-linux-kit-${{ runner.arch }}-${{ hashFiles('scripts/ios-linux/versions.env', 'scripts/ios-linux/packages.txt', 'scripts/ios-linux/prepare.sh', 'scripts/ios-linux/build.py', 'scripts/ios-linux/patches/*') }}
-      - name: Build them
-        if: steps.kit.outputs.cache-hit != 'true'
-        run: scripts/ios-linux/prepare.sh build/ios-linux-kit
-      # Before the tests, so that a failing one doesn't cost the next run 20 minutes.
-      - name: Keep them for the next run
-        if: steps.kit.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/ios-linux-kit
-          key: ${{ steps.kit.outputs.cache-primary-key }}
-      - name: Build the tests
-        run: scripts/ios-linux/build.py suites build/ios-linux-kit build/ios-linux
-      - name: Run the tests
-        run: scripts/ios-linux/run.sh build/ios-linux-kit build/ios-linux
+      - name: Build and run the iOS tests
+        run: scripts/ios-linux/test.sh
       - name: Upload the logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1350,9 +1331,11 @@ jobs:
           done
 
       # The same test targets built for, and run on, an iOS simulator: the only place the UIKit
-      # renderer behind `#if canImport(UIKit)` is compiled as a package rather than through the
-      # sample app.
+      # renderer behind `#if canImport(UIKit)` is compiled by Xcode as a package rather than through the
+      # sample app. Not on pull requests: `native-ios-linux` runs the same tests there in a few
+      # minutes. Here they are held to Apple's own UIKit once a change is on main, and nightly.
       - name: Test the native Swift player on an iOS simulator
+        if: github.event_name != 'pull_request'
         run: scripts/check-native-swift-ios-tests.sh
 
       # visionOS has no Kotlin slice, so the overlay builds there against the native Swift player
