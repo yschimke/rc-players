@@ -2,7 +2,7 @@ name: rc_player_flutter
 description: >-
   Remote Compose documents in Flutter, played by rc-players' Compose
   Multiplatform player.
-version: 5.1.0
+version: 5.2.0
 homepage: https://github.com/yschimke/rc-players
 repository: https://github.com/yschimke/rc-players/tree/main/rc-player/flutter
 topics:
