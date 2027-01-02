@@ -1,5 +1,36 @@
 # Changelog
 
+## [5.2.0](https://github.com/yschimke/rc-players/compare/v5.1.0...v5.2.0) (2027-01-02)
+
+
+### Features
+
+* **creation:** the colours of iOS 18 and iOS 27 as themes, set from outside ([#1500](https://github.com/yschimke/rc-players/issues/1500)) ([68145e3](https://github.com/yschimke/rc-players/commit/68145e356bdbf92a26effb6aac545781880c7c46))
+* **creation:** the distances and icon sizes of a view come from the theme ([#1518](https://github.com/yschimke/rc-players/issues/1518)) ([0b339d6](https://github.com/yschimke/rc-players/commit/0b339d66179da5135b2ade4f634485b01f543f56))
+* **edit:** put pictures of other sizes in place of a document's own ([#1493](https://github.com/yschimke/rc-players/issues/1493)) ([6f23e45](https://github.com/yschimke/rc-players/commit/6f23e45ca64b3b091d873be23388848a3281ea6d))
+
+
+### Bug Fixes
+
+* a stream player that cannot read one version takes the next one ([#1514](https://github.com/yschimke/rc-players/issues/1514)) ([d541596](https://github.com/yschimke/rc-players/commit/d54159641f011fe980e8af4b861bdc4342b6ad1d))
+* **appkit:** cut a rounded clip at its own place inside a padding ([#1497](https://github.com/yschimke/rc-players/issues/1497)) ([1743727](https://github.com/yschimke/rc-players/commit/1743727de81577d654a0a61df3e563ce59182582))
+* **deps:** update rust crate thiserror to v2.0.31 ([#1498](https://github.com/yschimke/rc-players/issues/1498)) ([5762696](https://github.com/yschimke/rc-players/commit/576269608e551248383baba45cf292dfaddc77a1))
+* **deps:** update rust crate thiserror to v2.0.32 ([#1511](https://github.com/yschimke/rc-players/issues/1511)) ([8d12ac8](https://github.com/yschimke/rc-players/commit/8d12ac81717f77608f7677658ecda7eec88088df))
+* **desktop:** draw text in Roboto Flex, as the web player does ([#1495](https://github.com/yschimke/rc-players/issues/1495)) ([8db70b1](https://github.com/yschimke/rc-players/commit/8db70b12c744a90b1e1f16a7373fb9354d857169))
+* **player:** keep a scaled or rotated view's size when UIKit lays it out again ([#1499](https://github.com/yschimke/rc-players/issues/1499)) ([d9f058d](https://github.com/yschimke/rc-players/commit/d9f058d1f1da8f34145ce9c8ba08717b4e145454))
+* **player:** keep the edges of a picture on whole pixels in every drawing on the Mac ([#1503](https://github.com/yschimke/rc-players/issues/1503)) ([7f1a784](https://github.com/yschimke/rc-players/commit/7f1a7846bb28a5965a8aebe5189be2fcaf4380ec))
+* repeated rows draw their own paths, and text after a branch has its data ([#1515](https://github.com/yschimke/rc-players/issues/1515)) ([01bf23d](https://github.com/yschimke/rc-players/commit/01bf23dc4bac960a20c86c2b131780da1773d9c8))
+* the TypeScript player aligns baselines, spaces letters and reads variable heights ([#1510](https://github.com/yschimke/rc-players/issues/1510)) ([64b9289](https://github.com/yschimke/rc-players/commit/64b9289bcdef430ce1243db739f0a5d7799c08b6))
+* the TypeScript player follows changed letter spacing and a column's last baseline ([#1512](https://github.com/yschimke/rc-players/issues/1512)) ([0d26ea8](https://github.com/yschimke/rc-players/commit/0d26ea82bbd3acc2cf6148f26b09db187989af67))
+* the TypeScript player keeps wrapped rows clear of texts aligned by their baseline ([#1513](https://github.com/yschimke/rc-players/issues/1513)) ([8509c28](https://github.com/yschimke/rc-players/commit/8509c288148afef3c57b404b403970bf67744ab5))
+* **uikit:** show all lines of a text that changed on the iPhone ([#1504](https://github.com/yschimke/rc-players/issues/1504)) ([dc5c713](https://github.com/yschimke/rc-players/commit/dc5c7132594ac061a5b6d5c33241e9b73cf89454))
+
+
+### Performance Improvements
+
+* **appkit:** give a box that only aligns its child no view ([#1508](https://github.com/yschimke/rc-players/issues/1508)) ([a6e4373](https://github.com/yschimke/rc-players/commit/a6e4373d7a74cec8fb260362f34fe94e17f44e00))
+* **appkit:** lay a text out once in each width ([#1517](https://github.com/yschimke/rc-players/issues/1517)) ([43b10ef](https://github.com/yschimke/rc-players/commit/43b10efbb872444cb4d8e9fedeee7d487155e2d7))
+
 ## [5.1.0](https://github.com/yschimke/rc-players/compare/v5.0.0...v5.1.0) (2027-01-01)
 
 
