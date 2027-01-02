@@ -32,10 +32,21 @@ import kotlin.test.assertTrue
  * environment and review the difference: it is a change to the spec.
  */
 val RcStreamSpecCasesTest by testSuite {
-  test("the cases are what this implementation does") {
-    val written = SpecCases.json()
-    if (System.getenv("RC_STREAM_CASES") == "write") SpecCases.file.writeText(written)
-    assertEquals(SpecCases.file.readText(), written, "docs/design/rc-stream-cases.json is stale")
+  if (System.getenv("RC_STREAM_CASES") == "write") {
+    test("write the cases again") { SpecCases.file.writeText(SpecCases.json()) }
+  } else {
+    for ((section, cases) in SpecCases.sections) for (case in cases) test(
+      "$section: ${case.name}",
+    ) {
+      val text = case.text()
+      val committed = SpecCases.committed
+      val start = committed.indexOf(text.lineSequence().first().substringBefore(", \"rules\""))
+      assertTrue(start >= 0, "docs/design/rc-stream-cases.json does not have this case")
+      assertEquals(text, committed.drop(start).take(text.length))
+    }
+    test("the file has these cases and no others, and the same documents") {
+      assertEquals(SpecCases.committed, SpecCases.json())
+    }
   }
   test("every rule a case names is in the spec, and every rule is in a case or says why not") {
     val spec = File(SpecCases.file.parentFile, "RC_STREAM_SPEC.md").readText()
@@ -57,10 +68,25 @@ private object SpecCases {
       .first { it.parentFile.isDirectory }
   }
 
-  private const val STREAM = 0x0102030405060708L
-  private val ruleNames = LinkedHashSet<String>()
+  /**
+   * [text] runs the case. It is not run while tests are discovered, where a failure hides them all.
+   */
+  class Case(val name: String, val rules: List<String>, val text: () -> String)
 
-  private val documents: Map<String, RcWireIndex> =
+  val committed: String by lazy { file.readText() }
+
+  val sections: Map<String, List<Case>> by lazy {
+    linkedMapOf(
+      "changesets" to changesets(),
+      "player" to players(),
+      "creator" to creators(),
+      "recordings" to recordings(),
+    )
+  }
+
+  private const val STREAM = 0x0102030405060708L
+
+  private val documents: Map<String, RcWireIndex> by lazy {
     linkedMapOf(
         "clock-1" to listOf(RcTextData(42, "10:41"), RcRemark("end")),
         "clock-2" to listOf(RcTextData(42, "10:42"), RcRemark("end")),
@@ -79,6 +105,7 @@ private object SpecCases {
       .mapValues { (_, operations) ->
         RcWireIndex.of(RcDocumentCodec.encode(RcDocument(RcHeader(RcVersion(1, 1, 0)), operations)))
       }
+  }
 
   private fun text(id: Int, value: String): RcOperation = RcTextData(id, value)
 
@@ -96,75 +123,74 @@ private object SpecCases {
   private fun nameOf(hash: Long): String =
     if (hash == 0L) "nothing" else documents.entries.first { it.value.contentHash64 == hash }.key
 
-  fun rules(): Set<String> {
-    json()
-    return ruleNames
-  }
+  fun rules(): Set<String> = sections.values.flatten().flatMap { it.rules }.toSet()
 
-  fun json(): String {
-    ruleNames.clear()
-    return buildString {
-      appendLine("{")
-      appendLine("""  "format": "rc-stream-cases/1",""")
-      appendLine("""  "stream": "${hex(STREAM)}",""")
-      appendLine("""  "documents": {""")
-      appendLine(
-        documents.entries.joinToString(",\n") { (name, d) ->
-          val spans =
-            (0 until d.operationCount).joinToString { (d.end(it) - d.start(it)).toString() }
-          """    "$name": {"version": "${hex(d.contentHash64)}", "operations": [$spans], """ +
-            """"bytes": "${hex(d.bytes)}"}"""
-        },
-      )
-      appendLine("  },")
-      section("changesets", changesets())
-      section("player", players())
-      section("creator", creators())
-      section("recordings", recordings(), last = true)
-      appendLine("}")
+  fun json(): String = buildString {
+    appendLine("{")
+    appendLine("""  "format": "rc-stream-cases/1",""")
+    appendLine("""  "stream": "${hex(STREAM)}",""")
+    appendLine("""  "documents": {""")
+    appendLine(
+      documents.entries.joinToString(",\n") { (name, d) ->
+        val spans = (0 until d.operationCount).joinToString { (d.end(it) - d.start(it)).toString() }
+        """    "$name": {"version": "${hex(d.contentHash64)}", "operations": [$spans], """ +
+          """"bytes": "${hex(d.bytes)}"}"""
+      },
+    )
+    appendLine("  },")
+    val last = sections.keys.last()
+    for ((name, cases) in sections) {
+      appendLine("""  "$name": [""")
+      appendLine(cases.joinToString(",\n") { it.text() })
+      appendLine(if (name == last) "  ]" else "  ],")
     }
+    appendLine("}")
   }
 
-  private fun StringBuilder.section(name: String, cases: List<String>, last: Boolean = false) {
-    appendLine("""  "$name": [""")
-    appendLine(cases.joinToString(",\n"))
-    appendLine(if (last) "  ]" else "  ],")
-  }
-
-  private fun rules(vararg names: String): String {
-    ruleNames += names
-    return names.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
-  }
+  /** The case [name], written with what [rest] says follows its rules. */
+  private fun case(name: String, rules: Array<out String>, rest: () -> String) =
+    Case(name, rules.toList()) {
+      val names = rules.joinToString { "\"$it\"" }
+      """    {"name": "$name", "rules": [$names], ${rest()}"""
+    }
 
   // Changesets.
 
-  private fun changesets(): List<String> {
+  private fun changesets(): List<Case> {
     fun makes(
       name: String,
       from: String,
       to: String,
       remap: Boolean,
       vararg rules: String,
-      changeset: ByteArray = RcChangeset.derive(doc(from), doc(to), remap),
-    ): String {
-      val table = RcSlotTable.of(doc(from))
-      val result = table.apply(changeset)
-      check(table.bytes().contentEquals(doc(to).bytes)) { "$name does not make $to" }
-      val groups = result.changedGroups.joinToString { "${rcComponentIdOfKey(it)}" }
-      return """    {"name": "$name", "rules": ${rules(*rules)}, "from": "$from", "to": "$to", """ +
-        """"changeset": "${hex(changeset)}",""" +
-        "\n     " +
-        """"says": ${says(changeset)},""" +
-        "\n     " +
-        """"changed": {"top": ${result.topLevelChanged}, "components": [$groups]}}"""
-    }
-    fun refuses(name: String, from: String, changeset: ByteArray, vararg rules: String): String {
-      val refused = runCatching { RcSlotTable.of(doc(from)).apply(changeset) }.isFailure
-      check(refused) { "$name is not refused" }
-      return """    {"name": "$name", "rules": ${rules(*rules)}, "from": "$from", "to": null, """ +
-        """"changeset": "${hex(changeset)}"}"""
-    }
-    val edit = RcChangeset.derive(doc("clock-1"), doc("clock-2"))
+      changeset: () -> ByteArray = { RcChangeset.derive(doc(from), doc(to), remap) },
+    ) =
+      case(name, rules) {
+        val edit = changeset()
+        val table = RcSlotTable.of(doc(from))
+        val result = table.apply(edit)
+        check(table.bytes().contentEquals(doc(to).bytes)) { "$name does not make $to" }
+        val groups = result.changedGroups.joinToString { "${rcComponentIdOfKey(it)}" }
+        """"from": "$from", "to": "$to", """ +
+          """"changeset": "${hex(edit)}",""" +
+          "\n     " +
+          """"says": ${says(edit)},""" +
+          "\n     " +
+          """"changed": {"top": ${result.topLevelChanged}, "components": [$groups]}}"""
+      }
+    fun refuses(
+      name: String,
+      from: String,
+      changeset: () -> ByteArray,
+      vararg rules: String,
+    ) =
+      case(name, rules) {
+        val edit = changeset()
+        val refused = runCatching { RcSlotTable.of(doc(from)).apply(edit) }.isFailure
+        check(refused) { "$name is not refused" }
+        """"from": "$from", "to": null, "changeset": "${hex(edit)}"}"""
+      }
+    val edit by lazy { RcChangeset.derive(doc("clock-1"), doc("clock-2")) }
     return listOf(
       makes("nothing changes", "clock-1", "clock-1", true, "C1", "C3"),
       makes("a text is patched", "clock-1", "clock-2", true, "C1", "C3", "C9"),
@@ -175,12 +201,13 @@ private object SpecCases {
         true,
         "C8",
         // The derived header, past the header operation, then UPDATE with the whole next text.
-        changeset =
+        changeset = {
           edit.copyOf(9) +
             ((14 shl 3) or 6).toByte() +
             doc("clock-2").run {
               bytes.copyOfRange(start(1), end(1))
-            },
+            }
+        },
       ),
       makes("a group is changed and keeps its rows", "list-ab", "list-ab-end", true, "C8", "C10"),
       makes("a row is inserted in a group", "list-ab", "list-aXb", true, "C4", "C7", "C10"),
@@ -189,27 +216,32 @@ private object SpecCases {
       makes("a row becomes a group of its own", "list-ab", "nested", true, "C4", "C7", "C10"),
       makes("every id moves, by a remap", "clock-2", "moved-ids", true, "C2", "C7"),
       makes("every id moves, for a player without REMAP", "clock-2", "moved-ids", false, "C2"),
-      refuses("it is for another version", "note", edit, "C11"),
-      refuses("it is cut short", "clock-1", edit.copyOf(edit.size - 1), "C12"),
-      refuses("its first byte is not the tag", "clock-1", edit.copyOf().also { it[0] = 3 }, "C1"),
-      refuses("it is for another number of operations", "list-ab", edit, "C1"),
+      refuses("it is for another version", "note", { edit }, "C11"),
+      refuses("it is cut short", "clock-1", { edit.copyOf(edit.size - 1) }, "C12"),
+      refuses(
+        "its first byte is not the tag",
+        "clock-1",
+        { edit.copyOf().also { it[0] = 3 } },
+        "C1",
+      ),
+      refuses("it is for another number of operations", "list-ab", { edit }, "C1"),
       refuses(
         "it skips past the end",
         "clock-1",
-        edit.copyOf(edit.size + 1).also { it[edit.size] = (9 shl 3).toByte() },
+        { edit.copyOf(edit.size + 1).also { it[edit.size] = (9 shl 3).toByte() } },
         "C3",
         "C12",
       ),
       refuses(
         "it patches with more than is there",
         "clock-1",
-        edit.copyOf().also { it[10] = 15 },
+        { edit.copyOf().also { it[10] = 15 } },
         "C9",
       ),
       refuses(
         "it ends inside a group",
         "list-ab",
-        RcChangeset.derive(doc("list-ab"), doc("list-ba")).let { it.copyOf(it.size - 1) },
+        { RcChangeset.derive(doc("list-ab"), doc("list-ba")).let { it.copyOf(it.size - 1) } },
         "C4",
       ),
     )
@@ -274,15 +306,15 @@ private object SpecCases {
   private fun damaged(message: Document) =
     Document(message.seq, message.to, message.bytes.copyOf(message.bytes.size - 1))
 
-  private fun players(): List<String> {
-    fun case(name: String, player: Player, vararg rules: String) =
-      """    {"name": "$name", "rules": ${rules(*rules)}, "steps": [""" +
-        "\n${player.steps.joinToString(",\n")}\n    ]}"
-    val oneWay = Player(oneWay = true)
+  private fun players(): List<Case> {
+    fun case(name: String, player: () -> Player, vararg rules: String) =
+      case(name, rules) {
+        """"steps": [""" + "\n${player().steps.joinToString(",\n")}\n    ]}"
+      }
     return listOf(
       case(
         "a document, then an edit",
-        Player().take(whole(1, "clock-1")).take(edit(2, "clock-1", "clock-2")),
+        { Player().take(whole(1, "clock-1")).take(edit(2, "clock-1", "clock-2")) },
         "M1",
         "V1",
         "P1",
@@ -292,92 +324,110 @@ private object SpecCases {
       ),
       case(
         "a message that comes twice is ignored",
-        Player()
-          .take(whole(1, "clock-1"))
-          .take(edit(2, "clock-1", "clock-2"))
-          .take(edit(2, "clock-1", "clock-2"))
-          .take(whole(1, "clock-1")),
+        {
+          Player()
+            .take(whole(1, "clock-1"))
+            .take(edit(2, "clock-1", "clock-2"))
+            .take(edit(2, "clock-1", "clock-2"))
+            .take(whole(1, "clock-1"))
+        },
         "P2",
       ),
       case(
         "a gap in seq is no miss when from is what is held",
-        Player().take(whole(1, "clock-1")).take(edit(5, "clock-1", "clock-2")),
+        { Player().take(whole(1, "clock-1")).take(edit(5, "clock-1", "clock-2")) },
         "P4",
       ),
       case(
         "a miss is asked about once",
-        Player()
-          .take(whole(1, "clock-1"))
-          .take(edit(3, "clock-2", "clock-3"))
-          .take(edit(4, "clock-3", "clock-1"))
-          .take(edit(5, "clock-1", "clock-3")),
+        {
+          Player()
+            .take(whole(1, "clock-1"))
+            .take(edit(3, "clock-2", "clock-3"))
+            .take(edit(4, "clock-3", "clock-1"))
+            .take(edit(5, "clock-1", "clock-3"))
+        },
         "P5",
         "P7",
       ),
       case(
         "a changeset that does not apply asks for a whole document",
-        Player()
-          .take(whole(1, "clock-1"))
-          .take(damaged(edit(2, "clock-1", "clock-2")))
-          .take(whole(3, "clock-2")),
+        {
+          Player()
+            .take(whole(1, "clock-1"))
+            .take(damaged(edit(2, "clock-1", "clock-2")))
+            .take(whole(3, "clock-2"))
+        },
         "P6",
       ),
       case(
         "a recovery that does not apply either asks again, for a whole document",
-        Player()
-          .take(whole(1, "clock-1"))
-          .take(edit(3, "clock-2", "clock-3"))
-          .take(damaged(edit(4, "clock-1", "clock-3")))
-          .take(damaged(edit(5, "clock-1", "clock-3"))),
+        {
+          Player()
+            .take(whole(1, "clock-1"))
+            .take(edit(3, "clock-2", "clock-3"))
+            .take(damaged(edit(4, "clock-1", "clock-3")))
+            .take(damaged(edit(5, "clock-1", "clock-3")))
+        },
         "P6",
         "P7",
       ),
       case(
         "a version refused twice is asked about again once the creator moves on",
-        Player()
-          .take(whole(1, "clock-1"))
-          .take(damaged(whole(2, "clock-2")))
-          .take(damaged(whole(3, "clock-2")))
-          .take(edit(4, "clock-2", "clock-3"))
-          .take(whole(5, "clock-3")),
+        {
+          Player()
+            .take(whole(1, "clock-1"))
+            .take(damaged(whole(2, "clock-2")))
+            .take(damaged(whole(3, "clock-2")))
+            .take(edit(4, "clock-2", "clock-3"))
+            .take(whole(5, "clock-3"))
+        },
         "P6",
         "P8",
       ),
       case(
         "a player that lost what it held says so",
-        Player().take(whole(1, "clock-1")).forget().take(whole(2, "clock-1")),
+        { Player().take(whole(1, "clock-1")).forget().take(whole(2, "clock-1")) },
         "P10",
       ),
       case(
         "the same stream again is picked up from what is held",
-        Player().take(whole(1, "clock-1")).take(Start(STREAM)).take(edit(1, "clock-1", "clock-2")),
+        {
+          Player().take(whole(1, "clock-1")).take(Start(STREAM)).take(edit(1, "clock-1", "clock-2"))
+        },
         "P1",
       ),
       case(
         "another stream starts from nothing, and the old document stays until it is replaced",
-        Player()
-          .take(whole(1, "clock-1"))
-          .take(Start(STREAM + 1))
-          .take(edit(1, "clock-1", "clock-2"))
-          .take(whole(2, "clock-2")),
+        {
+          Player()
+            .take(whole(1, "clock-1"))
+            .take(Start(STREAM + 1))
+            .take(edit(1, "clock-1", "clock-2"))
+            .take(whole(2, "clock-2"))
+        },
         "P1",
         "P5",
       ),
       case(
         "nothing after the end is applied, and the stream is not resumed",
-        Player()
-          .take(whole(1, "clock-1"))
-          .take(End())
-          .take(edit(2, "clock-1", "clock-2"))
-          .take(Start(STREAM)),
+        {
+          Player()
+            .take(whole(1, "clock-1"))
+            .take(End())
+            .take(edit(2, "clock-1", "clock-2"))
+            .take(Start(STREAM))
+        },
         "P11",
       ),
       case(
         "a one way player sends nothing and waits for a whole document",
-        oneWay
-          .take(whole(1, "clock-1"))
-          .take(edit(3, "clock-2", "clock-3"))
-          .take(whole(4, "clock-3")),
+        {
+          oneWay
+            .take(whole(1, "clock-1"))
+            .take(edit(3, "clock-2", "clock-3"))
+            .take(whole(4, "clock-3"))
+        },
         "P12",
       ),
     )
@@ -419,21 +469,24 @@ private object SpecCases {
 
   private fun hash(name: String) = doc(name).contentHash64
 
-  private fun creators(): List<String> {
-    fun case(name: String, options: String, creator: Creator, vararg rules: String) =
-      """    {"name": "$name", "rules": ${rules(*rules)}, "options": {$options}, "steps": [""" +
-        "\n${creator.steps.joinToString(",\n")}\n    ]}"
+  private fun creators(): List<Case> {
+    fun case(name: String, options: String, creator: () -> Creator, vararg rules: String) =
+      case(name, rules) {
+        """"options": {$options}, "steps": [""" + "\n${creator().steps.joinToString(",\n")}\n    ]}"
+      }
     val two = "\"maxInFlight\": 2"
     return listOf(
       case(
         "a player joins, and then gets edits",
         two,
-        Creator()
-          .publish("clock-1")
-          .start()
-          .take(hello())
-          .take(Ack(1, hash("clock-1")))
-          .publish("clock-2"),
+        {
+          Creator()
+            .publish("clock-1")
+            .start()
+            .take(hello())
+            .take(Ack(1, hash("clock-1")))
+            .publish("clock-2")
+        },
         "S1",
         "S2",
         "S3",
@@ -441,106 +494,122 @@ private object SpecCases {
       case(
         "a slow player skips the versions between",
         two,
-        Creator()
-          .publish("clock-1")
-          .start()
-          .take(hello())
-          .publish("clock-2")
-          .publish("clock-3")
-          .publish("list-ab")
-          .publish("clock-1")
-          .take(Ack(1, hash("clock-1")))
-          .take(Ack(2, hash("clock-2"))),
+        {
+          Creator()
+            .publish("clock-1")
+            .start()
+            .take(hello())
+            .publish("clock-2")
+            .publish("clock-3")
+            .publish("list-ab")
+            .publish("clock-1")
+            .take(Ack(1, hash("clock-1")))
+            .take(Ack(2, hash("clock-2")))
+        },
         "S4",
       ),
       case(
         "a player comes back with a version still kept",
         two,
-        Creator()
-          .publish("clock-1")
-          .publish("clock-2")
-          .publish("clock-3")
-          .start()
-          .take(hello("clock-1")),
+        {
+          Creator()
+            .publish("clock-1")
+            .publish("clock-2")
+            .publish("clock-3")
+            .start()
+            .take(hello("clock-1"))
+        },
         "S5",
       ),
       case(
         "a player comes back with a version no longer kept",
         two,
-        Creator()
-          .publish("clock-1")
-          .publish("clock-2")
-          .forgetHistory()
-          .start()
-          .take(hello("clock-1")),
+        {
+          Creator()
+            .publish("clock-1")
+            .publish("clock-2")
+            .forgetHistory()
+            .start()
+            .take(hello("clock-1"))
+        },
         "S5",
       ),
       case(
         "a changeset that failed is answered with a whole document",
         two,
-        Creator()
-          .publish("clock-1")
-          .start()
-          .take(hello())
-          .take(Ack(1, hash("clock-1")))
-          .publish("clock-2")
-          .take(Resync(hash("clock-1"), RcStreamMessage.RESYNC_REPLAY_FAILED))
-          .publish("clock-3"),
+        {
+          Creator()
+            .publish("clock-1")
+            .start()
+            .take(hello())
+            .take(Ack(1, hash("clock-1")))
+            .publish("clock-2")
+            .take(Resync(hash("clock-1"), RcStreamMessage.RESYNC_REPLAY_FAILED))
+            .publish("clock-3")
+        },
         "S6",
         "S7",
       ),
       case(
         "a miss is answered from what the player holds",
         two,
-        Creator()
-          .publish("clock-1")
-          .start()
-          .take(hello())
-          .publish("clock-2")
-          .take(Resync(hash("clock-1"), RcStreamMessage.RESYNC_UNKNOWN_FROM)),
+        {
+          Creator()
+            .publish("clock-1")
+            .start()
+            .take(hello())
+            .publish("clock-2")
+            .take(Resync(hash("clock-1"), RcStreamMessage.RESYNC_UNKNOWN_FROM))
+        },
         "S6",
       ),
       case(
         "a resync that crossed the last message does not outlive its ack",
         two,
-        Creator()
-          .publish("clock-1")
-          .start()
-          .take(hello())
-          .take(Ack(1, hash("clock-1")))
-          .publish("clock-2")
-          .take(Resync(0, RcStreamMessage.RESYNC_LOST_STATE))
-          .take(Ack(3, hash("clock-2")))
-          .publish("clock-3"),
+        {
+          Creator()
+            .publish("clock-1")
+            .start()
+            .take(hello())
+            .take(Ack(1, hash("clock-1")))
+            .publish("clock-2")
+            .take(Resync(0, RcStreamMessage.RESYNC_LOST_STATE))
+            .take(Ack(3, hash("clock-2")))
+            .publish("clock-3")
+        },
         "S8",
       ),
       case(
         "a finished stream ends on the final version",
         two,
-        Creator()
-          .publish("clock-1")
-          .start()
-          .take(hello())
-          .publish("clock-2")
-          .close(RcStreamMessage.END_DONE),
+        {
+          Creator()
+            .publish("clock-1")
+            .start()
+            .take(hello())
+            .publish("clock-2")
+            .close(RcStreamMessage.END_DONE)
+        },
         "S9",
       ),
       case(
         "a stream that failed ends where the player is",
         two,
-        Creator().publish("clock-1").start().take(hello()).close(RcStreamMessage.END_ERROR),
+        { Creator().publish("clock-1").start().take(hello()).close(RcStreamMessage.END_ERROR) },
         "S9",
       ),
       case(
         "one way, a whole document comes at least every keyframeEvery versions",
         "\"oneWay\": true, \"keyframeEvery\": 3",
-        Creator(RcStreamOptions(keyframeEvery = 3), oneWay = true)
-          .publish("clock-1")
-          .start()
-          .publish("clock-2")
-          .publish("clock-3")
-          .publish("clock-1")
-          .publish("clock-2"),
+        {
+          Creator(RcStreamOptions(keyframeEvery = 3), oneWay = true)
+            .publish("clock-1")
+            .start()
+            .publish("clock-2")
+            .publish("clock-3")
+            .publish("clock-1")
+            .publish("clock-2")
+        },
         "S10",
       ),
     )
@@ -548,67 +617,80 @@ private object SpecCases {
 
   // Recordings.
 
-  private fun recordings(): List<String> {
-    val one = record {
-      val clock = track(0)
-      clock.version(0, doc("clock-1").bytes)
-      val dialog = track(1_000)
-      dialog.version(1_000, doc("list-ab").bytes)
-      clock.version(2_000, doc("clock-2").bytes)
-      dialog.end(3_000)
-      clock.version(4_000, doc("clock-3").bytes)
-      finish(5_000)
+  private fun recordings(): List<Case> {
+    val one by lazy {
+      record {
+        val clock = track(0)
+        clock.version(0, doc("clock-1").bytes)
+        val dialog = track(1_000)
+        dialog.version(1_000, doc("list-ab").bytes)
+        clock.version(2_000, doc("clock-2").bytes)
+        dialog.end(3_000)
+        clock.version(4_000, doc("clock-3").bytes)
+        finish(5_000)
+      }
     }
-    val other = record {
-      track(0).version(0, doc("list-b").bytes)
-      finish(1_000)
+    val other by lazy {
+      record {
+        track(0).version(0, doc("list-b").bytes)
+        finish(1_000)
+      }
     }
-    fun case(name: String, edit: String, edited: ByteArray, vararg rules: String): String {
-      val result = RcStreamRecording.read(edited)
-      val shows =
-        (0..result.durationMicros step 500).joinToString(",\n       ") { at ->
-          val names =
-            result.versionsAt(at).joinToString { "\"${nameOf(RcWireIndex.of(it.second))}\"" }
-          "[$at, [$names]]"
-        }
-      return """    {"name": "$name", "rules": ${rules(*rules)}, "edit": $edit, """ +
-        """"duration": ${result.durationMicros}, "shows": [""" +
-        "\n       $shows]}"
-    }
-    val source = RcStreamRecording.read(one)
+    fun case(
+      name: String,
+      edit: () -> String,
+      edited: () -> ByteArray,
+      vararg rules: String,
+    ) =
+      case(name, rules) {
+        val result = RcStreamRecording.read(edited())
+        val shows =
+          (0..result.durationMicros step 500).joinToString(",\n       ") { at ->
+            val names =
+              result.versionsAt(at).joinToString { "\"${nameOf(RcWireIndex.of(it.second))}\"" }
+            "[$at, [$names]]"
+          }
+        """"edit": ${edit()}, """ +
+          """"duration": ${result.durationMicros}, "shows": [""" +
+          "\n       $shows]}"
+      }
+    val source by lazy { RcStreamRecording.read(one) }
     return listOf(
-      """    {"name": "the recording the edits below start from", "rules": ${rules("R1")}, """ +
-        """"bytes": "${hex(one)}"}""",
-      case("unedited", "null", one, "R1", "R2"),
+      case("the recording the edits below start from", arrayOf("R1")) {
+        """"bytes": "${hex(one)}"}"""
+      },
+      case("unedited", { "null" }, { one }, "R1", "R2"),
       case(
         "trimmed to a window",
-        """{"trim": [1500, 3500]}""",
-        source.edit { trim(1_500, 3_500) },
+        { """{"trim": [1500, 3500]}""" },
+        { source.edit { trim(1_500, 3_500) } },
         "R3",
       ),
       case(
         "trimmed where a document ends",
-        """{"trim": [0, 3000]}""",
-        source.edit { trim(0, 3_000) },
+        { """{"trim": [0, 3000]}""" },
+        { source.edit { trim(0, 3_000) } },
         "R3",
         "R4",
       ),
       case(
         "slowed to half its speed for a while",
-        """{"speed": [1000, 3000, 0.5]}""",
-        source.edit { speed(1_000, 3_000, 0.5) },
+        { """{"speed": [1000, 3000, 0.5]}""" },
+        { source.edit { speed(1_000, 3_000, 0.5) } },
         "R5",
       ),
       case(
         "with its waits cut to half a millisecond",
-        """{"squeezeIdle": 500}""",
-        source.edit { squeezeIdle(500) },
+        { """{"squeezeIdle": 500}""" },
+        { source.edit { squeezeIdle(500) } },
         "R6",
       ),
       case(
         "joined to another after a gap",
-        """{"concat": ["${hex(other)}"], "gap": 1000}""",
-        RcStreamRecording.concat(listOf(source, RcStreamRecording.read(other)), gapMicros = 1_000),
+        { """{"concat": ["${hex(other)}"], "gap": 1000}""" },
+        {
+          RcStreamRecording.concat(listOf(source, RcStreamRecording.read(other)), gapMicros = 1_000)
+        },
         "R7",
       ),
     )
