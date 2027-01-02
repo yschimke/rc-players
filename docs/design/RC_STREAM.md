@@ -7,6 +7,10 @@ first travels as a changeset, Compose's change list for a document:
 [RC_CHANGESETS.md](RC_CHANGESETS.md) has the encoding, how changesets are made and measured, and
 how the Android simulator's display lists fit.
 
+To write one end on another platform, start with the [guide](RC_STREAM_SPEC_GUIDE.md) to the
+[specification](RC_STREAM_SPEC.md), which has the rules alone and cases to replay. This document is
+why they are what they are.
+
 This document covers:
 
 - the **session protocol** around the changesets, with resync and an upstream channel;

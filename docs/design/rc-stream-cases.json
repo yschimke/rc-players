@@ -1,0 +1,284 @@
+{
+  "format": "rc-stream-cases/1",
+  "stream": "0102030405060708",
+  "documents": {
+    "clock-1": {"version": "e868923a2e889b6c", "operations": [29, 14, 8], "bytes": "0000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64"},
+    "clock-2": {"version": "179f85696e71240e", "operations": [29, 14, 8], "bytes": "0000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3432b900000003656e64"},
+    "clock-3": {"version": "82e852c68c4220f4", "operations": [29, 14, 8], "bytes": "0000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3433b900000003656e64"},
+    "note": {"version": "4b1ac7aa7f88cc67", "operations": [29, 13, 8], "bytes": "0000000001000000010000000000000100000001000000000000000000660000002a000000046e6f6f6eb900000003656e64"},
+    "list-ab": {"version": "4dc546ed7980f9f1", "operations": [29, 21, 10, 10, 1], "bytes": "0000000001000000010000000000000100000001000000000000000000cc0000003cffffffff0000000100000001000000006600000032000000016166000000330000000162d6"},
+    "list-ba": {"version": "c203eab5d16ba57e", "operations": [29, 21, 10, 10, 1], "bytes": "0000000001000000010000000000000100000001000000000000000000cc0000003cffffffff0000000100000001000000006600000033000000016266000000320000000161d6"},
+    "list-aXb": {"version": "3723a20a04835ccb", "operations": [29, 21, 10, 10, 10, 1], "bytes": "0000000001000000010000000000000100000001000000000000000000cc0000003cffffffff000000010000000100000000660000003200000001616600000034000000015866000000330000000162d6"},
+    "list-b": {"version": "92adcfa533c962b0", "operations": [29, 21, 10, 1], "bytes": "0000000001000000010000000000000100000001000000000000000000cc0000003cffffffff00000001000000010000000066000000330000000162d6"},
+    "list-ab-end": {"version": "5a02e3b7973c63c2", "operations": [29, 21, 10, 10, 1], "bytes": "0000000001000000010000000000000100000001000000000000000000cc0000003cffffffff0000000300000001000000006600000032000000016166000000330000000162d6"},
+    "nested": {"version": "88172599847b5461", "operations": [29, 21, 10, 21, 10, 1, 1], "bytes": "0000000001000000010000000000000100000001000000000000000000cc0000003cffffffff00000001000000010000000066000000320000000161cc0000003dffffffff00000001000000010000000066000000330000000162d6d6"},
+    "moved-ids": {"version": "ef7c452921f597b2", "operations": [29, 12, 14, 8], "bytes": "0000000001000000010000000000000100000001000000000000000000660000002a00000003526f77660000002b0000000531303a3432b900000003656e64"}
+  },
+  "changesets": [
+    {"name": "nothing changes", "rules": ["C1", "C3"], "from": "clock-1", "to": "clock-1", "changeset": "0203c6e009563300",
+     "says": ["remap RcIdRemap()"],
+     "changed": {"top": false, "components": []}},
+    {"name": "a text is patched", "rules": ["C1", "C3", "C9"], "from": "clock-1", "to": "clock-2", "changeset": "020379eea1673300080f0d0032",
+     "says": ["remap RcIdRemap()", "SKIP 1", "PATCH keep 13+0 with 1 bytes"],
+     "changed": {"top": true, "components": []}},
+    {"name": "a text is replaced whole", "rules": ["C8"], "from": "clock-1", "to": "clock-2", "changeset": "020379eea16733000876660000002a0000000531303a3432",
+     "says": ["remap RcIdRemap()", "SKIP 1", "UPDATE RcTextData(id=42, text=10:42)"],
+     "changed": {"top": true, "components": []}},
+    {"name": "a group is changed and keeps its rows", "rules": ["C8", "C10"], "from": "list-ab", "to": "list-ab-end", "changeset": "0205cd3e80754700080f0c0803011002",
+     "says": ["remap RcIdRemap()", "SKIP 1", "PATCH keep 12+8 with 1 bytes", "DOWN", "SKIP 2", "UP"],
+     "changed": {"top": false, "components": [60]}},
+    {"name": "a row is inserted in a group", "rules": ["C4", "C7", "C10"], "from": "list-ab", "to": "list-aXb", "changeset": "020533a0fec1510008010855660000003400000001580802",
+     "says": ["remap RcIdRemap()", "SKIP 1", "DOWN", "SKIP 1", "INSERT RcTextData(id=52, text=X)", "SKIP 1", "UP"],
+     "changed": {"top": false, "components": [60]}},
+    {"name": "a row is removed from a group", "rules": ["C4", "C5", "C10"], "from": "list-ab", "to": "list-b", "changeset": "0205a164ad153d0008010b0802",
+     "says": ["remap RcIdRemap()", "SKIP 1", "DOWN", "REMOVE 1", "SKIP 1", "UP"],
+     "changed": {"top": false, "components": [60]}},
+    {"name": "a row is moved in a group", "rules": ["C6", "C10"], "from": "list-ab", "to": "list-ba", "changeset": "020513684fcb470008010c011002",
+     "says": ["remap RcIdRemap()", "SKIP 1", "DOWN", "MOVE 1 x1", "SKIP 2", "UP"],
+     "changed": {"top": false, "components": [60]}},
+    {"name": "a row becomes a group of its own", "rules": ["C4", "C7", "C10"], "from": "list-ab", "to": "nested", "changeset": "02050c6c71f85d000801080b8502cc0000003dffffffff00000001000000010000000066000000330000000162d602",
+     "says": ["remap RcIdRemap()", "SKIP 1", "DOWN", "SKIP 1", "REMOVE 1", "INSERT RcColumnLayout(componentId=61, animationId=-1, horizontalPositioning=1, verticalPositioning=1, spacedBy=RcFloatWord(bits=0)), RcTextData(id=51, text=b), RcNoArg(opcode=214)", "UP"],
+     "changed": {"top": false, "components": [60]}},
+    {"name": "every id moves, by a remap", "rules": ["C2", "C7"], "from": "clock-2", "to": "moved-ids", "changeset": "0203ce89d29b3f012a020865660000002a00000003526f77",
+     "says": ["remap RcIdRemap(42+1)", "SKIP 1", "INSERT RcTextData(id=42, text=Row)"],
+     "changed": {"top": true, "components": []}},
+    {"name": "every id moves, for a player without REMAP", "rules": ["C2"], "from": "clock-2", "to": "moved-ids", "changeset": "0203ce89d29b3f000827080003526f770875660000002b0000000531303a3432",
+     "says": ["remap RcIdRemap()", "SKIP 1", "PATCH keep 8+0 with 4 bytes", "SKIP 1", "INSERT RcTextData(id=43, text=10:42)"],
+     "changed": {"top": true, "components": []}},
+    {"name": "it is for another version", "rules": ["C11"], "from": "note", "to": null, "changeset": "020379eea1673300080f0d0032"},
+    {"name": "it is cut short", "rules": ["C12"], "from": "clock-1", "to": null, "changeset": "020379eea1673300080f0d00"},
+    {"name": "its first byte is not the tag", "rules": ["C1"], "from": "clock-1", "to": null, "changeset": "030379eea1673300080f0d0032"},
+    {"name": "it is for another number of operations", "rules": ["C1"], "from": "list-ab", "to": null, "changeset": "020379eea1673300080f0d0032"},
+    {"name": "it skips past the end", "rules": ["C3", "C12"], "from": "clock-1", "to": null, "changeset": "020379eea1673300080f0d003248"},
+    {"name": "it patches with more than is there", "rules": ["C9"], "from": "clock-1", "to": null, "changeset": "020379eea1673300080f0f0032"},
+    {"name": "it ends inside a group", "rules": ["C4"], "from": "list-ab", "to": null, "changeset": "020513684fcb470008010c0110"}
+  ],
+  "player": [
+    {"name": "a document, then an edit", "rules": ["M1", "V1", "P1", "P3", "P4", "P9"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0302e868923a2e889b6c179f85696e71240e0d020379eea1673300080f0d0032", "is": "Changeset 2: clock-1 to clock-2", "sends": ["4302179f85696e71240e"], "sent": ["Ack 2: clock-2"], "shows": "clock-2"}
+    ]},
+    {"name": "a message that comes twice is ignored", "rules": ["P2"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0302e868923a2e889b6c179f85696e71240e0d020379eea1673300080f0d0032", "is": "Changeset 2: clock-1 to clock-2", "sends": ["4302179f85696e71240e"], "sent": ["Ack 2: clock-2"], "shows": "clock-2"},
+      {"take": "0302e868923a2e889b6c179f85696e71240e0d020379eea1673300080f0d0032", "is": "Changeset 2: clock-1 to clock-2", "sends": [], "sent": [], "shows": "clock-2"},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": [], "sent": [], "shows": "clock-2"}
+    ]},
+    {"name": "a gap in seq is no miss when from is what is held", "rules": ["P4"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0305e868923a2e889b6c179f85696e71240e0d020379eea1673300080f0d0032", "is": "Changeset 5: clock-1 to clock-2", "sends": ["4305179f85696e71240e"], "sent": ["Ack 5: clock-2"], "shows": "clock-2"}
+    ]},
+    {"name": "a miss is asked about once", "rules": ["P5", "P7"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0303179f85696e71240e82e852c68c4220f40d02030eaa72323300080f0d0033", "is": "Changeset 3: clock-2 to clock-3", "sends": ["44e868923a2e889b6c01"], "sent": ["Resync 1, holding clock-1"], "shows": "clock-1"},
+      {"take": "030482e852c68c4220f4e868923a2e889b6c0d0203c6e009563300080f0d0031", "is": "Changeset 4: clock-3 to clock-1", "sends": [], "sent": [], "shows": "clock-1"},
+      {"take": "0305e868923a2e889b6c82e852c68c4220f40d02030eaa72323300080f0d0033", "is": "Changeset 5: clock-1 to clock-3", "sends": ["430582e852c68c4220f4"], "sent": ["Ack 5: clock-3"], "shows": "clock-3"}
+    ]},
+    {"name": "a changeset that does not apply asks for a whole document", "rules": ["P6"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0302e868923a2e889b6c179f85696e71240e0c020379eea1673300080f0d00", "is": "Changeset 2: clock-1 to clock-2", "sends": ["44e868923a2e889b6c02"], "sent": ["Resync 2, holding clock-1"], "shows": "clock-1"},
+      {"take": "0203179f85696e71240e330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3432b900000003656e64", "is": "Document 3: clock-2", "sends": ["4303179f85696e71240e"], "sent": ["Ack 3: clock-2"], "shows": "clock-2"}
+    ]},
+    {"name": "a recovery that does not apply either asks again, for a whole document", "rules": ["P6", "P7"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0303179f85696e71240e82e852c68c4220f40d02030eaa72323300080f0d0033", "is": "Changeset 3: clock-2 to clock-3", "sends": ["44e868923a2e889b6c01"], "sent": ["Resync 1, holding clock-1"], "shows": "clock-1"},
+      {"take": "0304e868923a2e889b6c82e852c68c4220f40c02030eaa72323300080f0d00", "is": "Changeset 4: clock-1 to clock-3", "sends": ["44e868923a2e889b6c02"], "sent": ["Resync 2, holding clock-1"], "shows": "clock-1"},
+      {"take": "0305e868923a2e889b6c82e852c68c4220f40c02030eaa72323300080f0d00", "is": "Changeset 5: clock-1 to clock-3", "sends": [], "sent": [], "shows": "clock-1"}
+    ]},
+    {"name": "a version refused twice is asked about again once the creator moves on", "rules": ["P6", "P8"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0202179f85696e71240e320000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3432b900000003656e", "is": "Document 2: clock-2", "sends": ["44e868923a2e889b6c04"], "sent": ["Resync 4, holding clock-1"], "shows": "clock-1"},
+      {"take": "0203179f85696e71240e320000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3432b900000003656e", "is": "Document 3: clock-2", "sends": [], "sent": [], "shows": "clock-1"},
+      {"take": "0304179f85696e71240e82e852c68c4220f40d02030eaa72323300080f0d0033", "is": "Changeset 4: clock-2 to clock-3", "sends": ["44e868923a2e889b6c01"], "sent": ["Resync 1, holding clock-1"], "shows": "clock-1"},
+      {"take": "020582e852c68c4220f4330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3433b900000003656e64", "is": "Document 5: clock-3", "sends": ["430582e852c68c4220f4"], "sent": ["Ack 5: clock-3"], "shows": "clock-3"}
+    ]},
+    {"name": "a player that lost what it held says so", "rules": ["P10"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"forget": true, "sends": ["44000000000000000005"], "sent": ["Resync 5, holding nothing"], "shows": null},
+      {"take": "0202e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 2: clock-1", "sends": ["4302e868923a2e889b6c"], "sent": ["Ack 2: clock-1"], "shows": "clock-1"}
+    ]},
+    {"name": "the same stream again is picked up from what is held", "rules": ["P1"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["4101010102030405060708e868923a2e889b6c"], "sent": ["Hello stream 0102030405060708, holding clock-1"], "shows": "clock-1"},
+      {"take": "0301e868923a2e889b6c179f85696e71240e0d020379eea1673300080f0d0032", "is": "Changeset 1: clock-1 to clock-2", "sends": ["4301179f85696e71240e"], "sent": ["Ack 1: clock-2"], "shows": "clock-2"}
+    ]},
+    {"name": "another stream starts from nothing, and the old document stays until it is replaced", "rules": ["P1", "P5"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0101010203040506070900", "is": "Start stream 0102030405060709", "sends": ["41010101020304050607090000000000000000"], "sent": ["Hello stream 0102030405060709, holding nothing"], "shows": "clock-1"},
+      {"take": "0301e868923a2e889b6c179f85696e71240e0d020379eea1673300080f0d0032", "is": "Changeset 1: clock-1 to clock-2", "sends": ["44000000000000000001"], "sent": ["Resync 1, holding nothing"], "shows": "clock-1"},
+      {"take": "0202179f85696e71240e330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3432b900000003656e64", "is": "Document 2: clock-2", "sends": ["4302179f85696e71240e"], "sent": ["Ack 2: clock-2"], "shows": "clock-2"}
+    ]},
+    {"name": "nothing after the end is applied, and the stream is not resumed", "rules": ["P11"], "steps": [
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": ["4301e868923a2e889b6c"], "sent": ["Ack 1: clock-1"], "shows": "clock-1"},
+      {"take": "0400", "is": "End 0", "sends": [], "sent": [], "shows": "clock-1"},
+      {"take": "0302e868923a2e889b6c179f85696e71240e0d020379eea1673300080f0d0032", "is": "Changeset 2: clock-1 to clock-2", "sends": [], "sent": [], "shows": "clock-1"},
+      {"take": "0101010203040506070800", "is": "Start stream 0102030405060708", "sends": ["41010101020304050607080000000000000000"], "sent": ["Hello stream 0102030405060708, holding nothing"], "shows": "clock-1"}
+    ]},
+    {"name": "a one way player sends nothing and waits for a whole document", "rules": ["P12"], "steps": [
+      {"take": "0101010203040506070801", "is": "Start stream 0102030405060708, one way", "sends": [], "sent": [], "shows": null},
+      {"take": "0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64", "is": "Document 1: clock-1", "sends": [], "sent": [], "shows": "clock-1"},
+      {"take": "0303179f85696e71240e82e852c68c4220f40d02030eaa72323300080f0d0033", "is": "Changeset 3: clock-2 to clock-3", "sends": [], "sent": [], "shows": "clock-1"},
+      {"take": "020482e852c68c4220f4330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3433b900000003656e64", "is": "Document 4: clock-3", "sends": [], "sent": [], "shows": "clock-3"}
+    ]}
+  ],
+  "creator": [
+    {"name": "a player joins, and then gets edits", "rules": ["S1", "S2", "S3"], "options": {"maxInFlight": 2}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708"]},
+      {"take": "41010101020304050607080000000000000000", "is": "Hello stream 0102030405060708, holding nothing", "sent": ["Document 1: clock-1"]},
+      {"take": "4301e868923a2e889b6c", "is": "Ack 1: clock-1", "sent": []},
+      {"publish": "clock-2", "sent": ["Changeset 2: clock-1 to clock-2"]}
+    ]},
+    {"name": "a slow player skips the versions between", "rules": ["S4"], "options": {"maxInFlight": 2}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708"]},
+      {"take": "41010101020304050607080000000000000000", "is": "Hello stream 0102030405060708, holding nothing", "sent": ["Document 1: clock-1"]},
+      {"publish": "clock-2", "sent": ["Changeset 2: clock-1 to clock-2"]},
+      {"publish": "clock-3", "sent": []},
+      {"publish": "list-ab", "sent": []},
+      {"publish": "clock-1", "sent": []},
+      {"take": "4301e868923a2e889b6c", "is": "Ack 1: clock-1", "sent": ["Changeset 3: clock-2 to clock-1"]},
+      {"take": "4302179f85696e71240e", "is": "Ack 2: clock-2", "sent": []}
+    ]},
+    {"name": "a player comes back with a version still kept", "rules": ["S5"], "options": {"maxInFlight": 2}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"publish": "clock-2", "sent": []},
+      {"publish": "clock-3", "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708"]},
+      {"take": "4101010102030405060708e868923a2e889b6c", "is": "Hello stream 0102030405060708, holding clock-1", "sent": ["Changeset 1: clock-1 to clock-3"]}
+    ]},
+    {"name": "a player comes back with a version no longer kept", "rules": ["S5"], "options": {"maxInFlight": 2}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"publish": "clock-2", "sent": []},
+      {"forgetHistory": true, "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708"]},
+      {"take": "4101010102030405060708e868923a2e889b6c", "is": "Hello stream 0102030405060708, holding clock-1", "sent": ["Document 1: clock-2"]}
+    ]},
+    {"name": "a changeset that failed is answered with a whole document", "rules": ["S6", "S7"], "options": {"maxInFlight": 2}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708"]},
+      {"take": "41010101020304050607080000000000000000", "is": "Hello stream 0102030405060708, holding nothing", "sent": ["Document 1: clock-1"]},
+      {"take": "4301e868923a2e889b6c", "is": "Ack 1: clock-1", "sent": []},
+      {"publish": "clock-2", "sent": ["Changeset 2: clock-1 to clock-2"]},
+      {"take": "44e868923a2e889b6c02", "is": "Resync 2, holding clock-1", "sent": ["Document 3: clock-2"]},
+      {"publish": "clock-3", "sent": ["Changeset 4: clock-2 to clock-3"]}
+    ]},
+    {"name": "a miss is answered from what the player holds", "rules": ["S6"], "options": {"maxInFlight": 2}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708"]},
+      {"take": "41010101020304050607080000000000000000", "is": "Hello stream 0102030405060708, holding nothing", "sent": ["Document 1: clock-1"]},
+      {"publish": "clock-2", "sent": ["Changeset 2: clock-1 to clock-2"]},
+      {"take": "44e868923a2e889b6c01", "is": "Resync 1, holding clock-1", "sent": ["Changeset 3: clock-1 to clock-2"]}
+    ]},
+    {"name": "a resync that crossed the last message does not outlive its ack", "rules": ["S8"], "options": {"maxInFlight": 2}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708"]},
+      {"take": "41010101020304050607080000000000000000", "is": "Hello stream 0102030405060708, holding nothing", "sent": ["Document 1: clock-1"]},
+      {"take": "4301e868923a2e889b6c", "is": "Ack 1: clock-1", "sent": []},
+      {"publish": "clock-2", "sent": ["Changeset 2: clock-1 to clock-2"]},
+      {"take": "44000000000000000005", "is": "Resync 5, holding nothing", "sent": ["Document 3: clock-2"]},
+      {"take": "4303179f85696e71240e", "is": "Ack 3: clock-2", "sent": []},
+      {"publish": "clock-3", "sent": ["Changeset 4: clock-2 to clock-3"]}
+    ]},
+    {"name": "a finished stream ends on the final version", "rules": ["S9"], "options": {"maxInFlight": 2}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708"]},
+      {"take": "41010101020304050607080000000000000000", "is": "Hello stream 0102030405060708, holding nothing", "sent": ["Document 1: clock-1"]},
+      {"publish": "clock-2", "sent": ["Changeset 2: clock-1 to clock-2"]},
+      {"close": 0, "sent": ["Document 3: clock-2", "End 0"]}
+    ]},
+    {"name": "a stream that failed ends where the player is", "rules": ["S9"], "options": {"maxInFlight": 2}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708"]},
+      {"take": "41010101020304050607080000000000000000", "is": "Hello stream 0102030405060708, holding nothing", "sent": ["Document 1: clock-1"]},
+      {"close": 1, "sent": ["End 1"]}
+    ]},
+    {"name": "one way, a whole document comes at least every keyframeEvery versions", "rules": ["S10"], "options": {"oneWay": true, "keyframeEvery": 3}, "steps": [
+      {"publish": "clock-1", "sent": []},
+      {"start": true, "sent": ["Start stream 0102030405060708, one way", "Document 1: clock-1"]},
+      {"publish": "clock-2", "sent": ["Changeset 2: clock-1 to clock-2"]},
+      {"publish": "clock-3", "sent": ["Changeset 3: clock-2 to clock-3"]},
+      {"publish": "clock-1", "sent": ["Document 4: clock-1"]},
+      {"publish": "clock-2", "sent": ["Changeset 5: clock-1 to clock-2"]}
+    ]}
+  ],
+  "recordings": [
+    {"name": "the recording the edits below start from", "rules": ["R1"], "bytes": "895243520d0a1a0a010000028100000102810000010b010101020304050607080100013e0201e868923a2e889b6c330000000001000000010000000000000100000001000000000000000000660000002a0000000531303a3431b900000003656e64e8070202810000020b010101020304050607090100025202014dc546ed7980f9f1470000000001000000010000000000000100000001000000000000000000cc0000003cffffffff0000000100000001000000006600000032000000016166000000330000000162d6e80701200302e868923a2e889b6c179f85696e71240e0d020379eea1673300080f0d0032e807025202024dc546ed7980f9f1470000000001000000010000000000000100000001000000000000000000cc0000003cffffffff0000000100000001000000006600000032000000016166000000330000000162d60002020400e80701200303179f85696e71240e82e852c68c4220f40d02030eaa72323300080f0d0033e80700268403010021e868923a2e889b6c02e807764dc546ed7980f9f102b817ef014dc546ed7980f9f1000000000000016e5243524944580001"},
+    {"name": "unedited", "rules": ["R1", "R2"], "edit": null, "duration": 5000, "shows": [
+       [0, ["clock-1"]],
+       [500, ["clock-1"]],
+       [1000, ["clock-1", "list-ab"]],
+       [1500, ["clock-1", "list-ab"]],
+       [2000, ["clock-2", "list-ab"]],
+       [2500, ["clock-2", "list-ab"]],
+       [3000, ["clock-2"]],
+       [3500, ["clock-2"]],
+       [4000, ["clock-3"]],
+       [4500, ["clock-3"]],
+       [5000, ["clock-3"]]]},
+    {"name": "trimmed to a window", "rules": ["R3"], "edit": {"trim": [1500, 3500]}, "duration": 2000, "shows": [
+       [0, ["clock-1", "list-ab"]],
+       [500, ["clock-2", "list-ab"]],
+       [1000, ["clock-2", "list-ab"]],
+       [1500, ["clock-2"]],
+       [2000, ["clock-2"]]]},
+    {"name": "trimmed where a document ends", "rules": ["R3", "R4"], "edit": {"trim": [0, 3000]}, "duration": 3000, "shows": [
+       [0, ["clock-1"]],
+       [500, ["clock-1"]],
+       [1000, ["clock-1", "list-ab"]],
+       [1500, ["clock-1", "list-ab"]],
+       [2000, ["clock-2", "list-ab"]],
+       [2500, ["clock-2", "list-ab"]],
+       [3000, ["clock-2", "list-ab"]]]},
+    {"name": "slowed to half its speed for a while", "rules": ["R5"], "edit": {"speed": [1000, 3000, 0.5]}, "duration": 7000, "shows": [
+       [0, ["clock-1"]],
+       [500, ["clock-1"]],
+       [1000, ["clock-1", "list-ab"]],
+       [1500, ["clock-1", "list-ab"]],
+       [2000, ["clock-1", "list-ab"]],
+       [2500, ["clock-1", "list-ab"]],
+       [3000, ["clock-2", "list-ab"]],
+       [3500, ["clock-2", "list-ab"]],
+       [4000, ["clock-2", "list-ab"]],
+       [4500, ["clock-2", "list-ab"]],
+       [5000, ["clock-2"]],
+       [5500, ["clock-2"]],
+       [6000, ["clock-3"]],
+       [6500, ["clock-3"]],
+       [7000, ["clock-3"]]]},
+    {"name": "with its waits cut to half a millisecond", "rules": ["R6"], "edit": {"squeezeIdle": 500}, "duration": 2500, "shows": [
+       [0, ["clock-1"]],
+       [500, ["clock-1", "list-ab"]],
+       [1000, ["clock-2", "list-ab"]],
+       [1500, ["clock-2"]],
+       [2000, ["clock-3"]],
+       [2500, ["clock-3"]]]},
+    {"name": "joined to another after a gap", "rules": ["R7"], "edit": {"concat": ["895243520d0a1a0a010000028100000102810000010b0101010203040506070801000148020192adcfa533c962b03d0000000001000000010000000000000100000001000000000000000000cc0000003cffffffff00000001000000010000000066000000330000000162d6e807000d840101002192adcfa533c962b0000000000000006c5243524944580001"], "gap": 1000}, "duration": 7000, "shows": [
+       [0, ["clock-1"]],
+       [500, ["clock-1"]],
+       [1000, ["clock-1", "list-ab"]],
+       [1500, ["clock-1", "list-ab"]],
+       [2000, ["clock-2", "list-ab"]],
+       [2500, ["clock-2", "list-ab"]],
+       [3000, ["clock-2"]],
+       [3500, ["clock-2"]],
+       [4000, ["clock-3"]],
+       [4500, ["clock-3"]],
+       [5000, []],
+       [5500, []],
+       [6000, ["list-b"]],
+       [6500, ["list-b"]],
+       [7000, ["list-b"]]]}
+  ]
+}

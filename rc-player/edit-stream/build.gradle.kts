@@ -45,6 +45,19 @@ kotlin {
 
 tasks.named("check") { dependsOn("checkKotlinAbi") }
 
+// RcStreamSpecCasesTest checks these two against the implementation, and writes the cases again
+// when
+// RC_STREAM_CASES is "write".
+tasks.named<Test>("jvmTest") {
+  inputs
+    .files(
+      rootProject.file("docs/design/rc-stream-cases.json"),
+      rootProject.file("docs/design/RC_STREAM_SPEC.md"),
+    )
+    .withPathSensitivity(PathSensitivity.RELATIVE)
+  inputs.property("writeCases", providers.environmentVariable("RC_STREAM_CASES").orElse(""))
+}
+
 composeAiMavenPublishing {
   coordinates(
     artifactId = "rc-player-edit-stream",
