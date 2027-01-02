@@ -423,7 +423,7 @@ private object SpecCases {
       case(
         "a one way player sends nothing and waits for a whole document",
         {
-          oneWay
+          Player(oneWay = true)
             .take(whole(1, "clock-1"))
             .take(edit(3, "clock-2", "clock-3"))
             .take(whole(4, "clock-3"))
