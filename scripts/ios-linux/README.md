@@ -23,7 +23,7 @@ expression that the newer one type-checks ("unable to type-check this expression
 ## The image
 
 `ghcr.io/yschimke/ios-lab-runner` is our own build of ios-lab, with the compiler, the SDK and Swift Testing beside it, which building the
-tests needs. [ios-lab's own image](https://github.com/aglose/apksim-ios-lab/pull/45), not published yet, has the runner only.
+tests needs. [ios-lab's own image](https://github.com/aglose/apksim-ios-lab/pull/45) has the runner only.
 `image/` has all that it is made from. To change it:
 
 1. Edit `image/` and push the branch. The "iOS runner image" workflow publishes it in about 20 minutes, and its summary has the new line for
