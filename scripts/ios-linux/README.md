@@ -33,8 +33,8 @@ tests needs. [ios-lab's own image](https://github.com/aglose/apksim-ios-lab/pull
 `image/patches/` has:
 
 - `ios-lab.patch`: what Swift 6 code needs of the SDK's headers: `Sendable` on `URLSession` and the locks, constants declared as such, and
-  `UIFont` for `CTFont`. The fixes that our tests needed of the runner itself are in ios-lab. Drop a part when `IOS_LAB_COMMIT` has it.
-  smooth edges for a picture whose `contentsRect` ends a rounding error outside it
+  `UIFont` for `CTFont`. Of the runner itself, one fix that ios-lab lacks: a picture whose `contentsRect` ends a rounding error outside
+  it keeps its smooth edges. Drop a part when `IOS_LAB_COMMIT` has it.
 - `swift-testing.patch`: declarations that ios-lab's SDK lacks, and its exit tests turned off.
 
 The licences of what is in the image are in its `/opt/ios-lab/licenses`, with the patches.
